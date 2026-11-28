@@ -599,7 +599,7 @@ EOF
         fi
         test_phase_begin host-forwarding || return 1
         if assert_host_forwarding "$project_dir" "$ctr" "$dev_image" "$log_dir/$stage.forwarding"; then
-            pass 'host forwarding uses the pinned SSH connection and preserves binary streams'
+            pass 'host forwarding uses the pinned SSH connection and preserves binary and Git streams'
         else
             fail 'host forwarding through the real sandbox'
             return 1
@@ -652,6 +652,56 @@ assert_home_setup() (
     done
 )
 
+# Use a host-owned bare fixture and a native Git client. The only host commands
+# authorized by this fixture are the two Git transfer services on that repository.
+forwarding_fixture_git() (
+    local key
+    for key in "${!GIT_@}"; do unset "$key"; done
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    git -c core.hooksPath=/dev/null -c init.templateDir= "$@"
+)
+
+prepare_forwarding_git() {
+    local log=$1
+    export FORWARDING_TEST_GIT_REPOSITORY="$log/git-destination.git"
+    export FORWARDING_TEST_GIT_PID="$log/git-transfer.pid"
+    cp "$JAILBOX_DIR/tests/fixtures/forwarding/git-transfer.py" "$log/bin/git-transfer-fixture" || return 1
+    chmod 755 "$log/bin/git-transfer-fixture" || return 1
+    mkdir -m 755 forward-git-client || return 1
+    forwarding_fixture_git init --bare -q -b main "$FORWARDING_TEST_GIT_REPOSITORY" || return 1
+    forwarding_fixture_git init -q -b main "$log/git-seed" || return 1
+    # Incompressible bytes make both transfer directions exceed the forwarding
+    # chunk size and OS pipe capacity rather than only the unpacked file size.
+    dd if=/dev/urandom of="$log/git-seed/host.bin" bs=1048576 count=4 status=none || return 1
+    forwarding_fixture_git -C "$log/git-seed" add host.bin || return 1
+    forwarding_fixture_git -C "$log/git-seed" -c user.name=Fixture -c user.email=fixture@example.invalid \
+        commit -qm seed || return 1
+    forwarding_fixture_git -C "$log/git-seed" push -q "$FORWARDING_TEST_GIT_REPOSITORY" main || return 1
+    printf '%s\n' '[git-transfer-fixture]' 'fallback false' \
+        'allow git-upload-pack' 'allow git-receive-pack' >> host-policy
+}
+
+assert_forwarding_git() {
+    local prefix=$1 config=$2 log=$3
+    local -a client=(podman exec -w /home/jailbox/project/forward-git-client "$prefix")
+    if "${client[@]}" git-transfer-fixture git-upload-pack unexpected > "$log/git-refusal" 2>&1; then
+        return 1
+    fi
+    grep -Fq 'does not match' "$log/git-refusal" || return 1
+    podman exec -i -w /home/jailbox/project/forward-git-client "$prefix" /bin/bash -s \
+        < "$JAILBOX_DIR/tests/fixtures/forwarding/git-client.sh" || return 1
+    "${client[@]}" cat host.bin > "$log/git-received" || return 1
+    cmp -s "$log/git-seed/host.bin" "$log/git-received" || return 1
+    "${client[@]}" cat sandbox.bin > "$log/git-sent" || return 1
+    forwarding_fixture_git --git-dir="$FORWARDING_TEST_GIT_REPOSITORY" \
+        show refs/heads/transfer:sandbox.bin > "$log/git-published" || return 1
+    cmp -s "$log/git-sent" "$log/git-published" || return 1
+    python3 "$JAILBOX_DIR/tests/lib/forwarding-git-cancellation.py" \
+        "$config" "$prefix" "$FORWARDING_TEST_GIT_PID" || return 1
+    "${client[@]}" env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git fetch origin || return 1
+    "${client[@]}" forwarded-command terminal | grep -Fxq 'False False False'
+}
+
 assert_host_forwarding() (
     local project=$1 prefix=$2 image=$3 log=$4 mode status config generation state key
     mkdir -p "$log/bin" || return 1
@@ -673,6 +723,7 @@ assert_host_forwarding() (
         'allow stream' 'allow terminal' 'allow status 37' 'log all' \
         '[forwarded-command disabled]' 'fallback false' \
         '[forwarded-command args]' 'insert "inserted arg"' 'allow {{.*}}' > host-policy || return 1
+    prepare_forwarding_git "$log" || return 1
     chmod 644 host-policy || return 1
     printf 'DEV_IMAGE=%s\nHOST_COMMAND_POLICY=host-policy\nREADONLY_PATHS=jailbox.conf,forward.conf\nHIDDEN_PATHS=forward-hidden-parent/hidden\n' \
         "$image" > forward.conf || return 1
@@ -688,6 +739,7 @@ assert_host_forwarding() (
     env JAILBOX_CONFIG_DEV_IMAGE="$image" "$cli" up || return 1
     [[ ! -e "$state" ]] || return 1
     if podman exec "$prefix" /bin/bash -c 'command -v forwarded-command'; then return 1; fi
+    if podman exec "$prefix" /bin/bash -c 'command -v git-transfer-fixture'; then return 1; fi
     "$cli" stop || return 1
     for mode in file machine; do
         case "$mode" in
@@ -730,6 +782,9 @@ assert_host_forwarding() (
             > "$log/terminal-output" 2>&1 || status=$?
         [[ "$status" = 37 ]] && tr -d '\r' < "$log/terminal-output" | grep -Fxq '[HOST]' || return 1
 
+        if [[ "$mode" = machine ]]; then
+            assert_forwarding_git "$prefix" "$config" "$log" || return 1
+        fi
         if ssh -T -F "$config" "$prefix" \
             'cd /home/jailbox/project && printf changed > host-policy' 2>/dev/null; then return 1; fi
         generation=$(cat "${config%/*}/container-id") || return 1
