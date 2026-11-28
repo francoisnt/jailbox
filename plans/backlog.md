@@ -257,6 +257,17 @@ paths, and distinguish validation-time checks from runtime protection. Account
 for broken links, retargeting, conflicts, host/container resolution differences,
 and an option to ignore links. No new symlink mode is part of plan 09.
 
+### Hide gitignored paths automatically
+
+Consider an option that hides every existing Git-ignored project path, so
+local secrets such as `.env` stay out of the sandbox without listing each one
+in `HIDDEN_PATHS`. Many ignored paths are build outputs or dependency folders
+the sandbox must write, so a design must define exceptions, how they combine
+with writable lanes, and what happens to ignored files created after launch,
+since masks cover only paths that exist at launch. Determine ignored paths
+without running host Git in the sandbox-modifiable checkout, or with a
+documented safe invocation, and account for nested and global ignore files.
+
 ### Orchestrator-managed editor launch
 
 Support a host orchestrator that owns a jailbox lifecycle but wants JailIDE to
@@ -379,22 +390,35 @@ inputs, not proof of full platform support.
 
 ## Host command forwarding
 
-### Open questions for revising Git forwarding
+### Forwarded commit signing with host approval
 
-Settle these when revising `10.2-host-git-forwarding-plan.md` against the
-sectioned policy format of `10.1.4-host-command-forwarding-refinements-plan.md`:
+Consider letting sandbox Git sign commits and tags with the user's host key,
+with every signature approved by the user on the host and the request shown
+as the commit or tag being signed. Signing is a trust point, so it must not
+happen without that approval. This needs a host approval channel, which core
+does not have. Until then, the `hold` mode of the Git relay
+(`10.3-git-clone-relay-plan.md`) lets users review and sign on the host.
 
-- Combining bundled and user policies with the repeated-header merge rule:
-  whether conflicting `log` or `fallback` values remain an error or the user
-  policy may override bundled values, and whether bundled or user `insert`
-  arguments come first (Git applies the last `-c` value).
-- How user `insert` lines and custom rules are prevented from overriding or
-  skipping the bundled Git protections, including Git commands the bundled
-  policy does not cover. All forwarding behavior, including Git's mandatory
-  arguments, is defined in bundled or user policy; replace the plan's
-  host-controlled argument mechanism with the bundled policy.
-- Replacing the plan's "custom insertions" wording and its extension of
-  policy provenance in the match log, which no longer records policy sources.
+### Hand host branches to a running sandbox
+
+With the Git relay (`10.3-git-clone-relay-plan.md`), host commits made after
+the sandbox clone exists reach the sandbox only through a shared remote.
+Consider a host command that sends host branches to a running sandbox, for
+projects without a remote.
+
+### Relayed Git submodules
+
+Consider relaying private submodule fetches and pushes through the host.
+Submodule addresses come from `.gitmodules`, which the sandbox can edit, so
+relaying them with host credentials needs a list of allowed addresses taken
+from host state, not from the sandbox. Public submodules already work through
+the sandbox's normal network access.
+
+### Relayed Git LFS
+
+Consider relaying Git LFS transfers, which bypass Git's own transfer protocol
+and go to a separate LFS server. A forwarded LFS transfer agent would need
+`git-lfs` on the host and the same destination rules as the Git relay.
 
 ### Patterns in forwarding policy section headers
 
@@ -406,9 +430,7 @@ gain is limited to variable values. A design must define which header wins
 settings resolution when several pattern headers match the same request,
 when two pattern headers count as the same section for merging, and which
 headers count as ancestors for insertion. Headers would still match a fixed
-number of arguments. Reassess with real Git policies from
-`10.2-host-git-forwarding-plan.md`, where editors and tools add leading
-options.
+number of arguments.
 
 ### Forwarded environment variables
 
