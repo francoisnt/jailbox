@@ -282,6 +282,9 @@ func streamRequest(conn net.Conn, directory, frame string, stdin io.Reader, stdo
 
 func streamFrames(conn net.Conn, request func() error, stdin io.Reader, stdout, stderr io.Writer, send sender, onStart func(), refuse func([]byte) error) (int, error) {
 	if err := request(); err != nil {
+		if reason, ok := forwardproto.EarlyRefusal(conn); ok {
+			return 125, refuse(reason)
+		}
 		return 1, err
 	}
 	credit := make(chan struct{}, 1)

@@ -111,7 +111,9 @@ smoke_install_update_uninstall() {
     printf '[hostname]\nallow\n' > "$tmp/forward-project/policy"
     (
         cd "$tmp/forward-project"
-        JAILBOX_CONFIG_DEV_IMAGE=local/forwarding-test JAILBOX_CONFIG_HOST_COMMAND_POLICY=policy "$tmp/bin/jailbox" validate
+        # These smoke projects live below the checkout, not at its Git root.
+        JAILBOX_CONFIG_GIT_RELAY=off JAILBOX_CONFIG_DEV_IMAGE=local/forwarding-test \
+            JAILBOX_CONFIG_HOST_COMMAND_POLICY=policy "$tmp/bin/jailbox" validate
     )
     mkdir "$tmp/setup-project"
     printf '#!/bin/sh\nexit 77\n' > "$tmp/setup-project/setup-home"
@@ -120,7 +122,7 @@ smoke_install_update_uninstall() {
     (
         cd "$tmp/setup-project"
         "$tmp/bin/jailbox" init
-        printf 'DEV_IMAGE=local/setup-test\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n' > jailbox.conf
+        printf 'DEV_IMAGE=local/setup-test\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n' > jailbox.conf
         "$tmp/bin/jailbox" --config jailbox.conf validate
     )
     cmp "$tmp/jailbox-v9.9.9/README.md" "$tmp/share/jailbox/README.md"

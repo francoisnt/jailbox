@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
+	"time"
 )
 
 const (
@@ -48,4 +50,17 @@ func Send(w io.Writer, kind byte, payload []byte) error {
 	}
 	_, err := w.Write(payload)
 	return err
+}
+
+// EarlyRefusal recovers an explicit refusal after request transmission fails.
+// A service may refuse before the client has finished writing the request;
+// a failed write does not mean the peer's response is unreadable. Only F
+// establishes that nothing ran. Other replies and transport errors remain
+// an unknown outcome, and callers must not retry or fall back.
+func EarlyRefusal(conn net.Conn) ([]byte, bool) {
+	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		return nil, false
+	}
+	kind, data, err := Receive(conn, Chunk)
+	return data, err == nil && kind == 'F'
 }

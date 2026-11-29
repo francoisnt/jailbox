@@ -207,6 +207,17 @@ func (fixture socketFixture) request(directory string, args ...string) (net.Conn
 }
 
 func (fixture socketFixture) requestArgs(directory string, args []string) (net.Conn, error) {
+	conn, err := fixture.sendRequest(directory, args)
+	if err != nil && conn != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, err
+}
+
+// Preserve the connection after a failed write so a collecting client can
+// still read a refusal the service sent before receiving the request.
+func (fixture socketFixture) sendRequest(directory string, args []string) (net.Conn, error) {
 	frame, err := argv.Encode("test forwarding request", args)
 	if err != nil {
 		return nil, err
@@ -218,11 +229,7 @@ func (fixture socketFixture) requestArgs(directory string, args []string) (net.C
 	if err = forwardproto.Send(conn, 'D', []byte(directory)); err == nil {
 		err = forwardproto.Send(conn, 'A', []byte(frame))
 	}
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return conn, nil
+	return conn, err
 }
 
 type execution struct {
@@ -233,11 +240,17 @@ type execution struct {
 }
 
 func (fixture socketFixture) collect(directory string, input []byte, args ...string) (execution, error) {
-	conn, err := fixture.request(directory, args...)
-	if err != nil {
+	conn, err := fixture.sendRequest(directory, append([]string{"forwarded-command"}, args...))
+	if conn == nil {
 		return execution{}, err
 	}
 	defer conn.Close()
+	if err != nil {
+		if reason, ok := forwardproto.EarlyRefusal(conn); ok {
+			return execution{kind: 'F', result: string(reason)}, nil
+		}
+		return execution{}, err
+	}
 	var stdout, stderr strings.Builder
 	for {
 		kind, value, err := forwardproto.Receive(conn, forwardproto.Chunk)
@@ -388,7 +401,13 @@ func TestRequestStartFailureKeepsService(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Cleanups run last-in first-out, so retirement finds the program again.
-	t.Cleanup(func() { writeFixture(t, fixture.program, string(program), 0755) })
+	t.Cleanup(func() {
+		if _, err := os.Stat(fixture.program); os.IsNotExist(err) {
+			writeFixture(t, fixture.program, string(program), 0755)
+		} else if err != nil {
+			t.Error(err)
+		}
+	})
 	if err := os.Remove(fixture.program); err != nil {
 		t.Fatal(err)
 	}

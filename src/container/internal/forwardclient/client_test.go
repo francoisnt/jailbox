@@ -476,3 +476,39 @@ func TestConnectionLostAfterStart(t *testing.T) {
 		t.Fatalf("lost connection: %d %v", status, err)
 	}
 }
+
+// A worker-start failure can arrive while the client is still sending the
+// request. Preserve a known refusal, but never infer an outcome or retry
+// from a failed request write and an unrelated response.
+func TestRequestWriteFailurePreservesOnlyExplicitRefusal(t *testing.T) {
+	for _, kind := range []byte{'F', 'L', 'S', 0} {
+		t.Run(fmt.Sprintf("response-%d", kind), func(t *testing.T) {
+			client, server := net.Pipe()
+			defer client.Close()
+			defer server.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				defer server.Close()
+				if kind != 0 {
+					_ = forwardproto.Send(server, kind, []byte("could not start"))
+				}
+			}()
+			var stdout, stderr bytes.Buffer
+			status, err := streamFrames(client, func() error { return io.ErrClosedPipe },
+				strings.NewReader(""), &stdout, &stderr, senderFor(client),
+				func() { t.Error("unexpected command start") }, refuseCommand(&stderr))
+			<-done
+			if kind == 'F' {
+				if status != 125 || err != nil || !strings.Contains(stderr.String(), "could not start") {
+					t.Fatalf("early refusal lost: status %d, err %v, stderr %q", status, err, stderr.String())
+				}
+			} else if status != 1 || !errors.Is(err, io.ErrClosedPipe) || stderr.Len() != 0 {
+				t.Fatalf("unexpected outcome after failed write: status %d, err %v, stderr %q", status, err, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatal("unexpected command output")
+			}
+		})
+	}
+}

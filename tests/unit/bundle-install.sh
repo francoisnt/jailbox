@@ -7,6 +7,8 @@ source "$ROOT/tests/lib/release-platform.sh"
 platform=$(test_release_platform)
 asset="jailbox-latest-$platform.tar.gz"
 tmp=$(mktemp -d)
+# The installer canonicalizes its target, including macOS temporary paths.
+tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/source"
 cp -R "$ROOT/src" "$ROOT/scripts" "$ROOT/docs" "$tmp/source/"

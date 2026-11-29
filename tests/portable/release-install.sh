@@ -4,6 +4,8 @@ set -euo pipefail
 [[ $# = 3 ]] || exit 2
 dist=$1 version=$2 platform=$3
 tmp=$(mktemp -d)
+# The installer canonicalizes its target, including macOS temporary paths.
+tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf -- "$tmp"' EXIT
 tar -xzf "$dist/jailbox-$version-$platform.tar.gz" -C "$tmp"
 export JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin"
