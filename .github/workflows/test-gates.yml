@@ -93,7 +93,7 @@ jobs:
       - name: Install ShellCheck 0.11.0
         shell: bash
         run: |
-          set -euo pipefail
+          bash tests/ci/capture-step.sh lint install-shellcheck <<'SCRIPT'
           os=$(uname -s | tr '[:upper:]' '[:lower:]')
           arch=$(uname -m)
           case "$arch" in arm64) arch=aarch64 ;; esac
@@ -103,12 +103,15 @@ jobs:
           tar -xzf "$RUNNER_TEMP/shellcheck.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/shellcheck-v0.11.0" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" --version
+          SCRIPT
 
       - name: Fingerprint ShellCheck inputs
         id: shellcheck-inputs
         run: |
+          bash tests/ci/capture-step.sh lint fingerprint <<'SCRIPT'
           key=$(python3 scripts/lib/lint-cache-key.py)
           printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+          SCRIPT
 
       - name: Restore successful ShellCheck
         id: shellcheck-cache
@@ -170,6 +173,7 @@ jobs:
       - name: Build Bash 4.4
         if: matrix.bash == '4.4'
         run: |
+          bash tests/ci/capture-step.sh portable build-bash <<'SCRIPT'
           curl -fsSLO --retry 3 --retry-connrefused --connect-timeout 20 --max-time 180 https://ftp.gnu.org/gnu/bash/bash-4.4.18.tar.gz
           tar -xzf bash-4.4.18.tar.gz
           cd bash-4.4.18
@@ -177,14 +181,15 @@ jobs:
           make -j2
           make install
           printf '%s\n' "$RUNNER_TEMP/bash-4.4/bin" >> "$GITHUB_PATH"
+          SCRIPT
 
       - name: Set up portable test host
-        run: bash tests/ci/setup-portable.sh
+        run: bash tests/ci/capture-step.sh portable setup-host bash tests/ci/setup-portable.sh
 
       - name: Install ShellCheck 0.11.0
         shell: bash
         run: |
-          set -euo pipefail
+          bash tests/ci/capture-step.sh portable install-shellcheck <<'SCRIPT'
           os=$(uname -s | tr '[:upper:]' '[:lower:]')
           arch=$(uname -m)
           case "$arch" in arm64) arch=aarch64 ;; esac
@@ -194,11 +199,14 @@ jobs:
           tar -xzf "$RUNNER_TEMP/shellcheck.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/shellcheck-v0.11.0" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" --version
+          SCRIPT
 
       - name: Run portable gate
         run: |
+          bash tests/ci/capture-step.sh portable bash-version <<'SCRIPT'
           command -v bash
           bash --version
+          SCRIPT
           bash tests/run portable
 
       - name: Upload portable logs
@@ -234,7 +242,7 @@ jobs:
           cache-dependency-path: src/go.sum
 
       - name: Set up host
-        run: bash tests/ci/setup-linux.sh
+        run: bash tests/ci/capture-step.sh runtime setup-host bash tests/ci/setup-linux.sh
 
       - name: Run runtime gate
         run: bash tests/run runtime
@@ -242,6 +250,7 @@ jobs:
       - name: Record runtime versions
         id: versions
         run: |
+          bash tests/ci/capture-step.sh runtime record-versions <<'SCRIPT'
           podman_version=$(podman version --format '{{.Client.Version}}') || exit 1
           tested_at=$(date -u +%Y-%m-%dT%H:%M:%SZ) || exit 1
           {
@@ -249,6 +258,7 @@ jobs:
             printf 'podman_version=%s\ntested_at=%s\n' "$podman_version" "$tested_at"
             printf 'run_url=%s/%s/actions/runs/%s/attempts/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
           } >> "$GITHUB_OUTPUT"
+          SCRIPT
 
       - name: Upload runtime logs
         if: always()
@@ -283,7 +293,7 @@ jobs:
           cache-dependency-path: src/go.sum
 
       - name: Set up host
-        run: bash tests/ci/setup-linux.sh
+        run: bash tests/ci/capture-step.sh matrix setup-host bash tests/ci/setup-linux.sh
 
       - name: Run matrix gate
         env:
