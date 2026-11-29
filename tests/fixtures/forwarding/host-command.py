@@ -2,6 +2,7 @@
 """Harmless host program used by forwarding tests."""
 
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -40,28 +41,33 @@ elif mode == "terminal":
     print(*(os.isatty(fd) for fd in range(3)))
 elif mode == "signals":
     input_finished = False
-    exit_requested = False
+    pending = []
 
     def received(signum, _frame):
-        global exit_requested
-        # The next signal can arrive as soon as its predecessor's output is
-        # visible. Avoid re-entering Python's buffered stdout in the handler.
-        os.write(1, (signal.Signals(signum).name + "\n").encode())
-        if input_finished and signum == signal.SIGTERM:
-            exit_requested = True
+        pending.append(signum)
 
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, received)
     print("ready", flush=True)
-    data = sys.stdin.buffer.read()
-    input_finished = True
-    sys.stdout.buffer.write(data)
-    sys.stdout.flush()
-    # Wait for the test's final signal instead of assuming it arrives within
-    # a fixed time after stdin closes.
-    while not exit_requested:
-        time.sleep(0.01)
-    sys.exit(37)
+    data = bytearray()
+    # Process signals outside the handler and avoid a blocking buffered read
+    # whose interruptions can be restarted differently across platforms.
+    while True:
+        while pending:
+            signum = pending.pop(0)
+            os.write(1, (signal.Signals(signum).name + "\n").encode())
+            if input_finished and signum == signal.SIGTERM:
+                sys.exit(37)
+        if input_finished:
+            time.sleep(0.01)
+        elif select.select([0], [], [], 0.05)[0]:
+            chunk = os.read(0, 65536)
+            if chunk:
+                data.extend(chunk)
+            else:
+                input_finished = True
+                sys.stdout.buffer.write(data)
+                sys.stdout.flush()
 elif mode == "signal-exit":
     signum = getattr(signal, sys.argv[2])
     signal.signal(signum, signal.SIG_DFL)

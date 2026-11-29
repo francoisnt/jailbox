@@ -30,6 +30,9 @@ pass 'numbered case types and dynamic completion totals across workers'
 # Exercise the real gate dispatcher with stand-ins for expensive suites.
 # Scheduling is tested separately; keep this dispatch trace deterministic.
 export JAILBOX_TEST_JOB_LIMIT=1
+# Do not let the surrounding CI job change the simulated local dispatch.
+# Individual scenarios explicitly enable CI behavior below.
+export GITHUB_ACTIONS=false
 mkdir -p "$tmp/tree/tests/lib" "$tmp/tree/tests/integration" "$tmp/tree/tests/e2e" "$tmp/bin"
 cp "$ROOT/tests/run" "$tmp/tree/tests/run"
 cp "$ROOT/tests/lib/logging.sh" "$tmp/tree/tests/lib/"
@@ -110,8 +113,8 @@ pass 'CI gate summary and compact UTC console timestamps'
 
 
 # The default dispatch includes every gate once, with matrix before editor.
-mkdir -p "$tmp/tree/scripts" "$tmp/tree/tests/unit" "$tmp/tree/tests/harness/parallel" "$tmp/tree/tests/harness/exclusive" "$tmp/tree/tests/portable"
-for suite in scripts/lint scripts/check-go scripts/gen-tested-matrix scripts/gen-public-api tests/portable/smoke tests/e2e/editor-smoke; do
+mkdir -p "$tmp/tree/scripts" "$tmp/tree/tests/unit" "$tmp/tree/tests/harness/parallel" "$tmp/tree/tests/harness/exclusive" "$tmp/tree/tests/portable" "$tmp/tree/tests/ci"
+for suite in scripts/lint scripts/check-go scripts/gen-tested-matrix scripts/gen-public-api tests/portable/smoke tests/e2e/editor-smoke tests/ci/check-minimum-git; do
     # shellcheck disable=SC2016 # Generated fixture expands its own environment.
     printf '#!/bin/bash\nprintf "%%s|%%s\\n" "%s" "$*" >> "$SUITE_TRACE"\n[[ ${FIXTURE_FAILED_SUITE:-} != "%s" ]]\n' \
         "$suite" "$suite" > "$tmp/tree/$suite.sh"
@@ -175,6 +178,19 @@ if PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code BASH_ENV="$tmp/mis
 grep -Fq 'setsid is required for the matrix gate' "$tmp/output" || fail 'missing prerequisite diagnosis'
 [[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before matrix prerequisite validation'
 pass 'all five gates run once in order and prerequisites fail before any suite'
+
+# The minimum-Git check runs just in the current-Bash Linux CI job.
+for host_os in Linux Darwin; do
+    : > "$SUITE_TRACE"
+    GITHUB_ACTIONS=true FIXTURE_HOST_OS="$host_os" PATH="$tmp/bin:$PATH" \
+        bash "$tmp/tree/tests/run" portable > "$tmp/output"
+    if [[ "$host_os" = Linux && ${BASH_VERSINFO[0]} -ge 5 ]]; then
+        grep -Fxq 'tests/ci/check-minimum-git|' "$SUITE_TRACE" || fail 'Linux CI omitted minimum Git'
+    elif grep -Fxq 'tests/ci/check-minimum-git|' "$SUITE_TRACE"; then
+        fail "minimum Git ran on $host_os with Bash $BASH_VERSION"
+    fi
+done
+pass 'minimum Git runs only in the current-Bash Linux CI job'
 
 # Development selection uses real discovery/pool/supervision in this small tree.
 sed 's@tests/portable/smoke@tests/portable/syntax@g' "$tmp/tree/tests/portable/smoke.sh" > "$tmp/tree/tests/portable/syntax.sh"

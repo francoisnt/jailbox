@@ -799,10 +799,15 @@ func TestForwardedSignals(t *testing.T) {
 	var credited bool
 	readUntil := func(want string) {
 		t.Helper()
+		// Each acknowledged signal is a separate synchronization point.
+		// Avoid spending one connection-wide deadline on the entire exchange.
+		if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		for !strings.Contains(out.String(), want) {
 			kind, data, err := forwardproto.Receive(conn, forwardproto.Chunk)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("waiting for %q (received %q): %v", want, out.String(), err)
 			}
 			switch kind {
 			case 'S':
