@@ -257,7 +257,7 @@ EOF
     fi
     # Explicit anchors let machine attachments reproduce this file-driven
     # fixture's complete mount inventory with identical environment policy.
-    printf 'READONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' >> "$project_dir/config/runtime.conf"
+    printf 'GIT_RELAY=off\nREADONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' >> "$project_dir/config/runtime.conf"
 
     # Launch requires the default policy anchor even when it selects another
     # config. Create it with the real command so this gate covers the
@@ -269,7 +269,9 @@ EOF
         return 1
     fi
 
-    export JAILBOX_E2E_PROJECT="$project_dir"
+    # The general headless contract exercises a direct project mount,
+    # including raw container resumes. The dedicated relay phase opts in.
+    export JAILBOX_E2E_PROJECT="$project_dir" JAILBOX_CONFIG_GIT_RELAY=off
 
     test_phase_begin initial-launch || return 1
     # ── Phase 1: full jailbox pipeline ────────────────────────────────────────
@@ -301,7 +303,7 @@ EOF
     assert_ssh "$ssh_cfg" "$ctr" "git available"  "git --version >/dev/null"
     if (
         export JAILBOX_CONFIG_DEV_IMAGE="$dev_image"
-        headless_attachment_paths
+        headless_attachment_policy
         if [[ "$stage" = debian ]]; then
             unset JAILBOX_CONFIG_DEV_IMAGE
             export JAILBOX_CONFIG_DEV_CONTAINERFILE=Containerfile
@@ -520,7 +522,7 @@ EOF
     fi
 
     if [[ "$stage" == egress ]]; then
-        printf 'DEV_IMAGE=%s\nEDITOR=codium\nEGRESS_ALLOW=example.com\nREADONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' "$dev_image" > "$project_dir/config/runtime.conf"
+        printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nEDITOR=codium\nEGRESS_ALLOW=example.com\nREADONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' "$dev_image" > "$project_dir/config/runtime.conf"
     fi
     test_phase_begin frontend-relaunch || return 1
     # A bare launch after the explicit stop restores the positive editor-stub
@@ -620,10 +622,12 @@ assert_home_setup() (
     cp "$JAILBOX_DIR/tests/fixtures/home-setup/setup.sh" setup-home.sh || return 1
     cp "$JAILBOX_DIR/tests/fixtures/home-setup/provider.sh" setup-input.sh || return 1
     chmod 755 setup-home.sh setup-input.sh || return 1
-    printf 'DEV_IMAGE=%s\nHOME_SETUP_SCRIPT=setup-home.sh\nSETUP_INPUT_SCRIPT=setup-input.sh\nEGRESS_ALLOW=example.com\n' "$image" > setup.conf || return 1
+    printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home.sh\nSETUP_INPUT_SCRIPT=setup-input.sh\nEGRESS_ALLOW=example.com\n' "$image" > setup.conf || return 1
     local key
     for key in "${!JAILBOX_CONFIG_@}"; do unset "$key"; done
     export JAILBOX_TEST_SETUP_HOST_SESSION=host-only
+    # shellcheck disable=SC2030,SC2031 # Each subshell owns its fixture policy.
+    export JAILBOX_CONFIG_GIT_RELAY=off
     for mode in file machine; do
         case "$mode" in
             file)
@@ -683,7 +687,9 @@ assert_git_relay() (
     printf '[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n' > "$log/gitconfig" || return 1
     upstream="$log/upstream.git"
     "${host[@]}" git init -q --bare -b main "$upstream" || return 1
-    "${host[@]}" git init -q -b main . || return 1
+    # This stage reuses the Git checkout prepared by the earlier fixture.
+    # Reinitializing it with -b would leave its existing branch unchanged.
+    "${host[@]}" git branch -M main || return 1
     printf 'host policy\n' > protected || return 1
     mkdir lane || return 1
     printf 'base\n' > lane/work || return 1
@@ -828,10 +834,12 @@ assert_host_forwarding() (
         '[forwarded-command args]' 'insert "inserted arg"' 'allow {{.*}}' > host-policy || return 1
     prepare_forwarding_git "$log" || return 1
     chmod 644 host-policy || return 1
-    printf 'DEV_IMAGE=%s\nHOST_COMMAND_POLICY=host-policy\nREADONLY_PATHS=jailbox.conf,forward.conf\nHIDDEN_PATHS=forward-hidden-parent/hidden\n' \
+    printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nHOST_COMMAND_POLICY=host-policy\nREADONLY_PATHS=jailbox.conf,forward.conf\nHIDDEN_PATHS=forward-hidden-parent/hidden\n' \
         "$image" > forward.conf || return 1
     for key in "${!JAILBOX_CONFIG_@}"; do unset "$key"; done
     export PATH="$log/bin:$PATH" FORWARDING_TEST_HOST=launch-time-host
+    # shellcheck disable=SC2030,SC2031 # Each subshell owns its fixture policy.
+    export JAILBOX_CONFIG_GIT_RELAY=off
     local cli="$JAILBOX_DIR/src/jailbox"
     local -a machine=(env "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_HOST_COMMAND_POLICY=host-policy
         JAILBOX_CONFIG_HIDDEN_PATHS_0=forward-hidden-parent/hidden

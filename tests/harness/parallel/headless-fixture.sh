@@ -125,11 +125,11 @@ printf 'PASS: runtime editor stubs support preflight, validate launch, and prese
     source "$ROOT/tests/lib/headless-policy.sh"
     mkdir -p "$fixture/policy/config"
     policy_project=$(cd "$fixture/policy" && pwd -P)
-    printf 'READONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' > "$fixture/policy/jailbox.conf"
+    printf 'GIT_RELAY=off\nREADONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' > "$fixture/policy/jailbox.conf"
     cp "$fixture/policy/jailbox.conf" "$fixture/policy/config/runtime.conf"
     for name in "${!JAILBOX_CONFIG_@}"; do unset "$name"; done
-    headless_attachment_paths
-    attachment=()
+    headless_attachment_policy
+    attachment=("JAILBOX_CONFIG_GIT_RELAY=$JAILBOX_CONFIG_GIT_RELAY")
     for name in "${!JAILBOX_CONFIG_READONLY_PATHS_@}"; do
         attachment+=("$name=${!name}")
     done
@@ -138,9 +138,9 @@ printf 'PASS: runtime editor stubs support preflight, validate launch, and prese
         compose_machine_environment 2> "$fixture/policy.notice"
         launch_paths=()
         for entry in "${FRONTEND_ENVIRONMENT[@]}"; do
-            case "$entry" in JAILBOX_CONFIG_READONLY_PATHS_*=*) launch_paths+=("$entry") ;; esac
+            case "$entry" in JAILBOX_CONFIG_GIT_RELAY=*|JAILBOX_CONFIG_READONLY_PATHS_*=*) launch_paths+=("$entry") ;; esac
         done
-        [[ "${attachment[*]}" == "${launch_paths[*]}" ]] || fail 'runtime attachment paths differ from frontend launch policy'
+        [[ $(printf '%s\n' "${attachment[@]}" | sort) == $(printf '%s\n' "${launch_paths[@]}" | sort) ]] || fail 'runtime attachment policy differs from frontend launch policy'
     done
 )
-printf 'PASS: runtime attachment paths match default and selected frontend policy\n'
+printf 'PASS: runtime attachment policy matches default and selected frontend policy\n'
