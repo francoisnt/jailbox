@@ -78,7 +78,11 @@ func TestBareRepositorySeedFailureAndAmbiguity(t *testing.T) {
 		t.Errorf("failed seed left staging directories: %v, %v", temporary, err)
 	}
 	f.run(f.project, "remote", "add", "team", filepath.Join(f.root, "unused-team"))
-	f.run(f.project, "remote", "add", "team/fork", filepath.Join(f.root, "unused-fork"))
+	// Newer Git rejects creating overlapping names with remote add.
+	// Model an existing legacy configuration directly so the ambiguity
+	// check remains exercised on both old and new Git versions.
+	f.run(f.project, "config", "--local", "remote.team/fork.url", filepath.Join(f.root, "unused-fork"))
+	f.run(f.project, "config", "--local", "--add", "remote.team/fork.fetch", "+refs/heads/*:refs/remotes/team/fork/*")
 	f.run(f.project, "update-ref", "refs/remotes/team/fork/branch", checkout.Commit)
 	for _, remote := range []string{"team", "team/fork"} {
 		destination := filepath.Join(f.root, "mirror")
