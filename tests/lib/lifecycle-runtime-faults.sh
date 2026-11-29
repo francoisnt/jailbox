@@ -569,6 +569,15 @@ fault_attachment() {
     if [[ ! -f "$GENERATION/container-id" || ! -f "$GENERATION/ssh_config" ]]; then
         printf 'refuse\n'; return
     fi
+    # A running container and working SSH are not sufficient when the
+    # fixture requires forwarding. Cleanup retires it before removing the
+    # container; an interrupted cleanup must refuse subsequent attachment.
+    if [[ -n ${JAILBOX_CONFIG_HOST_COMMAND_POLICY:-} || ${JAILBOX_CONFIG_GIT_RELAY:-off} != off ]]; then
+        if [[ ! -f "$STATE/forwarding/manifest" || ! -S "$STATE/forwarding/control.sock" ||
+            ! -S "$STATE/forwarding/requests.sock" ]]; then
+            printf 'refuse\n'; return
+        fi
+    fi
     if [[ -n ${JAILBOX_CONFIG_HOME_SETUP_SCRIPT:-} && ! -f "$STATE/home-setup-complete" ]]; then
         printf 'refuse\n'; return
     fi

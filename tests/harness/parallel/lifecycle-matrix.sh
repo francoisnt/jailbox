@@ -133,6 +133,38 @@ done
 unset -f construct matrix_die
 pass
 
+TEST_CASE='interrupted cleanup refuses attachment after required forwarding retirement'
+# shellcheck disable=SC2030 # Fixture environment and mocked commands are intentionally isolated.
+(
+    PREFIX=fixture-dev STATE="$FIXTURE/state" GENERATION="$FIXTURE/generation"
+    mkdir -p "$GENERATION"
+    printf 'fixture-id\n' > "$GENERATION/container-id"
+    : > "$GENERATION/ssh_config"
+    unset JAILBOX_CONFIG_EGRESS_ALLOW_0 JAILBOX_CONFIG_HOME_SETUP_SCRIPT JAILBOX_CONFIG_HOST_COMMAND_POLICY
+    exists() { [[ "$1:$2" = container:fixture-dev ]]; }
+    podman() {
+        case "${*: -1}" in
+            '{{.State.Running}}') printf 'true\n' ;;
+            '{{.Id}}') printf 'fixture-id\n' ;;
+            *) return 1 ;;
+        esac
+    }
+    ssh() { return 0; }
+    matrix_die() { printf '%s\n' "$*" >&2; exit 1; }
+    # Every other readiness condition succeeds; only the retired service
+    # differs. Preserve the distinction between inventory and attachment.
+    JAILBOX_CONFIG_GIT_RELAY=off
+    [[ $(fault_attachment) = allow ]]
+    for mode in hold direct; do
+        JAILBOX_CONFIG_GIT_RELAY=$mode
+        [[ $(fault_attachment) = refuse ]]
+    done
+    JAILBOX_CONFIG_GIT_RELAY=off
+    JAILBOX_CONFIG_HOST_COMMAND_POLICY=host-policy
+    [[ $(fault_attachment) = refuse ]]
+)
+pass
+
 TEST_CASE='independent fault coverage rejects each missing operation'
 # Deliberately authored fixtures, never generated from the coverage requirements.
 # Paths, hashes and allocation suffixes are irrelevant to operation membership.

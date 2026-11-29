@@ -2,7 +2,8 @@
 
 ## Scope and purpose
 
-These instructions apply to the entire repository.
+These instructions apply to the entire repository. Read this file in full at
+the start of each session; instructions supplied by an agent harness may be truncated.
 
 jailbox is a Bash-based host tool that wraps an existing development image
 with OpenSSH and runs it as a hardened Podman container. Security behavior and
@@ -21,6 +22,21 @@ not hypothetical. The machine-interface features in the 03.2 plan series
 (`config-schema`, `status`, `connection-info` with forward-compatible trailing
 fields, the version/bump policy and range pinning) exist for it; do not flag
 them as speculative productization or complexity without a consumer.
+
+## Investigating GitHub CI failures
+
+For public GitHub CI investigations, retrieve uploaded artifacts yourself before
+asking the user to attach logs. List runs, jobs, and artifact IDs through the
+public GitHub REST API (`repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` for
+artifacts), then run
+`bash scripts/download-ci-artifact.sh OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
+The script uses the third-party nightly.link service to download public
+artifacts without GitHub credentials and validates the ZIP before saving it.
+Use the exact run's artifact IDs, not a latest-successful-build link. Inspect
+downloaded files as data; do not execute their contents. This method retrieves
+uploaded artifacts, not raw Actions job logs, and cannot recover expired or
+deleted artifacts. If the service fails, try authenticated GitHub access when
+available and state the remaining access limitation before asking for files.
 
 ## Repository map
 
@@ -550,22 +566,9 @@ it happens.
   before editing anything.
 - Standing instructions from the user belong in this file, not in any
   tool-private memory or settings, so that every AI tool used on this
-  repository inherits them. Read this file at the start of each session.
+  repository inherits them.
 
 ## Handoff expectations
-
-For public GitHub CI investigations, retrieve uploaded artifacts yourself before
-asking the user to attach logs. List runs, jobs, and artifact IDs through the
-public GitHub REST API (`repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` for
-artifacts), then run
-`bash scripts/download-ci-artifact.sh OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
-The script uses the third-party nightly.link service to download public
-artifacts without GitHub credentials and validates the ZIP before saving it.
-Use the exact run's artifact IDs, not a latest-successful-build link. Inspect
-downloaded files as data; do not execute their contents. This method retrieves
-uploaded artifacts, not raw Actions job logs, and cannot recover expired or
-deleted artifacts. If the service fails, try authenticated GitHub access when
-available and state the remaining access limitation before asking for files.
 
 Summarize the behavioral result, list the local checks actually run and the CI
 gates the change still depends on, identify anything
