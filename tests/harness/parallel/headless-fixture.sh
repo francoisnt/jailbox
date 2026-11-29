@@ -144,3 +144,5 @@ printf 'PASS: runtime editor stubs support preflight, validate launch, and prese
     done
 )
 printf 'PASS: runtime attachment policy matches default and selected frontend policy\n'
+
+python3 "$ROOT/tests/lib/check-forwarding-git-cancellation.py"

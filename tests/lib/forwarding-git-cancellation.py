@@ -13,7 +13,9 @@ from pathlib import Path
 def running_identity(pid):
     try:
         stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # The process can vanish before opening stat (ENOENT) or while
+        # reading an already opened procfs entry (ESRCH).
         return None
     # An exited child may briefly remain a zombie. Use start time rather than
     # just the PID so that PID reuse does not turn success into failure.
