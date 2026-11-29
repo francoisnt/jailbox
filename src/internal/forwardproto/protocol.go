@@ -10,11 +10,12 @@ import (
 )
 
 const (
-	Socket          = "/run/jailbox-forward.sock"
-	Project         = "/home/jailbox/project"
-	ContainerHelper = "/usr/local/lib/jailbox/jailbox-container"
-	Chunk           = 65536
-	DirectoryLimit  = 4096
+	Socket           = "/run/jailbox-forward.sock"
+	Project          = "/home/jailbox/project"
+	ContainerHelper  = "/usr/local/lib/jailbox/jailbox-container"
+	RelayRemotesFile = "git-relay-remotes"
+	Chunk            = 65536
+	DirectoryLimit   = 4096
 )
 
 // D and A carry request metadata. C grants credit for one I chunk.

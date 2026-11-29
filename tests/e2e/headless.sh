@@ -704,6 +704,7 @@ assert_git_relay() (
     "${host[@]}" git commit -qm fixture || return 1
     "${host[@]}" git branch -M main || return 1
     "${host[@]}" git remote add origin "$upstream" || return 1
+    "${host[@]}" git remote add obsolete "$upstream" || return 1
     "${host[@]}" git push -q -u origin main || return 1
     printf 'uncommitted host work\n' > host-only || return 1
     mkdir relay-setup || return 1
@@ -712,6 +713,9 @@ assert_git_relay() (
     chmod 755 relay-setup/home.sh || return 1
     "${direct[@]}" up > "$log/up" 2>&1 || { cat "$log/up" >&2; return 1; }
     grep -Fq 'Only committed work is copied' "$log/up" || return 1
+    [[ $("${sandbox[@]}" git config --local --get remote.origin.url) = 'ext::/usr/local/lib/jailbox/jailbox-container dev git origin %S' ]] || return 1
+    "${sandbox[@]}" git config --local --get remote.obsolete.url >/dev/null || return 1
+    "${sandbox[@]}" git remote add personal /tmp/personal.git || return 1
     if "${sandbox[@]}" test -e host-only; then return 1; fi
     # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
     [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = host-input ]] || return 1
@@ -772,11 +776,16 @@ assert_git_relay() (
     "${host[@]}" "$cli" stop || return 1
     "${host[@]}" git fetch jailbox > "$log/stopped" 2>&1 || return 1
     grep -Fq 'Sandbox stopped' "$log/stopped" || return 1
+    "${host[@]}" git remote rename obsolete replacement || return 1
     # The first launch used a completely untracked setup directory. This
     # launch overlays a tracked script whose host contents differ from HEAD.
     # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
     printf '#!/bin/sh\nprintf changed-host-input > "$HOME/relay-marker"\n' > relay-tracked-setup/home.sh || return 1
     "${hold[@]}" up > "$log/up-hold" 2>&1 || { cat "$log/up-hold" >&2; return 1; }
+    if "${sandbox[@]}" git config --local --get remote.obsolete.url; then return 1; fi
+    [[ $("${sandbox[@]}" git config --local --get remote.replacement.url) = 'ext::/usr/local/lib/jailbox/jailbox-container dev git replacement %S' ]] || return 1
+    [[ $("${sandbox[@]}" git config --local --get remote.personal.url) = /tmp/personal.git ]] || return 1
+    [[ $("${sandbox[@]}" git config --local --get branch.relay.remote) = origin ]] || return 1
     [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
     # shellcheck disable=SC2016 # Expanded by the sandbox shell.
     "${sandbox[@]}" /bin/sh -c 'test -c relay-hidden-file &&

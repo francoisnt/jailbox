@@ -67,6 +67,9 @@ git_relay_policy_records() {
 prepare_git_relay() {
     [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
     assert_project_path_policy_ready || return 1
+    if project_path_covered_by .git/config "${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_HIDDEN_PATHS[@]}"; then
+        die 'Git relay needs writable clone .git/config; remove its explicit protection or set GIT_RELAY=off'
+    fi
     local records new_relay=false
     if [[ ! -e "$GIT_RELAY_DIR" && ! -L "$GIT_RELAY_DIR" ]]; then
         record_launch_host_path_attempt "$GIT_RELAY_DIR"
@@ -90,6 +93,16 @@ prepare_git_relay() {
         "$SCRIPT_DIR/libexec/jailbox-core" "${GIT_RELAY_ALLOW[@]}" <<< "$records" || return 1
     prepare_git_relay_mount_points || return 1
     warn_git_remote_helper_path
+}
+
+# Run native Git only inside the new sandbox, with its final mount policy in
+# effect. Never interpret the writable clone's configuration on the host.
+sync_git_relay_config() {
+    [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
+    local helper
+    helper=$(container_helper_command) || return 1
+    validation_ssh "$helper git-config" ||
+        die 'could not synchronize sandbox Git remotes; check the clone .git/config and its path protections'
 }
 
 # Host Git finds the review remote's helper on its own PATH.

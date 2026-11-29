@@ -3,6 +3,7 @@ package gitrelay
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
 type relayFixture struct {
@@ -188,21 +191,17 @@ func TestRelayCloneAndSandboxConfiguration(t *testing.T) {
 	if got := r.sandbox(clone, "config", "branch.main.remote"); got != "origin" {
 		t.Errorf("clone branch upstream = %q", got)
 	}
-	data, err := os.ReadFile(filepath.Join(r.server, sandboxRemotes))
+	data, err := os.ReadFile(filepath.Join(r.server, forwardproto.RelayRemotesFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`[remote "origin"]`, `[remote "fork"]`, "ext::/usr/local/lib/jailbox/jailbox-container dev git origin %S", "+refs/heads/*:refs/remotes/fork/*"} {
-		if !strings.Contains(string(data), want) {
-			t.Errorf("sandbox remotes lack %q:\n%s", want, data)
-		}
+	var names [][]byte
+	if err := json.Unmarshal(data, &names); err != nil || len(names) != 2 ||
+		string(names[0]) != "fork" || string(names[1]) != "origin" {
+		t.Fatalf("sandbox must receive only the host remote names: %q, %v", data, err)
 	}
-	if strings.Contains(string(data), "jailbox::") {
-		t.Error("the review remote was offered to the sandbox")
-	}
-	data, err = os.ReadFile(filepath.Join(r.server, sandboxConfig))
-	if err != nil || !strings.Contains(string(data), `[includeIf "gitdir:/home/jailbox/project/"]`) {
-		t.Errorf("sandbox config: %s, %v", data, err)
+	if _, err := os.Stat(filepath.Join(r.server, "gitconfig")); !os.IsNotExist(err) {
+		t.Errorf("relay still publishes a system Git include: %v", err)
 	}
 	hook, err := os.ReadFile(filepath.Join(r.state.hooksPath(), "proc-receive"))
 	if err != nil || !strings.HasSuffix(string(hook), " dev git-proc-receive\n") {

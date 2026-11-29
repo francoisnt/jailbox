@@ -367,6 +367,11 @@ assert_relay_ready() {
         matrix_die 'launch did not publish a complete Git relay'
     compgen -G "$STATE/git-relay/mirror-*" >/dev/null || matrix_die 'relay mirror missing'
     assert_relay_registration
+    local remote
+    remote=$(ssh -F "$GENERATION/ssh_config" "$PREFIX" '/usr/bin/git -C /home/jailbox/project config --local --get remote.origin.url') ||
+        matrix_die 'clone has no local relay remote configuration'
+    [[ "$remote" = 'ext::/usr/local/lib/jailbox/jailbox-container dev git origin %S' ]] ||
+        matrix_die 'clone local remote does not select its relay'
 }
 
 assert_relay_retained() {

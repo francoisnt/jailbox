@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -257,7 +258,7 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 	if err := state.writeManifest(manifest); err != nil {
 		return err
 	}
-	return writeSandboxConfig(ctx, git, settings.ServerDir, remoteNames(remotes))
+	return writeSandboxRemoteNames(settings.ServerDir, remoteNames(remotes))
 }
 
 // ensureCache creates a missing relay cache and recreates a damaged one.
@@ -407,48 +408,17 @@ func extArgument(value string) string {
 	return strings.NewReplacer("%", "%%", " ", "% ").Replace(value)
 }
 
-const sandboxConfig = "gitconfig"
-const sandboxRemotes = "git-relay-remotes"
-
-// writeSandboxConfig defines the host remotes for the sandbox project only.
-// The wrapper image's system configuration includes the first file; both
-// live in the read-only SSH runtime mount, regenerated for each sandbox.
-func writeSandboxConfig(ctx context.Context, git, serverDir string, remotes []string) error {
+// Only names cross into the sandbox; the host destinations and authorization
+// stay in the private launch manifest.
+func writeSandboxRemoteNames(serverDir string, remotes []string) error {
 	if !filepath.IsAbs(serverDir) {
 		return errors.New("invalid sandbox runtime directory")
 	}
-	staging, err := os.MkdirTemp(serverDir, ".git-relay-")
+	data, err := json.Marshal(toBytes(remotes))
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(staging)
-	run := func(file string, args ...string) error {
-		return gitCommand(ctx, git, staging, "", append([]string{"config", "--file", filepath.Join(staging, file)}, args...)...).Run()
-	}
-	const mounted = "/run/jailbox-sshd/"
-	if err := run(sandboxConfig, "includeIf.gitdir:"+forwardproto.Project+"/.path", mounted+sandboxRemotes); err != nil {
-		return errors.New("could not write sandbox Git configuration")
-	}
-	if err := run(sandboxRemotes, "protocol.ext.allow", "always"); err != nil {
-		return errors.New("could not write sandbox Git configuration")
-	}
-	for _, remote := range remotes {
-		url := "ext::" + forwardproto.ContainerHelper + " " + buildversion.Version + " git " + extArgument(remote) + " %S"
-		if run(sandboxRemotes, "remote."+remote+".url", url) != nil ||
-			run(sandboxRemotes, "remote."+remote+".fetch", "+refs/heads/*:refs/remotes/"+remote+"/*") != nil {
-			return errors.New("could not write sandbox Git configuration")
-		}
-	}
-	for _, file := range []string{sandboxConfig, sandboxRemotes} {
-		data, err := os.ReadFile(filepath.Join(staging, file))
-		if err != nil {
-			return err
-		}
-		if err := writePrivateFile(serverDir, file, data, 0644); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writePrivateFile(serverDir, forwardproto.RelayRemotesFile, data, 0644)
 }
 
 // RemoveReview removes the host review remote recorded in relay state. A

@@ -46,7 +46,7 @@ case "$name" in
         fi
         ;;
     ssh)
-        case " $* " in *'bash -s -- launch '*|*'jailbox-manage-proxy enable'*|*'jailbox-manage-proxy disable'*) mutation=true ;; esac
+        case " $* " in *'bash -s -- launch '*|*'jailbox-manage-proxy enable'*|*'jailbox-manage-proxy disable'*|*'jailbox-container dev git-config '*) mutation=true ;; esac
         if [[ -n ${LIFECYCLE_SETUP_FRAME:-} && ${!#} = "/usr/local/lib/jailbox/jailbox-container dev exec /home/jailbox/project $LIFECYCLE_SETUP_FRAME" ]]; then
             mutation=true
         fi

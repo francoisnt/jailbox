@@ -170,8 +170,13 @@ uncommitted work and unpublished commits in it. With writable lanes, the
 clone's private Git metadata remains writable so commits still work; explicit
 read-only or hidden paths under `.git` retain their protection.
 
-The clone has the host repository's remotes, under the same names, refreshed
-at each launch. A fetch first updates from the remote with host credentials;
+The clone has the host repository's remotes, under the same names, in its
+local Git configuration. Jailbox refreshes their definitions on a new
+sandbox launch, preserving unrelated Git settings and removing obsolete
+relay-managed remotes. Host remote names take precedence over conflicting
+local definitions. The relay needs a writable clone `.git/config`; explicitly
+protecting it refuses launch rather than bypassing the protection.
+A fetch first updates from the remote with host credentials;
 the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
 
 - `hold` (default): pushes to host remotes are refused. Review the sandbox's

@@ -96,7 +96,7 @@ lifecycle_fault_event_applies() {
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
             [[ "$event" = jailbox-core\ dev\ git-clone\ * || "$event" = jailbox-core\ dev\ git-prepare\ * ||
                 "$event" = git\ *\ clone\ * || "$event" = git\ remote\ add\ jailbox\ jailbox::* || ( "$event" = mkdir\ * && "$event" = */git-relay ) ||
-                "$event" = podman\ run\ *\ --cidfile\ * ]]
+                "$event" = podman\ run\ *\ --cidfile\ * || "$event" = ssh\ *jailbox-container\ dev\ git-config ]]
             ;;
         clean:git-relay)
             [[ "$event" = jailbox-core\ dev\ git-clean\ * || "$event" = rm\ -rf\ --\ * ]]
@@ -149,6 +149,7 @@ lifecycle_fault_requirements() {
                 'clone-preparation|1|^jailbox-core dev git-clone '
                 'relay-cache-and-registration|1|^jailbox-core dev git-prepare '
                 'post-registration-launch|1|^podman run .* --cidfile '
+                'sandbox-local-remote-configuration|1|^ssh .*jailbox-container dev git-config$'
             )
             if [[ "$policy" != git-relay-existing ]]; then
                 requirements+=('review-remote-creation|1|^git remote add jailbox jailbox::')

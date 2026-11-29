@@ -111,6 +111,7 @@ bring_up_sandbox() {
     configure_downloader_proxy || return $?
     post_start_validation || return 1
     if [[ "$LAUNCH_FORWARDING" = true ]]; then
+        sync_git_relay_config || return 1
         start_forwarding || return 1
     fi
     if [[ -n "$setup_generation" ]]; then
