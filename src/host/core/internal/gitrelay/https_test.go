@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -78,8 +79,37 @@ func TestAuthenticatedHTTPSRelayDiagnostics(t *testing.T) {
 	if err := os.Remove(hook); err != nil {
 		t.Fatal(err)
 	}
+	// Exercise Git's native credential helper without credentials in the URL.
+	// Only the disposable store is consulted, with no interactive fallback.
+	store := filepath.Join(r.root, "credential-store")
+	credentials := address.String() + "\n"
+	if err := os.WriteFile(store, []byte(credentials), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_ASKPASS", "")
+	t.Setenv("SSH_ASKPASS", "")
+	r.run(r.root, "config", "--file", global, "credential.helper",
+		"store --file '"+strings.ReplaceAll(store, "'", "'\\''")+"'")
 	address.User = nil
 	r.run(r.project, "remote", "set-url", "origin", address.String())
+	r.relaunch(ModeDirect, false, PushAllow{})
+	r.sandbox(clone, "fetch", "-q", "origin")
+	r.sandbox(clone, "push", "-q", "origin", "HEAD:refs/heads/https-helper")
+	if err := os.Remove(store); err != nil {
+		t.Fatal(err)
+	}
+	r.expectAuthenticationUnavailable(server.URL, "disposable-password")
+	if err := os.WriteFile(store, []byte(credentials), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.relaunch(ModeDirect, false, PushAllow{})
+	r.sandbox(clone, "fetch", "-q", "origin")
+	r.sandbox(clone, "push", "-q", "origin", "HEAD:refs/heads/https-recovered")
+
+	if runtime.GOOS == "darwin" && os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted" {
+		testKeychainRelay(t, r, global, address.Host)
+	}
+
 	helper := filepath.Join(r.project, "fixture-helper")
 	if err := os.WriteFile(helper, []byte("#!/bin/sh\nif [ \"$1\" = get ]; then printf 'username=fixture\\npassword=disposable-password\\n'; fi\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -97,4 +127,13 @@ func TestAuthenticatedHTTPSRelayDiagnostics(t *testing.T) {
 	if got := r.upstreamRef(r.upstream, "refs/heads/https-opt-in"); got != r.base || !sawHeader.Load() {
 		t.Error("project-context authentication and header replay did not reach the server")
 	}
+
+	// The same directory-conditional settings also support a native helper
+	// with a path relative to the trusted host repository.
+	r.run(r.root, "config", "--file", conditional, "--unset-all", "credential.helper")
+	r.run(r.root, "config", "--file", conditional, "--add", "credential.helper", "")
+	r.run(r.root, "config", "--file", conditional, "--add", "credential.helper", "store --file ../credential-store")
+	r.relaunch(ModeDirect, true, PushAllow{})
+	r.sandbox(clone, "fetch", "-q", "origin")
+	r.sandbox(clone, "push", "-q", "origin", "HEAD:refs/heads/https-helper-opt-in")
 }

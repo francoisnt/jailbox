@@ -682,7 +682,7 @@ assert_git_relay() (
     local -a hold=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_READONLY_PATHS_0=protected
         JAILBOX_CONFIG_HIDDEN_PATHS_0=relay-hidden-file JAILBOX_CONFIG_HIDDEN_PATHS_1=relay-hidden-dir
         JAILBOX_CONFIG_WRITABLE_PATHS_0=lane JAILBOX_CONFIG_EPHEMERAL_HOME=true
-        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-setup/home.sh "$cli")
+        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-tracked-setup/home.sh "$cli")
     # Previous test phases may have left a persistent home. The relay
     # fixture uses fresh homes to verify uncommitted launch input overlays.
     "${host[@]}" "$cli" --clean || return 1
@@ -696,6 +696,10 @@ assert_git_relay() (
     printf 'hidden directory fixture\n' > relay-hidden-dir/marker || return 1
     mkdir lane || return 1
     printf 'base\n' > lane/work || return 1
+    mkdir relay-tracked-setup || return 1
+    # shellcheck disable=SC2016 # Expanded by the sandbox setup script.
+    printf '#!/bin/sh\nprintf committed-input > "$HOME/relay-marker"\n' > relay-tracked-setup/home.sh || return 1
+    chmod 755 relay-tracked-setup/home.sh || return 1
     "${host[@]}" git add -A || return 1
     "${host[@]}" git commit -qm fixture || return 1
     "${host[@]}" git branch -M main || return 1
@@ -768,8 +772,10 @@ assert_git_relay() (
     "${host[@]}" "$cli" stop || return 1
     "${host[@]}" git fetch jailbox > "$log/stopped" 2>&1 || return 1
     grep -Fq 'Sandbox stopped' "$log/stopped" || return 1
+    # The first launch used a completely untracked setup directory. This
+    # launch overlays a tracked script whose host contents differ from HEAD.
     # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
-    printf '#!/bin/sh\nprintf changed-host-input > "$HOME/relay-marker"\n' > relay-setup/home.sh || return 1
+    printf '#!/bin/sh\nprintf changed-host-input > "$HOME/relay-marker"\n' > relay-tracked-setup/home.sh || return 1
     "${hold[@]}" up > "$log/up-hold" 2>&1 || { cat "$log/up-hold" >&2; return 1; }
     [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
     # shellcheck disable=SC2016 # Expanded by the sandbox shell.
@@ -778,6 +784,10 @@ assert_git_relay() (
         contents=$(ls -A relay-hidden-dir) && test -z "$contents"' || return 1
     # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
     [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = changed-host-input ]] || return 1
+    if "${sandbox[@]}" /bin/sh -c 'printf x >> relay-tracked-setup/home.sh' 2>/dev/null; then return 1; fi
+    "${host[@]}" git show HEAD:relay-tracked-setup/home.sh | grep -Fq committed-input || return 1
+    grep -Fq changed-host-input relay-tracked-setup/home.sh || return 1
+    if "${sandbox[@]}" test -e host-only; then return 1; fi
     # Writable lanes leave tracked files protected while the private clone's
     # Git metadata remains writable.
     "${sandbox[@]}" /bin/sh -c 'printf lane-work > lane/work && git add lane/work && git commit -qm lane-work' || return 1
@@ -788,7 +798,7 @@ assert_git_relay() (
     # --clean removes the review remote and the clone.
     "${host[@]}" "$cli" --clean || return 1
     if "${host[@]}" git remote | grep -Fxq jailbox; then return 1; fi
-    rm -rf .git protected host-only lane relay-setup relay-hidden-file relay-hidden-dir
+    rm -rf .git protected host-only lane relay-setup relay-tracked-setup relay-hidden-file relay-hidden-dir
 )
 
 # Use a host-owned bare fixture and a native Git client. The only host commands

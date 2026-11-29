@@ -22,6 +22,8 @@ const path = require('path');
 const TASK_LABEL = 'jailbox: validate remote session';
 const ACTIVATION_MARKER = '.jailbox-editor-ext-activated';
 const TASK_RESULT = '.jailbox-editor-task-result';
+const GIT_MODE = '.jailbox-editor-git-mode';
+const GIT_RESULT = '.jailbox-editor-git-result';
 const TASK_DISCOVERY_MS = 45000;
 // fetchTasks() can hang while task providers initialize; bound each call so
 // the discovery loop actually retries instead of one call eating the budget.
@@ -88,6 +90,67 @@ function runTask(task) {
     });
 }
 
+// Exercise the editor's actual built-in Git extension, rather than a shell
+// task that happens to invoke Git. Only the dedicated relay fixture opts in.
+async function validateGit(root, runId) {
+    if (!fs.existsSync(path.join(root, GIT_MODE)) || fs.existsSync(path.join(root, GIT_RESULT))) {
+        return;
+    }
+    const mode = fs.readFileSync(path.join(root, GIT_MODE), 'utf8').trim();
+    const result = [`run_id=${runId}`, `mode=${mode}`];
+    const expectRefusal = async (operation, reason) => {
+        try {
+            await operation();
+        } catch (err) {
+            if (String(err.stderr || err.message || err).includes(reason)) {
+                return;
+            }
+            throw err;
+        }
+        throw new Error('Git push unexpectedly succeeded');
+    };
+    try {
+        const extension = vscode.extensions.getExtension('vscode.git');
+        if (!extension) throw new Error('built-in Git extension is unavailable');
+        const api = (await extension.activate()).getAPI(1);
+        const deadline = Date.now() + 30000;
+        let repo;
+        while (Date.now() < deadline) {
+            repo = api.getRepository(vscode.Uri.file(root));
+            if (repo) break;
+            await sleep(500);
+        }
+        if (!repo) throw new Error('Git extension did not discover the workspace');
+        await repo.status();
+        const remotes = repo.state.remotes.map(remote => remote.name).sort();
+        if (remotes.join(',') !== 'fork,origin') throw new Error('unexpected Git remotes: ' + remotes);
+        if (mode === 'direct') {
+            await repo.createBranch('editor-work', true);
+            const file = path.join(root, 'editor-work.txt');
+            fs.writeFileSync(file, 'editor Git fixture\n');
+            await repo.add([file]);
+            await repo.commit('Editor Git fixture');
+            await repo.push('origin', 'editor-work', true);
+            await repo.fetch('fork');
+            await repo.status();
+            const upstream = repo.state.HEAD && repo.state.HEAD.upstream;
+            if (!upstream || upstream.remote !== 'origin' || upstream.name !== 'editor-work') {
+                throw new Error('published branch did not track origin');
+            }
+            await expectRefusal(() => repo.push('fork', 'editor-work'), 'rejected by host remote fork');
+        } else if (mode === 'hold') {
+            await repo.createBranch('editor-held', true);
+            await expectRefusal(() => repo.push('origin', 'editor-held', true), 'GIT_RELAY=hold refuses pushes');
+        } else {
+            throw new Error('invalid Git fixture mode');
+        }
+        result.push('status=ok');
+    } catch (err) {
+        result.push('status=failed', `error=${err && err.message ? err.message : String(err)}`);
+    }
+    writeFileAtomic(root, GIT_RESULT, result);
+}
+
 async function activate() {
     const folder = (vscode.workspace.workspaceFolders || [])[0];
     if (!folder || folder.uri.scheme !== 'file') {
@@ -108,6 +171,8 @@ async function activate() {
         `app_name=${vscode.env.appName}`,
         `activated_utc=${new Date().toISOString()}`,
     ]);
+
+    await validateGit(root, runId);
 
     // A later activation can revisit this workspace; don't re-run the task
     // once a full result from a previous activation exists.

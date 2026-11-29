@@ -110,12 +110,35 @@ func (r relayFixture) sandbox(directory string, args ...string) string {
 }
 
 func (r relayFixture) try(directory string, args ...string) (string, error) {
+	return r.tryContext(context.Background(), directory, args...)
+}
+
+func (r relayFixture) tryContext(ctx context.Context, directory string, args ...string) (string, error) {
 	args = append([]string{"-c", "user.name=Sandbox", "-c", "user.email=sandbox@example.invalid"}, args...)
-	output, err := gitCommand(context.Background(), r.git, directory, "ext", args...).CombinedOutput()
+	cmd := gitCommand(ctx, r.git, directory, "ext", args...)
+	if _, bounded := ctx.Deadline(); bounded {
+		cmd.WaitDelay = 2 * time.Second
+	}
+	output, err := cmd.CombinedOutput()
 	if strings.Contains(string(output), r.upstream) || strings.Contains(string(output), r.fork) {
 		r.t.Errorf("relay output disclosed a host remote address: %s", output)
 	}
 	return string(output), err
+}
+
+func (r relayFixture) expectAuthenticationUnavailable(forbidden ...string) {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	output, err := r.tryContext(ctx, r.state.ClonePath(), "fetch", "origin")
+	if ctx.Err() != nil || err == nil {
+		r.t.Fatalf("unauthenticated fetch did not fail promptly: %v: %s", err, output)
+	}
+	for _, value := range forbidden {
+		if strings.Contains(output, value) {
+			r.t.Error("unauthenticated fetch disclosed private connection details")
+		}
+	}
 }
 
 // advance publishes a commit to an upstream repository from elsewhere.

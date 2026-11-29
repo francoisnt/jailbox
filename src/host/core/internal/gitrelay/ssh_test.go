@@ -17,13 +17,20 @@ import (
 // Exercise the native SSH transport against an independent loopback server.
 // The fixture uses disposable keys and strict checking of the server key.
 func TestAuthenticatedSSHRelayDiagnostics(t *testing.T) {
+	unavailable := func(format string, args ...any) {
+		t.Helper()
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatalf(format, args...)
+		}
+		t.Skipf(format, args...)
+	}
 	const sshd = "/usr/sbin/sshd"
 	if _, err := os.Stat(sshd); err != nil {
-		t.Skip("loopback OpenSSH server is unavailable")
+		unavailable("loopback OpenSSH server is unavailable: %v", err)
 	}
 	username, err := user.Current()
 	if err != nil {
-		t.Skip("cannot identify the local fixture user")
+		unavailable("cannot identify the local fixture user: %v", err)
 	}
 	r := newRelayFixture(t, ModeDirect, false)
 	dir := filepath.Join(r.root, "sshd")
@@ -33,7 +40,7 @@ func TestAuthenticatedSSHRelayDiagnostics(t *testing.T) {
 	for _, key := range []string{"host", "client"} {
 		cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(dir, key))
 		if err := cmd.Run(); err != nil {
-			t.Skip("could not generate disposable SSH keys")
+			unavailable("could not generate disposable SSH keys: %v", err)
 		}
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -59,7 +66,10 @@ func TestAuthenticatedSSHRelayDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(dir, "sshd_config")
-	configText := fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM yes\nStrictModes yes\n", port,
+	// This private loopback fixture runs as the test user, without PAM or a
+	// root-owned session. The temporary root may be world-writable. The
+	// client still checks the pinned server key strictly.
+	configText := fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\n", port,
 		filepath.Join(dir, "host"), filepath.Join(dir, "pid"), authorized)
 	if err := os.WriteFile(config, []byte(configText), 0600); err != nil {
 		t.Fatal(err)
@@ -72,7 +82,7 @@ func TestAuthenticatedSSHRelayDiagnostics(t *testing.T) {
 	server.Stderr = log
 	if err := server.Start(); err != nil {
 		log.Close()
-		t.Skip("could not start disposable loopback sshd")
+		unavailable("could not start disposable loopback sshd: %v", err)
 	}
 	t.Cleanup(func() { server.Process.Kill(); server.Wait(); log.Close() })
 	address := fmt.Sprintf("127.0.0.1:%d", port)
@@ -84,15 +94,47 @@ func TestAuthenticatedSSHRelayDiagnostics(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Skip("loopback sshd cannot listen in this environment")
+			unavailable("loopback sshd cannot listen in this environment")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	// Use a dedicated real agent, rather than giving host Git a private key.
+	// Keep the Unix socket path short even with a long Go test directory.
+	agentDir, err := os.MkdirTemp("", "jb-agent-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(agentDir) })
+	sock := filepath.Join(agentDir, "socket")
+	agent := exec.Command("ssh-agent", "-D", "-a", sock)
+	if err := agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { agent.Process.Kill(); agent.Wait() })
+	t.Setenv("SSH_AUTH_SOCK", sock)
+	deadline = time.Now().Add(4 * time.Second)
+	for {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("disposable SSH agent did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	addKey := func() {
+		t.Helper()
+		if output, err := exec.Command("ssh-add", filepath.Join(dir, "client")).CombinedOutput(); err != nil {
+			t.Fatalf("load disposable SSH agent key: %v: %s", err, output)
+		}
+	}
+	addKey()
 	sshArgs := []string{"-F", os.DevNull, "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile=" + known, "-o", "IdentitiesOnly=yes", "-i", filepath.Join(dir, "client"), "-p", fmt.Sprint(port)}
+		"-o", "UserKnownHostsFile=" + known, "-o", "IdentitiesOnly=yes", "-i", filepath.Join(dir, "client.pub"), "-p", fmt.Sprint(port)}
 	preflight := exec.Command("ssh", append(sshArgs, username.Username+"@127.0.0.1", "true")...)
-	if err := preflight.Run(); err != nil {
-		t.Skip("loopback sshd does not permit this fixture account")
+	if output, err := preflight.CombinedOutput(); err != nil {
+		details, _ := os.ReadFile(filepath.Join(dir, "sshd.log"))
+		unavailable("loopback sshd does not permit this fixture account: %v: %s\n%s", err, output, details)
 	}
 	global := os.Getenv("RELAY_TEST_GLOBAL")
 	// The test fixture uses a private temp path without spaces on Linux.
@@ -106,6 +148,23 @@ func TestAuthenticatedSSHRelayDiagnostics(t *testing.T) {
 	clone := r.state.ClonePath()
 	r.sandbox(clone, "fetch", "-q", "origin")
 	r.sandbox(clone, "push", "-q", "origin", "HEAD:refs/heads/ssh-work")
+	if output, err := exec.Command("ssh-add", "-D").CombinedOutput(); err != nil {
+		t.Fatalf("empty disposable SSH agent: %v: %s", err, output)
+	}
+	r.expectAuthenticationUnavailable("ssh://", sock, filepath.Join(dir, "client"))
+	addKey()
+	r.relaunch(ModeDirect, false, PushAllow{})
+	r.sandbox(clone, "fetch", "-q", "origin")
+	r.sandbox(clone, "push", "-q", "origin", "HEAD:refs/heads/ssh-recovered")
+	// The developer's directory-specific SSH setting is applied in opt-in
+	// mode as well, using the same real agent.
+	conditional := filepath.Join(r.root, "ssh-conditional")
+	r.run(r.root, "config", "--file", global, "--unset", "core.sshCommand")
+	r.run(r.root, "config", "--file", global, "includeIf.gitdir:"+r.project+"/.path", conditional)
+	r.run(r.root, "config", "--file", conditional, "core.sshCommand", command)
+	r.relaunch(ModeDirect, true, PushAllow{})
+	r.sandbox(clone, "fetch", "-q", "origin")
+	r.sandbox(clone, "push", "-q", "origin", "HEAD:refs/heads/ssh-opt-in")
 	hook := filepath.Join(r.upstream, "hooks", "pre-receive")
 	if err := os.MkdirAll(filepath.Dir(hook), 0700); err != nil {
 		t.Fatal(err)

@@ -1080,6 +1080,19 @@ run_stage() {
         fi
     fi
 
+    if [[ "$rc" -eq 0 && "$stage" = debian ]]; then
+        test_phase_begin git-relay || return 1
+        # The previous reopen refreshed the run ID in the fixture.
+        run_id=$(cat "$project_dir/.jailbox-editor-run-id") || return 1
+        [[ -n "$run_id" ]] || return 1
+        if verify_editor_git_relay "$project_dir" "$ctr" "$run_id"; then
+            pass 'built-in editor Git integration publishes, fetches and reports relay refusals'
+        else
+            fail 'built-in editor Git integration with the relay'
+            rc=1
+        fi
+    fi
+
     if [[ "$rc" -ne 0 ]]; then
         collect_failure_diagnostics "$stage" "$project_dir" "$ctr"
         if [[ "$editor_opened" -eq 1 ]]; then

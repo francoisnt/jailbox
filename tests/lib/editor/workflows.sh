@@ -147,3 +147,73 @@ verify_editor_workflows() {
     editor_reopen "$project" "$stage" "$ctr" switch --config selected.conf || return 1
     pass 'prelisted bootstrap hosts and anchors permit editor/headless/config switches'
 }
+
+# One real relay workflow per editor job, using the already bootstrapped Debian
+# home and installed proof extension. Keep ordinary editor convergence tests
+# independent of the relay's explicit stop/up boundary.
+verify_editor_git_relay() (
+    local project=$1 ctr=$2 run_id=$3 log="$LOG_DIR/debian.git-relay" key tip clone ssh_config
+    cleanup_editor_workspace "$project" "$ctr" || return 1
+    cd "$project" || return 1
+    "$JAILBOX_DIR/src/jailbox" stop || return 1
+    for key in "${!GIT_@}"; do unset "$key"; done
+    mkdir "$log" || return 1
+    export GIT_CONFIG_GLOBAL="$log/gitconfig" GIT_CONFIG_NOSYSTEM=1
+    printf '[user]\n\tname = Editor Fixture\n\temail = fixture@example.invalid\n' > "$GIT_CONFIG_GLOBAL" || return 1
+    printf 'GIT_RELAY=direct\n' >> jailbox.conf || return 1
+    printf 'direct\n' > .jailbox-editor-git-mode || return 1
+    git init -q -b main || return 1
+    git add README.txt jailbox.conf setup-home.sh editor-host-policy .vscode/tasks.json \
+        .vscode/jailbox-validate.sh .jailbox-editor-run-id .jailbox-editor-git-mode || return 1
+    git commit -qm editor-fixture || return 1
+    tip=$(git rev-parse HEAD) || return 1
+    for key in origin fork; do
+        git init -q --bare -b main "$log/$key.git" || return 1
+        git remote add "$key" "$log/$key.git" || return 1
+        git push -q "$key" main || return 1
+    done
+    printf '#!/bin/sh\nexit 1\n' > "$log/fork.git/hooks/pre-receive" || return 1
+    chmod 755 "$log/fork.git/hooks/pre-receive" || return 1
+    PATH="$JAILBOX_DIR/src:$PATH" editor_public_launch "$project" || return 1
+    wait_for_remote_editor_ready "$project" "$ctr" "$EDITOR_TIMEOUT" || return 1
+    ssh_config=$(jailbox_ssh_config "$project") || return 1
+    clone="$(dirname "$(dirname "$ssh_config")")/git-relay/clone"
+    wait_for_editor_git_result "$clone" "$run_id" direct "$log/direct" || return 1
+    [[ $(git rev-parse HEAD) = "$tip" && ! -e editor-work.txt ]] || return 1
+    PATH="$JAILBOX_DIR/src:$PATH" git fetch -q jailbox || return 1
+    tip=$(git --git-dir="$log/origin.git" rev-parse refs/heads/editor-work) || return 1
+    [[ $(git rev-parse refs/remotes/jailbox/editor-work) = "$tip" ]] || return 1
+    cleanup_editor_workspace "$project" "$ctr" || return 1
+    "$JAILBOX_DIR/src/jailbox" stop || return 1
+    PATH="$JAILBOX_DIR/src:$PATH" git fetch -q jailbox || return 1
+    [[ $(git rev-parse refs/remotes/jailbox/editor-work) = "$tip" ]] || return 1
+
+    # The next editor activation exercises the same retained clone in hold.
+    printf 'hold\n' > "$clone/.jailbox-editor-git-mode" || return 1
+    rm -f "$clone/.jailbox-editor-git-result" || return 1
+    # Keep launch configuration host-owned; the clone retains its prior copy.
+    sed 's/^GIT_RELAY=direct$/GIT_RELAY=hold/' jailbox.conf > "$log/hold.conf" || return 1
+    cat "$log/hold.conf" > jailbox.conf || return 1
+    PATH="$JAILBOX_DIR/src:$PATH" editor_public_launch "$project" || return 1
+    wait_for_remote_editor_ready "$project" "$ctr" "$EDITOR_TIMEOUT" || return 1
+    wait_for_editor_git_result "$clone" "$run_id" hold "$log/hold" || return 1
+    if git --git-dir="$log/origin.git" rev-parse -q --verify refs/heads/editor-held >/dev/null; then return 1; fi
+    cleanup_editor_workspace "$project" "$ctr" || return 1
+    "$JAILBOX_DIR/src/jailbox" --clean || return 1
+)
+
+wait_for_editor_git_result() {
+    local clone=$1 run_id=$2 mode=$3 log=$4 deadline=$((SECONDS + EDITOR_TIMEOUT + 60))
+    while (( SECONDS < deadline )); do
+        if [[ -f "$clone/.jailbox-editor-git-result" ]]; then
+            cp "$clone/.jailbox-editor-git-result" "$log" || return 1
+            cat "$log"
+            grep -Fxq "run_id=$run_id" "$log" && grep -Fxq "mode=$mode" "$log" &&
+                grep -Fxq 'status=ok' "$log"
+            return
+        fi
+        sleep 1
+    done
+    echo "Editor Git proof timed out ($mode)" >&2
+    return 1
+}

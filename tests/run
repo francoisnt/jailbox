@@ -214,6 +214,11 @@ run_gate() {
             ;;
         portable)
             run_suite "go-test" run_go_tests
+            # One Linux CI job suffices for the native relay's minimum Git;
+            # the Bash 4.4 job covers the shell with its ordinary Git.
+            if [[ ${GITHUB_ACTIONS:-false} = true && $(uname -s) = Linux && ${BASH_VERSINFO[0]} -ge 5 ]]; then
+                run_suite "minimum-git" bash "$SCRIPT_DIR/ci/check-minimum-git.sh"
+            fi
             run_suite "windows-shared-build" compile_windows_shared
             run_suite "generated-files" check_generated_files
             run_portable_tests
