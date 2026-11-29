@@ -13,6 +13,7 @@ clean_jailbox() {
     retire_forwarding || return 1
 
     printf "Warning: --clean permanently deletes this project's home and runtime state, and removes its three derived image names.\n" >&2
+    remove_git_relay_review || return 1
     echo "🧹 Cleaning up..."
     remove_project_resources "${present[@]}" || return 1
     rm -rf -- "$SSH_DIR"

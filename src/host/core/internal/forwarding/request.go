@@ -1,6 +1,7 @@
 package forwarding
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	"github.com/francoisnt/jailbox/internal/argv"
+	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"golang.org/x/sys/unix"
 )
@@ -62,6 +65,9 @@ func request(generation string, matchingLimit time.Duration) error {
 	}
 	if kind == 'P' && generationID.Match(directory) {
 		return forwardproto.Send(conn, 'P', saved.probeResponse(generation, directory))
+	}
+	if kind == 'R' {
+		return relayRequest(ctx, conn, directory, saved)
 	}
 	if kind != 'D' {
 		return refusal(conn, errors.New("expected forwarding working directory"))
@@ -165,6 +171,57 @@ func request(generation string, matchingLimit time.Duration) error {
 	return execute(ctx, conn, cmd)
 }
 
+// relayRequest serves a Git relay transfer. It bypasses the command policy,
+// the project directory check and local fallback: the payload selects only
+// the Git service and a remote name, which the transfer checks against the
+// launch's own record. The transfer owns its locks and supervises its Git
+// groups independently of the forwarding worker's bounded shutdown.
+func relayRequest(ctx context.Context, conn net.Conn, payload []byte, saved manifest) error {
+	// Relay activation belongs to this forwarding service's launch, not
+	// persistent clone/cache state that may survive an off-mode launch.
+	if len(saved.RelayGit) == 0 {
+		return refusal(conn, errors.New("the Git relay is not active for this sandbox"))
+	}
+	service, remote, ok := bytes.Cut(payload, []byte{0})
+	if !ok || (string(service) != "git-upload-pack" && string(service) != "git-receive-pack") ||
+		len(remote) == 0 || len(remote) > 1024 || bytes.ContainsFunc(remote, func(r rune) bool { return r < 32 || r == 127 }) {
+		return refusal(conn, errors.New("invalid Git relay request"))
+	}
+	stateDir, err := unix.Getwd()
+	if err != nil {
+		return refusal(conn, err)
+	}
+	relayDir := filepath.Join(filepath.Dir(stateDir), "git-relay")
+	if _, err := os.Lstat(filepath.Join(relayDir, "manifest.json")); err != nil {
+		return refusal(conn, errors.New("the Git relay is not active for this sandbox"))
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return refusal(conn, err)
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return err
+	}
+	admission, err := gitrelay.BeginTransfer(ctx, relayDir)
+	if err != nil {
+		return refusal(conn, err)
+	}
+	defer admission.Close()
+	lifetime, writer, err := os.Pipe()
+	if err != nil {
+		return refusal(conn, err)
+	}
+	defer lifetime.Close()
+	defer writer.Close()
+	// Even a forced termination of the forwarding worker closes this pipe.
+	// Keep the lock-owning transfer out of the worker's kill group.
+	cmd := &exec.Cmd{
+		Path: self, Args: []string{self, buildversion.Version, "git-transfer", relayDir, string(remote), string(service)},
+		ExtraFiles: []*os.File{lifetime, admission}, SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
+	}
+	return executeRequest(ctx, conn, cmd, writer)
+}
+
 func refusal(conn net.Conn, err error) error {
 	return forwardproto.Send(conn, 'F', []byte(err.Error()))
 }
@@ -177,6 +234,13 @@ func cancelGroup() {
 }
 
 func execute(ctx context.Context, conn net.Conn, cmd *exec.Cmd) error {
+	return executeRequest(ctx, conn, cmd, nil)
+}
+
+// relayLifetime is nil for ordinary forwarded commands. A relay transfer
+// has its own cancellation supervisor; closing its lifetime pipe requests
+// shutdown without killing the lock holder.
+func executeRequest(ctx context.Context, conn net.Conn, cmd *exec.Cmd, relayLifetime *os.File) error {
 	inputRead, input, err := os.Pipe()
 	if err != nil {
 		return refusal(conn, err)
@@ -208,7 +272,15 @@ func execute(ctx context.Context, conn net.Conn, cmd *exec.Cmd) error {
 	stdoutWrite.Close()
 	stderrWrite.Close()
 	if err := forwardproto.Send(conn, 'S', nil); err != nil {
-		cancelGroup()
+		if relayLifetime != nil {
+			relayLifetime.Close()
+			input.Close()
+			stdout.Close()
+			stderr.Close()
+			cmd.Wait()
+		} else {
+			cancelGroup()
+		}
 		return err
 	}
 
@@ -223,7 +295,12 @@ func execute(ctx context.Context, conn net.Conn, cmd *exec.Cmd) error {
 	go pushInput(conn, input, send, inputChunks, &credited)
 	disconnected := make(chan struct{})
 	go func() {
-		readInput(conn, inputChunks, &credited)
+		readInput(conn, inputChunks, &credited, func(sig syscall.Signal) error {
+			if relayLifetime != nil {
+				return cmd.Process.Signal(sig)
+			}
+			return unix.Kill(-os.Getpid(), sig)
+		})
 		close(disconnected)
 	}()
 
@@ -253,8 +330,10 @@ func execute(ctx context.Context, conn net.Conn, cmd *exec.Cmd) error {
 	}
 
 	result := make(chan []byte, 1)
+	finished := make(chan struct{})
 	go func() {
 		cmd.Wait()
+		close(finished)
 		outputs.Wait()
 		status := cmd.ProcessState.Sys().(syscall.WaitStatus)
 		if status.Signaled() {
@@ -277,6 +356,19 @@ func execute(ctx context.Context, conn net.Conn, cmd *exec.Cmd) error {
 		if ctx.Err() == nil && send('X', status) == nil {
 			return nil
 		}
+	}
+	if relayLifetime != nil {
+		relayLifetime.Close()
+		// Close the client output path before waiting; no disconnected
+		// client can keep the transfer blocked on protocol output.
+		conn.Close()
+		input.Close()
+		stdout.Close()
+		stderr.Close()
+		// Normally reap the supervisor here. If service retirement forces
+		// this worker to exit first, the admission lock still protects it.
+		<-finished
+		return nil
 	}
 	cancelGroup()
 	return nil
@@ -304,14 +396,14 @@ func pushInput(conn net.Conn, input *os.File, send func(byte, []byte) error, chu
 	}
 }
 
-func readInput(conn net.Conn, chunks chan<- []byte, credited *atomic.Bool) {
+func readInput(conn net.Conn, chunks chan<- []byte, credited *atomic.Bool, signalGroup func(syscall.Signal) error) {
 	inputClosed := false
 	for {
 		kind, data, err := forwardproto.Receive(conn, forwardproto.Chunk)
 		if err == nil && kind == 'G' {
 			sig := forwardproto.SignalNumber(string(data))
 			if sig == unix.SIGINT || sig == unix.SIGTERM || sig == unix.SIGHUP {
-				if unix.Kill(-os.Getpid(), sig) == nil {
+				if signalGroup(sig) == nil {
 					continue
 				}
 			}

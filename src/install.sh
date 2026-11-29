@@ -40,6 +40,7 @@ else
 fi
 
 LINK_PATH="$BIN_DIR/$APP_NAME"
+REVIEW_LINK_PATH="$BIN_DIR/git-remote-jailbox"
 
 usage() {
     cat <<EOF_USAGE
@@ -48,6 +49,7 @@ Usage: ./install.sh [--uninstall|--help]
 Installs jailbox to:
   $TARGET_DIR
   $LINK_PATH
+  $REVIEW_LINK_PATH
 
 Environment overrides:
   PREFIX                 Install under PREFIX/share and PREFIX/bin
@@ -126,6 +128,7 @@ assert_safe_target_dir() {
 
     TARGET_DIR="$abs_target"
     LINK_PATH="$BIN_DIR/$APP_NAME"
+    REVIEW_LINK_PATH="$BIN_DIR/git-remote-jailbox"
 }
 
 assert_managed_target_dir() {
@@ -254,6 +257,13 @@ copy_bundle() {
 
 rollback_install() {
     local status=$?
+    if [ "${review_link_attempted:-false}" = true ] && [ -L "$REVIEW_LINK_PATH" ] &&
+        [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ]; then
+        if ! rm -f -- "$REVIEW_LINK_PATH"; then
+            printf 'Error: could not remove the new Git review command during rollback.\n' >&2
+            status=1
+        fi
+    fi
     if [ "$published" = true ] && ! mv "$TARGET_DIR" "$stage/new"; then
         printf 'Error: could not move the replacement aside during rollback. Update files are in %s\n' "$stage" >&2
     elif [ -d "$stage/previous" ] && ! mv "$stage/previous" "$TARGET_DIR"; then
@@ -265,7 +275,7 @@ rollback_install() {
 }
 
 install_jailbox() (
-    local parent_dir stage published=false
+    local parent_dir stage published=false review_link_attempted=false
 
     validate_source_tree
     validate_programs
@@ -290,6 +300,10 @@ install_jailbox() (
     if [ -e "$LINK_PATH" ] && [ ! -L "$LINK_PATH" ]; then
         die "$LINK_PATH already exists and is not a symlink"
     fi
+    if [ -e "$REVIEW_LINK_PATH" ] || [ -L "$REVIEW_LINK_PATH" ]; then
+        [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ] ||
+            die "$REVIEW_LINK_PATH already exists and is not an owned jailbox Git review command"
+    fi
 
     if [ -L "$TARGET_DIR" ]; then
         die "$TARGET_DIR already exists and is a symlink"
@@ -306,6 +320,13 @@ install_jailbox() (
 
     mv "$stage/new" "$TARGET_DIR" || die "could not publish the installation"
     published=true
+    # Publish the extra link before the main command. If either fails, the
+    # rollback owns only a review link attempted by this installation.
+    if [ ! -L "$REVIEW_LINK_PATH" ]; then
+        review_link_attempted=true
+        ln -s "$TARGET_DIR/libexec/jailbox-core" "$REVIEW_LINK_PATH" ||
+            die "could not publish the jailbox Git review command at $REVIEW_LINK_PATH"
+    fi
     if [ ! -L "$LINK_PATH" ] || [ "$(readlink "$LINK_PATH")" != "$TARGET_DIR/jailbox" ]; then
         ln -sfn "$TARGET_DIR/jailbox" "$LINK_PATH" || die "could not publish the jailbox command at $LINK_PATH"
     fi
@@ -320,8 +341,25 @@ install_jailbox() (
     esac
 )
 
+# Host repositories keep the jailbox review remotes launch registered. The
+# installed core lists them and removes them only after the user agrees.
+remove_review_remotes() {
+    local core="$TARGET_DIR/libexec/jailbox-core" version=dev
+    [ -x "$core" ] || return 0
+    if [ -f "$TARGET_DIR/VERSION" ]; then
+        version=$(cat "$TARGET_DIR/VERSION") || version=''
+    fi
+    if [ -z "$version" ] || ! "$core" "$version" git-review-uninstall; then
+        printf 'Warning: could not remove the Git remotes jailbox registered in host repositories.\n' >&2
+    fi
+}
+
 uninstall_jailbox() {
     assert_safe_target_dir
+
+    if [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ]; then
+        rm -f "$REVIEW_LINK_PATH"
+    fi
 
     if [ -L "$LINK_PATH" ] && [ "$(readlink "$LINK_PATH")" = "$TARGET_DIR/jailbox" ]; then
         rm -f "$LINK_PATH"
@@ -329,6 +367,7 @@ uninstall_jailbox() {
 
     if [ -d "$TARGET_DIR" ]; then
         assert_managed_target_dir
+        remove_review_remotes
         rm -rf "$TARGET_DIR"
     fi
 

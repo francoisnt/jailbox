@@ -10,6 +10,7 @@ default; choose additional restrictions to match your work.
 - [Protections](#what-jailbox-does-well)
 - [Limits and path policy](#important-realities)
 - [Home setup and host input](#home-setup-and-host-input)
+- [Git relay](#git-relay)
 - [Network enforcement](#network-enforcement)
 
 ## What jailbox does well
@@ -89,9 +90,9 @@ default; choose additional restrictions to match your work.
   `DEV_BUILD_CONTEXT` during image builds. Keep secrets outside the build context
   or exclude them with container ignore files. jailbox does not edit ignore files
   or remove secrets from images, caches, Git history, logs, or existing copies.
-- Allowing `.git` is explicit. Protecting `.git/config` and `.git/hooks` can
-  coexist with commits that write objects and refs. Agent-authored commits are
-  still untrusted, and multiple sandboxes must not share a writable Git directory.
+- In a Git checkout the sandbox works in its own clone, so it cannot write the
+  host `.git`. Path policy applies to the clone; a hidden tracked file remains
+  readable through Git history. See [Git relay](#git-relay).
 - Changing writable policy requires explicit `jailbox stop` then `jailbox up`;
   existing resources refuse reuse or attachment under a different policy.
 - Exact duplicates in read-only, writable, and hidden lists are accepted and
@@ -226,6 +227,44 @@ contain credentials. The log also contains sandbox-controlled text, such as
 working-directory names, which spreadsheet applications may interpret as
 formulas. Abrupt service death or
 programs that detach can leave host processes running.
+
+## Git relay
+
+With `GIT_RELAY=hold` or `direct`, the sandbox works in a clone in jailbox
+state. Host Git never runs in a directory the sandbox can write. It runs in
+the host repository only when you fetch from it, when launch creates the
+clone or a relay copy of a remote, and, with `GIT_RELAY_PROJECT_CONFIG=true`,
+as the working directory of upstream operations. Those transfers never read
+or change the host repository's refs, objects or files.
+
+- The sandbox can read everything the host repository held when the clone was
+  created, and every host remote's branches through the relay, with no
+  separation between remotes.
+- Sandbox requests select only a fetch or push and a remote the host repository
+  defines. They cannot choose host commands, arguments, repositories, hooks or
+  configuration, and are never retried in the sandbox. Custom
+  `HOST_COMMAND_POLICY` cannot alter the relay.
+- Upstream operations use your credentials, but never expose them or
+  authentication sockets to the sandbox. Host Git output, which can contain the
+  remote address and credentials embedded in it, never reaches the sandbox or
+  logs. The sandbox receives each ref's result; a reason supplied by an HTTP(S),
+  SSH or `git://` destination may itself mention the repository address. A
+  remote server disclosing credentials it received is outside this protection.
+- By default, only HTTP(S), SSH, `git://` and local addresses are used, after
+  your user-level rewriting. `GIT_RELAY_PROJECT_CONFIG=true` also applies the
+  host repository's connection and authentication settings and runs commands
+  they name, such as credential helpers, with your permissions. Hooks always
+  come from jailbox.
+- Push protection blocks only commits changing protected paths. Code the
+  sandbox writes can still run wherever it runs, such as CI or your host after
+  a merge. `direct` lets the sandbox publish under your identity, subject to
+  the remote's own permissions and branch protection.
+- With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the
+  project can run programs the sandbox planted. Protecting `.git/hooks` and
+  `.git/config` with `READONLY_PATHS` mitigates accidents only. Host `.git`
+  changes from earlier `off` sessions can still run during host-side
+  transfers: check `.git/hooks` and `.git/config` once when switching from
+  `off`.
 
 ## Network enforcement
 

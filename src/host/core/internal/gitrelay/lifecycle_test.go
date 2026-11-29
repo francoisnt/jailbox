@@ -1,0 +1,279 @@
+package gitrelay
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func testStateLayout(t *testing.T, root string) StateLayout {
+	t.Helper()
+	path := filepath.Join(root, "relay-state")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	state, err := OpenStateLayout(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func testCachePath(t *testing.T, state StateLayout, kind CacheKind, remote string) string {
+	t.Helper()
+	path, err := state.CachePath(kind, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRelayStateLayout(t *testing.T) {
+	state := testStateLayout(t, t.TempDir())
+	paths := map[string]bool{state.ClonePath(): true}
+	for _, remote := range []string{"team.git", "team.git/x", strings.Repeat("long-name", 100)} {
+		path := testCachePath(t, state, MirrorCache, remote)
+		if filepath.Dir(path) != state.root || paths[path] {
+			t.Errorf("overlapping mirror path: %q", path)
+		}
+		paths[path] = true
+	}
+	for _, kind := range []CacheKind{IncomingCache, ServedCache} {
+		path := testCachePath(t, state, kind, "")
+		if paths[path] {
+			t.Errorf("overlapping review path: %q", path)
+		}
+		paths[path] = true
+	}
+	if _, err := state.CachePath(CacheKind("clone"), ""); err == nil {
+		t.Error("clone selected as a rebuildable cache")
+	}
+	testDirectory := filepath.Join(state.root, "public")
+	if err := os.Mkdir(testDirectory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(testDirectory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStateLayout(testDirectory); err == nil {
+		t.Error("non-private relay state accepted")
+	}
+}
+
+func TestCacheRecoveryPreservesSandboxClone(t *testing.T) {
+	f := newCloneFixture(t)
+	state := testStateLayout(t, f.root)
+	checkout := f.checkout(f.project)
+	ctx := context.Background()
+	if created, err := state.PrepareClone(ctx, f.git, checkout, nil); err != nil || !created {
+		t.Fatalf("initial clone preparation: %t, %v", created, err)
+	}
+	f.write(state.ClonePath(), "tracked", "unpublished sandbox work")
+	// After publication the sandbox owns the clone, including its Git config.
+	// Reuse must not run host Git or read that config, regardless of contents.
+	f.write(filepath.Join(state.ClonePath(), ".git"), "config", "[invalid\n")
+	if created, err := state.PrepareClone(ctx, "/nonexistent-git", checkout, nil); err != nil || created {
+		t.Fatalf("existing clone reuse: %t, %v", created, err)
+	}
+	f.expectFile(filepath.Join(state.ClonePath(), ".git"), "config", "[invalid\n")
+	served := testCachePath(t, state, ServedCache, "")
+	if err := CreateBareRepository(ctx, f.git, checkout, served, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.write(served, "checked-marker", "preserve checked state")
+	incoming := testCachePath(t, state, IncomingCache, "")
+	if err := state.ReplaceDamagedCache(ctx, f.git, checkout, IncomingCache, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt the disposable cache's own config. The replacement is prepared
+	// independently, and the clone and other cache are not touched.
+	f.write(incoming, "config", "[invalid\n")
+	if err := requireBareRepository(ctx, f.git, incoming); err == nil {
+		t.Fatal("damaged fixture was accepted")
+	}
+	if err := state.ReplaceDamagedCache(ctx, f.git, checkout, IncomingCache, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireBareRepository(ctx, f.git, incoming); err != nil {
+		t.Fatal(err)
+	}
+	f.expectFile(state.ClonePath(), "tracked", "unpublished sandbox work")
+	f.expectFile(served, "checked-marker", "preserve checked state")
+	// A cache path replaced by a symlink must never cause recovery to follow
+	// that link or delete data from the clone.
+	if err := os.RemoveAll(incoming); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(state.ClonePath(), incoming); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.ReplaceDamagedCache(ctx, f.git, checkout, IncomingCache, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireBareRepository(ctx, f.git, incoming); err != nil {
+		t.Fatal(err)
+	}
+	f.expectFile(state.ClonePath(), "tracked", "unpublished sandbox work")
+	f.expectFile(served, "checked-marker", "preserve checked state")
+	if temporary, err := filepath.Glob(filepath.Join(state.root, ".recovery-*")); err != nil || len(temporary) != 0 {
+		t.Errorf("recovery left staging directories: %v, %v", temporary, err)
+	}
+}
+
+func TestFailedCacheRecoveryKeepsExistingData(t *testing.T) {
+	f := newCloneFixture(t)
+	state := testStateLayout(t, f.root)
+	checkout := f.checkout(f.project)
+	ctx := context.Background()
+	path := testCachePath(t, state, MirrorCache, "unknown")
+	if err := CreateBareRepository(ctx, f.git, checkout, path, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.write(path, "marker", "existing data")
+	// Preparation cannot seed an unknown remote. It must fail before moving
+	// the old cache out of its location.
+	if err := state.ReplaceDamagedCache(ctx, f.git, checkout, MirrorCache, "unknown"); err == nil {
+		t.Fatal("unknown remote recovery succeeded")
+	}
+	f.expectFile(path, "marker", "existing data")
+	if temporary, err := filepath.Glob(filepath.Join(state.root, ".recovery-*")); err != nil || len(temporary) != 0 {
+		t.Errorf("failed recovery left staging directories: %v, %v", temporary, err)
+	}
+}
+
+func TestRelayCacheLocks(t *testing.T) {
+	state := testStateLayout(t, t.TempDir())
+	ctx := context.Background()
+	first, err := state.CacheLock(ctx, IncomingCache, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { first.Close() })
+	flags, err := unix.FcntlInt(first.Fd(), unix.F_GETFD, 0)
+	if err != nil || flags&unix.FD_CLOEXEC == 0 {
+		t.Fatalf("lock descriptor is inheritable: %d, %v", flags, err)
+	}
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if other, err := state.CacheLock(short, ServedCache, "", nil); !errors.Is(err, context.DeadlineExceeded) {
+		if other != nil {
+			other.Close()
+		}
+		t.Fatalf("served did not wait for incoming: %v", err)
+	}
+	for _, remote := range []string{"origin", "team/fork"} {
+		lock, err := state.CacheLock(ctx, MirrorCache, remote, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { lock.Close() })
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	served, err := state.CacheLock(ctx, ServedCache, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served.Close()
+	// The review lock must not follow a substituted path.
+	lockPath := testCachePath(t, state, MirrorCache, "invalid") + ".lock"
+	if err := os.Symlink(filepath.Join(state.root, "review.lock"), lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if lock, err := state.CacheLock(ctx, MirrorCache, "invalid", nil); err == nil {
+		lock.Close()
+		t.Fatal("symlink lock accepted")
+	}
+}
+
+// An operation must not release its cache lock while cancellation leaves
+// a Git subprocess alive. Use a disposable process group (no real remote).
+func TestRelayCancellationDrainsProcessGroup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	state := testStateLayout(t, t.TempDir())
+	lock, err := state.CacheLock(ctx, MirrorCache, "origin", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := newRelayCommand(superviseTransfers(ctx, lock), "/bin/sh", "-c",
+		"sleep 60 & printf '%s\\n' \"$$\" > \"$1\"; wait", "fixture", ready)
+	done := make(chan error, 1)
+	go func() {
+		err := cmd.Run()
+		lock.Close()
+		done <- err
+	}()
+	var pgid int
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if data, err := os.ReadFile(ready); err == nil {
+			pgid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+			if err == nil {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("process group did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancellation: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancellation did not drain Git's process group")
+	}
+	next, err := state.CacheLock(context.Background(), MirrorCache, "origin", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if live, err := relayGroupLive(pgid); err != nil || live {
+		t.Fatalf("live subprocess after releasing lock: %t, %v", live, err)
+	}
+}
+
+func TestRelayAdmissionOutlivesForwardingWorker(t *testing.T) {
+	state := testStateLayout(t, t.TempDir())
+	worker, err := BeginTransfer(context.Background(), state.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inherited ExtraFiles share the same open file description as Dup.
+	fd, err := unix.Dup(int(worker.Fd()))
+	if err != nil {
+		worker.Close()
+		t.Fatal(err)
+	}
+	supervisor := os.NewFile(uintptr(fd), "supervisor")
+	defer supervisor.Close()
+	worker.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if lock, err := state.quiesce(ctx, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+		if lock != nil {
+			lock.Close()
+		}
+		t.Fatalf("retirement bypassed active supervisor: %v", err)
+	}
+	supervisor.Close()
+	lock, err := state.quiesce(context.Background(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.Close()
+}

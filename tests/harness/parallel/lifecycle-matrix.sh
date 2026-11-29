@@ -138,9 +138,27 @@ TEST_CASE='independent fault coverage rejects each missing operation'
 # Paths, hashes and allocation suffixes are irrelevant to operation membership.
 cp "$ROOT/tests/fixtures/lifecycle-matrix/up.trace" "$FIXTURE/up-trace"
 cp "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace" "$FIXTURE/cleanup-trace"
-for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:home-setup stop:false stop:true --clean:false --clean:true; do
+for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:home-setup \
+    up:git-relay-new up:git-relay-existing up:git-relay-repair stop:false stop:true --clean:false --clean:true --clean:git-relay; do
     command=${scenario%:*}; policy=${scenario#*:}
-    if [[ "$policy" = resume ]]; then
+    if [[ "$policy" = git-relay-new || "$policy" = git-relay-existing || "$policy" = git-relay-repair ]]; then
+        : > "$FIXTURE/coverage"
+        if [[ "$policy" = git-relay-new ]]; then
+            printf '%s\n' 'mkdir -m 700 -- /state/git-relay' >> "$FIXTURE/coverage"
+        fi
+        printf '%s\n' 'jailbox-core dev git-clone /state/git-relay /usr/bin/git /project' >> "$FIXTURE/coverage"
+        if [[ "$policy" = git-relay-new ]]; then
+            printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-123' >> "$FIXTURE/coverage"
+        fi
+        printf '%s\n' 'jailbox-core dev git-prepare /state/git-relay /usr/bin/git /project' >> "$FIXTURE/coverage"
+        if [[ "$policy" != git-relay-existing ]]; then
+            printf '%s\n' 'git remote add jailbox jailbox::0123456789ab' >> "$FIXTURE/coverage"
+        fi
+        printf '%s\n' 'podman run --name fixture --cidfile /state/container-id' >> "$FIXTURE/coverage"
+    elif [[ "$policy" = git-relay ]]; then
+        printf '%s\n' 'jailbox-core dev git-clean /state/git-relay' \
+            'rm -rf -- /state/jailbox/projects/abc' > "$FIXTURE/coverage"
+    elif [[ "$policy" = resume ]]; then
         printf '%s\n' 'podman start jailbox-project-abc-proxy' 'podman start jailbox-project-abc' > "$FIXTURE/coverage"
     elif [[ "$policy" = plain-network ]]; then
         printf '%s\n' 'podman network create --label digest=abc jailbox-project-abc-net' > "$FIXTURE/coverage"
@@ -223,6 +241,44 @@ printf '%s\n' 'mv -f -- /state/.home-setup-complete.DEF456 /state/home-setup-com
 lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1
 printf '%s\n' 'mv -f -- /state/.home-setup-complete.DEF456 /other/home-setup-complete' > "$FIXTURE/actual"
 if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then echo "FAIL: $TEST_CASE" >&2; exit 1; fi
+pass
+
+TEST_CASE='clone staging identities normalize only the allocation suffix'
+printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-123' > "$FIXTURE/reference"
+printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-789' > "$FIXTURE/actual"
+lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1
+printf '%s\n' 'git --no-replace-objects clone --no-local /other /state/git-relay/.gitrelay-789' > "$FIXTURE/actual"
+if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then exit 1; fi
+pass
+
+TEST_CASE='native clone barrier pauses before publishing the destination'
+ln -s "$(command -v git)" "$FIXTURE/real/git"
+cp "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/git"
+chmod 755 "$FIXTURE/bin/git"
+export GIT_CONFIG_GLOBAL="$FIXTURE/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git init -q -b main "$FIXTURE/clone-source"
+git -C "$FIXTURE/clone-source" -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -qm seed
+clone_events="$FIXTURE/clone-events"
+clone_ready="$FIXTURE/clone-ready"
+clone_release="$FIXTURE/clone-release"
+mkfifo "$clone_ready" "$clone_release"
+: > "$clone_events"
+exec {ready}<> "$clone_ready"
+exec {release}<> "$clone_release"
+LIFECYCLE_EVENTS="$clone_events" LIFECYCLE_FAULT_AT=1 LIFECYCLE_FAULT_MODE=barrier \
+    LIFECYCLE_READY="$clone_ready" LIFECYCLE_RELEASE="$clone_release" \
+    "$FIXTURE/bin/git" --no-replace-objects clone --no-local "$FIXTURE/clone-source" "$XDG_STATE_HOME/.gitrelay-123" >/dev/null 2>&1 &
+worker=$!
+trap 'kill "$worker" 2>/dev/null || true; rm -rf "$FIXTURE"' EXIT
+IFS= read -r -t 5 token <&"$ready"
+[[ "$token" = ready && -d "$XDG_STATE_HOME/.gitrelay-123/.git" && ! -e "$XDG_STATE_HOME/clone" ]]
+printf 'release\n' >&"$release"
+result=0
+wait "$worker" || result=$?
+[[ "$result" = 125 ]]
+trap 'rm -rf "$FIXTURE"' EXIT
+exec {ready}>&-
+exec {release}>&-
 pass
 
 TEST_CASE='state diagnostics accept rewording and reject unrelated records'

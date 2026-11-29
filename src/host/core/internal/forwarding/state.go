@@ -42,6 +42,7 @@ type manifest struct {
 	ProbeKey          []byte            `json:"probe_key"`
 	SSH               []byte            `json:"ssh"`
 	RuntimePaths      [][]byte          `json:"runtime_paths"`
+	RelayGit          []byte            `json:"relay_git,omitempty"`
 	Umask             int               `json:"umask"`
 	HiddenDirectories []identity        `json:"hidden_directories"`
 }

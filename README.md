@@ -149,6 +149,13 @@ commands you approve. Those commands run with your host permissions and can
 reach files and networks the sandbox cannot. Review both the launch
 configuration and the selected policy before enabling forwarding.
 
+In a Git checkout, the sandbox works in its own clone and cannot write your
+host `.git`. By default it can fetch your remotes through jailbox, and you
+review its branches on the host with `git fetch jailbox`. `GIT_RELAY=direct`
+lets it push to your remotes with your credentials, which it never sees.
+Commits changing read-only paths are refused, but code the sandbox writes can
+still run in CI or on your host after a merge.
+
 Read the [security guide](docs/security.md) for the full protections, path rules,
 and threat model.
 

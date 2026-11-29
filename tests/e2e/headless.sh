@@ -604,6 +604,13 @@ EOF
             fail 'host forwarding through the real sandbox'
             return 1
         fi
+        test_phase_begin git-relay || return 1
+        if assert_git_relay "$project_dir" "$ctr" "$dev_image" "$log_dir/$stage.git-relay"; then
+            pass 'a Git checkout gets a sandbox clone, a checked relay to its remote and a host review remote'
+        else
+            fail 'Git relay through the real sandbox'
+            return 1
+        fi
     fi
 }
 
@@ -650,6 +657,102 @@ assert_home_setup() (
         fi
         "$JAILBOX_DIR/src/jailbox" stop || return 1
     done
+)
+
+# The project becomes a Git checkout with a host-owned bare remote. Host Git
+# uses a disposable identity and no real user configuration. The checkout's
+# git-remote-jailbox link serves the host review remote.
+assert_git_relay() (
+    local project=$1 prefix=$2 image=$3 log=$4 key upstream tip blob search
+    local cli="$JAILBOX_DIR/src/jailbox"
+    mkdir -p "$log" || return 1
+    cd "$project" || return 1
+    for key in "${!JAILBOX_CONFIG_@}" "${!GIT_@}"; do unset "$key"; done
+    search="$JAILBOX_DIR/src:$PATH"
+    local -a host=(env "GIT_CONFIG_GLOBAL=$log/gitconfig" GIT_CONFIG_NOSYSTEM=1 "PATH=$search")
+    local -a sandbox=(podman exec -w /home/jailbox/project "$prefix")
+    local -a direct=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_GIT_RELAY=direct
+        JAILBOX_CONFIG_READONLY_PATHS_0=protected JAILBOX_CONFIG_EPHEMERAL_HOME=true
+        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-setup/home.sh "$cli")
+    local -a hold=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_READONLY_PATHS_0=protected
+        JAILBOX_CONFIG_WRITABLE_PATHS_0=lane JAILBOX_CONFIG_EPHEMERAL_HOME=true
+        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-setup/home.sh "$cli")
+    # Previous test phases may have left a persistent home. The relay
+    # fixture uses fresh homes to verify uncommitted launch input overlays.
+    "${host[@]}" "$cli" --clean || return 1
+    printf '[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n' > "$log/gitconfig" || return 1
+    upstream="$log/upstream.git"
+    "${host[@]}" git init -q --bare -b main "$upstream" || return 1
+    "${host[@]}" git init -q -b main . || return 1
+    printf 'host policy\n' > protected || return 1
+    mkdir lane || return 1
+    printf 'base\n' > lane/work || return 1
+    "${host[@]}" git add -A || return 1
+    "${host[@]}" git commit -qm fixture || return 1
+    "${host[@]}" git remote add origin "$upstream" || return 1
+    "${host[@]}" git push -q -u origin main || return 1
+    printf 'uncommitted host work\n' > host-only || return 1
+    mkdir relay-setup || return 1
+    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
+    printf '#!/bin/sh\nprintf host-input > "$HOME/relay-marker"\n' > relay-setup/home.sh || return 1
+    chmod 755 relay-setup/home.sh || return 1
+    "${direct[@]}" up > "$log/up" 2>&1 || { cat "$log/up" >&2; return 1; }
+    grep -Fq 'Only committed work is copied' "$log/up" || return 1
+    if "${sandbox[@]}" test -e host-only; then return 1; fi
+    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
+    [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = host-input ]] || return 1
+    if "${sandbox[@]}" /bin/sh -c 'printf x >> relay-setup/home.sh' 2>/dev/null; then return 1; fi
+    if "${sandbox[@]}" /bin/sh -c 'printf x >> protected' 2>/dev/null; then return 1; fi
+    "${sandbox[@]}" git fetch -q origin || return 1
+    "${sandbox[@]}" /bin/sh -c 'git checkout -q -b relay &&
+        dd if=/dev/urandom of=work bs=1048576 count=4 2>/dev/null && git add work &&
+        git commit -qm work && git push -q -u origin relay' || return 1
+    "${sandbox[@]}" cat work > "$log/sandbox-work" || return 1
+    "${host[@]}" git --git-dir="$upstream" show refs/heads/relay:work > "$log/published-work" || return 1
+    cmp -s "$log/sandbox-work" "$log/published-work" || return 1
+    python3 "$JAILBOX_DIR/tests/lib/forwarding-git-cancellation.py" \
+        "$(jailbox_ssh_config "$project")" "$prefix" "$upstream" "$log/relay-cancel.pid" || return 1
+    if "${host[@]}" git --git-dir="$upstream" rev-parse -q --verify refs/heads/cancelled >/dev/null; then return 1; fi
+    "${sandbox[@]}" git fetch -q origin || return 1
+    tip=$("${sandbox[@]}" git rev-parse HEAD) || return 1
+    [[ $("${host[@]}" git --git-dir="$upstream" rev-parse refs/heads/relay) = "$tip" ]] || return 1
+    # Relay operations leave the host repository unchanged.
+    if "${host[@]}" git rev-parse -q --verify refs/remotes/origin/relay > /dev/null; then return 1; fi
+    # A commit changing a read-only path is refused even without editing it.
+    blob=$(printf 'changed\n' | "${sandbox[@]}" git hash-object -w --stdin) || return 1
+    "${sandbox[@]}" git update-index --cacheinfo "100644,$blob,protected" || return 1
+    "${sandbox[@]}" git commit -qm sneaky || return 1
+    if "${sandbox[@]}" git push origin relay > "$log/protected" 2>&1; then return 1; fi
+    grep -Fq 'read-only path' "$log/protected" || return 1
+    [[ $("${host[@]}" git --git-dir="$upstream" rev-parse refs/heads/relay) = "$tip" ]] || return 1
+    "${sandbox[@]}" git reset -q --soft HEAD~1 || return 1
+    "${sandbox[@]}" git reset -q || return 1
+    # The host fetches checked sandbox branches without touching its own.
+    "${host[@]}" git fetch -q jailbox || return 1
+    [[ $("${host[@]}" git rev-parse refs/remotes/jailbox/relay) = "$tip" ]] || return 1
+    [[ $("${host[@]}" git symbolic-ref HEAD) = refs/heads/main ]] || return 1
+    # Uncommitted clone work survives stop and up; hold refuses pushes.
+    "${sandbox[@]}" /bin/sh -c 'printf kept > uncommitted' || return 1
+    "${host[@]}" "$cli" stop || return 1
+    "${host[@]}" git fetch jailbox > "$log/stopped" 2>&1 || return 1
+    grep -Fq 'Sandbox stopped' "$log/stopped" || return 1
+    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
+    printf '#!/bin/sh\nprintf changed-host-input > "$HOME/relay-marker"\n' > relay-setup/home.sh || return 1
+    "${hold[@]}" up > "$log/up-hold" 2>&1 || { cat "$log/up-hold" >&2; return 1; }
+    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
+    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
+    [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = changed-host-input ]] || return 1
+    # Writable lanes leave tracked files protected while the private clone's
+    # Git metadata remains writable.
+    "${sandbox[@]}" /bin/sh -c 'printf lane-work > lane/work && git add lane/work && git commit -qm lane-work' || return 1
+    if "${sandbox[@]}" git push origin relay:refs/heads/held > "$log/hold" 2>&1; then return 1; fi
+    grep -Fq 'GIT_RELAY=hold refuses pushes' "$log/hold" || return 1
+    "${sandbox[@]}" git fetch -q origin || return 1
+    "${host[@]}" "$cli" stop || return 1
+    # --clean removes the review remote and the clone.
+    "${host[@]}" "$cli" --clean || return 1
+    if "${host[@]}" git remote | grep -Fxq jailbox; then return 1; fi
+    rm -rf .git protected host-only lane relay-setup
 )
 
 # Use a host-owned bare fixture and a native Git client. The only host commands

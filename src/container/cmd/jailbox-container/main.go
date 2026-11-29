@@ -43,6 +43,8 @@ exec -- "$@"`
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
+	case "git":
+		os.Exit(forwardclient.Relay(args[2:]))
 	case "probe", "forward":
 		os.Exit(forwardclient.Run(args[1], args[2:]))
 	default:

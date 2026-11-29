@@ -1,0 +1,173 @@
+package gitrelay
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Checkout captures the host's committed branch at launch. It does not inspect
+// the working tree or read the sandbox clone.
+type Checkout struct {
+	Root   string
+	Branch string
+	Commit string
+}
+
+var gitVersion = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)(\.|\s|$)`)
+
+func supportedGitVersion(output string) bool {
+	match := gitVersion.FindStringSubmatch(output)
+	if match == nil {
+		return false
+	}
+	major, majorErr := strconv.Atoi(match[1])
+	minor, minorErr := strconv.Atoi(match[2])
+	return majorErr == nil && minorErr == nil && (major > 2 || major == 2 && minor >= 34)
+}
+
+const offSuggestion = "; set GIT_RELAY=off to use the project mount without a relay"
+
+// DetectCheckout distinguishes a non-Git project from an unusable checkout.
+// A .git file also identifies a linked worktree. Only host-selected paths are
+// accepted: the sandbox supplies neither the executable nor the checkout.
+func DetectCheckout(ctx context.Context, git, project string) (*Checkout, error) {
+	if !filepath.IsAbs(project) {
+		return nil, errors.New("Git relay project path must be absolute")
+	}
+	root, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		return nil, fmt.Errorf("cannot resolve project path: %w", err)
+	}
+	for ancestor := root; ; ancestor = filepath.Dir(ancestor) {
+		_, err := os.Lstat(filepath.Join(ancestor, ".git"))
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) {
+			return nil, errors.New("could not inspect project Git checkout" + offSuggestion)
+		}
+		if ancestor == filepath.Dir(ancestor) {
+			return nil, nil
+		}
+	}
+	if !filepath.IsAbs(git) {
+		return nil, errors.New("Git relay requires host Git 2.34 or newer" + offSuggestion)
+	}
+	if atOrBelow(git, root) {
+		return nil, errors.New("host Git resolves inside the project; fix PATH" + offSuggestion)
+	}
+	version, err := gitCommand(ctx, git, root, "", "--version").Output()
+	if err != nil || !supportedGitVersion(string(version)) {
+		return nil, errors.New("Git relay requires host Git 2.34 or newer" + offSuggestion)
+	}
+	top, err := gitCommand(ctx, git, root, "", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return nil, errors.New("could not determine the Git checkout top level" + offSuggestion)
+	}
+	topLevel, err := filepath.EvalSymlinks(strings.TrimSuffix(string(top), "\n"))
+	if err != nil {
+		return nil, errors.New("could not resolve the Git checkout top level" + offSuggestion)
+	}
+	if topLevel != root {
+		return nil, errors.New("select the Git checkout's top level" + offSuggestion)
+	}
+	// A detached host HEAD does not prevent relaying an existing clone. Only
+	// clone creation needs a branch.
+	checkout := &Checkout{Root: root}
+	branchRef, err := gitCommand(ctx, git, root, "", "symbolic-ref", "-q", "HEAD").Output()
+	if branch, isBranch := strings.CutPrefix(strings.TrimSuffix(string(branchRef), "\n"), "refs/heads/"); err == nil && isBranch {
+		checkout.Branch = branch
+	}
+	commit, err := gitCommand(ctx, git, root, "", "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").Output()
+	if err != nil || !validObjectID(strings.TrimSuffix(string(commit), "\n")) {
+		return nil, errors.New("Git relay requires a host checkout with at least one commit" + offSuggestion)
+	}
+	checkout.Commit = strings.TrimSuffix(string(commit), "\n")
+	return checkout, nil
+}
+
+// CreateClone prepares the sandbox's initial committed work in a private
+// staging directory and publishes it only after Git has finished. The caller
+// owns the trusted state directory and serializes creation with lifecycle
+// operations. It must never invoke this on an existing sandbox clone.
+//
+// Remotes names the host remotes the relay serves. Their host tracking
+// branches are copied so the clone starts with the host's view of them, and
+// the branch keeps its host upstream when that upstream is one of them.
+func CreateClone(ctx context.Context, git string, checkout Checkout, destination string, remotes []string) error {
+	if !filepath.IsAbs(git) || !filepath.IsAbs(checkout.Root) || !filepath.IsAbs(destination) ||
+		!validObjectID(checkout.Commit) {
+		return errors.New("invalid Git clone preparation input")
+	}
+	if checkout.Branch == "" {
+		return errors.New("the host checkout has no current branch; check out a branch so jailbox can create the sandbox clone" + offSuggestion)
+	}
+	return prepareRepository(ctx, checkout.Root, destination, func(root, temporary string) error {
+		return prepareClone(ctx, git, checkout, root, temporary, remotes)
+	})
+}
+
+// cloneSource names the temporary remote for the host checkout. It is not a
+// host remote name the relay serves, so removing it keeps seeded tracking refs.
+const cloneSource = "jailbox-clone-source"
+
+func prepareClone(ctx context.Context, git string, checkout Checkout, root, temporary string, remotes []string) error {
+	// Only Git's local transfer protocol is allowed. No templates, user Git
+	// configuration, submodule recursion, hard links or alternate stores.
+	clone := gitCommand(ctx, git, temporary, "file", "--no-replace-objects", "clone", "--no-local",
+		"--no-hardlinks", "--template=", "--no-recurse-submodules", "--origin="+cloneSource,
+		"--branch="+checkout.Branch, "--", root, temporary)
+	if err := clone.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("could not create independent sandbox clone")
+	}
+	commit, err := gitCommand(ctx, git, temporary, "", "rev-parse", "--verify", "HEAD^{commit}").Output()
+	if err != nil || strings.TrimSuffix(string(commit), "\n") != checkout.Commit {
+		return errors.New("host branch changed while creating the sandbox clone; retry launch")
+	}
+	branch, err := gitCommand(ctx, git, temporary, "", "symbolic-ref", "HEAD").Output()
+	if err != nil || string(branch) != "refs/heads/"+checkout.Branch+"\n" {
+		return errors.New("host branch changed while creating the sandbox clone; retry launch")
+	}
+	for _, remote := range remotes {
+		if err := seedTrackingBranches(ctx, git, root, temporary, remote, "refs/remotes/"+remote+"/"); err != nil {
+			return err
+		}
+	}
+	// The temporary remote points at the host checkout, not its upstream.
+	// Remove it before the sandbox can see or modify the clone.
+	if err := gitCommand(ctx, git, temporary, "", "remote", "remove", cloneSource).Run(); err != nil {
+		return errors.New("could not remove the temporary sandbox clone remote")
+	}
+	return copyBranchUpstream(ctx, git, root, temporary, checkout.Branch, remotes)
+}
+
+// copyBranchUpstream reads only the host repository's own branch settings.
+func copyBranchUpstream(ctx context.Context, git, root, clone, branch string, remotes []string) error {
+	read := func(key string) string {
+		value, err := gitCommand(ctx, git, root, "", "config", "--get", key).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSuffix(string(value), "\n")
+	}
+	remote, merge := read("branch."+branch+".remote"), read("branch."+branch+".merge")
+	if !slices.Contains(remotes, remote) || !strings.HasPrefix(merge, "refs/heads/") {
+		return nil
+	}
+	for key, value := range map[string]string{"remote": remote, "merge": merge} {
+		if err := gitCommand(ctx, git, clone, "", "config", "--local", "branch."+branch+"."+key, value).Run(); err != nil {
+			return errors.New("could not record the sandbox clone branch upstream")
+		}
+	}
+	return nil
+}

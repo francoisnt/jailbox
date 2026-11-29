@@ -1,0 +1,672 @@
+package gitrelay
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type relayFixture struct {
+	cloneFixture
+	upstream  string
+	fork      string
+	stateHome string
+	sshConfig string
+	server    string
+	state     StateLayout
+	base      string
+	hostRefs  string
+}
+
+const relayTestProjectID = "0123456789ab"
+
+// newRelayFixture launches the relay for a host checkout with two remotes
+// on local bare repositories. The clone's remotes reach the production
+// transfer through the test executable instead of the forwarding socket.
+func newRelayFixture(t *testing.T, mode Mode, projectConfig bool) relayFixture {
+	t.Helper()
+	r := relayFixture{cloneFixture: newCloneFixture(t)}
+	global := isolatedRegistrationConfig(t, r.root)
+	t.Setenv("RELAY_TEST_GLOBAL", global)
+	r.write(r.project, "protected", "host policy")
+	r.run(r.project, "add", "protected")
+	r.commit(r.project)
+	r.base = r.run(r.project, "rev-parse", "HEAD")
+	r.upstream = filepath.Join(r.root, "upstream.git")
+	r.fork = filepath.Join(r.root, "fork.git")
+	for name, path := range map[string]string{"origin": r.upstream, "fork": r.fork} {
+		r.run(r.root, "init", "-q", "--bare", "--initial-branch=main", path)
+		r.run(r.project, "remote", "add", name, path)
+		r.run(r.project, "push", "-q", name, "main")
+	}
+	r.run(r.project, "branch", "-q", "--set-upstream-to=origin/main")
+	r.stateHome = filepath.Join(r.root, "state")
+	relay := filepath.Join(r.stateHome, "jailbox", "projects", relayTestProjectID, "git-relay")
+	if err := os.MkdirAll(relay, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if r.state, err = OpenStateLayout(relay); err != nil {
+		t.Fatal(err)
+	}
+	r.server = filepath.Join(r.root, "server")
+	if err := os.Mkdir(r.server, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r.sshConfig = filepath.Join(r.root, "ssh_config")
+	t.Setenv("RELAY_TEST_DIR", r.state.root)
+	if err := PrepareSandboxClone(context.Background(), r.state.root, r.git, r.project, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	r.relaunch(mode, projectConfig, PushAllow{})
+	r.hostRefs = r.run(r.project, "for-each-ref", "--format=%(refname) %(objectname)")
+	return r
+}
+
+// relaunch prepares the relay as a new launch would, and points the clone's
+// remotes at the test transfer.
+func (r relayFixture) relaunch(mode Mode, projectConfig bool, allow PushAllow) {
+	r.t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(r.sshConfig), "key.pub"), []byte(rand.Text()), 0600); err != nil {
+		r.t.Fatal(err)
+	}
+	settings := LaunchSettings{Mode: mode, ProjectConfig: projectConfig, Allow: allow, ProjectID: relayTestProjectID,
+		Container: "fixture", SSHConfig: r.sshConfig, ServerDir: r.server, Core: self,
+		Policy: PathPolicy{RootWritable: true, ReadOnly: []string{"protected"}}}
+	if err := PrepareLaunch(context.Background(), r.state.root, r.git, r.project, settings, io.Discard); err != nil {
+		r.t.Fatal(err)
+	}
+	m, err := r.state.readManifest()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	clone := r.state.ClonePath()
+	r.sandbox(clone, "config", "protocol.ext.allow", "always")
+	for _, name := range m.Remotes {
+		remote := string(name)
+		r.sandbox(clone, "config", "remote."+remote+".url", "ext::"+extArgument(self)+" relay-transfer "+extArgument(remote)+" %S")
+		r.sandbox(clone, "config", "remote."+remote+".fetch", "+refs/heads/*:refs/remotes/"+remote+"/*")
+	}
+}
+
+// sandbox runs Git as the sandbox would, in the clone.
+func (r relayFixture) sandbox(directory string, args ...string) string {
+	r.t.Helper()
+	output, err := r.try(directory, args...)
+	if err != nil {
+		r.t.Fatalf("sandbox git %q: %v: %s", args, err, output)
+	}
+	return strings.TrimSpace(output)
+}
+
+func (r relayFixture) try(directory string, args ...string) (string, error) {
+	args = append([]string{"-c", "user.name=Sandbox", "-c", "user.email=sandbox@example.invalid"}, args...)
+	output, err := gitCommand(context.Background(), r.git, directory, "ext", args...).CombinedOutput()
+	if strings.Contains(string(output), r.upstream) || strings.Contains(string(output), r.fork) {
+		r.t.Errorf("relay output disclosed a host remote address: %s", output)
+	}
+	return string(output), err
+}
+
+// advance publishes a commit to an upstream repository from elsewhere.
+func (r relayFixture) advance(upstream, branch, contents string) string {
+	r.t.Helper()
+	scratch, err := os.MkdirTemp(r.root, "scratch-")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.run(r.root, "clone", "-q", "--branch", branch, upstream, scratch)
+	r.write(scratch, "tracked", contents)
+	r.run(scratch, "add", "tracked")
+	r.commit(scratch)
+	r.run(scratch, "push", "-q", "origin", branch)
+	return r.run(scratch, "rev-parse", "HEAD")
+}
+
+func (r relayFixture) upstreamRef(upstream, ref string) string {
+	r.t.Helper()
+	output, err := gitCommand(context.Background(), r.git, upstream, "", "rev-parse", "--verify", "--quiet", ref).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(output))
+}
+
+func (r relayFixture) expectRefused(output string, err error, reason string) {
+	r.t.Helper()
+	if err == nil || !strings.Contains(output, reason) {
+		r.t.Fatalf("expected refusal %q: %v: %s", reason, err, output)
+	}
+}
+
+func (r relayFixture) expectHostUnchanged() {
+	r.t.Helper()
+	if got := r.run(r.project, "for-each-ref", "--format=%(refname) %(objectname)"); got != r.hostRefs {
+		r.t.Errorf("relay changed host refs:\n%s\nwant:\n%s", got, r.hostRefs)
+	}
+}
+
+func TestRelayCloneAndSandboxConfiguration(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	clone := r.state.ClonePath()
+	if got := r.sandbox(clone, "rev-parse", "refs/remotes/origin/main"); got != r.base {
+		t.Errorf("clone tracking branch = %s, want %s", got, r.base)
+	}
+	if got := r.sandbox(clone, "config", "branch.main.remote"); got != "origin" {
+		t.Errorf("clone branch upstream = %q", got)
+	}
+	data, err := os.ReadFile(filepath.Join(r.server, sandboxRemotes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`[remote "origin"]`, `[remote "fork"]`, "ext::/usr/local/lib/jailbox/jailbox-container dev git origin %S", "+refs/heads/*:refs/remotes/fork/*"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("sandbox remotes lack %q:\n%s", want, data)
+		}
+	}
+	if strings.Contains(string(data), "jailbox::") {
+		t.Error("the review remote was offered to the sandbox")
+	}
+	data, err = os.ReadFile(filepath.Join(r.server, sandboxConfig))
+	if err != nil || !strings.Contains(string(data), `[includeIf "gitdir:/home/jailbox/project/"]`) {
+		t.Errorf("sandbox config: %s, %v", data, err)
+	}
+	hook, err := os.ReadFile(filepath.Join(r.state.hooksPath(), "proc-receive"))
+	if err != nil || !strings.HasSuffix(string(hook), " dev git-proc-receive\n") {
+		t.Errorf("hook: %q, %v", hook, err)
+	}
+}
+
+func TestRelayDirectTransfers(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	clone := r.state.ClonePath()
+	moved := r.advance(r.upstream, "main", "upstream work")
+	r.sandbox(clone, "fetch", "-q", "origin")
+	if got := r.sandbox(clone, "rev-parse", "refs/remotes/origin/main"); got != moved {
+		t.Fatalf("fetch: origin/main = %s, want %s", got, moved)
+	}
+	r.sandbox(clone, "pull", "-q", "--ff-only")
+	r.sandbox(clone, "checkout", "-q", "-b", "feature")
+	r.write(clone, "tracked", "sandbox work")
+	r.sandbox(clone, "commit", "-qam", "feature")
+	feature := r.sandbox(clone, "rev-parse", "HEAD")
+	r.sandbox(clone, "push", "-q", "-u", "origin", "feature")
+	if got := r.upstreamRef(r.upstream, "refs/heads/feature"); got != feature {
+		t.Fatalf("push -u: upstream feature = %s, want %s", got, feature)
+	}
+	if got := r.sandbox(clone, "rev-parse", "@{u}"); got != feature {
+		t.Errorf("push -u tracking = %s", got)
+	}
+	r.expectHostUnchanged()
+
+	// Push protection, for a commit created without editing files too.
+	r.write(clone, "protected", "sandbox edit")
+	r.sandbox(clone, "commit", "-qam", "protected")
+	protectedTree := r.sandbox(clone, "rev-parse", "HEAD^{tree}")
+	output, err := r.try(clone, "push", "origin", "feature")
+	r.expectRefused(output, err, `read-only path "protected"`)
+	r.sandbox(clone, "reset", "-q", "--hard", feature)
+	sneaky := r.sandbox(clone, "commit-tree", "-p", feature, "-m", "no files edited", protectedTree)
+	output, err = r.try(clone, "push", "origin", sneaky+":refs/heads/feature")
+	r.expectRefused(output, err, "read-only path")
+	if got := r.upstreamRef(r.upstream, "refs/heads/feature"); got != feature {
+		t.Errorf("refused push changed upstream: %s", got)
+	}
+
+	// Default refusals.
+	r.sandbox(clone, "tag", "v1")
+	output, err = r.try(clone, "push", "origin", "v1")
+	r.expectRefused(output, err, "GIT_RELAY_ALLOW=tags")
+	output, err = r.try(clone, "push", "origin", ":feature")
+	r.expectRefused(output, err, "GIT_RELAY_ALLOW=delete")
+	r.sandbox(clone, "checkout", "-q", "main")
+	r.write(clone, "tracked", "rewritten main")
+	r.sandbox(clone, "commit", "-q", "--amend", "-am", "rewritten")
+	output, err = r.try(clone, "push", "--force", "origin", "main")
+	r.expectRefused(output, err, "GIT_RELAY_ALLOW=force-default")
+	if got := r.upstreamRef(r.upstream, "refs/heads/main"); got != moved {
+		t.Errorf("forced default update reached upstream: %s", got)
+	}
+
+	// A stale lease is refused by Git itself; a forced update applies to the
+	// value advertised after the refresh.
+	r.sandbox(clone, "checkout", "-q", "feature")
+	elsewhere := r.advance(r.upstream, "feature", "elsewhere")
+	r.write(clone, "tracked", "rewritten feature")
+	r.sandbox(clone, "commit", "-q", "--amend", "-am", "rewritten feature")
+	rewritten := r.sandbox(clone, "rev-parse", "HEAD")
+	output, err = r.try(clone, "push", "--force-with-lease", "origin", "feature")
+	r.expectRefused(output, err, "stale info")
+	if got := r.upstreamRef(r.upstream, "refs/heads/feature"); got != elsewhere {
+		t.Fatalf("stale lease overwrote upstream: %s", got)
+	}
+	r.sandbox(clone, "push", "-q", "--force", "origin", "feature")
+	if got := r.upstreamRef(r.upstream, "refs/heads/feature"); got != rewritten {
+		t.Errorf("forced push: upstream feature = %s, want %s", got, rewritten)
+	}
+
+	// Several refs: an ordinary push keeps accepted refs, an atomic push
+	// publishes nothing when one ref is refused.
+	output, err = r.try(clone, "push", "--atomic", "origin", "HEAD:refs/heads/atomic", "HEAD:refs/tags/atomic")
+	r.expectRefused(output, err, "GIT_RELAY_ALLOW=tags")
+	if got := r.upstreamRef(r.upstream, "refs/heads/atomic"); got != "" {
+		t.Errorf("atomic push partly published: %s", got)
+	}
+	output, err = r.try(clone, "push", "origin", "HEAD:refs/heads/partial", "HEAD:refs/tags/partial")
+	r.expectRefused(output, err, "GIT_RELAY_ALLOW=tags")
+	if got := r.upstreamRef(r.upstream, "refs/heads/partial"); got != rewritten {
+		t.Errorf("accepted ref of a partly refused push: %s", got)
+	}
+
+	// A second remote has its own destination.
+	r.sandbox(clone, "push", "-q", "fork", "HEAD:refs/heads/fork-work")
+	if got := r.upstreamRef(r.fork, "refs/heads/fork-work"); got != rewritten {
+		t.Errorf("second remote: %s", got)
+	}
+	if got := r.upstreamRef(r.upstream, "refs/heads/fork-work"); got != "" {
+		t.Error("second remote push reached the first remote")
+	}
+
+	// The fixed refusals are lifted only by their GIT_RELAY_ALLOW members.
+	r.relaunch(ModeDirect, false, PushAllow{Tags: true, Delete: true, ForceDefault: true})
+	r.sandbox(clone, "push", "-q", "origin", "v1", ":partial")
+	r.sandbox(clone, "checkout", "-q", "main")
+	r.sandbox(clone, "push", "-q", "--force", "origin", "main")
+	if r.upstreamRef(r.upstream, "refs/tags/v1") == "" || r.upstreamRef(r.upstream, "refs/heads/partial") != "" ||
+		r.upstreamRef(r.upstream, "refs/heads/main") != r.sandbox(clone, "rev-parse", "HEAD") {
+		t.Error("GIT_RELAY_ALLOW members did not lift their refusals")
+	}
+	r.expectHostUnchanged()
+}
+
+func TestRelayHoldRefusesPushes(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	mirror, err := r.state.CachePath(MirrorCache, "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(clone, "fetch", "-q", "origin")
+	before := r.run(mirror, "for-each-ref")
+	r.write(clone, "tracked", "held work")
+	r.sandbox(clone, "commit", "-qam", "held")
+	moved := r.advance(r.upstream, "main", "upstream moved")
+	output, err := r.try(clone, "push", "origin", "HEAD:refs/heads/held")
+	r.expectRefused(output, err, "GIT_RELAY=hold refuses pushes to host remotes; fetch the jailbox remote")
+	if got := r.run(mirror, "for-each-ref"); got != before {
+		t.Error("hold refusal contacted the upstream or changed the mirror")
+	}
+	r.sandbox(clone, "fetch", "-q", "origin")
+	if got := r.sandbox(clone, "rev-parse", "refs/remotes/origin/main"); got != moved {
+		t.Error("fetch failed in hold")
+	}
+	r.expectHostUnchanged()
+}
+
+func TestRelayAddressChecks(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	clone := r.state.ClonePath()
+	// A command-running address is refused unless project settings apply.
+	r.run(r.project, "remote", "add", "custom", "ext::sh -c false")
+	r.relaunch(ModeDirect, false, PushAllow{})
+	output, err := r.try(clone, "fetch", "custom")
+	r.expectRefused(output, err, "GIT_RELAY_PROJECT_CONFIG=true")
+	r.run(r.project, "remote", "remove", "custom")
+
+	// A push address reaching a different repository is refused.
+	other := filepath.Join(r.root, "other.git")
+	r.run(r.root, "init", "-q", "--bare", "--initial-branch=main", other)
+	r.run(r.project, "remote", "set-url", "--push", "origin", other)
+	r.relaunch(ModeDirect, false, PushAllow{})
+	r.sandbox(clone, "checkout", "-q", "-b", "separate")
+	output, err = r.try(clone, "push", "origin", "separate")
+	r.expectRefused(output, err, "push address of host remote origin does not show the same branches")
+	if got := r.upstreamRef(other, "refs/heads/separate"); got != "" {
+		t.Error("push reached an unverified push address")
+	}
+	// A different spelling of the same repository is accepted.
+	r.run(r.project, "remote", "set-url", "--push", "origin", "file://"+r.upstream)
+	r.relaunch(ModeDirect, false, PushAllow{})
+	r.sandbox(clone, "push", "-q", "origin", "separate")
+	if got := r.upstreamRef(r.upstream, "refs/heads/separate"); got != r.base {
+		t.Errorf("separate push address: %s", got)
+	}
+	// An effective push URL must not be rewritten a second time just
+	// because the relay lists its refs before publication.
+	global := os.Getenv("RELAY_TEST_GLOBAL")
+	r.run(r.root, "config", "--file", global, "url.file://"+r.upstream+".insteadOf", "publish:")
+	r.run(r.root, "config", "--file", global, "url.file://"+other+".insteadOf", "file://"+r.upstream)
+	r.run(r.project, "remote", "set-url", "--push", "origin", "publish:")
+	r.relaunch(ModeDirect, false, PushAllow{})
+	r.sandbox(clone, "push", "-q", "origin", "HEAD:refs/heads/rewritten-separate")
+	if got := r.upstreamRef(r.upstream, "refs/heads/rewritten-separate"); got != r.base {
+		t.Error("separate destination was reinterpreted during verification")
+	}
+}
+
+func TestRelayProjectSettings(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	clone := r.state.ClonePath()
+	// A directory-conditional rewrite applies only in the host checkout.
+	conditional := filepath.Join(r.root, "conditional-config")
+	r.run(r.root, "config", "--file", conditional, "url."+r.upstream+".insteadOf", "hosted:")
+	global := os.Getenv("RELAY_TEST_GLOBAL")
+	r.run(r.root, "config", "--file", global, "includeIf.gitdir:"+r.project+"/.path", conditional)
+	r.run(r.project, "remote", "add", "hosted", "hosted:")
+	// A project hooks path, as husky sets, must never run.
+	hooks := filepath.Join(r.project, ".hooks")
+	if err := os.Mkdir(hooks, 0755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(r.root, "project-hook-ran")
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	r.run(r.project, "config", "core.hooksPath", ".hooks")
+	r.relaunch(ModeDirect, false, PushAllow{})
+	output, err := r.try(clone, "fetch", "hosted")
+	r.expectRefused(output, err, "could not")
+	r.relaunch(ModeDirect, true, PushAllow{})
+	r.sandbox(clone, "fetch", "-q", "hosted")
+	if got := r.sandbox(clone, "rev-parse", "refs/remotes/hosted/main"); got != r.base {
+		t.Errorf("project settings fetch: %s", got)
+	}
+	r.sandbox(clone, "push", "-q", "hosted", "HEAD:refs/heads/through-settings")
+	if got := r.upstreamRef(r.upstream, "refs/heads/through-settings"); got != r.base {
+		t.Errorf("project settings push: %s", got)
+	}
+	expectMissing(t, marker)
+}
+
+func TestConnectionSettingScope(t *testing.T) {
+	for key, want := range map[string]bool{
+		"http.extraheader": true, "credential.https://example.com.helper": true, "url.x.insteadof": true,
+		"core.sshcommand": true, "core.askpass": true, "core.gitproxy": true, "core.hookspath": false,
+		"remote.origin.url": false, "remote.origin.pushurl": false, "remote.origin.proxy": true,
+		"remote.origin.proxyauthmethod": true, "remote.origin.vcs": true, "remote.origin.uploadpack": true,
+		"remote.origin.receivepack": true, "remote.origin.serveroption": true, "remote.origin.fetch": false,
+		"remote.other.url": false, "remote.origin.tagopt": false, "push.followtags": false, "remote.team.origin.url": false,
+		"ssh.variant": true, "protocol.ext.allow": true, "http.fixture.unfamiliar": true,
+	} {
+		if got := connectionSetting(key, "origin"); got != want {
+			t.Errorf("connectionSetting(%q) = %t", key, got)
+		}
+	}
+	for url, want := range map[string]transportClass{
+		"https://example.com/r.git": transportNative, "git@example.com:r.git": transportNative, "ssh://h/r": transportNative,
+		"git://h/r": transportNative, "/srv/r.git": transportLocal, "../r": transportLocal, "file:///srv/r": transportLocal,
+		"ext::sh -c x": transportCustom, "persistent-https://h/r": transportCustom, "hg::https://h/r": transportCustom,
+	} {
+		if got := classifyURL(url); got != want {
+			t.Errorf("classifyURL(%q) = %d, want %d", url, got, want)
+		}
+	}
+}
+
+func TestPorcelainOutcomes(t *testing.T) {
+	outcomes := parsePorcelain("To https://user:secret@example.com/r.git\n" +
+		" \t0123:refs/heads/a\t1..2\n" +
+		"!\t0123:refs/heads/b\t[rejected] (stale info)\n" +
+		"!\t0123:refs/heads/c\t[remote rejected] (protected branch hook declined)\n" +
+		"!\t0123:refs/heads/d\t[rejected] (unexpected text)\n" +
+		"-\t:refs/heads/e\t[deleted]\nDone\n")
+	if !outcomes["refs/heads/a"].ok || !outcomes["refs/heads/e"].ok {
+		t.Error("accepted refs")
+	}
+	if got := outcomes["refs/heads/b"]; got.ok || got.remoteRejected || got.reason != "stale info" {
+		t.Errorf("local rejection: %#v", got)
+	}
+	if got := outcomes["refs/heads/c"]; !got.remoteRejected || got.reason != "protected branch hook declined" {
+		t.Errorf("remote rejection: %#v", got)
+	}
+	if got := outcomes["refs/heads/d"]; got.reason != "rejected" {
+		t.Errorf("unrecognized local reason forwarded: %#v", got)
+	}
+}
+
+// A disposable cache can be lost without affecting the persistent clone or
+// requiring a new launch to restore its remote configuration.
+func TestRelayMissingMirrorRecovery(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	if err := os.RemoveAll(mirror); err != nil {
+		t.Fatal(err)
+	}
+	clone := r.state.ClonePath()
+	r.sandbox(clone, "fetch", "-q", "origin")
+	if tip := r.sandbox(clone, "rev-parse", "refs/remotes/origin/main"); tip != r.base {
+		t.Errorf("recovered mirror tip = %s, want %s", tip, r.base)
+	}
+	r.expectHostUnchanged()
+}
+
+// The host may advance while the sandbox continues from the original
+// checkout. Its shared ancestors are still existing destination history.
+func TestReviewHistoryAfterHostAdvance(t *testing.T) {
+	f := newCloneFixture(t)
+	ctx := context.Background()
+	f.write(f.project, "protected", "original host policy")
+	f.run(f.project, "add", "protected")
+	f.commit(f.project)
+	previous := f.run(f.project, "rev-parse", "HEAD")
+	state := testStateLayout(t, f.root)
+	incoming := testCachePath(t, state, IncomingCache, "")
+	if err := CreateBareRepository(ctx, f.git, f.checkout(f.project), incoming, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.run(incoming, "fetch", "--no-tags", f.project, "refs/heads/main:refs/heads/main")
+	f.write(f.project, "tracked", "new host work")
+	f.run(f.project, "add", "tracked")
+	f.commit(f.project)
+	history, err := hostHistory(ctx, f.git, f.project, incoming, "jailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	violations, err := CheckHistory(ctx, f.git, incoming, previous, history, PathPolicy{
+		RootWritable: true, ReadOnly: []string{"protected"},
+	})
+	if err != nil || len(violations) != 0 {
+		t.Fatalf("existing host history was rechecked: %v, %v", violations, err)
+	}
+}
+
+func TestRelativeLocalRemoteAndUserRewrite(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	// A genuine host-relative local path and a path-like user URL alias
+	// must both retain Git's normal interpretation.
+	r.run(r.project, "remote", "set-url", "origin", "../upstream.git")
+	global := os.Getenv("RELAY_TEST_GLOBAL")
+	r.run(r.root, "config", "--file", global, "url."+r.fork+".insteadOf", "fixture/fork")
+	r.run(r.project, "remote", "set-url", "fork", "fixture/fork")
+	r.relaunch(ModeDirect, false, PushAllow{})
+	clone := r.state.ClonePath()
+	for _, remote := range []string{"origin", "fork"} {
+		r.sandbox(clone, "fetch", "-q", remote)
+		r.sandbox(clone, "push", "-q", remote, "HEAD:refs/heads/relative-work")
+	}
+	for _, target := range []string{r.upstream, r.fork} {
+		if got := r.upstreamRef(target, "refs/heads/relative-work"); got != r.base {
+			t.Errorf("relative/re-written address did not reach its intended repository")
+		}
+	}
+}
+
+func TestLaunchSerializesWithHostReview(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	lock, err := r.state.CacheLock(context.Background(), ServedCache, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	settings := LaunchSettings{Mode: ModeHold, ProjectID: relayTestProjectID,
+		Container: "fixture", SSHConfig: r.sshConfig, ServerDir: r.server, Core: self,
+		Policy: PathPolicy{RootWritable: true}}
+	if err := PrepareLaunch(ctx, r.state.root, r.git, r.project, settings, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("launch did not wait for review operation: %v", err)
+	}
+	m, err := r.state.readManifest()
+	if err != nil || m.Mode != ModeDirect {
+		t.Fatalf("waiting launch changed existing manifest: %v", err)
+	}
+}
+
+func TestLocalDestinationRejectionIsBounded(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	hook := filepath.Join(r.upstream, "hooks", "pre-receive")
+	if err := os.MkdirAll(filepath.Dir(hook), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho local-fixture-detail >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	output, err := r.try(r.state.ClonePath(), "push", "origin", "HEAD:refs/heads/refused-local")
+	r.expectRefused(output, err, "rejected by host remote origin")
+	if strings.Contains(output, "local-fixture-detail") || strings.Contains(output, "pre-receive hook declined") {
+		t.Error("local-path destination details reached sandbox diagnostics")
+	}
+}
+
+func TestLaunchEnvironmentConnectionSettings(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	environ := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=X-Fixture: launch",
+		"GIT_CONFIG_KEY_1=core.hooksPath", "GIT_CONFIG_VALUE_1=ignored",
+		"GIT_CONFIG_KEY_2=credential.helper", "GIT_CONFIG_VALUE_2=",
+	}
+	settings, err := commandSettings(context.Background(), r.git, mirror, "origin", environ)
+	if err != nil || len(settings) != 2 || settings[0] != ([2]string{"http.extraheader", "X-Fixture: launch"}) ||
+		settings[1] != ([2]string{"credential.helper", ""}) {
+		t.Fatalf("unexpected setting replay: %v", err)
+	}
+}
+
+// The explicit host opt-in supports a host-configured transfer helper for
+// the same controlled repository, without trusting its rejection text.
+func TestOptInCustomTransport(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, true)
+	r.run(r.project, "config", "protocol.ext.allow", "always")
+	// A local fixture helper stands in for an independent destination.
+	// Give its server process its own hooks, just as a real server has.
+	r.run(r.project, "remote", "add", "custom", "ext::"+extArgument(r.git)+" -c "+
+		extArgument("core.hooksPath="+filepath.Join(r.upstream, "hooks"))+" %s "+extArgument(r.upstream))
+	r.relaunch(ModeDirect, true, PushAllow{})
+	clone := r.state.ClonePath()
+	r.sandbox(clone, "fetch", "-q", "custom")
+	r.sandbox(clone, "push", "-q", "custom", "HEAD:refs/heads/custom-work")
+	if got := r.upstreamRef(r.upstream, "refs/heads/custom-work"); got != r.base {
+		t.Error("opt-in custom transport did not publish to the configured destination")
+	}
+	hook := filepath.Join(r.upstream, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho custom-fixture-detail >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	output, err := r.try(clone, "push", "custom", "HEAD:refs/heads/refused-custom")
+	r.expectRefused(output, err, "rejected by host remote custom")
+	if strings.Contains(output, "custom-fixture-detail") || strings.Contains(output, "pre-receive hook declined") {
+		t.Error("custom destination details reached sandbox diagnostics")
+	}
+}
+
+func TestLargeLaunchEnvironmentPush(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	// Each entry fits the per-string limit, but the full environment
+	// exceeds it. The hook must not collapse it into one exec string.
+	for _, key := range []string{"FIXTURE_ENV_A", "FIXTURE_ENV_B", "FIXTURE_ENV_C", "FIXTURE_ENV_D"} {
+		t.Setenv(key, strings.Repeat("x", 40*1024))
+	}
+	r.sandbox(r.state.ClonePath(), "push", "-q", "origin", "HEAD:refs/heads/large-environment")
+	if got := r.upstreamRef(r.upstream, "refs/heads/large-environment"); got != r.base {
+		t.Fatal("push with large launch environment did not publish")
+	}
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	snapshotPath := filepath.Join(mirror, hookEnvironmentFile)
+	expectMissing(t, snapshotPath)
+	r.sandbox(r.state.ClonePath(), "tag", "env-test")
+	output, err := r.try(r.state.ClonePath(), "push", "origin", "env-test")
+	r.expectRefused(output, err, "GIT_RELAY_ALLOW=tags")
+	expectMissing(t, snapshotPath)
+	// A killed operation cannot run its defer. The next mirror owner
+	// removes that abandoned private data before using the cache.
+	if err := os.WriteFile(snapshotPath, []byte("abandoned fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(r.state.ClonePath(), "fetch", "-q", "origin")
+	expectMissing(t, snapshotPath)
+}
+
+func TestOversizedProjectConnectionSettingIsNamed(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, true)
+	config := filepath.Join(r.project, ".git", "config")
+	file, err := os.OpenFile(config, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A file-based setting can exceed the per-string exec limit, even
+	// though the host's Git config reader can still parse it normally.
+	if _, err := file.WriteString("\n[http]\n\textraHeader = X-Fixture: " + strings.Repeat("x", 32*os.Getpagesize()+256*1024) + "\n"); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := r.state.readManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	_, err = newUpstream(context.Background(), m, r.state.hooksPath(), mirror, "origin", os.Environ())
+	if err == nil || !strings.Contains(err.Error(), "http.extraheader") || strings.Contains(err.Error(), "X-Fixture:") {
+		t.Fatalf("expected named setting refusal without its value: %v", err)
+	}
+}
+
+func TestReplayLimitDiagnosticNamesSettingsWithoutValues(t *testing.T) {
+	u := upstream{remote: "origin", env: []string{
+		"GIT_CONFIG_KEY_0=http.https://fixture.invalid.extraheader",
+		"GIT_CONFIG_VALUE_0=fixture-sensitive-value",
+		"GIT_CONFIG_KEY_1=credential.helper",
+	}}
+	message := u.replayLimitError().Error()
+	if !strings.Contains(message, "http.<scope>.extraheader") || !strings.Contains(message, "credential.helper") ||
+		strings.Contains(message, "fixture.invalid") || strings.Contains(message, "fixture-sensitive-value") {
+		t.Fatal("aggregate replay diagnostic did not preserve the setting-name boundary")
+	}
+}
+
+func TestHookEnvironmentPreservesBytes(t *testing.T) {
+	mirror := t.TempDir()
+	snapshot := hookUpstream{
+		Dir:      []byte(mirror),
+		Env:      [][]byte{[]byte("FIXTURE_VALUE=\xff")},
+		FetchURL: []byte("fixture:fetch\xff"),
+		PushURL:  []byte("fixture:push\xff"),
+	}
+	if err := writeHookEnvironment(filepath.Join(mirror, hookEnvironmentFile), snapshot); err != nil {
+		t.Fatal(err)
+	}
+	read, err := hookEnvironment(mirror)
+	if err != nil || string(read.Env[0]) != string(snapshot.Env[0]) ||
+		string(read.FetchURL) != string(snapshot.FetchURL) || string(read.PushURL) != string(snapshot.PushURL) {
+		t.Fatal("private hook snapshot changed configuration bytes")
+	}
+}

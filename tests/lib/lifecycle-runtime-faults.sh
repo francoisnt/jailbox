@@ -29,6 +29,25 @@ fault_baseline() {
             printf '%s\n' 'timestamp,cwd,command,match' '2026-01-01T00:00:00Z,,hostname,matched' > "$STATE/policy-matches.csv"
             chmod 600 "$STATE/policy-matches.csv"
             ;;
+        launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair|clean:git-relay)
+            construct absent egress none true
+            prepare_relay_fault_fixture
+            if [[ "$policy" != git-relay-new ]]; then
+                expect_success up
+                assert_relay_ready
+                if [[ "$contract" = launch ]]; then
+                    expect_success stop
+                    printf retained > "$STATE/git-relay/clone/unpublished-marker"
+                    if [[ "$policy" = git-relay-repair ]]; then
+                        # Existing clone, but the user removed its previous
+                        # registration. A failed launch must undo only the
+                        # new registration and preserve the clone.
+                        git -C "$PROJECT" remote remove jailbox
+                        rm -- "$STATE/git-relay/review-registration"
+                    fi
+                fi
+            fi
+            ;;
         launch:home-setup)
             construct absent plain none true
             export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh LIFECYCLE_SETUP_FRAME
@@ -156,6 +175,14 @@ run_mutation_faults() {
     expect_success "$command"
     if [[ "$policy" = home-setup ]]; then assert_setup_marker; fi
     if [[ "$policy" = host-forwarding ]]; then assert_forwarding_ready; fi
+    if [[ "$policy" = git-relay* ]]; then
+        if [[ "$contract" = launch ]]; then
+            assert_relay_ready
+            if [[ "$policy" != git-relay-new ]]; then assert_relay_retained; fi
+        else
+            assert_relay_absent
+        fi
+    fi
     cp "$LIFECYCLE_EVENTS" "$trace"
     unset LIFECYCLE_EVENTS
     if [[ "$policy" = host-forwarding ]]; then
@@ -204,6 +231,24 @@ run_mutation_faults() {
         unset LIFECYCLE_EVENTS LIFECYCLE_FAULT_AT LIFECYCLE_FAULT_MODE
         inventory=$(fault_inventory) || matrix_die "could not observe interrupted inventory"
         matrix_observe_fault interrupted readiness
+        if [[ "$contract" = launch && "$policy" = git-relay* ]]; then
+            if [[ "$policy" = git-relay-new ]]; then
+                if [[ "$result" != 0 && "$fault" != barrier ]]; then assert_relay_absent; fi
+                if [[ "$fault" = barrier && $(sed -n "${point}p" "$trace") = git\ *\ clone\ * ]]; then
+                    # Git completed the private clone, but the core was
+                    # interrupted before publication. No partial clone or
+                    # registration may be visible at the final locations.
+                    assert_relay_absent
+                fi
+            else
+                assert_relay_retained
+                if [[ "$policy" = git-relay-existing ]]; then
+                    assert_relay_registration
+                elif [[ "$result" != 0 && "$fault" != barrier ]]; then
+                    assert_relay_registration_absent
+                fi
+            fi
+        fi
         if [[ "$contract" = launch ]]; then
             if [[ "$home_preexisting" = true ]]; then assert_marker keep; fi
             if [[ "$policy" = resume ]]; then
@@ -240,22 +285,40 @@ run_mutation_faults() {
             retained=delete
             if [[ "$contract:$policy" = stop:false ]]; then retained=keep; fi
         fi
+        # A hard interruption immediately after native remote add leaves
+        # the pre-published receipt. Verify that explicit clean can remove
+        # the new registration without losing any ordinary remote.
+        if [[ "$contract" = launch && "$policy" = git-relay-new && "$fault" = barrier &&
+            $(sed -n "${point}p" "$trace") = git\ remote\ add\ jailbox\ jailbox::* ]]; then
+            assert_relay_registration
+            recovery=--clean
+        fi
         # These cases have valid home metadata. Stop/clean is the
         # owning recovery for interrupted operations; execute it.
         expect_success "$recovery"
+        if [[ "$contract" = launch && "$policy" = git-relay-new && "$recovery" = --clean ]]; then
+            assert_relay_absent
+        fi
         [[ ! -e "$STATE/forwarding" ]] || matrix_die 'recovery left forwarding state'
         if [[ "$policy" = host-forwarding ]]; then
             grep -Fxq '2026-01-01T00:00:00Z,,hostname,matched' "$STATE/policy-matches.csv" || matrix_die 'launch rollback lost retained match records'
         fi
         if [[ "$contract:$policy" = launch:new-ephemeral || "$contract:$policy" = launch:home-setup ||
-            "$contract:$policy" = launch:host-forwarding ]]; then
+            "$contract:$policy" = launch:host-forwarding || "$contract:$policy" = launch:git-relay-* ]]; then
             require_absent volume "$HOME_VOLUME"
         fi
-        if [[ "$contract" != launch ]]; then assert_cleanup "$command" "$policy"; fi
+        if [[ "$contract" != launch ]]; then
+            assert_cleanup "$command" "$policy"
+            if [[ "$policy" = git-relay ]]; then assert_relay_absent; fi
+        fi
         expect_success up
         assert_service
         if [[ "$policy" = home-setup ]]; then assert_setup_marker; fi
         if [[ "$policy" = host-forwarding ]]; then assert_forwarding_ready; fi
+        if [[ "$policy" = git-relay* ]]; then
+            assert_relay_ready
+            if [[ "$contract" = launch && "$policy" != git-relay-new ]]; then assert_relay_retained; fi
+        fi
         if [[ "$contract:$policy" = launch:none ]]; then
             # Forced termination may leave a newly created persistent
             # home, but it had no pre-existing user marker to retain.
@@ -266,6 +329,55 @@ run_mutation_faults() {
         matrix_observe recovered running allow readiness
         matrix_case_pass
     done
+}
+
+# The worker starts with an empty repository for ordinary lifecycle cases.
+# Commit one stable fixture and give the relay a real, local bare destination.
+prepare_relay_fault_fixture() {
+    export LIFECYCLE_RELAY_FIXTURE=true
+    export JAILBOX_CONFIG_GIT_RELAY=hold
+    if [[ ! -d "$FIXTURE/relay-upstream.git" ]]; then
+        printf 'relay baseline\n' > "$PROJECT/relay-baseline"
+        git -C "$PROJECT" add relay-baseline
+        git -C "$PROJECT" commit -qm 'relay lifecycle fixture'
+        git init -q --bare -b main "$FIXTURE/relay-upstream.git"
+        git -C "$PROJECT" remote add origin "$FIXTURE/relay-upstream.git"
+        git -C "$PROJECT" push -q origin HEAD:refs/heads/main
+    fi
+}
+
+assert_relay_registration() {
+    [[ $(git -C "$PROJECT" config --get remote.jailbox.url) = "jailbox::$HASH" &&
+        -f "$STATE/git-relay/review-registration" ]] || matrix_die 'review registration was lost'
+    [[ $(git -C "$PROJECT" config --get remote.origin.url) = "$FIXTURE/relay-upstream.git" ]] ||
+        matrix_die 'ordinary host remote was changed'
+}
+
+assert_relay_registration_absent() {
+    if git -C "$PROJECT" remote | grep -Fxq jailbox; then matrix_die 'new review remote survived rollback or clean'; fi
+    [[ ! -e "$STATE/git-relay/review-registration" ]] || matrix_die 'review registration survived rollback or clean'
+    [[ $(git -C "$PROJECT" config --get remote.origin.url) = "$FIXTURE/relay-upstream.git" ]] ||
+        matrix_die 'ordinary host remote was removed'
+}
+
+assert_relay_ready() {
+    [[ $(cat "$STATE/git-relay/clone/relay-baseline") = 'relay baseline' &&
+        -d "$STATE/git-relay/clone/.git" && -d "$STATE/git-relay/incoming" &&
+        -d "$STATE/git-relay/served" && -f "$STATE/git-relay/manifest.json" ]] ||
+        matrix_die 'launch did not publish a complete Git relay'
+    compgen -G "$STATE/git-relay/mirror-*" >/dev/null || matrix_die 'relay mirror missing'
+    assert_relay_registration
+}
+
+assert_relay_retained() {
+    [[ $(cat "$STATE/git-relay/clone/unpublished-marker") = retained ]] ||
+        matrix_die 'launch rollback lost existing clone work'
+}
+
+assert_relay_absent() {
+    [[ ! -e "$STATE/git-relay/clone" && ! -L "$STATE/git-relay/clone" ]] ||
+        matrix_die 'new or cleaned clone survived'
+    assert_relay_registration_absent
 }
 
 assert_forwarding_ready() {

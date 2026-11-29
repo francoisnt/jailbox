@@ -120,6 +120,57 @@ func (e *signalExit) Error() string { return "host command terminated by " + e.n
 type sender func(byte, []byte) error
 
 func forward(conn net.Conn, relative, frame string) (int, error) {
+	request := func(send sender) error {
+		if err := send('D', []byte(relative)); err != nil {
+			return err
+		}
+		return send('A', []byte(frame))
+	}
+	onStart := func() {
+		if terminal(os.Stdout) && terminal(os.Stderr) {
+			fmt.Fprintln(os.Stderr, "[HOST]")
+		}
+	}
+	return forwardWith(conn, request, onStart, refuseCommand(os.Stderr))
+}
+
+// Relay runs a Git transfer for a host remote through the forwarding
+// socket. Git runs it from an ext:: remote address with the remote name and
+// service. A refusal is answered in Git's protocol, so Git shows it as a
+// remote error. A relay request never falls back to running locally.
+func Relay(args []string) int {
+	if len(args) != 2 || (args[1] != "git-upload-pack" && args[1] != "git-receive-pack") || args[0] == "" {
+		fmt.Fprintln(os.Stderr, "Error: expected a host Git remote and a Git service")
+		return 2
+	}
+	refuse := func(message []byte) error {
+		line := "ERR jailbox Git relay: " + string(message)
+		_, err := fmt.Fprintf(os.Stdout, "%04x%s\n", len(line)+5, line)
+		return err
+	}
+	conn, err := net.Dial("unix", forwardproto.Socket)
+	if err != nil {
+		refuse([]byte("service unavailable. Run 'jailbox stop' then 'jailbox up'"))
+		return 128
+	}
+	request := func(send sender) error {
+		return send('R', []byte(args[1]+"\x00"+args[0]))
+	}
+	status, err := forwardWith(conn, request, func() {}, refuse)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+	}
+	return status
+}
+
+func refuseCommand(stderr io.Writer) func([]byte) error {
+	return func(message []byte) error {
+		_, err := fmt.Fprintf(stderr, "Error: host command forwarding: %s\n", message)
+		return err
+	}
+}
+
+func forwardWith(conn net.Conn, request func(sender) error, onStart func(), refuse func([]byte) error) (int, error) {
 	defer conn.Close()
 	var started atomic.Bool
 	var lock sync.Mutex
@@ -151,12 +202,10 @@ func forward(conn net.Conn, relative, frame string) (int, error) {
 			}
 		}
 	}()
-	status, err := streamRequest(conn, relative, frame, os.Stdin, os.Stdout, os.Stderr, send, func() {
+	status, err := streamFrames(conn, func() error { return request(send) }, os.Stdin, os.Stdout, os.Stderr, send, func() {
 		started.Store(true)
-		if terminal(os.Stdout) && terminal(os.Stderr) {
-			fmt.Fprintln(os.Stderr, "[HOST]")
-		}
-	})
+		onStart()
+	}, refuse)
 	signal.Stop(signals)
 	close(finished)
 	conn.Close() // unblock a signal write before waiting for the goroutine
@@ -222,10 +271,17 @@ func forwardInput(conn net.Conn, stdin io.Reader, credit <-chan struct{}, send s
 }
 
 func streamRequest(conn net.Conn, directory, frame string, stdin io.Reader, stdout, stderr io.Writer, send sender, onStart func()) (int, error) {
-	if err := send('D', []byte(directory)); err != nil {
-		return 1, err
+	request := func() error {
+		if err := send('D', []byte(directory)); err != nil {
+			return err
+		}
+		return send('A', []byte(frame))
 	}
-	if err := send('A', []byte(frame)); err != nil {
+	return streamFrames(conn, request, stdin, stdout, stderr, send, onStart, refuseCommand(stderr))
+}
+
+func streamFrames(conn net.Conn, request func() error, stdin io.Reader, stdout, stderr io.Writer, send sender, onStart func(), refuse func([]byte) error) (int, error) {
+	if err := request(); err != nil {
 		return 1, err
 	}
 	credit := make(chan struct{}, 1)
@@ -260,8 +316,7 @@ func streamRequest(conn net.Conn, directory, frame string, stdin io.Reader, stdo
 		case kind == 'X' && started && len(data) > 1:
 			return 125, &signalExit{string(data)}
 		case kind == 'F' && !started:
-			_, err = fmt.Fprintf(stderr, "Error: host command forwarding: %s\n", data)
-			return 125, err
+			return 125, refuse(data)
 		case kind == 'L' && !started:
 			return 125, &localFallback{string(data)}
 		default:

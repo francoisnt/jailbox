@@ -27,6 +27,11 @@ lifecycle_setup() {
         ln -s "$(command -v "$tool")" "$LIFECYCLE_REAL_BIN/$tool"
         ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/$tool"
     done
+    # The relay resolves host Git to a real path; use a copied wrapper,
+    # not a symlink whose basename disappears during resolution.
+    ln -s "$(command -v git)" "$LIFECYCLE_REAL_BIN/git"
+    cp "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/git"
+    chmod 755 "$FIXTURE/bin/git"
     # Interpose the private executable only in this worker's runtime tree.
     local runtime="$FIXTURE/runtime"
     mkdir -p "$runtime/libexec"
@@ -57,7 +62,7 @@ lifecycle_setup() {
     while IFS= read -r variable; do unset "$variable"; done < <(compgen -A variable JAILBOX_CONFIG_)
     export JAILBOX_CONFIG_DEV_IMAGE=jailbox-test-debian
     export JAILBOX_CONFIG_EPHEMERAL_HOME=false
-    export JAILBOX_CONFIG_EGRESS_ALLOW=""
+    export JAILBOX_CONFIG_EGRESS_ALLOW="" JAILBOX_CONFIG_GIT_RELAY=off
     CASE_KEY=setup
 
 }

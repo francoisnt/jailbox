@@ -17,8 +17,15 @@ reset_fixture() {
     done
     if exists volume "$HOME_VOLUME"; then podman volume rm "$HOME_VOLUME" >/dev/null; fi
     podman unshare rm -rf -- "$STATE"
+    # The worker owns its fixture repository. Reset only the review remote
+    # installed by a previous relay row, never the ordinary origin.
+    if [[ ${LIFECYCLE_RELAY_FIXTURE:-false} = true ]]; then
+        if git -C "$PROJECT" remote | grep -Fxq jailbox; then
+            git -C "$PROJECT" remote remove jailbox || matrix_die 'could not reset review fixture'
+        fi
+    fi
     rm -f -- "$FIXTURE/saved-key"
-    export JAILBOX_CONFIG_EPHEMERAL_HOME=false JAILBOX_CONFIG_EGRESS_ALLOW=""
+    export JAILBOX_CONFIG_EPHEMERAL_HOME=false JAILBOX_CONFIG_EGRESS_ALLOW="" JAILBOX_CONFIG_GIT_RELAY=off
     unset JAILBOX_CONFIG_HIDDEN_PATHS_0 JAILBOX_CONFIG_HIDDEN_PATHS_1
     unset JAILBOX_CONFIG_WRITABLE_PATHS_0 JAILBOX_CONFIG_WRITABLE_PATHS_1 JAILBOX_CONFIG_WRITABLE_PATHS_2
     unset JAILBOX_CONFIG_READONLY_PATHS_1

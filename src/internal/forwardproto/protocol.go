@@ -20,7 +20,8 @@ const (
 // S announces a started command before any credit or output. G delivers a
 // signal by name, independently of stdin. X carries a single status byte or
 // a signal name. F refuses a request; L refuses with permission to run locally.
-// P is a readiness challenge or reply.
+// P is a readiness challenge or reply. R replaces D and A for a Git relay
+// transfer: the service name, a NUL byte and the host remote name.
 func Receive(r io.Reader, limit uint32) (byte, []byte, error) {
 	var header [5]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {

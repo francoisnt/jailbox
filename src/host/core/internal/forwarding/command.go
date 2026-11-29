@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -21,7 +22,7 @@ func Run(operation string, args []string) error {
 		"start": 4, "serve": 3, "request": 1,
 	}
 	count, ok := minimum[operation]
-	if !ok || len(args) < count || (operation != "publish" && len(args) != count) {
+	if !ok || len(args) < count || (operation != "publish" && !(operation == "describe" && len(args) == count+1) && len(args) != count) {
 		return errors.New("invalid host forwarding operation or arguments")
 	}
 	umask := unix.Umask(0077)
@@ -49,6 +50,13 @@ func Run(operation string, args []string) error {
 		prepared, err := prepare(args[0], args[1], contents, umask)
 		if err != nil {
 			return err
+		}
+		if len(args) == 3 && args[2] != "" {
+			if !filepath.IsAbs(args[2]) {
+				return errors.New("invalid host Git executable")
+			}
+			prepared.RelayGit = []byte(args[2])
+			prepared.RuntimePaths = append(prepared.RuntimePaths, prepared.RelayGit)
 		}
 		return json.NewEncoder(os.Stdout).Encode(prepared)
 	case "publish":

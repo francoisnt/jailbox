@@ -148,6 +148,80 @@ a persistent home, jailbox keeps that home for recovery and blocks normal
 launches until you recover or delete it. Follow the recovery diagnostic if
 cleanup leaves resources behind.
 
+### Use Git in the sandbox
+
+When the project root is the top level of a Git checkout or linked worktree,
+the sandbox works in its own clone instead of the host checkout. Native Git,
+editors and agents commit, branch, fetch and push there as usual, with the
+host Git identity. The clone lives in jailbox state outside the project and is
+mounted at the project path; the host project and its `.git` are not mounted.
+A project outside any checkout keeps the plain project mount. A project root
+below a checkout's top level fails launch. These checks and the relay need
+host Git 2.34 or newer; `GIT_RELAY=off` keeps the plain project mount without
+a relay.
+
+The first launch creates the clone from the host's current branch, including
+unpublished commits. Only committed work is copied: staged, unstaged and
+untracked host changes are not. Launch inputs such as the home setup script
+still come from the host project, committed or not. Host commits made later
+reach the sandbox only through a host remote. The clone survives `stop` and
+`up`, including uncommitted work. `jailbox --clean` deletes it, with any
+uncommitted work and unpublished commits in it. With writable lanes, the
+clone's private Git metadata remains writable so commits still work; explicit
+read-only or hidden paths under `.git` retain their protection.
+
+The clone has the host repository's remotes, under the same names, refreshed
+at each launch. A fetch first updates from the remote with host credentials;
+the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
+
+- `hold` (default): pushes to host remotes are refused. Review the sandbox's
+  work on the host instead, then publish it there, for example after signing.
+- `direct`: pushes publish to the host remote with host credentials. The
+  remote's permissions and branch protection apply. Pushes appear in the host
+  repository after a normal `git fetch`.
+- `off`: the project, including `.git`, is mounted directly. See
+  [the security implications](security.md#git-relay).
+
+Pushes refuse branch deletion, forced updates of the remote's default branch,
+and tags, unless `GIT_RELAY_ALLOW` lists `delete`, `force-default` or `tags`.
+A push or fetch adding a commit that changes a path read-only in the sandbox
+is refused, however the commit was made. A forced update applies only if the
+destination still has the value the sandbox saw; `--force-with-lease` keeps
+its meaning. The sandbox sees each ref's result and a short reason; push from
+the host to see a provider's detailed explanation or links. A remote whose
+push address differs from its fetch address must reach the same repository.
+
+On the host, fetch the sandbox's branches from the `jailbox` remote that
+launch registers (`jailbox-<worktree>` for a linked worktree):
+
+```bash
+git fetch jailbox
+git log main..jailbox/feature
+git merge jailbox/feature
+```
+
+Fetching never changes your branches or working tree. Branches that change
+read-only paths are left out and reported. When the sandbox is stopped, the
+fetch serves its last checked branches. Pushing to `jailbox` is refused. If
+the host repository already has a remote with that name, launch reports it and
+registers nothing. Git finds the remote through the `git-remote-jailbox`
+command the installer places beside `jailbox`; launch warns when it is not on
+`PATH`. `jailbox --clean` removes the remote and its branches, and
+`jailbox --uninstall` offers to remove the remotes of every project.
+
+Upstream operations use your user-level Git and SSH configuration and the
+credentials available where you launched the sandbox. They never prompt.
+Credentials made available later, such as an SSH agent started afterwards,
+apply from the next launch. The host repository's own settings, such as
+`includeIf "gitdir:"` rules or project credential helpers, apply only with
+`GIT_RELAY_PROJECT_CONFIG=true`, which is also needed for addresses that run
+a program, such as `ext::` or `<helper>::`.
+
+Hooks run in the sandbox as in any clone: hooks installed by project tooling
+or the home setup script apply there, hooks only in the host `.git/hooks` do
+not. The relay does not sign commits. Forwarded host commands still run in
+the host checkout and do not see the sandbox's unpublished work.
+
 ### Forward selected host commands
 
 Set `HOST_COMMAND_POLICY=jailbox.host-policy` in `jailbox.conf`. Make each
@@ -243,7 +317,9 @@ and never touches your `jailbox.conf`, containers, or images.
 jailbox --uninstall
 ```
 
-This removes the installed files and the `jailbox` command. Project
+This removes the installed files, the `jailbox` command and the
+`git-remote-jailbox` link. It lists the `jailbox` Git remotes it registered in
+host repositories and removes them only if you agree. Project
 containers and images are left in place; remove them with `jailbox --clean`
 per project (or `podman rm` / `podman rmi`) beforehand if you no longer
 want them.
@@ -286,7 +362,8 @@ jailbox
 ### Protect project files
 
 Paths the host or CI later executes deserve read-only overlays inside the
-container. List only paths that already exist in the project:
+container. Pushes and `jailbox` fetches also refuse commits that change them.
+List only paths that already exist in the project:
 
 ```conf
 READONLY_PATHS=Makefile,.husky,scripts/deploy.sh
@@ -352,6 +429,9 @@ external config directly rather than a symlinked spelling.
 | `HOME_SETUP_SCRIPT` | — | Executable project-relative script run in a newly created sandbox home |
 | `SETUP_INPUT_SCRIPT` | — | Executable project-relative host script whose stdout supplies setup input |
 | `HOST_COMMAND_POLICY` | — | Project-relative file granting selected host command invocations |
+| `GIT_RELAY` | `hold` | `hold`, `direct` or `off`; how sandbox Git reaches host remotes. See [Git in the sandbox](#use-git-in-the-sandbox) |
+| `GIT_RELAY_ALLOW` | — | Comma-separated pushes `direct` allows: `delete`, `force-default`, `tags` |
+| `GIT_RELAY_PROJECT_CONFIG` | `false` | Exact lowercase `true` applies the host repository's own Git connection settings to relayed transfers |
 | `EDITOR` | `codium`, then `code` | Editor preference (`codium` or `code`); frontend-only, file-exclusive key |
 | `EGRESS_ALLOW` | unset (unrestricted) | Comma-separated domain allowlist; enables egress control |
 | `READONLY_PATHS` | — | Comma-separated existing project paths mounted read-only |

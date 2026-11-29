@@ -116,6 +116,15 @@ or after a forwarding failure. `status`, `stop`, and `--clean`
 remain available with missing or invalid policy input. See the
 [policy syntax and usage](development.md#forward-selected-host-commands).
 
+Git relay settings use `JAILBOX_CONFIG_GIT_RELAY`,
+`JAILBOX_CONFIG_GIT_RELAY_ALLOW_0`… and `JAILBOX_CONFIG_GIT_RELAY_PROJECT_CONFIG`.
+Whether the relay applies to the project, not only the configured mode, is
+part of the configuration digest: a project that becomes a Git checkout needs
+`stop` before the next launch. With the relay, `up` creates the clone on first
+launch and registers the host review remote; `stop` keeps the clone and
+`--clean` deletes it and removes the remote. See
+[Git in the sandbox](development.md#use-git-in-the-sandbox).
+
 ## Command reference
 
 This is the complete CLI reference. Bare launch, `--no-editor`, `--config`,

@@ -2,6 +2,7 @@ package forwarding
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -976,5 +977,24 @@ func TestMatchingTimeoutNotLogged(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(fixture.state), matchLogFile)); !os.IsNotExist(err) {
 		t.Fatalf("timed out request logged: %v", err)
+	}
+}
+
+// An ordinary forwarding launch grants no Git relay authority. This guard
+// is independent of the request payload and any persistent relay cache.
+func TestRelayDisabledInCurrentForwardingLaunch(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	done := make(chan error, 1)
+	go func() {
+		defer server.Close()
+		done <- relayRequest(context.Background(), server, nil, manifest{})
+	}()
+	kind, msg, err := forwardproto.Receive(client, forwardproto.Chunk)
+	if err != nil || kind != 'F' || string(msg) != "the Git relay is not active for this sandbox" {
+		t.Fatalf("disabled relay response: %q, %q, %v", kind, msg, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

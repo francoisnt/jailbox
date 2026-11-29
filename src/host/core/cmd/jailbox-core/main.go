@@ -1,15 +1,41 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
 
 	"github.com/francoisnt/jailbox/host/core/internal/forwarding"
+	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 )
 
 func main() {
+	if filepath.Base(os.Args[0]) == "git-remote-jailbox" {
+		// Git runs remote helpers by name. The helper is this program, linked
+		// as git-remote-jailbox beside the jailbox command.
+		directory, err := os.Getwd()
+		var stateHome string
+		if err == nil {
+			stateHome, err = gitrelay.StateHome()
+		}
+		if err == nil {
+			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+			err = gitrelay.RunReviewHelper(ctx, os.Args[1:], directory, stateHome,
+				os.Stdin, os.Stdout, os.Stderr)
+			cancel()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	args := os.Args[1:]
 	if len(args) < 2 {
 		os.Exit(2)
@@ -32,7 +58,16 @@ func main() {
 			_, err = fmt.Fprint(os.Stdout, frame)
 		}
 	default:
-		if err = forwarding.Run(args[1], args[2:]); err != nil {
+		if gitrelay.IsOperation(args[1]) {
+			err = gitrelay.Run(args[1], args[2:])
+			var status gitrelay.ExitStatus
+			if errors.As(err, &status) {
+				os.Exit(int(status))
+			}
+			if err != nil {
+				err = fmt.Errorf("Git relay: %w", err)
+			}
+		} else if err = forwarding.Run(args[1], args[2:]); err != nil {
 			err = fmt.Errorf("host command forwarding: %w", err)
 		}
 	}

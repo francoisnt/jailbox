@@ -226,6 +226,10 @@ install_runtime_tree /tmp/jailbox-container/runtime/lib /usr/local/lib 0644
 install_runtime_tree /tmp/jailbox-container/program /usr/local/lib/jailbox 0755
 /usr/local/lib/jailbox/jailbox-container "${1:?missing jailbox version}" version
 
+# Git relay remotes for the sandbox project live in the read-only SSH runtime
+# mount, regenerated for each sandbox. Git ignores a missing include file.
+git config --system --add include.path /run/jailbox-sshd/gitconfig
+
 # Reapply the prefix after the distribution's login profile sets its PATH.
 profile=/etc/profile.d/jailbox-forward-path.sh
 if [ -L "$profile" ] || [ -d "$profile" ]; then

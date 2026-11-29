@@ -25,6 +25,7 @@ installer_bash=bash
 if [[ $(uname -s) == Darwin ]]; then installer_bash=/bin/bash; fi
 for mask in 0022 0002; do
     (umask "$mask"; "$installer_bash" "$bundle/install.sh" > "$tmp/install.log" 2>&1)
+    [[ -L "$JAILBOX_BIN_DIR/git-remote-jailbox" && $(readlink "$JAILBOX_BIN_DIR/git-remote-jailbox") == "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
     cmp "$bundle/container/runtime/lib/jailbox/future.data" "$JAILBOX_INSTALL_DIR/container/runtime/lib/jailbox/future.data"
     cmp "$bundle/README.md" "$JAILBOX_INSTALL_DIR/README.md"
     diff -r "$bundle/docs" "$JAILBOX_INSTALL_DIR/docs"
@@ -154,6 +155,7 @@ exec /bin/mv "$@"
 STUB
 cat > "$tmp/tools/ln" <<'STUB'
 #!/bin/bash
+case "${@: -1}" in */git-remote-jailbox) exec /bin/ln "$@" ;; esac
 exit 24
 STUB
 chmod 755 "$tmp/tools/mv" "$tmp/tools/ln"
@@ -172,6 +174,12 @@ for mask in 0022 0002; do
     fi
     grep -Fq 'could not publish the jailbox command' "$tmp/out"
     [[ ! -L "$tmp/alternate-bin/jailbox" ]]
+    [[ ! -L "$tmp/alternate-bin/git-remote-jailbox" ]]
     assert_preserved_install
 done
+ln -s "$tmp/user-owned-helper" "$tmp/alternate-bin/git-remote-jailbox"
+if JAILBOX_BIN_DIR="$tmp/alternate-bin" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/out" 2>&1; then exit 1; fi
+grep -Fq 'not an owned jailbox Git review command' "$tmp/out"
+[[ $(readlink "$tmp/alternate-bin/git-remote-jailbox") == "$tmp/user-owned-helper" ]]
+assert_preserved_install
 echo 'PASS: recursive packaging/installation and preservation after failed updates'

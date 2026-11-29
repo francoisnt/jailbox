@@ -1,0 +1,252 @@
+package gitrelay
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/francoisnt/jailbox/internal/forwardproto"
+)
+
+// RunReviewHelper implements the native read-only Git remote-helper protocol
+// for the host review remote. It never accepts a command or repository path
+// from Git's transfer stream. Each fetch refreshes the checked snapshot from
+// a running sandbox, or serves the last checked snapshot when it is stopped.
+func RunReviewHelper(ctx context.Context, args []string, directory, stateHome string, input io.Reader, output, diagnostics io.Writer) error {
+	if len(args) != 2 || !filepath.IsAbs(directory) || !filepath.IsAbs(stateHome) {
+		return errors.New("invalid Git review remote invocation")
+	}
+	id := strings.TrimPrefix(args[1], "jailbox::")
+	if !projectIDPattern.MatchString(id) {
+		return errors.New("invalid Git review project identity")
+	}
+	state, err := OpenStateLayout(filepath.Join(stateHome, "jailbox", "projects", id, "git-relay"))
+	if err != nil {
+		return err
+	}
+	lock, err := state.CacheLock(ctx, ServedCache, "", reviewLockNotice(diagnostics))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	ctx = superviseTransfers(ctx, lock)
+	receipt, err := state.ReadReviewReceipt()
+	if err != nil || receipt == nil || receipt.Remote() != (ReviewRemote{Name: args[0], Address: "jailbox::" + id}) {
+		return errors.New("Git review remote is not registered for this project")
+	}
+	project, err := filepath.EvalSymlinks(string(receipt.Project))
+	if err != nil {
+		return errors.New("host Git review checkout is unavailable")
+	}
+	m, err := state.readManifest()
+	if err != nil {
+		return err
+	}
+	git := string(m.Git)
+	if atOrBelow(git, project) || atOrBelow(git, state.root) {
+		return errors.New("unsafe host Git executable for review")
+	}
+	version, err := gitCommand(ctx, git, directory, "", "--version").Output()
+	if err != nil || !supportedGitVersion(string(version)) {
+		return errors.New("host Git 2.34 or newer is required for review")
+	}
+	top, err := gitCommand(ctx, git, directory, "", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return errors.New("could not identify host Git review checkout")
+	}
+	root, err := filepath.EvalSymlinks(strings.TrimSuffix(string(top), "\n"))
+	if err != nil || root != project {
+		return errors.New("Git review remote belongs to a different host checkout")
+	}
+	owned, err := ownsRemote(ctx, git, project, receipt.Remote())
+	if err != nil || !owned {
+		return errors.New("host Git review registration has changed")
+	}
+	reader := bufio.NewReader(input)
+	for {
+		line, err := reader.ReadString('\n')
+		if err == io.EOF && line == "" {
+			return nil
+		}
+		if err != nil {
+			return errors.New("could not read Git review helper request")
+		}
+		switch line {
+		case "capabilities\n":
+			if _, err := io.WriteString(output, "connect\n\n"); err != nil {
+				return err
+			}
+		case "connect git-receive-pack\n":
+			return errors.New("the jailbox review remote is read-only")
+		case "connect git-upload-pack\n":
+			return serveReview(ctx, git, project, state, m, reader, output, diagnostics)
+		case "\n":
+			return nil
+		default:
+			return errors.New("unsupported Git review helper request")
+		}
+	}
+}
+
+func serveReview(ctx context.Context, git, project string, state StateLayout, m LaunchManifest, input io.Reader, output, diagnostics io.Writer) error {
+	// RunReviewHelper holds the review lock across the manifest read, refresh,
+	// publication and upload-pack.
+	checkout := m.checkout()
+	for _, kind := range []CacheKind{IncomingCache, ServedCache} {
+		if err := state.ensureCache(ctx, git, checkout, kind, ""); err != nil {
+			return err
+		}
+	}
+	incoming, err := state.CachePath(IncomingCache, "")
+	if err != nil {
+		return err
+	}
+	served, err := state.CachePath(ServedCache, "")
+	if err != nil {
+		return err
+	}
+	defer maintainCache(ctx, git, incoming, diagnostics)
+	defer maintainCache(ctx, git, served, diagnostics)
+	note := ""
+	currentGeneration, generationErr := sshGeneration(string(m.SSHConfig))
+	if generationErr != nil && !os.IsNotExist(generationErr) {
+		return errors.New("could not inspect the sandbox's SSH generation")
+	}
+	if _, err := os.Lstat(string(m.SSHConfig)); os.IsNotExist(err) || os.IsNotExist(generationErr) ||
+		currentGeneration != m.SSHGeneration {
+		note = "Sandbox stopped or Git relay inactive; serving its last checked branches, which may be older than its latest work."
+	} else if err != nil {
+		return errors.New("could not inspect the sandbox's SSH state")
+	} else {
+		err := refreshIncoming(ctx, git, incoming, m)
+		if err != nil && brokenHistory(ctx, git, incoming) {
+			err = state.ReplaceDamagedCache(ctx, git, checkout, IncomingCache, "")
+			if err == nil {
+				err = refreshIncoming(ctx, git, incoming, m)
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("could not refresh the sandbox's branches; no new review state was published")
+		}
+		destination, err := hostHistory(ctx, git, project, incoming, string(m.Review))
+		if err != nil {
+			return err
+		}
+		refused, err := PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy())
+		if err != nil && brokenHistory(ctx, git, served) {
+			err = state.ReplaceDamagedCache(ctx, git, checkout, ServedCache, "")
+			if err == nil {
+				refused, err = PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy())
+			}
+		}
+		if err != nil {
+			return err
+		}
+		for _, branch := range refused {
+			fmt.Fprintf(diagnostics, "jailbox: not serving branch %s: %s\n",
+				strconv.Quote(strings.TrimPrefix(branch.Ref, "refs/heads/")), protectionReason(branch.Violations))
+		}
+	}
+	if _, err := branchTips(ctx, git, served); err != nil {
+		return err
+	}
+	if err := requireChecked(served); err != nil {
+		return err
+	}
+	if note != "" {
+		fmt.Fprintln(diagnostics, note)
+	}
+	// An empty line acknowledges the connect request. From this point the
+	// stream is native Git traffic, with no intermediary line processing.
+	if _, err := io.WriteString(output, "\n"); err != nil {
+		return err
+	}
+	cmd := gitCommand(ctx, git, served, "", "--no-replace-objects", "upload-pack", served)
+	if os.Getenv("GIT_PROTOCOL") == "version=2" {
+		cmd.Env = append(cmd.Env, "GIT_PROTOCOL=version=2")
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, diagnostics
+	if err := cmd.Run(); err != nil {
+		return errors.New("could not serve checked Git review history")
+	}
+	return nil
+}
+
+// refreshIncoming copies the sandbox clone's branches over jailbox SSH into
+// private incoming storage. Git upload-pack runs in the sandbox; host Git
+// never reads the clone or its configuration. A failed fetch changes nothing.
+func refreshIncoming(ctx context.Context, git, incoming string, m LaunchManifest) error {
+	if m.Container == "" || strings.ContainsAny(m.Container, " %\x00") {
+		return errors.New("invalid sandbox SSH host name")
+	}
+	url := "ext::ssh -F " + extArgument(string(m.SSHConfig)) + " -T -o BatchMode=yes -o ConnectTimeout=5 " +
+		m.Container + " git-upload-pack " + forwardproto.Project
+	fetch := gitCommand(ctx, git, incoming, "ext", "-c", "protocol.ext.allow=always", "--git-dir="+incoming,
+		"fetch", "--quiet", "--atomic", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules",
+		url, "+refs/heads/*:refs/heads/*")
+	return fetch.Run()
+}
+
+// hostHistory obtains the host's current destination tips, excluding this
+// review remote. A host tip may have advanced beyond the sandbox; excluding
+// only tips already present would recheck old shared history. Copy missing
+// trusted host tips into private incoming storage without publishing refs.
+func hostHistory(ctx context.Context, git, project, incoming, review string) ([]string, error) {
+	output, err := gitCommand(ctx, git, project, "", "--no-replace-objects", "for-each-ref",
+		"--format=%(objectname) %(objecttype) %(*objectname) %(*objecttype) %(refname)", "refs/heads/", "refs/tags/", "refs/remotes/").Output()
+	if err != nil {
+		return nil, errors.New("could not list host repository history")
+	}
+	var tips []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(output), "\n"), "\n") {
+		fields := strings.SplitN(line, " ", 5)
+		if len(fields) != 5 || review != "" && strings.HasPrefix(fields[4], "refs/remotes/"+review+"/") {
+			continue
+		}
+		id := ""
+		if fields[1] == "commit" {
+			id = fields[0]
+		} else if fields[3] == "commit" {
+			id = fields[2]
+		}
+		if validObjectID(id) && !slices.Contains(tips, id) {
+			tips = append(tips, id)
+		}
+	}
+	if len(tips) == 0 {
+		return nil, nil
+	}
+	present, err := localGit(ctx, git, incoming, strings.Join(tips, "\n")+"\n", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(present), "\n"), "\n") {
+		id, kind, ok := strings.Cut(line, " ")
+		if !ok || !validObjectID(id) || (kind != "commit" && kind != "missing") {
+			return nil, errors.New("could not establish the host's existing Git history")
+		}
+		if kind == "missing" {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) != 0 {
+		fetch := gitCommand(ctx, git, incoming, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
+			"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", project)
+		fetch.Stdin = strings.NewReader(strings.Join(missing, "\n") + "\n")
+		if err := fetch.Run(); err != nil {
+			return nil, errors.New("could not copy the host's existing Git history")
+		}
+	}
+	return tips, nil
+}

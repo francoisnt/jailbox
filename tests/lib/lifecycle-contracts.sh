@@ -13,7 +13,7 @@ declare -A LIFECYCLE_COMMAND_CONTRACTS=(
     [up]=launch [stop]=stop [--clean]=clean
 )
 declare -A LIFECYCLE_FAULT_SCENARIOS=(
-    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding' [stop]='false true' [--clean]='false true'
+    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding git-relay-new git-relay-existing git-relay-repair' [stop]='false true' [--clean]='false true git-relay'
 )
 # Long sweeps run as several jobs, possibly on different machines. Each piece
 # records its own trace and takes one contiguous share of the selected steps;
@@ -32,6 +32,7 @@ declare -A LIFECYCLE_FAULT_COVERED_BY=(
     [up:new-ephemeral]=up:none [stop:true]=stop:false
     [--clean:true]=--clean:false [--clean:false]=stop:false
     [up:resume]=- [up:plain-network]=- [up:home-setup]=- [up:host-forwarding]=-
+    [up:git-relay-new]=- [up:git-relay-existing]=- [up:git-relay-repair]=- [--clean:git-relay]=-
 )
 
 validate_lifecycle_contracts() {
@@ -92,6 +93,14 @@ lifecycle_fault_event_applies() {
         launch:resume) [[ "$event" = podman\ start\ * ]] ;;
         launch:plain-network) [[ "$event" = podman\ network\ create\ * && "$event" = *-net ]] ;;
         launch:host-forwarding) [[ "$event" = jailbox-core\ dev\ * ]] ;;
+        launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
+            [[ "$event" = jailbox-core\ dev\ git-clone\ * || "$event" = jailbox-core\ dev\ git-prepare\ * ||
+                "$event" = git\ *\ clone\ * || "$event" = git\ remote\ add\ jailbox\ jailbox::* || ( "$event" = mkdir\ * && "$event" = */git-relay ) ||
+                "$event" = podman\ run\ *\ --cidfile\ * ]]
+            ;;
+        clean:git-relay)
+            [[ "$event" = jailbox-core\ dev\ git-clean\ * || "$event" = rm\ -rf\ --\ * ]]
+            ;;
         launch:home-setup) [[ "$event" = ssh\ *jailbox-container*exec* || "$event" = mv\ *home-setup-complete* ]] ;;
         # From home creation on, the temporary home exists and recovery must
         # delete it, unlike the persistent home of the covering sweep.
@@ -133,6 +142,28 @@ lifecycle_fault_requirements() {
             requirements=(
                 'forwarding-policy-publication|1|^jailbox-core dev publish '
                 'forwarding-transport-start|1|^jailbox-core dev start '
+            )
+            ;;
+        launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
+            requirements=(
+                'clone-preparation|1|^jailbox-core dev git-clone '
+                'relay-cache-and-registration|1|^jailbox-core dev git-prepare '
+                'post-registration-launch|1|^podman run .* --cidfile '
+            )
+            if [[ "$policy" != git-relay-existing ]]; then
+                requirements+=('review-remote-creation|1|^git remote add jailbox jailbox::')
+            fi
+            if [[ "$policy" = git-relay-new ]]; then
+                requirements+=(
+                    'relay-directory|1|^mkdir .* /.*git-relay$'
+                    'unpublished-clone|1|^git .* clone .*--no-local'
+                )
+            fi
+            ;;
+        clean:git-relay)
+            requirements=(
+                'review-remote-removal|1|^jailbox-core dev git-clean '
+                'clone-and-cache-removal|1|^rm -rf -- .*/projects/[[:xdigit:]]+$'
             )
             ;;
         launch:home-setup)

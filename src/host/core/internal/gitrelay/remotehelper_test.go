@@ -1,0 +1,168 @@
+package gitrelay
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The test executable stands in for three host programs: Git runs it as the
+// native git-remote-jailbox helper, as the mirror's proc-receive hook, and,
+// through an ext:: address, as the sandbox side of the forwarding socket.
+// Each role runs the production implementation.
+func TestMain(m *testing.M) {
+	ctx := context.Background()
+	var err error
+	switch {
+	case filepath.Base(os.Args[0]) == "git-remote-jailbox":
+		var directory string
+		if directory, err = os.Getwd(); err == nil {
+			err = RunReviewHelper(ctx, os.Args[1:], directory, os.Getenv("XDG_STATE_HOME"), os.Stdin, os.Stdout, os.Stderr)
+		}
+	case len(os.Args) == 3 && os.Args[2] == "git-proc-receive":
+		err = ProcReceive(ctx, os.Stdin, os.Stdout)
+	case len(os.Args) == 4 && os.Args[1] == "relay-transfer":
+		// The transfer runs in the launch environment, not the sandbox Git's.
+		os.Setenv("GIT_CONFIG_GLOBAL", os.Getenv("RELAY_TEST_GLOBAL"))
+		err = Transfer(ctx, os.Getenv("RELAY_TEST_DIR"), os.Args[2], os.Args[3], os.Stdin, os.Stdout, os.Stderr)
+		if status, ok := err.(ExitStatus); ok {
+			os.Exit(int(status))
+		}
+	default:
+		os.Exit(m.Run())
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// fakeSSH replaces ssh on PATH: it runs upload-pack in the disposable clone
+// that stands in for the sandbox project.
+func fakeSSH(t *testing.T, root, git, clone string) {
+	t.Helper()
+	bin := filepath.Join(root, "fake-ssh-bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("#!/bin/sh\nexec '%s' upload-pack '%s'\n", git, clone)
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestNativeReviewRemote(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	ctx := context.Background()
+	clone := r.state.ClonePath()
+	bin := filepath.Join(r.root, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(self, filepath.Join(bin, "git-remote-jailbox")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("XDG_STATE_HOME", r.stateHome)
+	client := func(args ...string) (string, error) {
+		cmd := gitCommand(ctx, r.git, r.project, "jailbox", args...)
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	// Stopped (no SSH generation) before any checked snapshot exists.
+	if output, err := client("fetch", "jailbox"); err == nil || !strings.Contains(output, "no checked Git review state") {
+		t.Fatalf("unchecked empty cache: %v, %s", err, output)
+	}
+	r.sandbox(clone, "checkout", "-q", "-b", "work")
+	r.write(clone, "tracked", "sandbox work")
+	r.sandbox(clone, "commit", "-qam", "work")
+	good := r.sandbox(clone, "rev-parse", "HEAD")
+	r.sandbox(clone, "checkout", "-q", "-b", "refused")
+	r.write(clone, "protected", "unchecked change")
+	r.sandbox(clone, "commit", "-qam", "refused")
+	bad := r.sandbox(clone, "rev-parse", "HEAD")
+	// Running: a fetch copies the sandbox branches and serves checked ones.
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fakeSSH(t, r.root, r.git, clone)
+	output, err := client("fetch", "jailbox")
+	if err != nil || !strings.Contains(output, `not serving branch "refused"`) || !strings.Contains(output, `"protected"`) {
+		t.Fatalf("live review fetch: %v, %s", err, output)
+	}
+	if got := r.run(r.project, "rev-parse", "refs/remotes/jailbox/work"); got != good {
+		t.Errorf("checked tracking tip = %s, want %s", got, good)
+	}
+	if got := r.run(r.project, "rev-parse", "HEAD"); got != r.base {
+		t.Error("review fetch changed the host branch")
+	}
+	if _, err := client("cat-file", "-e", bad); err == nil {
+		t.Error("refused object reached the host repository")
+	}
+	if output, err := client("push", "jailbox", "main"); err == nil || !strings.Contains(output, "read-only") {
+		t.Fatalf("review push refusal: %v, %s", err, output)
+	}
+	// Stopped: the last checked snapshot is served with a note.
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(clone, "checkout", "-q", "work")
+	r.write(clone, "tracked", "newer work")
+	r.sandbox(clone, "commit", "-qam", "newer")
+	if output, err := client("fetch", "jailbox"); err != nil || !strings.Contains(output, "Sandbox stopped") {
+		t.Fatalf("stopped review fetch: %v, %s", err, output)
+	}
+	if got := r.run(r.project, "rev-parse", "refs/remotes/jailbox/work"); got != good {
+		t.Errorf("stopped fetch served unchecked work: %s", got)
+	}
+	// A later SSH generation with no relay cannot replace the previous
+	// sandbox's checked history. Only the matching generation is live.
+	keyPath := filepath.Join(filepath.Dir(r.sshConfig), "key.pub")
+	originalKey, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, []byte("different launch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := client("fetch", "jailbox"); err != nil || !strings.Contains(output, "relay inactive") {
+		t.Fatalf("review from an inactive generation: %v, %s", err, output)
+	}
+	if got := r.run(r.project, "rev-parse", "refs/remotes/jailbox/work"); got != good {
+		t.Error("inactive generation replaced checked review state")
+	}
+	if err := os.WriteFile(keyPath, originalKey, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Running again: deleted sandbox branches are pruned.
+	r.sandbox(clone, "checkout", "-q", "main")
+	r.sandbox(clone, "branch", "-qD", "refused", "work")
+	if output, err := client("fetch", "--prune", "jailbox"); err != nil {
+		t.Fatalf("native review prune: %v, %s", err, output)
+	}
+	if refs := r.run(r.project, "for-each-ref", "--format=%(refname)", "refs/remotes/jailbox/"); refs != "refs/remotes/jailbox/main" {
+		t.Errorf("review refs after prune: %q", refs)
+	}
+	// --clean removes the remote and its tracking refs.
+	if err := RemoveReview(ctx, r.state.root, r.git, os.Stderr); err != nil {
+		t.Fatal(err)
+	}
+	if remotes := r.run(r.project, "remote"); strings.Contains(remotes, "jailbox") {
+		t.Errorf("review remote remains: %q", remotes)
+	}
+	if refs := r.run(r.project, "for-each-ref", "refs/remotes/jailbox/"); refs != "" {
+		t.Errorf("review refs remain: %q", refs)
+	}
+}

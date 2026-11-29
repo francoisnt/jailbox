@@ -88,6 +88,7 @@ smoke_install_update_uninstall() {
     diff -r docs "$tmp/share/jailbox/docs"
     cmp src/install.sh "$tmp/share/jailbox/install.sh"
     test -x "$tmp/share/jailbox/libexec/jailbox-core"
+    test -L "$tmp/bin/git-remote-jailbox"
     test -x "$tmp/share/jailbox/libexec/linux-amd64/jailbox-container"
     test -x "$tmp/share/jailbox/libexec/linux-arm64/jailbox-container"
     test ! -e "$tmp/share/jailbox/go.mod"
@@ -145,6 +146,7 @@ smoke_install_update_uninstall() {
     JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" "$tmp/share/jailbox/install.sh" --uninstall
     test ! -e "$tmp/share/jailbox"
     test ! -e "$tmp/bin/jailbox"
+    test ! -L "$tmp/bin/git-remote-jailbox"
 }
 
 refuse_unmanaged_update_target() {

@@ -28,6 +28,7 @@ declare -A DIGEST_ARRAY_MODES=(
     [READONLY_PATHS]=ordered
     [WRITABLE_PATHS]=ordered
     [HIDDEN_PATHS]=ordered
+    [GIT_RELAY_ALLOW]=set
 )
 
 validate_digest_api_mapping() {
@@ -164,6 +165,9 @@ config_digest_stream() {
         is_config_digest_value "$FORWARD_POLICY_DIGEST" || die "internal error: missing host command policy digest"
         printf 'host-command-policy\t%s\n' "$FORWARD_POLICY_DIGEST"
     fi
+    # Whether the relay applies decides the project mount, independently of
+    # the configured mode: the host project can become a Git checkout.
+    printf 'git-relay\t%s\n' "${GIT_RELAY_ACTIVE:-false}"
     config_digest_containerfile_record "$mode"
 }
 
