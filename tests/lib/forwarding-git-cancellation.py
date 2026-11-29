@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that disconnecting a real sandbox transfer ends its host Git process."""
+"""Check that disconnecting or interrupting a sandbox transfer ends its host Git process."""
 
 import os
 import select
@@ -63,14 +63,14 @@ def check_relay(config, container, upstream, pid_file):
     pid_file.unlink(missing_ok=True)
     hook.write_text(
         "#!/bin/sh\nprintf '%s\\n' \"$$\" > " + shlex.quote(str(pid_file))
-        + "\nwhile :; do sleep 1; done\n"
+        + "\nsleep 60\nexit 1\n"
     )
     hook.chmod(0o700)
     try:
         with subprocess.Popen(
-            ["ssh", "-T", "-F", config, container,
+            ["ssh", "-tt", "-F", config, container,
              "cd /home/jailbox/project && exec git push origin HEAD:refs/heads/cancelled"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ) as client:
             deadline = time.monotonic() + 15
             try:
@@ -82,13 +82,25 @@ def check_relay(config, container, upstream, pid_file):
                 identity = running_identity(pid)
                 if identity is None:
                     raise RuntimeError("destination stopped before interruption")
-            finally:
-                client.terminate()
+                # Interrupt the remote foreground process group, as a user
+                # pressing Ctrl-C would. Killing a non-PTY SSH client alone
+                # need not terminate a silent remote command.
+                client.stdin.write(b"\x03")
+                client.stdin.flush()
                 try:
-                    client.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    client.kill()
-                    client.wait(timeout=5)
+                    status = client.wait(timeout=10)
+                except subprocess.TimeoutExpired as exc:
+                    raise RuntimeError("sandbox push did not exit after Ctrl-C") from exc
+                if status == 0:
+                    raise RuntimeError("interrupted sandbox push reported success")
+            finally:
+                if client.poll() is None:
+                    client.terminate()
+                    try:
+                        client.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        client.kill()
+                        client.wait(timeout=5)
         deadline = time.monotonic() + 10
         while running_identity(pid) == identity:
             if time.monotonic() >= deadline:

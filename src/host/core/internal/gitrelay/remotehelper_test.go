@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -27,6 +30,14 @@ func TestMain(m *testing.M) {
 	case len(os.Args) == 4 && os.Args[1] == "relay-transfer":
 		// The transfer runs in the launch environment, not the sandbox Git's.
 		os.Setenv("GIT_CONFIG_GLOBAL", os.Getenv("RELAY_TEST_GLOBAL"))
+		ctx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		defer cancel()
+		if ready := os.Getenv("RELAY_TEST_TRANSFER_PID"); ready != "" {
+			if err := os.WriteFile(ready, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
 		err = Transfer(ctx, os.Getenv("RELAY_TEST_DIR"), os.Args[2], os.Args[3], os.Stdin, os.Stdout, os.Stderr)
 		if status, ok := err.(ExitStatus); ok {
 			os.Exit(int(status))
