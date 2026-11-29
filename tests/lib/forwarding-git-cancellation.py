@@ -55,8 +55,8 @@ def check(config, container, pid_file):
         time.sleep(0.05)
 
 
-def check_relay(config, container, upstream, pid_file):
-    """Interrupt a normal push while its disposable destination is waiting."""
+def check_relay_push(config, container, upstream, pid_file, disconnect=False):
+    """Interrupt a push while its disposable destination is waiting."""
     hook = upstream / "hooks" / "pre-receive"
     if hook.exists():
         raise RuntimeError("fixture already has a pre-receive hook")
@@ -67,10 +67,12 @@ def check_relay(config, container, upstream, pid_file):
     )
     hook.chmod(0o700)
     try:
-        with subprocess.Popen(
-            ["ssh", "-tt", "-F", config, container,
-             "cd /home/jailbox/project && exec git push origin HEAD:refs/heads/cancelled"],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        remote = "'ext::/tmp/jailbox-relay-disconnect/client %S'" if disconnect else "origin"
+        branch = "disconnected" if disconnect else "cancelled"
+        with pid_file.with_suffix(f".{branch}.log").open("wb") as output, subprocess.Popen(
+            ["ssh", "-T" if disconnect else "-tt", "-F", config, container,
+             f"cd /home/jailbox/project && exec git push {remote} HEAD:refs/heads/{branch}"],
+            stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
         ) as client:
             deadline = time.monotonic() + 15
             try:
@@ -82,15 +84,30 @@ def check_relay(config, container, upstream, pid_file):
                 identity = running_identity(pid)
                 if identity is None:
                     raise RuntimeError("destination stopped before interruption")
-                # Interrupt the remote foreground process group, as a user
-                # pressing Ctrl-C would. Killing a non-PTY SSH client alone
-                # need not terminate a silent remote command.
-                client.stdin.write(b"\x03")
-                client.stdin.flush()
+                if disconnect:
+                    # The fixture records the PID before exec, so this targets
+                    # only its own actual relay client, not the SSH connection
+                    # or other processes in the container.
+                    subprocess.run(
+                        ["ssh", "-T", "-F", config, container, "sh -s"],
+                        input=b'''set -eu
+pid=$(cat /tmp/jailbox-relay-disconnect/pid)
+case "$pid" in ''|*[!0-9]*) exit 1;; esac
+test "$(readlink "/proc/$pid/exe")" = /usr/local/lib/jailbox/jailbox-container
+kill -KILL "$pid"
+''',
+                        check=True, timeout=10,
+                    )
+                else:
+                    # Interrupt the remote foreground process group, as a user
+                    # pressing Ctrl-C would. Killing a non-PTY SSH client alone
+                    # need not terminate a silent remote command.
+                    client.stdin.write(b"\x03")
+                    client.stdin.flush()
                 try:
                     status = client.wait(timeout=10)
                 except subprocess.TimeoutExpired as exc:
-                    raise RuntimeError("sandbox push did not exit after Ctrl-C") from exc
+                    raise RuntimeError("sandbox push did not exit after interruption") from exc
                 if status == 0:
                     raise RuntimeError("interrupted sandbox push reported success")
             finally:
@@ -108,6 +125,30 @@ def check_relay(config, container, upstream, pid_file):
             time.sleep(0.05)
     finally:
         hook.unlink()
+
+
+def check_relay(config, container, upstream, pid_file):
+    check_relay_push(config, container, upstream, pid_file)
+    # Use native Git's ext transport with a fixture that records its own PID
+    # then execs the unmodified relay client with the usual arguments.
+    ssh = ["ssh", "-T", "-F", config, container]
+    subprocess.run(
+        ssh + ["umask 077; mkdir /tmp/jailbox-relay-disconnect"],
+        check=True, timeout=10,
+    )
+    try:
+        subprocess.run(
+            ssh + ["cat > /tmp/jailbox-relay-disconnect/client && chmod 700 /tmp/jailbox-relay-disconnect/client"],
+            input=b'''#!/bin/sh
+set -eu
+printf '%s\\n' "$$" > /tmp/jailbox-relay-disconnect/pid
+exec /usr/local/lib/jailbox/jailbox-container dev git origin "$1"
+''',
+            check=True, timeout=10,
+        )
+        check_relay_push(config, container, upstream, pid_file, disconnect=True)
+    finally:
+        subprocess.run(ssh + ["rm -rf /tmp/jailbox-relay-disconnect"], check=True, timeout=10)
 
 
 if __name__ == "__main__":

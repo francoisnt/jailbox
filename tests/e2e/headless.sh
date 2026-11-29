@@ -667,7 +667,7 @@ assert_home_setup() (
 # uses a disposable identity and no real user configuration. The checkout's
 # git-remote-jailbox link serves the host review remote.
 assert_git_relay() (
-    local project=$1 prefix=$2 image=$3 log=$4 key upstream tip blob search
+    local project=$1 prefix=$2 image=$3 log=$4 key upstream tip blob search container_id
     local cli="$JAILBOX_DIR/src/jailbox"
     mkdir -p "$log" || return 1
     cd "$project" || return 1
@@ -677,8 +677,10 @@ assert_git_relay() (
     local -a sandbox=(podman exec -w /home/jailbox/project "$prefix")
     local -a direct=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_GIT_RELAY=direct
         JAILBOX_CONFIG_READONLY_PATHS_0=protected JAILBOX_CONFIG_EPHEMERAL_HOME=true
+        JAILBOX_CONFIG_HIDDEN_PATHS_0=relay-hidden-file JAILBOX_CONFIG_HIDDEN_PATHS_1=relay-hidden-dir
         JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-setup/home.sh "$cli")
     local -a hold=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_READONLY_PATHS_0=protected
+        JAILBOX_CONFIG_HIDDEN_PATHS_0=relay-hidden-file JAILBOX_CONFIG_HIDDEN_PATHS_1=relay-hidden-dir
         JAILBOX_CONFIG_WRITABLE_PATHS_0=lane JAILBOX_CONFIG_EPHEMERAL_HOME=true
         JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-setup/home.sh "$cli")
     # Previous test phases may have left a persistent home. The relay
@@ -687,14 +689,16 @@ assert_git_relay() (
     printf '[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n' > "$log/gitconfig" || return 1
     upstream="$log/upstream.git"
     "${host[@]}" git init -q --bare -b main "$upstream" || return 1
-    # This stage reuses the Git checkout prepared by the earlier fixture.
-    # Reinitializing it with -b would leave its existing branch unchanged.
-    "${host[@]}" git branch -M main || return 1
+    "${host[@]}" git init -q || return 1
     printf 'host policy\n' > protected || return 1
+    printf 'hidden file fixture\n' > relay-hidden-file || return 1
+    mkdir relay-hidden-dir || return 1
+    printf 'hidden directory fixture\n' > relay-hidden-dir/marker || return 1
     mkdir lane || return 1
     printf 'base\n' > lane/work || return 1
     "${host[@]}" git add -A || return 1
     "${host[@]}" git commit -qm fixture || return 1
+    "${host[@]}" git branch -M main || return 1
     "${host[@]}" git remote add origin "$upstream" || return 1
     "${host[@]}" git push -q -u origin main || return 1
     printf 'uncommitted host work\n' > host-only || return 1
@@ -709,6 +713,15 @@ assert_git_relay() (
     [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = host-input ]] || return 1
     if "${sandbox[@]}" /bin/sh -c 'printf x >> relay-setup/home.sh' 2>/dev/null; then return 1; fi
     if "${sandbox[@]}" /bin/sh -c 'printf x >> protected' 2>/dev/null; then return 1; fi
+    # Native masking exposes a null device for files and an empty directory.
+    # The tracked content remains in Git history; these are filesystem checks.
+    # shellcheck disable=SC2016 # Expanded by the sandbox shell.
+    "${sandbox[@]}" /bin/sh -c 'test -c relay-hidden-file &&
+        test ! -s relay-hidden-file && test -d relay-hidden-dir &&
+        contents=$(ls -A relay-hidden-dir) && test -z "$contents"' || return 1
+    if "${sandbox[@]}" /bin/sh -c 'printf x > relay-hidden-dir/marker' 2>/dev/null; then return 1; fi
+    [[ $(cat relay-hidden-file) = 'hidden file fixture' &&
+        $(cat relay-hidden-dir/marker) = 'hidden directory fixture' ]] || return 1
     "${sandbox[@]}" git fetch -q origin || return 1
     "${sandbox[@]}" /bin/sh -c 'git checkout -q -b relay &&
         dd if=/dev/urandom of=work bs=1048576 count=4 2>/dev/null && git add work &&
@@ -718,7 +731,9 @@ assert_git_relay() (
     cmp -s "$log/sandbox-work" "$log/published-work" || return 1
     python3 "$JAILBOX_DIR/tests/lib/forwarding-git-cancellation.py" \
         "$(jailbox_ssh_config "$project")" "$prefix" "$upstream" "$log/relay-cancel.pid" || return 1
-    if "${host[@]}" git --git-dir="$upstream" rev-parse -q --verify refs/heads/cancelled >/dev/null; then return 1; fi
+    for key in cancelled disconnected; do
+        if "${host[@]}" git --git-dir="$upstream" rev-parse -q --verify "refs/heads/$key" >/dev/null; then return 1; fi
+    done
     "${sandbox[@]}" git fetch -q origin || return 1
     tip=$("${sandbox[@]}" git rev-parse HEAD) || return 1
     [[ $("${host[@]}" git --git-dir="$upstream" rev-parse refs/heads/relay) = "$tip" ]] || return 1
@@ -737,8 +752,19 @@ assert_git_relay() (
     "${host[@]}" git fetch -q jailbox || return 1
     [[ $("${host[@]}" git rev-parse refs/remotes/jailbox/relay) = "$tip" ]] || return 1
     [[ $("${host[@]}" git symbolic-ref HEAD) = refs/heads/main ]] || return 1
-    # Uncommitted clone work survives stop and up; hold refuses pushes.
+    # Reusing a running relay preserves its generation and live connection.
+    # An externally stopped container cannot reuse its forwarding channel:
+    # explicit jailbox stop/up recovers it without deleting clone work.
     "${sandbox[@]}" /bin/sh -c 'printf kept > uncommitted' || return 1
+    container_id=$(podman container inspect "$prefix" --format '{{.Id}}') || return 1
+    "${direct[@]}" up > "$log/reuse" 2>&1 || { cat "$log/reuse" >&2; return 1; }
+    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
+    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
+    "${sandbox[@]}" git fetch -q origin || return 1
+    podman stop "$prefix" >/dev/null || return 1
+    if "${direct[@]}" up > "$log/resume" 2>&1; then return 1; fi
+    grep -Fq 'host forwarding is unavailable for the current container generation' "$log/resume" || return 1
+    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
     "${host[@]}" "$cli" stop || return 1
     "${host[@]}" git fetch jailbox > "$log/stopped" 2>&1 || return 1
     grep -Fq 'Sandbox stopped' "$log/stopped" || return 1
@@ -746,6 +772,10 @@ assert_git_relay() (
     printf '#!/bin/sh\nprintf changed-host-input > "$HOME/relay-marker"\n' > relay-setup/home.sh || return 1
     "${hold[@]}" up > "$log/up-hold" 2>&1 || { cat "$log/up-hold" >&2; return 1; }
     [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
+    # shellcheck disable=SC2016 # Expanded by the sandbox shell.
+    "${sandbox[@]}" /bin/sh -c 'test -c relay-hidden-file &&
+        test ! -s relay-hidden-file && test -d relay-hidden-dir &&
+        contents=$(ls -A relay-hidden-dir) && test -z "$contents"' || return 1
     # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
     [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = changed-host-input ]] || return 1
     # Writable lanes leave tracked files protected while the private clone's
@@ -758,7 +788,7 @@ assert_git_relay() (
     # --clean removes the review remote and the clone.
     "${host[@]}" "$cli" --clean || return 1
     if "${host[@]}" git remote | grep -Fxq jailbox; then return 1; fi
-    rm -rf .git protected host-only lane relay-setup
+    rm -rf .git protected host-only lane relay-setup relay-hidden-file relay-hidden-dir
 )
 
 # Use a host-owned bare fixture and a native Git client. The only host commands
