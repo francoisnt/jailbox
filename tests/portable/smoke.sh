@@ -177,7 +177,7 @@ main() {
 }
 
 refuse_failed_target_discovery() {
-    local tmp partial
+    local tmp partial real_find target
     section "failed target discovery refusal"
     new_tmp_dir tmp
     printf 'parent file\n' > "$tmp/parent"
@@ -188,14 +188,22 @@ refuse_failed_target_discovery() {
     [[ $(cat "$tmp/parent") == 'parent file' && $(readlink "$tmp/bin/jailbox") == "$tmp/original" ]]
     mkdir -p "$tmp/share/jailbox" "$tmp/tools"
     printf 'keep\n' > "$tmp/share/jailbox/user-file"
+    real_find=$(command -v find) || return 1
+    target=$(cd "$tmp/share/jailbox" && pwd -P) || return 1
     cat > "$tmp/tools/find" <<'STUB'
 #!/bin/bash
-printf '%s' "$PARTIAL"
-exit 42
+# Only fail the installation-target inspection, not the checkout build's
+# source inventory or any other legitimate use of find.
+if [[ "$1" = "$FIND_FAILURE_TARGET" ]]; then
+    printf '%s' "$PARTIAL"
+    exit 42
+fi
+exec "$REAL_FIND" "$@"
 STUB
     chmod 755 "$tmp/tools/find"
     for partial in '' user-file; do
-        if PATH="$tmp/tools:$PATH" PARTIAL="$partial" JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" ./src/install.sh > "$tmp/out" 2>&1; then return 1; fi
+        if PATH="$tmp/tools:$PATH" PARTIAL="$partial" REAL_FIND="$real_find" FIND_FAILURE_TARGET="$target" \
+            JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" ./src/install.sh > "$tmp/out" 2>&1; then return 1; fi
         grep -q 'could not inspect install target' "$tmp/out"
         [[ $(cat "$tmp/share/jailbox/user-file") == keep && $(readlink "$tmp/bin/jailbox") == "$tmp/original" ]]
     done
