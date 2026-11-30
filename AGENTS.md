@@ -217,11 +217,15 @@ remain relative to the executable. Keep both layouts covered by tests.
   series (`go 1.27` or `go 1.27.0` both mean 1.27), read by
   `scripts/go-series.sh`. Leave the directive and any `toolchain` line in
   whatever form Go's tools write. CI, releases, and the root `Containerfile`
-  use the latest patch release of that series. One gate run and one release
-  package each use a single exact Go release from `scripts/go-version.sh`.
-  A release uses the same Go version for its gates and its package.
-  Build through
-  `scripts/build-programs.sh` with the local toolchain and cgo disabled.
+  use the latest patch release of that series. Each controlled CI build uses
+  one exact Go release from `scripts/go-version.sh`; a release uses that same
+  version for its gates and package.
+  Build through `scripts/build-programs.sh` with cgo disabled. Checkout builds
+  on the host use Podman with the Go image referenced by the root
+  `Containerfile`; inside jailbox they use the development image's Go.
+  CI and release tooling select the local toolchain explicitly. The runtime
+  checkout-install smoke test exercises the separate Podman build path without
+  replacing the controlled gate binaries.
   Checkout builds stamp `dev` and write to the ignored `src/libexec/`.
 - Use `gofmt` and `go vet`. Put Go unit tests alongside their packages.
   Exclude Go sources and tests from runtime bundles. Use the standard library
@@ -261,8 +265,8 @@ tests/run editor
 ```
 
 `matrix` owns the full lifecycle state and interruption matrix. It prepares
-its required images independently; `runtime` owns container security and the
-headless CLI system test.
+its required images independently; `runtime` owns checkout installation with
+real Podman, container security and the headless CLI system test.
 
 `tests/run` with no argument runs those same five gates in order and stops at
 the first failing suite. It validates every selected gate's prerequisites
@@ -282,8 +286,9 @@ manual Mac coverage; distinguish a smoke check from a full gate.
   `tests/harness/parallel/`, and `tests/harness/exclusive/`,
   syntax checks, Go tests, cross-platform builds, release packaging, and the
   install/update/uninstall lifecycle.
-- `runtime`: wrapper-image/container security assertions and the headless CLI
-  system test. Requires Linux and Podman.
+- `runtime`: checkout installation without host Go, wrapper-image/container
+  security assertions and the headless CLI system test. Requires Linux and
+  Podman.
 - `matrix`: required Debian image preparation and the full lifecycle state and
   interruption matrix. Requires Linux, Podman and setsid.
 - `editor`: preparation of the positive wrapper images required by the selected

@@ -51,10 +51,13 @@ The installer does not install system packages or edit shell startup files.
 Release archives include the host program and the Linux programs for amd64 and
 arm64 development images. Jailbox selects the program for the development
 image's architecture, including when the host emulates that architecture.
-Go is needed only to build the programs in a source checkout. Run `bash scripts/build-programs.sh`
-before running commands that use these programs or installing with
-`bash src/install.sh`. The checkout build accepts any Go release of the series
-named in `src/go.mod`, such as 1.27.x for `go 1.27`.
+To install a source checkout, run `bash src/install.sh`. It builds missing or
+outdated programs automatically, using Podman on the host (with a running
+Podman machine on macOS) or the development image's Go inside jailbox. No host
+Go installation is needed. The build uses the Go series named in `src/go.mod`,
+such as 1.27.x for `go 1.27`. To build without installing, run
+`bash scripts/build-programs.sh`; existing binaries are replaced only after
+compilation succeeds. Release installations use prebuilt programs.
 
 ## Everyday use
 

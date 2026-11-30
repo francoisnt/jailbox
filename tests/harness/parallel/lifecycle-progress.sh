@@ -64,7 +64,7 @@ cp "$tmp/bin/podman" "$tmp/bin/setsid"
 # shellcheck disable=SC2016 # The fixture expands its own environment.
 printf '#!/bin/bash\nprintf "%%s\\n" "${FIXTURE_HOST_OS:-Linux}"\n' > "$tmp/bin/uname"
 chmod 755 "$tmp/bin/uname"
-for suite in integration/wrapper-images integration/lifecycle-state e2e/headless; do
+for suite in integration/build-checkout integration/wrapper-images integration/lifecycle-state e2e/headless; do
     # shellcheck disable=SC2016 # Generated fixture expands its own environment.
     printf '#!/bin/bash\nprintf "%%s|%%s\\n" "%s" "$*" >> "$SUITE_TRACE"\n[[ ${FIXTURE_FAILED_SUITE:-} != "%s" ]]\n' \
         "$suite" "$suite" > "$tmp/tree/tests/$suite.sh"
@@ -78,11 +78,11 @@ for option in --help -h; do
 done
 pass 'help prints without timestamps or test execution'
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime > "$tmp/output"
-[[ $(wc -l < "$SUITE_TRACE") -eq 3 ]] || fail 'default runtime build and suite count'
+[[ $(wc -l < "$SUITE_TRACE") -eq 4 ]] || fail 'default runtime build and suite count'
 if grep -q lifecycle "$SUITE_TRACE"; then fail 'matrix assertions overlap runtime'; fi
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" matrix > "$tmp/output"
-printf 'scripts/build-programs|\nintegration/wrapper-images|--prepare-only debian\nintegration/lifecycle-state|\n' > "$tmp/expected"
+printf 'scripts/build-programs|--local\nintegration/wrapper-images|--prepare-only debian\nintegration/lifecycle-state|\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'matrix must prepare only its images and run its own assertions'
 : > "$SUITE_TRACE"
 if PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime-full > "$tmp/output" 2>&1; then fail 'removed runtime-full alias accepted'; fi
@@ -91,22 +91,22 @@ pass 'runtime and matrix own separate assertions; matrix prepares its own images
 if PATH="$tmp/bin:$PATH" FIXTURE_BUILD_STATUS=42 bash "$tmp/tree/tests/run" runtime > "$tmp/output" 2>&1; then
     fail 'runtime accepted a failed helper build'
 fi
-[[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|' ]] || fail 'runtime ran after a failed helper build'
+[[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|--local' ]] || fail 'runtime ran after a failed helper build'
 : > "$SUITE_TRACE"
 if PATH="$tmp/bin:$PATH" FIXTURE_BUILD_STATUS=42 GITHUB_ACTIONS=true \
     JAILBOX_TEST_LOG_ACTIVE=false JAILBOX_TEST_LOG_SCRIPT='' \
     bash "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then
     fail 'portable accepted a failed helper build'
 fi
-[[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|' ]] || fail 'portable ran after a failed helper build'
+[[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|--local' ]] || fail 'portable ran after a failed helper build'
 logs=("$tmp/tree"/testlog/*/portable/gate.log)
 [[ ${#logs[@]} = 1 && -f "${logs[0]}" ]] || fail 'early portable failure has no uploaded gate log'
 grep -Eq 'FAIL +portable/build-programs' "${logs[0]}" || fail 'gate log lost early failure'
 : > "$SUITE_TRACE"
 GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$tmp/summary" JAILBOX_TEST_LOG_ACTIVE=false JAILBOX_TEST_LOG_SCRIPT='' \
     PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime > "$tmp/ci-output"
-grep -Fxq '| runtime | 3 | 0 | 0s |' "$tmp/summary" || \
-    grep -Eq '^\| runtime \| 3 \| 0 \| [0-9]+s \|$' "$tmp/summary"
+grep -Fxq '| runtime | 4 | 0 | 0s |' "$tmp/summary" || \
+    grep -Eq '^\| runtime \| 4 \| 0 \| [0-9]+s \|$' "$tmp/summary"
 grep -Eq '^\[[0-9:]+\] jailbox tests .* UTC$' "$tmp/ci-output"
 pass 'CI gate summary and compact UTC console timestamps'
 : > "$SUITE_TRACE"
@@ -149,19 +149,20 @@ PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code bash "$tmp/tree/tests
 cat > "$tmp/expected" <<'EXPECTED'
 scripts/check-go|
 scripts/lint|
-scripts/build-programs|
+scripts/build-programs|--local
 go|test -mod=readonly -count=1 ./...
 go|build -mod=readonly ./internal/...
 scripts/gen-tested-matrix|--check
 scripts/gen-public-api|--check
 tests/portable/smoke|
-scripts/build-programs|
+scripts/build-programs|--local
+integration/build-checkout|
 integration/wrapper-images|
 e2e/headless|
-scripts/build-programs|
+scripts/build-programs|--local
 integration/wrapper-images|--prepare-only debian
 integration/lifecycle-state|
-scripts/build-programs|
+scripts/build-programs|--local
 integration/wrapper-images|--prepare-only debian fedora
 tests/e2e/editor-smoke|
 EXPECTED

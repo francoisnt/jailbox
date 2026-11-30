@@ -54,6 +54,10 @@ The `jailbox` command goes in `~/.local/bin`. If that folder is not on your
 it there for `git fetch jailbox`. To use a folder already on your `PATH`,
 set `JAILBOX_BIN_DIR`, for example `curl … | JAILBOX_BIN_DIR="$HOME/bin" bash`.
 
+To try a source checkout instead of a release, run `bash src/install.sh` in
+the checkout. It builds missing or outdated programs with Podman; no host Go
+installation is needed. Inside jailbox it uses the development image's Go.
+
 ### 3. Launch your project
 
 ```bash

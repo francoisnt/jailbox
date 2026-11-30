@@ -12,7 +12,7 @@ tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/source"
 cp -R "$ROOT/src" "$ROOT/scripts" "$ROOT/docs" "$tmp/source/"
-cp "$ROOT/README.md" "$ROOT/LICENSE" "$tmp/source/"
+cp "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/Containerfile" "$tmp/source/"
 printf 'future runtime dependency\n' > "$tmp/source/src/container/runtime/lib/jailbox/future.data"
 bash "$tmp/source/scripts/build-tarball.sh" v9.8.7 > "$tmp/build.log" 2>&1
 tar -xzf "$tmp/source/dist/jailbox-v9.8.7-$platform.tar.gz" -C "$tmp"
@@ -37,16 +37,31 @@ for mask in 0022 0002; do
     (cd "$tmp/project-$mask"; umask "$mask"; "$JAILBOX_BIN_DIR/jailbox" init)
     cmp "$ROOT/src/host/frontend/jailbox.conf.template" "$tmp/project-$mask/jailbox.conf"
 done
-# A checkout install uses explicitly built programs. Without them it fails
-# clearly and leaves the working installation in place.
+# Checkout installation builds missing programs; a failed build must leave
+# the previous release intact. Portable tests model Podman with local Go,
+# and the real container build is exercised separately in runtime.
 rm -rf "$tmp/source/src/libexec"
-if "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1; then exit 1; fi
-grep -Fq 'missing jailbox program libexec/jailbox-core' "$tmp/install.log"
+mkdir "$tmp/build-tools" "$tmp/failing-build-tools"
+cp "$ROOT/tests/fixtures/go-build-podman.sh" "$tmp/build-tools/podman"
+printf '#!/bin/bash\nexit 42\n' > "$tmp/failing-build-tools/go"
+chmod 755 "$tmp/build-tools/podman" "$tmp/failing-build-tools/go"
+if PATH="$tmp/failing-build-tools:$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1; then exit 1; fi
+grep -Fq 'could not build the checkout programs' "$tmp/install.log"
 [[ $("$JAILBOX_BIN_DIR/jailbox" --version) == 'jailbox 9.8.7' ]]
-[[ ! -e "$tmp/source/src/libexec" ]]
-bash "$tmp/source/scripts/build-programs.sh" > "$tmp/build.log" 2>&1
-SHELL=/bin/bash "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+[[ ! -e "$tmp/source/src/libexec/jailbox-core" ]]
+SHELL=/bin/bash PATH="$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
 [[ -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
+[[ -f "$tmp/source/src/libexec/.build-fingerprint" && ! -e "$JAILBOX_INSTALL_DIR/libexec/.build-fingerprint" ]]
+# A changed source invalidates a checkout build even when the old binaries
+# exist. The failed rebuild must not replace the previous installation.
+printf 'changed runtime dependency\n' > "$tmp/source/src/container/runtime/lib/jailbox/future.data"
+if PATH="$tmp/failing-build-tools:$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/stale.log" 2>&1; then exit 1; fi
+grep -Fq 'could not build the checkout programs' "$tmp/stale.log"
+grep -Fxq 'future runtime dependency' "$JAILBOX_INSTALL_DIR/container/runtime/lib/jailbox/future.data"
+printf 'future runtime dependency\n' > "$tmp/source/src/container/runtime/lib/jailbox/future.data"
+# Restoring the source makes the previous complete build current again.
+PATH="$tmp/failing-build-tools:$tmp/build-tools:$PATH" SHELL=/bin/bash "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+grep -Fq 'Checkout programs are up to date.' "$tmp/install.log"
 # A command directory outside PATH gets a working, shell-specific fix that
 # also names the Git review helper; one already on PATH gets no note.
 grep -Fq "Note: $JAILBOX_BIN_DIR is not in PATH." "$tmp/install.log"

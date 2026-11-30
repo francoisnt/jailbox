@@ -234,7 +234,8 @@ copy_bundle() {
     # Checkout-only build inputs are never part of an installed runtime.
     rm -rf -- "$tmp_dir/go.mod" "$tmp_dir/go.sum" "$tmp_dir/internal" \
         "$tmp_dir/container/cmd" "$tmp_dir/container/internal" \
-        "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/libexec/native"
+        "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/libexec/native" \
+        "$tmp_dir/libexec/.build-fingerprint" "$tmp_dir/libexec"/.build.*
     # Release bundles include these documents; checkouts keep them above src/.
     for document in README.md LICENSE; do
         if [ ! -f "$tmp_dir/$document" ]; then
@@ -278,13 +279,18 @@ install_jailbox() (
     local parent_dir stage published=false review_link_attempted=false
 
     validate_source_tree
-    validate_programs
     # Streamed installs reach this check in the downloaded bundle's installer.
     # Recovery/help remain available even when runtime utilities are missing.
     # shellcheck source=src/host/prerequisites.sh
     source "$SOURCE_DIR/host/prerequisites.sh"
     require_host_realpath || exit 1
     require_host_sort || exit 1
+    # Only source checkouts contain the Go module and the build script.
+    # Published bundles and installed dev copies already contain programs.
+    if [ -z "$RELEASE_VERSION" ] && [ -f "$SOURCE_DIR/go.mod" ]; then
+        bash "$SOURCE_DIR/../scripts/build-programs.sh" --if-needed || die 'could not build the checkout programs'
+    fi
+    validate_programs
     assert_safe_target_dir
 
     mkdir -p "$BIN_DIR"

@@ -6,7 +6,7 @@
 #   dev       Fast development checks, plus explicitly named portable suites
 #   lint      Full ShellCheck, Go formatting and vet
 #   portable  Product/harness tests and distribution/install lifecycle
-#   runtime   Container security contract and headless CLI system tests
+#   runtime   Checkout installation, container security and headless CLI tests
 #   matrix    Full lifecycle state and interruption matrix
 #   editor    Real VS Code/VSCodium Remote SSH and task execution
 #
@@ -195,7 +195,7 @@ run_gate() {
     if [[ "$1" = dev ]]; then
         run_suite --no-failure-report "build-programs" bash "$JAILBOX_DIR/scripts/build-programs.sh" --check-platforms
     elif [[ "$1" != lint ]]; then
-        run_suite --no-failure-report "build-programs" bash "$JAILBOX_DIR/scripts/build-programs.sh"
+        run_suite --no-failure-report "build-programs" bash "$JAILBOX_DIR/scripts/build-programs.sh" --local
     fi
     case "$1" in
         dev)
@@ -225,6 +225,7 @@ run_gate() {
             run_suite "distribution" bash "$SCRIPT_DIR/portable/smoke.sh"
             ;;
         runtime)
+            run_suite "checkout-build" bash "$SCRIPT_DIR/integration/build-checkout.sh"
             run_suite "container-contract" bash "$SCRIPT_DIR/integration/wrapper-images.sh"
             run_suite "system/headless" bash "$SCRIPT_DIR/e2e/headless.sh"
             ;;
@@ -265,7 +266,7 @@ Development checks:
 Test gates:
   lint      Full ShellCheck, gofmt, and go vet
   portable  All product/harness tests, release tarball, and install lifecycle
-  runtime   Wrapper/container security contract and headless jailbox CLI system tests
+  runtime   Checkout installation, wrapper/container security and headless CLI tests
   matrix    Full lifecycle state and interruption matrix with required image preparation
   editor    Build test images and verify a real Remote SSH editor session and task
 EOF

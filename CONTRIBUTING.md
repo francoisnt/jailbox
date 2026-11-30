@@ -19,12 +19,15 @@ glossary. The guide describes the implemented frontend and machine boundary.
 └── README.md
 ```
 
-Install the latest Go release of the series in `src/go.mod` (for example any
-1.27.x for `go 1.27`) and run `bash scripts/build-programs.sh`
-before using the checkout CLI as `src/jailbox`. Rebuild after changing a Go
-helper. The build writes to the ignored `src/libexec/` directory.
-`bash src/install.sh` installs those built programs and fails if they are
-missing. Releases package the runtime files and
+Run `bash scripts/build-programs.sh` before using the checkout CLI as
+`src/jailbox`. On the host it builds with the same official Go image referenced
+by the root `Containerfile`, checked against the series in `src/go.mod`;
+inside jailbox it uses the development image's Go.
+Rebuild after changing a Go helper. The build writes to the ignored
+`src/libexec/` directory. `bash src/install.sh` automatically builds a checkout
+if the recorded inputs or outputs have changed. Test and release tooling
+selects local Go explicitly (`--local`, `--check-platforms`, or `--release`).
+Releases package the runtime files and
 platform binaries with `README.md`, `LICENSE`, and `docs/`.
 
 The `src/host/` tree runs on the developer machine. The `src/container/` tree is
@@ -311,7 +314,7 @@ their errexit behavior. Cancellation joins workers before the coordinator releas
 tests/run            # Every gate in order
 tests/run lint       # Full ShellCheck static analysis
 tests/run portable   # Product/harness tests, packaging, installer lifecycle
-tests/run runtime    # Container security and headless CLI behavior (Podman)
+tests/run runtime    # Checkout installation, container security and headless CLI behavior (Podman)
 tests/run matrix     # Full lifecycle state and interruption matrix (Linux + Podman)
 tests/run editor     # Real Remote SSH editor behavior (Podman + GUI/xvfb)
 ```
