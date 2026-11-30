@@ -101,15 +101,7 @@ func Run(operation string, args []string) error {
 	case "git-proc-receive":
 		return ProcReceive(ctx, os.Stdin, os.Stdout)
 	case "git-quiesce":
-		state, err := OpenStateLayout(args[0])
-		if err != nil {
-			return err
-		}
-		lock, err := state.quiesce(ctx, os.Stderr)
-		if err != nil {
-			return err
-		}
-		return lock.Close()
+		return Quiesce(ctx, args[0], os.Stderr)
 	case "git-clean":
 		return RemoveReview(ctx, args[0], hostGit(), os.Stderr)
 	case "git-review-uninstall":

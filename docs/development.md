@@ -170,12 +170,23 @@ uncommitted work and unpublished commits in it. With writable lanes, the
 clone's private Git metadata remains writable so commits still work; explicit
 read-only or hidden paths under `.git` retain their protection.
 
+If the container was stopped outside jailbox, `jailbox up` can resume it
+when forwarding serves only the Git relay. Jailbox retires the old service,
+waits for transfers to stop and establishes a fresh connection without
+replaying operations. If recovery cannot be verified or forwarding is broken
+in a running container, use `jailbox stop` then `jailbox up` once shutdown
+can be verified. Projects using `HOST_COMMAND_POLICY` still require these
+explicit commands after a forwarding failure.
+
 The clone has the host repository's remotes, under the same names, in its
 local Git configuration. Jailbox refreshes their definitions on a new
 sandbox launch, preserving unrelated Git settings and removing obsolete
-relay-managed remotes. Host remote names take precedence over conflicting
-local definitions. The relay needs a writable clone `.git/config`; explicitly
-protecting it refuses launch rather than bypassing the protection.
+relay-managed remotes. Resuming an existing container keeps its original
+remote definitions; run `jailbox stop` then `jailbox up` to apply host-side
+remote additions, removals or URL changes. Host remote names take precedence
+over conflicting local definitions. The relay needs a writable clone
+`.git/config`; explicitly protecting it refuses launch rather than bypassing
+the protection.
 A fetch first updates from the remote with host credentials;
 the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
 

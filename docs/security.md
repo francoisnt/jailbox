@@ -244,6 +244,11 @@ or change the host repository's refs, objects or files.
   defines. They cannot choose host commands, arguments, repositories, hooks or
   configuration, and are never retried in the sandbox. Custom
   `HOST_COMMAND_POLICY` cannot alter the relay.
+- A stopped relay-only container may resume only after retiring its previous
+  forwarding service and draining its transfers. Retired workers cannot start
+  new transfers, and interrupted transfers are never replayed. Automatic
+  recovery does not apply to user-defined host commands or a running container
+  with unhealthy forwarding.
 - Upstream operations use your credentials, but never expose them or
   authentication sockets to the sandbox. Host Git output, which can contain the
   remote address and credentials embedded in it, never reaches the sandbox or

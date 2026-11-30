@@ -122,7 +122,10 @@ Whether the relay applies to the project, not only the configured mode, is
 part of the configuration digest: a project that becomes a Git checkout needs
 `stop` before the next launch. With the relay, `up` creates the clone on first
 launch and registers the host review remote; `stop` keeps the clone and
-`--clean` deletes it and removes the remote. See
+`--clean` deletes it and removes the remote. A stopped relay-only container
+can resume with `up` after retiring and draining its old forwarding service.
+Running containers with broken forwarding and projects using host command
+policies still require explicit `stop` then `up`. See
 [Git in the sandbox](development.md#use-git-in-the-sandbox).
 
 ## Command reference

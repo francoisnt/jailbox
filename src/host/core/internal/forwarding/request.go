@@ -63,15 +63,21 @@ func request(generation string, matchingLimit time.Duration) error {
 	if err != nil {
 		return refusal(conn, err)
 	}
-	if kind == 'P' && generationID.Match(directory) {
-		return forwardproto.Send(conn, 'P', saved.probeResponse(generation, directory))
-	}
-	if kind == 'R' {
-		return relayRequest(ctx, conn, directory, saved)
-	}
-	if kind != 'D' {
+	declaration, ok := requestTypes[kind]
+	if !ok || declaration.handle == nil {
 		return refusal(conn, errors.New("expected forwarding working directory"))
 	}
+	return declaration.handle(ctx, conn, directory, saved, generation, matchingLimit)
+}
+
+func probeRequest(conn net.Conn, payload []byte, saved manifest, generation string) error {
+	if !generationID.Match(payload) {
+		return refusal(conn, errors.New("invalid forwarding probe"))
+	}
+	return forwardproto.Send(conn, 'P', saved.probeResponse(generation, payload))
+}
+
+func commandRequest(ctx context.Context, conn net.Conn, directory []byte, saved manifest, _ string, matchingLimit time.Duration) error {
 	kind, frame, err := forwardproto.Receive(conn, argv.Limit)
 	if err != nil {
 		return refusal(conn, err)
@@ -202,7 +208,7 @@ func relayRequest(ctx context.Context, conn net.Conn, payload []byte, saved mani
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		return err
 	}
-	admission, err := gitrelay.BeginTransfer(ctx, relayDir)
+	admission, err := admitRelay(ctx, relayDir, saved)
 	if err != nil {
 		return refusal(conn, err)
 	}
@@ -220,6 +226,24 @@ func relayRequest(ctx context.Context, conn net.Conn, payload []byte, saved mani
 		ExtraFiles: []*os.File{lifetime, admission}, SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
 	}
 	return executeRequest(ctx, conn, cmd, writer)
+}
+
+func admitRelay(ctx context.Context, relayDir string, saved manifest) (*os.File, error) {
+	admission, err := gitrelay.BeginTransfer(ctx, relayDir)
+	if err != nil {
+		return nil, err
+	}
+	// Retirement removes the old private manifest before taking the
+	// exclusive transfer lock. Check the original service after admission.
+	if err := verifyRelayService(saved); err != nil {
+		admission.Close()
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		admission.Close()
+		return nil, err
+	}
+	return admission, nil
 }
 
 func refusal(conn net.Conn, err error) error {

@@ -13,7 +13,7 @@ declare -A LIFECYCLE_COMMAND_CONTRACTS=(
     [up]=launch [stop]=stop [--clean]=clean
 )
 declare -A LIFECYCLE_FAULT_SCENARIOS=(
-    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding git-relay-new git-relay-existing git-relay-repair' [stop]='false true' [--clean]='false true git-relay'
+    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding git-relay-new git-relay-existing git-relay-repair git-relay-resume' [stop]='false true' [--clean]='false true git-relay'
 )
 # Long sweeps run as several jobs, possibly on different machines. Each piece
 # records its own trace and takes one contiguous share of the selected steps;
@@ -32,7 +32,7 @@ declare -A LIFECYCLE_FAULT_COVERED_BY=(
     [up:new-ephemeral]=up:none [stop:true]=stop:false
     [--clean:true]=--clean:false [--clean:false]=stop:false
     [up:resume]=- [up:plain-network]=- [up:home-setup]=- [up:host-forwarding]=-
-    [up:git-relay-new]=- [up:git-relay-existing]=- [up:git-relay-repair]=- [--clean:git-relay]=-
+    [up:git-relay-new]=- [up:git-relay-existing]=- [up:git-relay-repair]=- [up:git-relay-resume]=- [--clean:git-relay]=-
 )
 
 validate_lifecycle_contracts() {
@@ -90,6 +90,11 @@ lifecycle_fault_piece_count() {
 lifecycle_fault_event_applies() {
     local command="$1" policy="$2" event="$3"
     case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}:$policy" in
+        launch:git-relay-resume)
+            [[ "$event" = jailbox-core\ dev\ retire\ * || "$event" = jailbox-core\ dev\ drain\ * ||
+                "$event" = jailbox-core\ dev\ republish\ * || "$event" = podman\ start\ * ||
+                "$event" = jailbox-core\ dev\ start\ * ]]
+            ;;
         launch:resume) [[ "$event" = podman\ start\ * ]] ;;
         launch:plain-network) [[ "$event" = podman\ network\ create\ * && "$event" = *-net ]] ;;
         launch:host-forwarding) [[ "$event" = jailbox-core\ dev\ * ]] ;;
@@ -129,6 +134,15 @@ lifecycle_fault_requirements() {
     [[ "$command" =~ ^-{0,2}[A-Za-z][A-Za-z0-9-]*$ ]] || return 1
     contract=${LIFECYCLE_COMMAND_CONTRACTS[$command]-}
     case "$contract:$policy" in
+        launch:git-relay-resume)
+            requirements=(
+                'retirement|1|^jailbox-core dev retire '
+                'transfer-drain|1|^jailbox-core dev drain .* R$'
+                'replacement-state|1|^jailbox-core dev republish '
+                'development-start|1|^podman start jailbox-project-[[:xdigit:]]+$'
+                'forwarding-transport-start|1|^jailbox-core dev start '
+            )
+            ;;
         launch:resume)
             requirements=(
                 'development-start|1|^podman start jailbox-project-[[:xdigit:]]+$'

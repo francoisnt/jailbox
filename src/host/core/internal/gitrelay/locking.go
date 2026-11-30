@@ -53,6 +53,19 @@ func (state StateLayout) quiesce(ctx context.Context, diagnostics io.Writer) (*o
 	})
 }
 
+// Quiesce waits for all admitted transfers and their supervisors to leave.
+func Quiesce(ctx context.Context, relayDir string, diagnostics io.Writer) error {
+	state, err := OpenStateLayout(relayDir)
+	if err != nil {
+		return err
+	}
+	lock, err := state.quiesce(ctx, diagnostics)
+	if err != nil {
+		return err
+	}
+	return lock.Close()
+}
+
 func openPrivateLock(path string, create bool) (*os.File, error) {
 	flags := unix.O_RDWR | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	if create {

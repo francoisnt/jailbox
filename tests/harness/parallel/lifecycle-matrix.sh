@@ -133,7 +133,7 @@ done
 unset -f construct matrix_die
 pass
 
-TEST_CASE='interrupted cleanup refuses attachment after required forwarding retirement'
+TEST_CASE='forwarding attachment checks distinguish retired and starting services'
 # shellcheck disable=SC2030 # Fixture environment and mocked commands are intentionally isolated.
 (
     PREFIX=fixture-dev STATE="$FIXTURE/state" GENERATION="$FIXTURE/generation"
@@ -162,6 +162,29 @@ TEST_CASE='interrupted cleanup refuses attachment after required forwarding reti
     JAILBOX_CONFIG_GIT_RELAY=off
     JAILBOX_CONFIG_HOST_COMMAND_POLICY=host-policy
     [[ $(fault_attachment) = refuse ]]
+
+    # The explicit live check can succeed even before socket files are
+    # observable; the case name has no bearing on the selected check.
+    unset JAILBOX_CONFIG_HOST_COMMAND_POLICY
+    JAILBOX_CONFIG_GIT_RELAY=hold
+    CASE_KEY=renamed-resume
+    live_root="$FIXTURE/live-root"
+    mkdir -p "$live_root/src/libexec"
+    printf '#!/bin/bash\nprintf "challenge expected\\n"\n' > "$live_root/src/libexec/jailbox-core"
+    chmod 755 "$live_root/src/libexec/jailbox-core"
+    probe_result=expected
+    ssh() {
+        case "${*: -1}" in
+            true) return 0 ;;
+            '/usr/local/lib/jailbox/jailbox-container dev probe challenge') printf '%s\n' "$probe_result" ;;
+            *) return 1 ;;
+        esac
+    }
+    sleep() { :; }
+    [[ $(fault_attachment) = refuse ]]
+    [[ $(ROOT="$live_root" fault_attachment live-forwarding) = allow ]]
+    probe_result=wrong
+    [[ $(ROOT="$live_root" fault_attachment live-forwarding) = refuse ]]
 )
 pass
 
@@ -171,7 +194,7 @@ TEST_CASE='independent fault coverage rejects each missing operation'
 cp "$ROOT/tests/fixtures/lifecycle-matrix/up.trace" "$FIXTURE/up-trace"
 cp "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace" "$FIXTURE/cleanup-trace"
 for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:home-setup \
-    up:git-relay-new up:git-relay-existing up:git-relay-repair stop:false stop:true --clean:false --clean:true --clean:git-relay; do
+    up:git-relay-new up:git-relay-existing up:git-relay-repair up:git-relay-resume stop:false stop:true --clean:false --clean:true --clean:git-relay; do
     command=${scenario%:*}; policy=${scenario#*:}
     if [[ "$policy" = git-relay-new || "$policy" = git-relay-existing || "$policy" = git-relay-repair ]]; then
         : > "$FIXTURE/coverage"
@@ -188,6 +211,10 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
         fi
         printf '%s\n' 'podman run --name fixture --cidfile /state/container-id' >> "$FIXTURE/coverage"
         printf '%s\n' 'ssh -F /ssh fixture /usr/local/lib/jailbox/jailbox-container dev git-config' >> "$FIXTURE/coverage"
+    elif [[ "$policy" = git-relay-resume ]]; then
+        printf '%s\n' 'jailbox-core dev retire /state/forwarding' 'jailbox-core dev drain /state R' \
+            'jailbox-core dev republish /project /state/forwarding /state/server hash' \
+            'podman start jailbox-project-abc' 'jailbox-core dev start /state/forwarding abc /ssh fixture' > "$FIXTURE/coverage"
     elif [[ "$policy" = git-relay ]]; then
         printf '%s\n' 'jailbox-core dev git-clean /state/git-relay' \
             'rm -rf -- /state/jailbox/projects/abc' > "$FIXTURE/coverage"

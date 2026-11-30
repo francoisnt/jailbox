@@ -62,6 +62,9 @@ bring_up_sandbox() {
         # repeats this to catch subsequent path replacement.
         finalize_project_path_policy mounted || return 1
         build_jailbox_image || return 1
+    elif [[ "$FORWARD_RECOVERY" = true ]]; then
+        describe_forwarding_policy || return 1
+        validate_forwarding_home_storage || return 1
     fi
     if [ "$OBSERVED_PROXY_STATE" = absent ]; then
         build_current_proxy_image || return 1
@@ -74,6 +77,13 @@ bring_up_sandbox() {
     trap 'rollback_launch_on_exit "$?" || true' EXIT
     trap interrupt_launch HUP INT TERM
     begin_launch_convergence
+    if [[ "$FORWARD_RECOVERY" = true ]]; then
+        recover_forwarding || return 1
+        # Only after the old mechanisms are drained does rollback own a
+        # replacement service. The pre-existing container remains a survivor.
+        LAUNCH_FORWARDING=true
+        publish_forwarding_policy || return 1
+    fi
     configure_network || return 1
     if [ "$OBSERVED_DEV_STATE" = absent ]; then
         session_mode=launch
@@ -111,7 +121,9 @@ bring_up_sandbox() {
     configure_downloader_proxy || return $?
     post_start_validation || return 1
     if [[ "$LAUNCH_FORWARDING" = true ]]; then
-        sync_git_relay_config || return 1
+        if [[ "$FORWARD_RECOVERY" != true ]]; then
+            sync_git_relay_config || return 1
+        fi
         start_forwarding || return 1
     fi
     if [[ -n "$setup_generation" ]]; then

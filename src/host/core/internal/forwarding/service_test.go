@@ -154,7 +154,7 @@ func newSocketFixtureWith(t *testing.T, copyProgram bool) socketFixture {
 		"[settings-only]\nlog all\n"
 	writeFixture(t, fixture.project+"/policy", policy, 0644)
 	frame := fixture.mustTool(t, nil, "capture", fixture.project, "policy")
-	manifest := fixture.mustTool(t, frame, "describe", fixture.project, source)
+	manifest := fixture.mustTool(t, frame, "describe", fixture.project, source, "", "true")
 	fixture.mustTool(t, append(frame, manifest...), "publish", fixture.project, fixture.state, fixture.server,
 		strings.TrimSpace(string(fixture.mustTool(t, frame, "hash"))), "data/hidden")
 	t.Cleanup(func() {

@@ -43,6 +43,7 @@ type manifest struct {
 	SSH               []byte            `json:"ssh"`
 	RuntimePaths      [][]byte          `json:"runtime_paths"`
 	RelayGit          []byte            `json:"relay_git,omitempty"`
+	ActiveRequests    []string          `json:"active_requests"`
 	Umask             int               `json:"umask"`
 	HiddenDirectories []identity        `json:"hidden_directories"`
 }
@@ -135,7 +136,7 @@ func prepare(project, install string, contents []byte, umask int) (manifest, err
 	}, err
 }
 
-func publish(project, state, server, expectedHash string, hidden []string, contents []byte, prepared []byte) error {
+func publish(project, state, server, expectedHash string, hidden []string, contents []byte, prepared []byte, resume bool) error {
 	var saved manifest
 	if err := json.Unmarshal(prepared, &saved); err != nil {
 		return err
@@ -145,6 +146,23 @@ func publish(project, state, server, expectedHash string, hidden []string, conte
 	}
 	if saved.Hash != expectedHash || string(saved.Project) != project {
 		return errors.New("inconsistent host forwarding policy preparation")
+	}
+	shims := filepath.Join(server, "host-commands")
+	if resume {
+		if _, err := recoveryDrains(saved, contents, false, string(saved.RelayGit), project, expectedHash); err != nil {
+			return err
+		}
+		// Internal-only forwarding has no command shims. Reuse the existing
+		// read-only runtime mount rather than replacing any sandbox files.
+		var info unix.Stat_t
+		if err := unix.Lstat(shims, &info); err != nil || info.Mode != unix.S_IFDIR|0755 ||
+			info.Uid != uint32(os.Getuid()) {
+			return errors.New("invalid existing forwarding shim directory")
+		}
+		entries, err := os.ReadDir(shims)
+		if err != nil || len(entries) != 0 {
+			return errors.New("existing forwarding shim directory is not empty")
+		}
 	}
 	var err error
 	saved.HiddenDirectories, err = saved.hiddenIdentities(hidden)
@@ -165,7 +183,9 @@ func publish(project, state, server, expectedHash string, hidden []string, conte
 			return err
 		}
 	}
-	shims := filepath.Join(server, "host-commands")
+	if resume {
+		return nil
+	}
 	if err := os.Mkdir(shims, 0700); err != nil {
 		return err
 	}
@@ -194,6 +214,16 @@ func loadManifest() (manifest, error) {
 	}
 	err = json.Unmarshal(data, &saved)
 	return saved, err
+}
+
+// The caller holds transfer admission. Do not disclose the health-check key.
+// The worker's cwd is the old forwarding directory, not a newly opened path.
+func verifyRelayService(saved manifest) error {
+	current, err := loadManifest()
+	if err != nil || len(saved.ProbeKey) != 32 || !hmac.Equal(saved.ProbeKey, current.ProbeKey) {
+		return errors.New("the original Git relay forwarding service was retired")
+	}
+	return nil
 }
 
 func names() (string, error) {

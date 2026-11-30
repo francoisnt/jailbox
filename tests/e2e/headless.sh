@@ -761,8 +761,8 @@ assert_git_relay() (
     [[ $("${host[@]}" git rev-parse refs/remotes/jailbox/relay) = "$tip" ]] || return 1
     [[ $("${host[@]}" git symbolic-ref HEAD) = refs/heads/main ]] || return 1
     # Reusing a running relay preserves its generation and live connection.
-    # An externally stopped container cannot reuse its forwarding channel:
-    # explicit jailbox stop/up recovers it without deleting clone work.
+    # An externally stopped internal-only container gets fresh forwarding
+    # without replacing the container or losing clone work.
     "${sandbox[@]}" /bin/sh -c 'printf kept > uncommitted' || return 1
     container_id=$(podman container inspect "$prefix" --format '{{.Id}}') || return 1
     "${direct[@]}" up > "$log/reuse" 2>&1 || { cat "$log/reuse" >&2; return 1; }
@@ -770,9 +770,10 @@ assert_git_relay() (
     [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
     "${sandbox[@]}" git fetch -q origin || return 1
     podman stop "$prefix" >/dev/null || return 1
-    if "${direct[@]}" up > "$log/resume" 2>&1; then return 1; fi
-    grep -Fq 'host forwarding is unavailable for the current container generation' "$log/resume" || return 1
+    "${direct[@]}" up > "$log/resume" 2>&1 || { cat "$log/resume" >&2; return 1; }
     [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
+    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
+    "${sandbox[@]}" git fetch -q origin || return 1
     "${host[@]}" "$cli" stop || return 1
     "${host[@]}" git fetch jailbox > "$log/stopped" 2>&1 || return 1
     grep -Fq 'Sandbox stopped' "$log/stopped" || return 1
@@ -804,10 +805,21 @@ assert_git_relay() (
     grep -Fq 'GIT_RELAY=hold refuses pushes' "$log/hold" || return 1
     "${sandbox[@]}" git fetch -q origin || return 1
     "${host[@]}" "$cli" stop || return 1
+    # A user-defined host command policy still requires explicit stop/up.
+    printf '[hostname]\nallow\n' > relay-host-policy || return 1
+    chmod 644 relay-host-policy || return 1
+    JAILBOX_CONFIG_HOST_COMMAND_POLICY=relay-host-policy "${hold[@]}" up > "$log/mixed-up" 2>&1 ||
+        { cat "$log/mixed-up" >&2; return 1; }
+    container_id=$(podman container inspect "$prefix" --format '{{.Id}}') || return 1
+    podman stop "$prefix" >/dev/null || return 1
+    if JAILBOX_CONFIG_HOST_COMMAND_POLICY=relay-host-policy "${hold[@]}" up > "$log/mixed-resume" 2>&1; then return 1; fi
+    grep -Fq 'host forwarding is unavailable for the current container generation' "$log/mixed-resume" || return 1
+    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
+    "${host[@]}" "$cli" stop || return 1
     # --clean removes the review remote and the clone.
     "${host[@]}" "$cli" --clean || return 1
     if "${host[@]}" git remote | grep -Fxq jailbox; then return 1; fi
-    rm -rf .git protected host-only lane relay-setup relay-tracked-setup relay-hidden-file relay-hidden-dir
+    rm -rf .git protected host-only lane relay-setup relay-tracked-setup relay-hidden-file relay-hidden-dir relay-host-policy
 )
 
 # Use a host-owned bare fixture and a native Git client. The only host commands
