@@ -45,8 +45,25 @@ grep -Fq 'missing jailbox program libexec/jailbox-core' "$tmp/install.log"
 [[ $("$JAILBOX_BIN_DIR/jailbox" --version) == 'jailbox 9.8.7' ]]
 [[ ! -e "$tmp/source/src/libexec" ]]
 bash "$tmp/source/scripts/build-programs.sh" > "$tmp/build.log" 2>&1
-"$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+SHELL=/bin/bash "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
 [[ -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
+# A command directory outside PATH gets a working, shell-specific fix that
+# also names the Git review helper; one already on PATH gets no note.
+grep -Fq "Note: $JAILBOX_BIN_DIR is not in PATH." "$tmp/install.log"
+grep -Fq 'git-remote-jailbox' "$tmp/install.log"
+path_line=$(sed -n 's/^  \(export PATH=.*\)$/\1/p' "$tmp/install.log")
+[[ -n "$path_line" ]]
+(eval "$path_line"; [[ $(type -P git-remote-jailbox) == "$JAILBOX_BIN_DIR/git-remote-jailbox" ]])
+SHELL=/usr/bin/zsh "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+grep -Fq "add this line to $HOME/.zshrc" "$tmp/install.log"
+SHELL=/usr/bin/fish "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+grep -Fq "  fish_add_path $JAILBOX_BIN_DIR" "$tmp/install.log"
+if grep -Fq 'export PATH=' "$tmp/install.log"; then exit 1; fi
+SHELL=/usr/bin/nu "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+grep -Fq "Add $JAILBOX_BIN_DIR to PATH using your shell's configuration" "$tmp/install.log"
+if grep -Eq 'export PATH=|fish_add_path' "$tmp/install.log"; then exit 1; fi
+PATH="$JAILBOX_BIN_DIR:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+if grep -Fq 'not in PATH' "$tmp/install.log"; then exit 1; fi
 [[ -x "$JAILBOX_INSTALL_DIR/libexec/linux-amd64/jailbox-container" && ! -e "$JAILBOX_INSTALL_DIR/libexec/native" ]]
 cmp "$ROOT/LICENSE" "$JAILBOX_INSTALL_DIR/LICENSE"
 # Source checkout installation includes the same guides.

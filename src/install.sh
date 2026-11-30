@@ -337,9 +337,39 @@ install_jailbox() (
     echo "jailbox installed to $LINK_PATH"
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
-        *) echo "Note: $BIN_DIR is not in PATH." ;;
+        *) print_path_guidance ;;
     esac
 )
+
+# Both installed commands need BIN_DIR on PATH: Git finds the review remote
+# helper there. Print the change for the user's shell instead of making it.
+print_path_guidance() {
+    local quoted startup
+    quoted=$(printf '%q' "$BIN_DIR")
+    echo "Note: $BIN_DIR is not in PATH. Your shell cannot find jailbox, and Git"
+    echo "cannot find git-remote-jailbox for 'git fetch jailbox'."
+    case "${SHELL##*/}" in
+        fish)
+            echo "To fix it, run this once, then open a new terminal:"
+            echo "  fish_add_path $quoted"
+            return
+            ;;
+        zsh) startup="$HOME/.zshrc" ;;
+        bash)
+            startup="$HOME/.bashrc"
+            if [ "$(uname -s)" = Darwin ]; then startup="$HOME/.bash_profile"; fi
+            ;;
+        *)
+            echo "Add $BIN_DIR to PATH using your shell's configuration, then open a new terminal."
+            return
+            ;;
+    esac
+    echo "To fix it, add this line to $startup, then open a new terminal:"
+    echo "  export PATH=$quoted:\"\$PATH\""
+    if [ "$BIN_DIR" = "$HOME/.local/bin" ] && [ "$(uname -s)" = Linux ]; then
+        echo "On many Linux systems, logging out and back in also works."
+    fi
+}
 
 # Host repositories keep the jailbox review remotes launch registered. The
 # installed core lists them and removes them only after the user agrees.

@@ -49,6 +49,11 @@ its SHA-256 checksum. The archive includes the programs jailbox needs at
 runtime. To install a specific release, download its `install.sh` from
 `releases/download/vX.Y.Z` using the desired tag.
 
+The `jailbox` command goes in `~/.local/bin`. If that folder is not on your
+`PATH`, the installer prints the line to add for your shell. Git also needs
+it there for `git fetch jailbox`. To use a folder already on your `PATH`,
+set `JAILBOX_BIN_DIR`, for example `curl … | JAILBOX_BIN_DIR="$HOME/bin" bash`.
+
 ### 3. Launch your project
 
 ```bash
