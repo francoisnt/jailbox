@@ -38,9 +38,11 @@ jailbox stop
 
 Stop if any command fails. After a successful launch, status prints `running`,
 and the example command prints `/home/jailbox/project`. Stop removes containers
-and networks while retaining the default persistent home. Host project files
-remain in place. This example permits project writes and unrestricted outbound
-access; configure path and network restrictions before launch as needed.
+and networks while retaining the default persistent home and any sandbox clone.
+Git projects use an independent clone by default; see
+[Git in the sandbox](development.md#use-git-in-the-sandbox). This example permits
+project writes and unrestricted outbound access; configure path and network
+restrictions before launch as needed.
 
 Keep the same effective environment policy for `up`, `exec`, `shell`, and
 `connection-info`. In scripts, check every exit status and stop dependent work
@@ -118,12 +120,17 @@ remain available with missing or invalid policy input. See the
 
 Git relay settings use `JAILBOX_CONFIG_GIT_RELAY`,
 `JAILBOX_CONFIG_GIT_RELAY_ALLOW_0`… and `JAILBOX_CONFIG_GIT_RELAY_PROJECT_CONFIG`.
+The default `hold` mode creates an independent working tree for Git projects
+and permits fetches through configured host remotes, but not pushes. `direct`
+allows publication and `off` selects a direct host project mount. When the
+relay applies, use the checkout's top level and host Git 2.34 or newer.
 Whether the relay applies to the project, not only the configured mode, is
 part of the configuration digest: a project that becomes a Git checkout needs
 `stop` before the next launch. With the relay, `up` creates the clone on first
-launch and registers the host review remote; `stop` keeps the clone and
-`--clean` deletes it and removes the remote. A stopped relay-only container
-can resume with `up` after retiring and draining its old forwarding service.
+launch from committed host work and registers the host review remote;
+`stop` keeps the clone and `--clean` deletes it and removes the remote. A stopped
+relay-only container can resume with `up` after retiring and draining its old
+forwarding service.
 Running containers with broken forwarding and projects using host command
 policies still require explicit `stop` then `up`. See
 [Git in the sandbox](development.md#use-git-in-the-sandbox).
@@ -332,7 +339,8 @@ but do not probe the availability of allowed websites.
 `stop` removes the development and proxy containers and all three project
 networks. A home created with effective `EPHEMERAL_HOME=true` is removed
 after its container. Images and unrelated project runtime
-files are preserved; SSH-generation material is removed after the development
+files are preserved, including the sandbox clone and its last checked review
+branches; SSH-generation material is removed after the development
 container. The next launch creates fresh containers and rotates both client
 and server key pairs. Stop is idempotent, succeeds when either or both containers
 are already gone, and never reads or creates configuration, so it stays usable
@@ -344,11 +352,12 @@ running. Run `jailbox` again once the build is fixed.
 
 `--clean` is the full teardown: containers, the home volume, all three
 project networks, the project's runtime state, and the exact derived dev,
-wrapper, and proxy image names. It warns that the home and runtime state are
-permanently deleted. An external `DEV_IMAGE` is untouched unless deliberately
-named as one of those three derived images.
+wrapper, and proxy image names. It also deletes the sandbox clone with any
+unpublished commits and uncommitted work, and removes the registered host review
+remote and its tracking refs. An external `DEV_IMAGE` is untouched unless
+deliberately named as one of those three derived images.
 
-Both commands act on the project's exact derived names and on nothing else —
+Both commands act on the project's exact derived Podman names and on no others —
 the two containers, three networks, and home (subject to stored retention for
 `stop`), plus the three derived images for `--clean`. They never read
 configuration and never compute the configuration digest, so they stay usable
@@ -366,8 +375,8 @@ warned `--clean` then `up` guidance. A metadata inspection error never counts
 as a legacy or corrupt label.
 
 Changing persistent or legacy homes to ephemeral requires explicit `--clean`
-then `up`, permanently deleting the existing home and runtime state. Changing
-ephemeral homes to persistent uses `stop` then `up`. An ephemeral home left
+then `up`, permanently deleting the existing home, sandbox clone and runtime
+state. Changing ephemeral homes to persistent uses `stop` then `up`. An ephemeral home left
 without its development-container object is never reused: run `stop` to remove
 it before `up`, even when requesting the same mode. These home refusals take
 precedence over a configuration digest mismatch; cleanup never runs
@@ -480,7 +489,7 @@ derived tags. Automatic registry refresh is not performed; rebuilding does
 not guarantee registry freshness or reproducibility. Persistent-to-ephemeral
 changes and corrupt home metadata require warned `--clean` then `up`, since
 stop preserves the blocking home. `--clean` permanently deletes the project's
-home and runtime state.
+home, sandbox clone and runtime state.
 
 ## Versions and releases
 

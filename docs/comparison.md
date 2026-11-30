@@ -78,13 +78,18 @@ path. It does not mean excluded from image builds or removed from Git history.
 | Read-only project with writable exceptions | ✅ setting | ⚙️ nested mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? nested paths |
 | Hide selected project contents | ✅ setting | ⚙️ overlay mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? |
 | Unified read-only / writable / hidden policy | ✅ | ❌ mount recipe | ? | ? | ? | ⚙️ custom template | ? |
-| Edit host working tree directly | ✅ | ✅ local mounts | ⚙️ provider | ❌ remote checkout | ❌ cloud checkout | ⚙️ deployment | ✅ direct mode |
-| Separate clone with explicit import of edits | ❌ built-in | ⚙️ manual workflow | ? | ⚙️ Git workflow | ⚙️ Git workflow | ⚙️ template | ✅ clone mode |
+| Edit host working tree directly | ✅ non-Git or relay off | ✅ local mounts | ⚙️ provider | ❌ remote checkout | ❌ cloud checkout | ⚙️ deployment | ✅ direct mode |
+| Separate clone with explicit import of edits | ✅ default for Git projects | ⚙️ manual workflow | ? | ⚙️ Git workflow | ⚙️ Git workflow | ⚙️ template | ✅ clone mode |
 
 Mount recipes are building blocks, not verified equivalents to jailbox's path
 validation and precedence rules. Docker's filesystem governance controls which
 workspace mounts are allowed; it does not document an equivalent to masking
 selected children inside a mounted project. See [jailbox's path limitations](security.md#important-realities).
+
+Jailbox's default Git workflow leaves the original host working tree separate
+from agent edits. Developers fetch sandbox commits through a read-only review
+remote and integrate selected changes on the host. See
+[Git in the sandbox](development.md#use-git-in-the-sandbox).
 
 ## Network access
 

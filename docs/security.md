@@ -4,14 +4,15 @@
 
 jailbox reduces the access that code in your development container has to your
 host. Its protections apply to both the development workflow and the automation
-interface. Project files remain writable and outbound access unrestricted by
-default; choose additional restrictions to match your work.
+interface. Sandbox project files remain writable and outbound access
+unrestricted by default; choose additional restrictions to match your work.
 
 - [Protections](#what-jailbox-does-well)
 - [Limits and path policy](#important-realities)
 - [Home setup and host input](#home-setup-and-host-input)
 - [Git relay](#git-relay)
 - [Network enforcement](#network-enforcement)
+- [Reporting a vulnerability](#reporting-a-vulnerability)
 
 ## What jailbox does well
 - Read-only root filesystem
@@ -19,6 +20,8 @@ default; choose additional restrictions to match your work.
 - Rootless Podman containers (`--userns=keep-id`)
 - Fresh client and server SSH key pairs per container, with strict pinned host-key checking
 - No container runtime sockets mounted
+- Independent Git clone by default for Git projects, with host-side review of
+  committed work and no upstream publication through the relay in hold mode
 - Strict sshd configuration (key auth only, local TCP forwarding only, no TCP
   listeners opened inside the container, agent and X11 forwarding explicitly
   disabled in client and server policy; the host may place Unix sockets in
@@ -35,7 +38,7 @@ default; choose additional restrictions to match your work.
 - Launch and attachment refuse projects that equal or contain the host home
   directory or jailbox runtime-state directory. Normal projects beneath the
   home directory remain supported.
-- Project files are mounted writable by default. With non-empty `WRITABLE_PATHS`,
+- The sandbox's project files are mounted writable by default. With non-empty `WRITABLE_PATHS`,
   the project base is read-only and only the declared lanes are writable.
   Core automatically overlays the exact in-project Containerfile used for the
   build read-only, along with the selected home setup and host input scripts.
@@ -90,9 +93,9 @@ default; choose additional restrictions to match your work.
   `DEV_BUILD_CONTEXT` during image builds. Keep secrets outside the build context
   or exclude them with container ignore files. jailbox does not edit ignore files
   or remove secrets from images, caches, Git history, logs, or existing copies.
-- In a Git checkout the sandbox works in its own clone, so it cannot write the
-  host `.git`. Path policy applies to the clone; a hidden tracked file remains
-  readable through Git history. See [Git relay](#git-relay).
+- With the Git relay enabled, the sandbox works in its own clone, so it cannot
+  write the host `.git`. Path policy applies to the clone; a hidden tracked
+  file remains readable through Git history. See [Git relay](#git-relay).
 - Changing writable policy requires explicit `jailbox stop` then `jailbox up`;
   existing resources refuse reuse or attachment under a different policy.
 - Exact duplicates in read-only, writable, and hidden lists are accepted and
@@ -230,16 +233,18 @@ programs that detach can leave host processes running.
 
 ## Git relay
 
-With `GIT_RELAY=hold` or `direct`, the sandbox works in a clone in jailbox
-state. Host Git never runs in a directory the sandbox can write. It runs in
-the host repository only when you fetch from it, when launch creates the
-clone or a relay copy of a remote, and, with `GIT_RELAY_PROJECT_CONFIG=true`,
+With `GIT_RELAY=hold` (default) or `direct` in a Git project, the sandbox works
+in a clone in jailbox state. Host Git never runs in a directory the sandbox can
+write. It runs in the host repository only when you fetch from it, when launch
+creates the clone or a relay copy of a remote, and, with `GIT_RELAY_PROJECT_CONFIG=true`,
 as the working directory of upstream operations. Those transfers never read
 or change the host repository's refs, objects or files.
 
 - The sandbox can read everything the host repository held when the clone was
   created, and every host remote's branches through the relay, with no
   separation between remotes.
+- Relayed transfers run on the host with its network access, separately from
+  the sandbox's HTTP(S) filtering policy.
 - Sandbox requests select only a fetch or push and a remote the host repository
   defines. They cannot choose host commands, arguments, repositories, hooks or
   configuration, and are never retried in the sandbox. Custom
@@ -286,3 +291,9 @@ restricts HTTPS CONNECT tunnels to port 443.
 
 Without `EGRESS_ALLOW`, the container runs on a standard Podman network with
 unrestricted outbound internet access.
+
+## Reporting a vulnerability
+
+Report suspected vulnerabilities privately through
+[GitHub's vulnerability reporting form](https://github.com/francoisnt/jailbox/security/advisories/new),
+not in public issues. Security fixes are made to the latest published release only.

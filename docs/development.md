@@ -26,6 +26,7 @@ choose an image, configure access, and troubleshoot your session.
 - `podman`, `ssh`, `ssh-keygen`, and either `sha256sum` or `shasum` (project
   identity is a SHA-256 hash of the project path). Filtered launches require
   an SSH client with `SetEnv` support (OpenSSH 7.8+).
+- Git 2.34 or newer on the host when using the default [Git relay](#use-git-in-the-sandbox).
 - VS Code or VSCodium with the **Remote - SSH** extension (for the editor
   workflow)
 - A project with a `Containerfile`/`Dockerfile` — or a compatible development
@@ -86,7 +87,9 @@ The home directory normally persists between launches, including editor servers
 and installed user tools. With `EPHEMERAL_HOME=true`, stop deletes the home.
 Stop follows the policy recorded when the home was created.
 
-`jailbox --clean` permanently deletes the project's home, runtime state,
+The sandbox clone survives `stop` independently of the home retention policy.
+`jailbox --clean` permanently deletes the project's home, sandbox clone
+(including unpublished commits and uncommitted work), runtime state,
 containers, networks, and derived images. Changing an existing persistent home
 to ephemeral requires this full cleanup; changing ephemeral to persistent uses
 stop followed by launch. Follow the diagnostic before deleting state.
@@ -105,8 +108,8 @@ An omitted `EPHEMERAL_HOME` defaults to `true` with a setup script and `false`
 otherwise. An explicit `true` or `false` takes precedence. To keep an existing
 persistent home, set `EPHEMERAL_HOME=false`. Setup runs only for newly created
 homes, including when you stop and relaunch an ephemeral home. For a persistent
-home, back up any files you want to keep before using the destructive
-`jailbox --clean` and launching again.
+home, back up any files and unpublished sandbox work you want to keep before
+using the destructive `jailbox --clean` and launching again.
 
 With `HOME_SETUP_SCRIPT` set, you can add `SETUP_INPUT_SCRIPT=scripts/setup-input.sh`. Review this script
 before selecting or changing it. It runs on the host with your account's
@@ -203,8 +206,9 @@ the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
 
 Pushes refuse branch deletion, forced updates of the remote's default branch,
 and tags, unless `GIT_RELAY_ALLOW` lists `delete`, `force-default` or `tags`.
-A push or fetch adding a commit that changes a path read-only in the sandbox
-is refused, however the commit was made. A forced update applies only if the
+A push through the relay or a branch imported through the host review remote
+is refused if it introduces a commit changing a path read-only in the sandbox,
+however the commit was made. A forced update applies only if the
 destination still has the value the sandbox saw; `--force-with-lease` keeps
 its meaning. The sandbox sees each ref's result and a short reason; push from
 the host to see a provider's detailed explanation or links. A remote whose
@@ -215,11 +219,18 @@ launch registers (`jailbox-<worktree>` for a linked worktree):
 
 ```bash
 git fetch jailbox
-git log main..jailbox/feature
-git merge jailbox/feature
+git log HEAD..jailbox/agent-work
+git diff HEAD...jailbox/agent-work
 ```
 
-Fetching never changes your branches or working tree. Branches that change
+Replace `agent-work` with the branch you committed to in the sandbox. From the
+host branch you want to update, run `git merge jailbox/agent-work` when you
+are satisfied with the changes. Alternatively, create a host review branch
+tracking it (`git switch -c review-agent-work --track jailbox/agent-work`); later
+`git pull --ff-only` brings in new commits. Local editors can use the same
+review remote through their Git tools.
+
+Fetching never changes your local branches or working tree. Branches that change
 read-only paths are left out and reported. When the sandbox is stopped, the
 fetch serves its last checked branches. Pushing to `jailbox` is refused. If
 the host repository already has a remote with that name, launch reports it and
@@ -505,7 +516,7 @@ jailbox follows a clean layered approach:
 
 1. **Dev Image** — Uses or builds from your existing `Containerfile`/`Dockerfile`
 2. **Wrapper Image** — Adds OpenSSH server, creates the managed `jailbox` user, and installs hardened sshd config
-3. **Runtime** — Project mounted at `/home/jailbox/project` with the configured writable lanes and read-only protections, plus a home volume governed by the recorded retention policy
+3. **Runtime** — A separate clone for Git projects by default (otherwise the host project), mounted at `/home/jailbox/project` with the configured path protections, plus a home volume governed by the recorded retention policy
 4. **SSH & Editor** — Generates project-specific SSH state under
    `~/.local/state/jailbox/projects/` and VS Code/VSCodium user profiles under
    `~/.local/state/jailbox/editor-profiles/`. Both use `XDG_STATE_HOME` instead
@@ -559,7 +570,7 @@ of these certifies attachment health.
 | `dev image has no usable shell` / `no supported package manager` | The selected image/stage is production or distroless; set `DEV_TARGET_STAGE` to a dev stage or use `DEV_IMAGE` |
 | `managed user 'jailbox' already exists in the dev image` | Remove/rename that user in the dev image; jailbox manages its own user |
 | `managed group 'jailbox' already exists in the dev image` | Use a dev image without that reserved group; existing users with other names are preserved |
-| `refusing sandbox reuse` | Follow the stated recovery; `stop` preserves persistent homes and deletes ephemeral homes, while `--clean` permanently deletes home/runtime state |
+| `refusing sandbox reuse` | Follow the stated recovery; `stop` preserves persistent homes and deletes ephemeral homes, while `--clean` permanently deletes the home, sandbox clone and runtime state |
 | `sandbox convergence failed` | Startup or synchronization began before failure; read the cleanup and retained-resource report before retrying or performing recovery |
 | `local port N is already in use` | Another process holds the project's derived SSH port; stop it and relaunch |
 | `SSH generation is orphaned` | Credentials outlived their container; run `jailbox stop` (which removes them) then your original launch command |
@@ -567,6 +578,10 @@ of these certifies attachment health.
 | A request from inside the container fails in egress mode | Check the proxy log: `podman logs <project>-proxy` (find the name with `podman ps`). Blocked hosts appear as `Proxying refused on filtered domain` — add the domain to `EGRESS_ALLOW`, then use `jailbox stop` followed by your original launch command |
 | VS Code cannot connect to an Alpine-based container | VS Code Remote SSH does not support Alpine hosts; set `EDITOR=codium` |
 | Editor preflight reports missing binary or Remote SSH extension | Install the named requirement; select `EDITOR=codium` or `EDITOR=code` in `jailbox.conf` |
+| Git changes made on the host are absent in the sandbox | The default relay uses an independent clone. The first launch copies only committed work; later updates arrive through your configured Git remotes. See [Git in the sandbox](#use-git-in-the-sandbox). |
+| Git push reports hold mode | Commit inside the sandbox, fetch `jailbox` on the host, review and publish from the host. |
+| Git transfer fails through the relay | Check that the corresponding host remote works without prompting, and that credentials were available when jailbox launched. If the host uses repository-specific connection settings, see `GIT_RELAY_PROJECT_CONFIG` in [Git in the sandbox](#use-git-in-the-sandbox). |
+| VSCodium's commit graph is empty after publishing a branch although Git history is present | Try **Developer: Reload Window**. This restored the graph in a manual Git relay check without restarting the sandbox; the cause was not established. |
 | `sshd did not become ready in time` | Inspect the container log: `podman logs <container-name>` (printed in the error) |
 | Editor shows `Unable to watch for file changes` | The Linux kernel running the container has a low `fs.inotify.max_user_watches` limit (jailbox warns below 524288). On the Linux host running Podman — or inside its VM on macOS — raise it persistently: `echo 'fs.inotify.max_user_watches=524288' \| sudo tee /etc/sysctl.d/60-jailbox-inotify.conf` then `sudo sysctl --system`. On macOS, first enter the VM with `podman machine ssh` and run those commands there. Reapply the setting if you remove and recreate the VM. |
 
@@ -627,3 +642,6 @@ reports a later check of that release with newer editors. Its result is
 or `error` for a check that could not finish. Earlier canary results are
 available in the [historical master records](https://github.com/francoisnt/jailbox/blob/compatibility/master.csv).
 macOS coverage remains limited to portable contracts and release installation.
+
+See the [manual Git relay smoke check](https://github.com/francoisnt/jailbox/blob/master/tests/core-verification.md#manual-git-relay-verification)
+for additional developer verification, separate from CI coverage.

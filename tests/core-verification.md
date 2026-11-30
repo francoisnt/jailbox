@@ -105,3 +105,18 @@ baselines for this expanded workload. Portable hidden-path and attachment checks
 cover policy/refusal and batched inspection; runtime fixtures build selected
 Containerfiles before masking and assert hidden contents, denied deletion and
 replacement, writable siblings, readable aliases, and unchanged host contents.
+
+## Manual Git relay verification
+
+On 2026-11-30, manual Git relay verification was performed on a Debian 13
+x86_64 host with Podman 5.4.2, Git 2.47.3, VSCodium 1.143.17232, and the
+`node:22-bookworm` development image (sandbox Git 2.39.5). The installed
+jailbox reported `dev`; the exact build commit was not recorded.
+
+Using a private GitHub repository, the check covered clone isolation, read-only
+mounts, SSH and HTTPS fetch/push, hold and direct modes, host review and pull,
+branch pruning, remote synchronization, editor publication and automatic
+fetching, resume after an external container stop, clone persistence, and
+cleanup and uninstall. This was a focused manual smoke check, not a full test gate.
+Visual VS Code verification, macOS desktop credential helpers, and an upstream
+provider rejection in the editor were not exercised manually in that session.
