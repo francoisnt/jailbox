@@ -406,6 +406,13 @@ the sandbox clone exists reach the sandbox only through a shared remote.
 Consider a host command that sends host branches to a running sandbox, for
 projects without a remote.
 
+Unconfirmed alternative: show the host's current branch and HEAD inside the
+sandbox so developers can compare host, sandbox and upstream progress. A
+fetch-only `host` remote could also let the sandbox incorporate unpublished
+host commits without publishing them upstream first. Compare this with a
+status-only indicator, which would not expose additional host commit history.
+No design or implementation is agreed.
+
 ### Relayed Git submodules
 
 Consider relaying private submodule fetches and pushes through the host.
