@@ -67,10 +67,8 @@ func fakeSSH(t *testing.T, root, git, clone string) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-func TestNativeReviewRemote(t *testing.T) {
-	r := newRelayFixture(t, ModeHold, false)
-	ctx := context.Background()
-	clone := r.state.ClonePath()
+func installReviewHelper(t *testing.T, r relayFixture) {
+	t.Helper()
 	bin := filepath.Join(r.root, "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
@@ -84,6 +82,13 @@ func TestNativeReviewRemote(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("XDG_STATE_HOME", r.stateHome)
+}
+
+func TestNativeReviewRemote(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	ctx := context.Background()
+	clone := r.state.ClonePath()
+	installReviewHelper(t, r)
 	client := func(args ...string) (string, error) {
 		cmd := gitCommand(ctx, r.git, r.project, "jailbox", args...)
 		output, err := cmd.CombinedOutput()

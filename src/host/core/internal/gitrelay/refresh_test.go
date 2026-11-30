@@ -1,0 +1,383 @@
+package gitrelay
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Hold a disposable native Git operation at a known point until the other
+// client has reached the relay lock. The fixture times out independently.
+func gateScript(t *testing.T, r relayFixture, path, tail string) (string, func()) {
+	t.Helper()
+	ready := filepath.Join(r.root, "gate-ready")
+	release := filepath.Join(r.root, "gate-release")
+	t.Setenv("RELAY_TEST_GATE_READY", ready)
+	t.Setenv("RELAY_TEST_GATE_RELEASE", release)
+	script := `#!/bin/sh
+set -eu
+: > "$RELAY_TEST_GATE_READY"
+i=0
+while [ ! -e "$RELAY_TEST_GATE_RELEASE" ]; do
+    [ "$i" -lt 450 ] || exit 1
+    i=$((i+1))
+    sleep 0.1
+done
+` + tail + "\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return ready, func() {
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// Read diagnostics from an operation while it runs, without assuming a
+// particular scheduling delay or sharing an in-memory buffer with Git.
+type fixtureOperation struct {
+	log  string
+	done chan struct{}
+	err  error
+}
+
+func startFixtureOperation(t *testing.T, r relayFixture, cmd *relayCommand) *fixtureOperation {
+	t.Helper()
+	log, err := os.CreateTemp(r.root, "operation-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := &fixtureOperation{log: log.Name(), done: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		log.Close()
+		t.Fatal(err)
+	}
+	log.Close()
+	go func() {
+		op.err = cmd.Wait()
+		close(op.done)
+	}()
+	t.Cleanup(func() { <-op.done })
+	return op
+}
+
+func (op *fixtureOperation) output(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(op.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (op *fixtureOperation) waitFor(t *testing.T, ctx context.Context, description string, ready func() bool) {
+	t.Helper()
+	for {
+		if ready() {
+			return
+		}
+		select {
+		case <-op.done:
+			t.Fatalf("operation ended before %s: %v: %s", description, op.err, op.output(t))
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %s: %s", description, op.output(t))
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (op *fixtureOperation) wait(t *testing.T, ctx context.Context) {
+	t.Helper()
+	select {
+	case <-op.done:
+		if op.err != nil {
+			t.Fatalf("Git operation failed: %v: %s", op.err, op.output(t))
+		}
+	case <-ctx.Done():
+		t.Fatalf("Git operation timed out: %s", op.output(t))
+	}
+}
+
+func TestConcurrentRelayPushAndFetch(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	clone := r.state.ClonePath()
+	r.sandbox(clone, "checkout", "-q", "-b", "work")
+	r.write(clone, "tracked", "published work")
+	r.sandbox(clone, "commit", "-qam", "work")
+	tip := r.sandbox(clone, "rev-parse", "HEAD")
+	main := r.advance(r.upstream, "main", "new upstream work")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	ready, release := gateScript(t, r, filepath.Join(r.upstream, "hooks", "pre-receive"), "exit 0")
+	defer release()
+	push := startFixtureOperation(t, r, gitCommand(ctx, r.git, clone, "ext", "push", "origin", "work"))
+	push.waitFor(t, ctx, "destination hook", func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	})
+	// Use a separate destination ref for the fetch to avoid testing native
+	// client ref-file contention instead of the relay's shared mirror.
+	fetch := startFixtureOperation(t, r, gitCommand(ctx, r.git, clone, "ext", "fetch", "--no-write-fetch-head", "--refmap=", "origin",
+		"refs/heads/work:refs/heads/fetched-work", "refs/heads/main:refs/heads/fetched-main"))
+	fetch.waitFor(t, ctx, "mirror lock wait", func() bool {
+		return strings.Contains(fetch.output(t), "waiting for another Git operation on host remote origin")
+	})
+	release()
+	push.wait(t, ctx)
+	fetch.wait(t, ctx)
+	if r.upstreamRef(r.upstream, "refs/heads/work") != tip ||
+		r.sandbox(clone, "rev-parse", "refs/heads/fetched-work") != tip ||
+		r.sandbox(clone, "rev-parse", "refs/heads/fetched-main") != main {
+		t.Fatal("concurrent operations did not publish and fetch the expected tips")
+	}
+	mirror, err := r.state.CachePath(MirrorCache, "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.run(mirror, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/", "refs/tags/") !=
+		r.run(r.upstream, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/", "refs/tags/") {
+		t.Fatal("mirror refs diverged from upstream after overlapping transfers")
+	}
+	r.expectHostUnchanged()
+}
+
+func TestConcurrentHostReviewFetches(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	installReviewHelper(t, r)
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fakeSSH(t, r.root, r.git, clone)
+	t.Setenv("RELAY_TEST_GATE_GIT", r.git)
+	t.Setenv("RELAY_TEST_GATE_CLONE", clone)
+	r.sandbox(clone, "checkout", "-q", "-b", "work")
+	r.write(clone, "tracked", "review work")
+	r.sandbox(clone, "commit", "-qam", "work")
+	tip := r.sandbox(clone, "rev-parse", "HEAD")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	ready, release := gateScript(t, r, filepath.Join(r.root, "fake-ssh-bin", "ssh"),
+		`exec "$RELAY_TEST_GATE_GIT" upload-pack "$RELAY_TEST_GATE_CLONE"`)
+	defer release()
+	fetch := func(destination string) *fixtureOperation {
+		return startFixtureOperation(t, r, gitCommand(ctx, r.git, r.project, "jailbox",
+			"fetch", "--no-write-fetch-head", "--refmap=", "jailbox", "refs/heads/work:"+destination))
+	}
+	first := fetch("refs/remotes/jailbox/first")
+	first.waitFor(t, ctx, "first review refresh", func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	})
+	second := fetch("refs/remotes/jailbox/second")
+	second.waitFor(t, ctx, "review lock wait", func() bool {
+		return strings.Contains(second.output(t), "waiting for an active Git review fetch")
+	})
+	release()
+	first.wait(t, ctx)
+	second.wait(t, ctx)
+	for _, name := range []string{"first", "second"} {
+		if r.run(r.project, "rev-parse", "refs/remotes/jailbox/"+name) != tip {
+			t.Fatalf("review fetch %s did not receive the checked tip", name)
+		}
+	}
+	served, err := r.state.CachePath(ServedCache, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.run(served, "rev-parse", "refs/heads/work") != tip || r.run(r.project, "rev-parse", "HEAD") != r.base {
+		t.Fatal("overlapping review fetches did not preserve checked history and the host branch")
+	}
+}
+
+func TestFailedUpstreamRefreshRefusesTransfers(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	clone := r.state.ClonePath()
+	r.sandbox(clone, "fetch", "-q", "origin")
+	main := r.advance(r.upstream, "main", "new upstream work")
+	// Fail the native fetch against an unavailable (previously populated)
+	// destination. Keep the existing mirror and the client's old tracking ref.
+	offline := r.upstream + ".offline"
+	if err := os.Rename(r.upstream, offline); err != nil {
+		t.Fatal(err)
+	}
+	output, err := r.try(clone, "fetch", "origin")
+	r.expectRefused(output, err, "could not fetch from host remote origin")
+	output, err = r.try(clone, "push", "origin", "HEAD:refs/heads/failed-refresh")
+	r.expectRefused(output, err, "could not fetch from host remote origin")
+	if r.sandbox(clone, "rev-parse", "refs/remotes/origin/main") != r.base ||
+		r.upstreamRef(offline, "refs/heads/failed-refresh") != "" {
+		t.Fatal("failed refresh changed the client or destination")
+	}
+	if err := os.Rename(offline, r.upstream); err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(clone, "fetch", "-q", "origin")
+	if r.sandbox(clone, "rev-parse", "refs/remotes/origin/main") != main {
+		t.Fatal("fetch did not recover after restoring the destination")
+	}
+	r.expectHostUnchanged()
+}
+
+func TestFailedDefaultBranchRefreshRefusesTransfers(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	clone := r.state.ClonePath()
+	// A test-only wrapper fails the HEAD lookup after the real atomic
+	// fetch succeeds. This distinguishes an incomplete refresh from an
+	// unavailable destination, without changing the production transport.
+	marker := filepath.Join(r.root, "fail-head-lookup")
+	t.Setenv("RELAY_TEST_HEAD_FAILURE", marker)
+	t.Setenv("RELAY_TEST_NATIVE_GIT", r.git)
+	wrapper := filepath.Join(r.root, "fixture-git")
+	script := `#!/bin/sh
+for arg do
+    if [ "$arg" = ls-remote ] && [ -e "$RELAY_TEST_HEAD_FAILURE" ]; then
+        exit 1
+    fi
+done
+exec "$RELAY_TEST_NATIVE_GIT" "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r.git = wrapper
+	r.relaunch(ModeDirect, false, PushAllow{})
+	r.sandbox(clone, "fetch", "-q", "origin")
+	main := r.advance(r.upstream, "main", "new upstream work")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := r.try(clone, "fetch", "origin")
+	r.expectRefused(output, err, "could not list host remote origin")
+	output, err = r.try(clone, "push", "origin", "HEAD:refs/heads/incomplete-refresh")
+	r.expectRefused(output, err, "could not list host remote origin")
+	mirror, err := r.state.CachePath(MirrorCache, "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.run(mirror, "rev-parse", "refs/heads/main") != main {
+		t.Fatal("fixture did not reach the successful first part of refresh")
+	}
+	if r.sandbox(clone, "rev-parse", "refs/remotes/origin/main") != r.base ||
+		r.upstreamRef(r.upstream, "refs/heads/incomplete-refresh") != "" {
+		t.Fatal("incomplete refresh allowed a transfer")
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(clone, "fetch", "-q", "origin")
+	if r.sandbox(clone, "rev-parse", "refs/remotes/origin/main") != main {
+		t.Fatal("completed refresh did not serve current history")
+	}
+	r.expectHostUnchanged()
+}
+
+func TestFailedReviewRefreshPreservesCheckedSnapshot(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	installReviewHelper(t, r)
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fakeSSH(t, r.root, r.git, clone)
+	client := func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := gitCommand(ctx, r.git, r.project, "jailbox", "fetch", "--prune", "jailbox")
+		output, err := cmd.CombinedOutput()
+		if ctx.Err() != nil {
+			t.Fatal("review fetch timed out")
+		}
+		return string(output), err
+	}
+	r.sandbox(clone, "checkout", "-q", "-b", "work")
+	r.write(clone, "tracked", "checked work")
+	r.sandbox(clone, "commit", "-qam", "work")
+	tip := r.sandbox(clone, "rev-parse", "HEAD")
+	if output, err := client(); err != nil {
+		t.Fatalf("initial review fetch: %v: %s", err, output)
+	}
+	served, err := r.state.CachePath(ServedCache, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := r.run(served, "for-each-ref", "--format=%(refname) %(objectname)")
+	hostBefore := r.run(r.project, "for-each-ref", "--format=%(refname) %(objectname)")
+	r.sandbox(clone, "branch", "-m", "new-work")
+	r.write(clone, "tracked", "unreviewed work")
+	r.sandbox(clone, "commit", "-qam", "new work")
+	newTip := r.sandbox(clone, "rev-parse", "HEAD")
+	ssh := filepath.Join(r.root, "fake-ssh-bin", "ssh")
+	workingSSH, err := os.ReadFile(ssh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	output, err := client()
+	r.expectRefused(output, err, "could not refresh the sandbox's branches; no new review state was published")
+	assertUnchanged := func() {
+		t.Helper()
+		if r.run(served, "for-each-ref", "--format=%(refname) %(objectname)") != before ||
+			r.run(r.project, "for-each-ref", "--format=%(refname) %(objectname)") != hostBefore {
+			t.Fatal("failed review refresh changed checked or host refs")
+		}
+		if r.run(served, "rev-parse", "refs/heads/work") != tip {
+			t.Fatal("failed review refresh lost old checked history")
+		}
+		if err := gitCommand(context.Background(), r.git, served, "", "cat-file", "-e", newTip).Run(); err == nil {
+			t.Fatal("failed review refresh copied new work into served storage")
+		}
+	}
+	assertUnchanged()
+
+	// Cancel an in-flight native incoming fetch at a known rendezvous. Call
+	// the production helper with the same cancellation context as its CLI.
+	// It must not acknowledge the Git connection or serve its old snapshot.
+	ready, release := gateScript(t, r, ssh, "exit 1")
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	go func() {
+		for {
+			if _, err := os.Stat(ready); err == nil {
+				cancel()
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	var transcript bytes.Buffer
+	err = RunReviewHelper(ctx, []string{"jailbox", "jailbox::" + relayTestProjectID}, r.project, r.stateHome,
+		strings.NewReader("capabilities\nconnect git-upload-pack\n"), &transcript, io.Discard)
+	if !errors.Is(err, context.Canceled) || transcript.String() != "connect\n\n" {
+		t.Fatalf("interrupted refresh did not refuse the connection: %v, %q", err, transcript.String())
+	}
+	assertUnchanged()
+	if err := os.WriteFile(ssh, workingSSH, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := client(); err != nil {
+		t.Fatalf("recovered review fetch: %v: %s", err, output)
+	}
+	if r.run(r.project, "rev-parse", "refs/remotes/jailbox/new-work") != newTip ||
+		r.run(r.project, "for-each-ref", "--format=%(refname)", "refs/remotes/jailbox/work") != "" ||
+		r.run(r.project, "rev-parse", "HEAD") != r.base {
+		t.Fatal("successful retry did not publish and prune the expected checked branches")
+	}
+}
