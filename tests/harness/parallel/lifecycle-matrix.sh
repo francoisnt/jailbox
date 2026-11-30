@@ -210,7 +210,10 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
             printf '%s\n' 'git remote add jailbox jailbox::0123456789ab' >> "$FIXTURE/coverage"
         fi
         printf '%s\n' 'podman run --name fixture --cidfile /state/container-id' >> "$FIXTURE/coverage"
-        printf '%s\n' 'ssh -F /ssh fixture /usr/local/lib/jailbox/jailbox-container dev git-config' >> "$FIXTURE/coverage"
+        # The remote command is one SSH argument, escaped by the trace's %q.
+        remote_event='ssh -F /ssh fixture /usr/local/lib/jailbox/jailbox-container\ dev\ git-config'
+        printf '%s\n' "$remote_event" >> "$FIXTURE/coverage"
+        lifecycle_fault_event_applies "$command" "$policy" "$remote_event"
     elif [[ "$policy" = git-relay-resume ]]; then
         printf '%s\n' 'jailbox-core dev retire /state/forwarding' 'jailbox-core dev drain /state R' \
             'jailbox-core dev republish /project /state/forwarding /state/server hash' \
