@@ -88,6 +88,7 @@ smoke_install_update_uninstall() {
     diff -r docs "$tmp/share/jailbox/docs"
     cmp src/install.sh "$tmp/share/jailbox/install.sh"
     test -x "$tmp/share/jailbox/libexec/jailbox-core"
+    test -L "$tmp/bin/git-remote-jailbox"
     test -x "$tmp/share/jailbox/libexec/linux-amd64/jailbox-container"
     test -x "$tmp/share/jailbox/libexec/linux-arm64/jailbox-container"
     test ! -e "$tmp/share/jailbox/go.mod"
@@ -107,10 +108,12 @@ smoke_install_update_uninstall() {
     grep -Fxq $'SETUP_INPUT_SCRIPT\tscalar' "$tmp/schema"
     grep -Fxq $'HOST_COMMAND_POLICY\tscalar' "$tmp/schema"
     mkdir "$tmp/forward-project"
-    printf 'hostname\n' > "$tmp/forward-project/policy"
+    printf '[hostname]\nallow\n' > "$tmp/forward-project/policy"
     (
         cd "$tmp/forward-project"
-        JAILBOX_CONFIG_DEV_IMAGE=local/forwarding-test JAILBOX_CONFIG_HOST_COMMAND_POLICY=policy "$tmp/bin/jailbox" validate
+        # These smoke projects live below the checkout, not at its Git root.
+        JAILBOX_CONFIG_GIT_RELAY=off JAILBOX_CONFIG_DEV_IMAGE=local/forwarding-test \
+            JAILBOX_CONFIG_HOST_COMMAND_POLICY=policy "$tmp/bin/jailbox" validate
     )
     mkdir "$tmp/setup-project"
     printf '#!/bin/sh\nexit 77\n' > "$tmp/setup-project/setup-home"
@@ -119,7 +122,7 @@ smoke_install_update_uninstall() {
     (
         cd "$tmp/setup-project"
         "$tmp/bin/jailbox" init
-        printf 'DEV_IMAGE=local/setup-test\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n' > jailbox.conf
+        printf 'DEV_IMAGE=local/setup-test\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n' > jailbox.conf
         "$tmp/bin/jailbox" --config jailbox.conf validate
     )
     cmp "$tmp/jailbox-v9.9.9/README.md" "$tmp/share/jailbox/README.md"
@@ -145,6 +148,7 @@ smoke_install_update_uninstall() {
     JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" "$tmp/share/jailbox/install.sh" --uninstall
     test ! -e "$tmp/share/jailbox"
     test ! -e "$tmp/bin/jailbox"
+    test ! -L "$tmp/bin/git-remote-jailbox"
 }
 
 refuse_unmanaged_update_target() {
@@ -173,7 +177,7 @@ main() {
 }
 
 refuse_failed_target_discovery() {
-    local tmp partial
+    local tmp partial real_find target
     section "failed target discovery refusal"
     new_tmp_dir tmp
     printf 'parent file\n' > "$tmp/parent"
@@ -184,14 +188,22 @@ refuse_failed_target_discovery() {
     [[ $(cat "$tmp/parent") == 'parent file' && $(readlink "$tmp/bin/jailbox") == "$tmp/original" ]]
     mkdir -p "$tmp/share/jailbox" "$tmp/tools"
     printf 'keep\n' > "$tmp/share/jailbox/user-file"
+    real_find=$(command -v find) || return 1
+    target=$(cd "$tmp/share/jailbox" && pwd -P) || return 1
     cat > "$tmp/tools/find" <<'STUB'
 #!/bin/bash
-printf '%s' "$PARTIAL"
-exit 42
+# Only fail the installation-target inspection, not the checkout build's
+# source inventory or any other legitimate use of find.
+if [[ "$1" = "$FIND_FAILURE_TARGET" ]]; then
+    printf '%s' "$PARTIAL"
+    exit 42
+fi
+exec "$REAL_FIND" "$@"
 STUB
     chmod 755 "$tmp/tools/find"
     for partial in '' user-file; do
-        if PATH="$tmp/tools:$PATH" PARTIAL="$partial" JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" ./src/install.sh > "$tmp/out" 2>&1; then return 1; fi
+        if PATH="$tmp/tools:$PATH" PARTIAL="$partial" REAL_FIND="$real_find" FIND_FAILURE_TARGET="$target" \
+            JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" ./src/install.sh > "$tmp/out" 2>&1; then return 1; fi
         grep -q 'could not inspect install target' "$tmp/out"
         [[ $(cat "$tmp/share/jailbox/user-file") == keep && $(readlink "$tmp/bin/jailbox") == "$tmp/original" ]]
     done

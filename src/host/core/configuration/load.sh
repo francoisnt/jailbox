@@ -144,10 +144,29 @@ validate_machine_config() {
         path=${!key}
         [[ -z "$path" ]] || validate_project_mount_path_lexical "$path" || die "invalid $key path '$path'"
     done
+    validate_git_relay_config
     validate_egress_allow
     validate_readonly_paths_lexical
     validate_writable_paths_lexical
     validate_disjoint_paths_lexical HIDDEN_PATHS "${HIDDEN_PATHS[@]}"
+}
+
+validate_git_relay_config() {
+    local member
+    case "$GIT_RELAY" in
+        direct|hold|off) ;;
+        *) die "invalid GIT_RELAY (expected exactly direct, hold or off)" ;;
+    esac
+    case "$GIT_RELAY_PROJECT_CONFIG" in
+        true|false) ;;
+        *) die "invalid GIT_RELAY_PROJECT_CONFIG (expected exactly true or false)" ;;
+    esac
+    for member in "${GIT_RELAY_ALLOW[@]}"; do
+        case "$member" in
+            delete|force-default|tags) ;;
+            *) die "invalid GIT_RELAY_ALLOW member '$member' (expected delete, force-default or tags)" ;;
+        esac
+    done
 }
 
 validate_egress_allow() {

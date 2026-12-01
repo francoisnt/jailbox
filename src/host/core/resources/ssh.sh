@@ -25,7 +25,7 @@ exec_ssh_command() {
 
 validate_development_session() {
     assert_project_path_policy_ready || return 1
-    local mode="$1" path arguments result proxy="" index payload status=0 project_rw=true kind required_readonly_count
+    local mode="$1" path arguments result proxy="" index payload status=0 project_rw=true kind required_readonly_count source
     local -a paths=(/) writable=() hidden=() missing_setup_paths=()
     if [[ -n "${WRITABLE_PATHS[*]-}" ]]; then
         paths+=("$REMOTE_PATH")
@@ -48,7 +48,8 @@ validate_development_session() {
     required_readonly_count=${#paths[@]}
     paths+=("${missing_setup_paths[@]}")
     for path in "${EFFECTIVE_HIDDEN_PATHS[@]}"; do
-        kind=$(project_path_type "$PROJECT_DIR/$path") || return 1
+        source=$(project_path_mount_source "$path") || return 1
+        kind=$(project_path_type "$source") || return 1
         hidden+=("$kind" "$REMOTE_PATH/$path")
     done
     if [[ "$mode" != mounts && -n "${EGRESS_ALLOW[*]-}" ]]; then proxy=${NETWORK_STATE[proxy_url]}; fi

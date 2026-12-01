@@ -37,6 +37,7 @@ validate_attachment() {
     initialize_config_digest_state || return 1
     initialize_dev_image_state || return 1
     initialize_ssh_state || return 1
+    initialize_git_relay_state || return 1
     initialize_network_state || return 1
     initialize_container_runtime_state || return 1
     initialize_convergence_state || return 1
@@ -44,6 +45,7 @@ validate_attachment() {
     validate_ssh_state_path || return 1
     validate_configured_readonly_paths || return 1
     require_compatible_home || return 1
+    detect_git_relay || return 1
     capture_forwarding_policy || return 1
     compute_config_digest attach || return 1
     require_compatible_project_resources attach || return 1

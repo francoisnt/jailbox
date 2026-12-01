@@ -44,15 +44,31 @@ validates it on reuse; startup validates the address before creating SSH options
 Core also owns optional host command forwarding. It snapshots the selected
 policy before publishing wrappers and runs a separate SSH connection with a
 reverse Unix socket. A wrapper sends its arguments and working directory
-through that socket. The host checks the snapshot, pins the project directory
-for the command, and relays the three standard streams. Each request has its
-own Go worker process and working directory. Stop and clean retire
-the connection before removing sandbox resources. See the
+through that socket. The host checks the snapshot, resolves section settings
+and constructs the approved argument array with literal insertions, pins the
+project directory and relays the standard streams and signals. For eligible
+refusals the container client can replace itself with the local executable;
+it does not retry a host action. Each request has its own Go worker process
+and working directory. An optional bounded policy-match CSV lives in project
+state outside the disposable forwarding directory. Stop and clean retire the
+connection before removing sandbox resources; clean also removes the log. See the
 [forwarding security rules](docs/security.md#host-command-forwarding).
 
+Core also owns the Git relay, enabled by default for Git projects. The
+sandbox works in an independent clone and uses normal Git commands and editor
+Git tools. The relay transfers Git data between that clone and host-managed
+repositories, using host credentials without sending them into the sandbox.
+The host fetches checked branches for human review through a separate
+read-only review remote.
+The default hold mode refuses upstream pushes; direct mode permits publication.
+The relay uses the forwarding connection independently of optional host command
+policy. See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox)
+and the [relay trust boundary](docs/security.md#git-relay).
+
 Runtime sources and the Go module live under `src/`. The core program handles
-host forwarding and encodes SSH command arguments. The container program
-decodes those arguments and implements the forwarding client. Both use the
+host forwarding, Git relay and the host review remote, and encodes SSH command
+arguments. The container program decodes those arguments, implements the
+forwarding client and serves the sandbox Git relay interface. Both use the
 shared codec in `src/internal/` and require the caller's release version to
 match. The Bash frontend reaches core through the public CLI.
 
@@ -83,7 +99,7 @@ orchestrator is planned, so the machine interface has a concrete consumer.
 | Owner | Responsibilities | Implementation location |
 |---|---|---|
 | Frontend | Parse files; select and check the editor; compose policy; obtain connection records; create isolated editor settings; launch the editor; create initial config | `src/host/frontend/` |
-| Core | Validate environment policy; identify resources; build/select images; enforce lifecycle, mounts, network, SSH, and attachment rules | `src/host/core/` |
+| Core | Validate environment policy; identify resources; build/select images; enforce lifecycle, mounts, network, SSH, Git relay and attachment rules | `src/host/core/` |
 | Shared public declarations | Configuration keys, defaults, command membership, and help metadata | `src/public-api.sh` |
 | Container programs | Install wrapper dependencies, start SSH, perform streamed checks, support remote execution | `src/container/` |
 | Maintenance and tests | Package releases, check declarations, construct fixtures, verify behavior | `scripts/` and `tests/` |
@@ -150,10 +166,17 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Proxy container | Filters HTTP(S) requests in egress mode | Needed only for filtered networking |
 | Plain network, or internal and external networks | Connect the selected topology | Project-scoped; cleanup considers all three names |
 | Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Ephemeral by default with a setup script; stored retention policy decides removal on `stop` |
-| Project bind mount | Exposes the host project at `/home/jailbox/project` | Host files remain host files; writes affect the checkout |
+| Project bind mount | Exposes the sandbox clone at `/home/jailbox/project`, or the host project when relay is inactive | Writes affect the mounted working tree |
+| Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
+| Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories; retain last checked review branches after `stop` |
 | Protected path overlays | Make selected project inputs read-only inside the container | Applied over the project mount on each container creation |
 | Host runtime state | Holds SSH credentials/configuration and other project state outside the checkout | SSH generation follows the container; full cleanup removes project state |
 | Derived images | Cache built development, wrapper, and proxy images | Retained by `stop`; exact derived names removed by `--clean` |
+
+With the relay, launch inputs still come from the original host project.
+Other project-path mounts use the sandbox clone. The clone contains only
+committed host work at creation; subsequent host commits reach it through Git
+remotes. Host review import is explicit, not a live working-tree sync.
 
 The project ID is the first 12 lowercase hexadecimal characters of a SHA-256
 hash of the physical project directory path. A readable directory-name slug
@@ -234,7 +257,8 @@ the parser's duplicate-key rule.
 | Does a new container need a newly built image? | Missing-container decision and selected build inputs |
 
 The digest includes the exact jailbox version, effective machine configuration,
-and selected Containerfile identity. It covers **references, not file contents**:
+whether the Git relay applies, and selected Containerfile identity. It covers
+**references, not file contents** for build inputs:
 editing a Containerfile at the same path or updating a tag does not make an
 existing container automatically rebuild. `stop` followed by a fresh launch
 creates a new generation. Building may use caches and does not guarantee
@@ -293,9 +317,14 @@ listener is not treated as a collision.
 
 For an eligible launch, core tracks attempted creations so failures can be
 cleaned up safely. It creates or reuses the required networks and proxy,
-prepares mounts, creates SSH material for a new development container, creates
-or reuses the home volume, and starts the development container. A compatible
-stopped development container is started with its existing generation instead.
+prepares runtime mounts and SSH material for a new development container,
+prepares or reuses the Git clone and relay state if enabled, assembles project
+mounts, creates or reuses the home volume, and starts the development container.
+A compatible stopped development container is started with its existing
+generation instead.
+Relay-only forwarding can be re-established for a stopped container after
+retiring the previous service and draining its transfers; user-defined host
+command forwarding requires explicit stop and relaunch.
 
 The wrapper's startup program validates its immutable authentication files and
 mounts, checks writable daemon runtime storage, and starts an unprivileged SSH
@@ -303,7 +332,9 @@ daemon. It does not repair keys or invent replacement identities at startup.
 
 Core waits for pinned SSH authentication, validates the resulting structure and
 live development/proxy services, synchronizes jailbox-managed downloader settings,
-and performs final readiness checks. Allowed upstream website availability is
+and performs final readiness checks. With the relay, it establishes the forwarding
+service and synchronizes managed Git remotes on new container creation before
+declaring readiness. Allowed upstream website availability is
 advisory; required local isolation and proxy checks must succeed. A website being
 unreachable is never proof that isolation is working.
 
@@ -345,7 +376,7 @@ emitted; the restriction remains documented.
 | Observed state | Result, assuming all other checks pass |
 |---|---|
 | No sandbox resources | Create a new sandbox and SSH generation |
-| Compatible stopped containers | Resume without rotating credentials |
+| Compatible stopped containers with recoverable or no forwarding | Resume without rotating credentials |
 | Compatible, healthy running containers | Reuse without restarting or rebuilding |
 | Eligible partial inventory, such as a missing proxy on valid networks | Complete missing dependencies in order |
 | Changed digest, broken SSH material, invalid structure, or required health failure | Refuse with recovery guidance |
@@ -395,10 +426,14 @@ values is acceptable; an actual policy difference is not.
 `jailbox stop` removes project containers and networks. SSH material is removed
 after its development container. Images and unrelated runtime state remain.
 The home is removed only when its recorded policy is ephemeral.
+The sandbox clone and last checked review branches remain. The forwarding
+service is retired before resources are removed.
 
 `jailbox --clean` additionally removes the home, project runtime state, and exact
-derived image names. It is the destructive reset. Both commands ignore current
-configuration and digest so they remain usable when launch policy is broken.
+derived image names. This deletes the sandbox clone, including unpublished work,
+and removes the registered host review remote and its tracking refs. It is the
+destructive reset. Both commands ignore current configuration and digest so
+they remain usable when launch policy is broken.
 They inspect required targets before deletion and stop on inspection failure.
 A later deletion failure can leave a partial cleanup; retry is supported.
 Frontend editor profiles are outside core's project runtime directory and remain
@@ -419,6 +454,8 @@ that survivors no longer need. It does not undo an image build, erase all home
 writes, or stop a pre-existing container merely because this invocation resumed
 it. A new proxy may need to survive for a pre-existing development container.
 Failed container removal also means its credentials must remain.
+Rollback removes a clone created by the failed invocation, but preserves an
+existing clone with its unpublished or uncommitted work.
 Rollback can remove a fresh persistent home if the input provider fails before
 the sandbox script starts. Once the sandbox script may have written into that
 home, rollback preserves it. An unfinished home remains ineligible for launch
@@ -448,12 +485,11 @@ home volume, and designated temporary filesystems. Protected project files are
 validated and overmounted read-only. Core protects its known build inputs;
 the frontend contributes anchors for the policy files it consumes.
 Launch and attachment reject a project that contains the host home or jailbox
-state directory, before sandbox access or creation. Protected directories add
-their symlinks' in-project targets transitively to the read-only mount inventory;
-intermediate link directories are protected against retargeting too. Unresolvable
-links and dependencies requiring the entire project to be read-only refuse.
-External targets add no host mounts. Writable hard-link aliases remain outside
-the integrity guarantee of a pathname overlay.
+state directory, before sandbox access or creation. Explicit configured paths
+cannot contain symlink components. Symlinks inside configured directories do
+not extend protection or introduce host mounts; see the
+[path rules](docs/security.md#important-realities). Writable hard-link aliases
+remain outside the integrity guarantee of a pathname overlay.
 
 In unfiltered mode the development container has normal outbound networking.
 In filtered mode it attaches only to an internal network with no direct external

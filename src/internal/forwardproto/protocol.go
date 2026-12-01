@@ -5,19 +5,26 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
+	"time"
 )
 
 const (
-	Socket          = "/run/jailbox-forward.sock"
-	Project         = "/home/jailbox/project"
-	ContainerHelper = "/usr/local/lib/jailbox/jailbox-container"
-	Chunk           = 65536
-	DirectoryLimit  = 4096
+	Socket           = "/run/jailbox-forward.sock"
+	Project          = "/home/jailbox/project"
+	ContainerHelper  = "/usr/local/lib/jailbox/jailbox-container"
+	RelayRemotesFile = "git-relay-remotes"
+	Chunk            = 65536
+	DirectoryLimit   = 4096
 )
 
 // D and A carry request metadata. C grants credit for one I chunk.
 // An empty I ends stdin. O and E carry output, X is a command exit, and
-// F is a service refusal. P is a readiness challenge or reply.
+// S announces a started command before any credit or output. G delivers a
+// signal by name, independently of stdin. X carries a single status byte or
+// a signal name. F refuses a request; L refuses with permission to run locally.
+// P is a readiness challenge or reply. R replaces D and A for a Git relay
+// transfer: the service name, a NUL byte and the host remote name.
 func Receive(r io.Reader, limit uint32) (byte, []byte, error) {
 	var header [5]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
@@ -44,4 +51,17 @@ func Send(w io.Writer, kind byte, payload []byte) error {
 	}
 	_, err := w.Write(payload)
 	return err
+}
+
+// EarlyRefusal recovers an explicit refusal after request transmission fails.
+// A service may refuse before the client has finished writing the request;
+// a failed write does not mean the peer's response is unreadable. Only F
+// establishes that nothing ran. Other replies and transport errors remain
+// an unknown outcome, and callers must not retry or fall back.
+func EarlyRefusal(conn net.Conn) ([]byte, bool) {
+	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		return nil, false
+	}
+	kind, data, err := Receive(conn, Chunk)
+	return data, err == nil && kind == 'F'
 }

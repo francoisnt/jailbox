@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/container/internal/forwardclient"
+	"github.com/francoisnt/jailbox/container/internal/relayconfig"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 )
@@ -40,6 +41,16 @@ exec -- "$@"`
 		os.Exit(2)
 	case "hold":
 		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+	case "git":
+		os.Exit(forwardclient.Relay(args[2:]))
+	case "git-config":
+		if len(args) != 2 {
+			os.Exit(2)
+		}
+		if err := relayconfig.Run(); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}

@@ -1,0 +1,22 @@
+package gitrelay
+
+import (
+	"context"
+	"os"
+	"strings"
+)
+
+// The local inspection and preparation operations do not use the caller's
+// Git context, user configuration, credentials or remote transports.
+func gitCommand(ctx context.Context, git, directory, protocols string, args ...string) *relayCommand {
+	cmd := newRelayCommand(ctx, git, args...)
+	cmd.Dir = directory
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_ALLOW_PROTOCOL="+protocols, "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
+	return cmd
+}

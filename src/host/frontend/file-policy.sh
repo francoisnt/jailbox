@@ -276,6 +276,7 @@ compose_machine_environment() {
         [READONLY_PATHS]=protected
         [WRITABLE_PATHS]=ordered
         [HIDDEN_PATHS]=ordered
+        [GIT_RELAY_ALLOW]=ordered
     )
     FRONTEND_POLICY_READY=0
     public_api_validate_mapping 'frontend array composition' CONFIG_ARRAY_KEYS composition

@@ -30,6 +30,9 @@ pass 'numbered case types and dynamic completion totals across workers'
 # Exercise the real gate dispatcher with stand-ins for expensive suites.
 # Scheduling is tested separately; keep this dispatch trace deterministic.
 export JAILBOX_TEST_JOB_LIMIT=1
+# Do not let the surrounding CI job change the simulated local dispatch.
+# Individual scenarios explicitly enable CI behavior below.
+export GITHUB_ACTIONS=false
 mkdir -p "$tmp/tree/tests/lib" "$tmp/tree/tests/integration" "$tmp/tree/tests/e2e" "$tmp/bin"
 cp "$ROOT/tests/run" "$tmp/tree/tests/run"
 cp "$ROOT/tests/lib/logging.sh" "$tmp/tree/tests/lib/"
@@ -42,16 +45,26 @@ cat > "$tmp/tree/scripts/build-programs.sh" <<'BUILD'
 printf 'scripts/build-programs|%s\n' "$*" >> "$SUITE_TRACE"
 exit "${FIXTURE_BUILD_STATUS:-0}"
 BUILD
-# shellcheck disable=SC2016 # These stand-ins trace their own argument lists.
-printf '#!/bin/bash\nprintf "go|%%s\n" "$*" >> "$SUITE_TRACE"\n' > "$tmp/bin/go"
+cat > "$tmp/bin/go" <<'GO'
+#!/bin/bash
+if [[ "$1" = vet ]]; then
+    printf 'go|%s|%s\n' "$GOOS" "$*" >> "$SUITE_TRACE"
+    exit "${FIXTURE_CROSS_VET_STATUS:-0}"
+fi
+printf 'go|%s\n' "$*" >> "$SUITE_TRACE"
+if [[ "${GOOS:-}" = windows && "$1" = build ]]; then
+    exit "${FIXTURE_WINDOWS_BUILD_STATUS:-0}"
+fi
+GO
 chmod 755 "$tmp/bin/go"
 printf '#!/bin/bash\nexit 0\n' > "$tmp/bin/podman"
 chmod +x "$tmp/bin/podman"
 cp "$tmp/bin/podman" "$tmp/bin/setsid"
 # The dispatcher fixture models a Linux host even in the macOS portable gate.
-printf '#!/bin/bash\nprintf "Linux\\n"\n' > "$tmp/bin/uname"
+# shellcheck disable=SC2016 # The fixture expands its own environment.
+printf '#!/bin/bash\nprintf "%%s\\n" "${FIXTURE_HOST_OS:-Linux}"\n' > "$tmp/bin/uname"
 chmod 755 "$tmp/bin/uname"
-for suite in integration/wrapper-images integration/lifecycle-state e2e/headless; do
+for suite in integration/build-checkout integration/wrapper-images integration/lifecycle-state e2e/headless; do
     # shellcheck disable=SC2016 # Generated fixture expands its own environment.
     printf '#!/bin/bash\nprintf "%%s|%%s\\n" "%s" "$*" >> "$SUITE_TRACE"\n[[ ${FIXTURE_FAILED_SUITE:-} != "%s" ]]\n' \
         "$suite" "$suite" > "$tmp/tree/tests/$suite.sh"
@@ -65,11 +78,11 @@ for option in --help -h; do
 done
 pass 'help prints without timestamps or test execution'
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime > "$tmp/output"
-[[ $(wc -l < "$SUITE_TRACE") -eq 3 ]] || fail 'default runtime build and suite count'
+[[ $(wc -l < "$SUITE_TRACE") -eq 4 ]] || fail 'default runtime build and suite count'
 if grep -q lifecycle "$SUITE_TRACE"; then fail 'matrix assertions overlap runtime'; fi
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" matrix > "$tmp/output"
-printf 'scripts/build-programs|\nintegration/wrapper-images|--prepare-only debian\nintegration/lifecycle-state|\n' > "$tmp/expected"
+printf 'scripts/build-programs|--local\nintegration/wrapper-images|--prepare-only debian\nintegration/lifecycle-state|\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'matrix must prepare only its images and run its own assertions'
 : > "$SUITE_TRACE"
 if PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime-full > "$tmp/output" 2>&1; then fail 'removed runtime-full alias accepted'; fi
@@ -78,20 +91,30 @@ pass 'runtime and matrix own separate assertions; matrix prepares its own images
 if PATH="$tmp/bin:$PATH" FIXTURE_BUILD_STATUS=42 bash "$tmp/tree/tests/run" runtime > "$tmp/output" 2>&1; then
     fail 'runtime accepted a failed helper build'
 fi
-[[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|' ]] || fail 'runtime ran after a failed helper build'
+[[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|--local' ]] || fail 'runtime ran after a failed helper build'
+: > "$SUITE_TRACE"
+if PATH="$tmp/bin:$PATH" FIXTURE_BUILD_STATUS=42 GITHUB_ACTIONS=true \
+    JAILBOX_TEST_LOG_ACTIVE=false JAILBOX_TEST_LOG_SCRIPT='' \
+    bash "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then
+    fail 'portable accepted a failed helper build'
+fi
+[[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|--local' ]] || fail 'portable ran after a failed helper build'
+logs=("$tmp/tree"/testlog/*/portable/gate.log)
+[[ ${#logs[@]} = 1 && -f "${logs[0]}" ]] || fail 'early portable failure has no uploaded gate log'
+grep -Eq 'FAIL +portable/build-programs' "${logs[0]}" || fail 'gate log lost early failure'
 : > "$SUITE_TRACE"
 GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$tmp/summary" JAILBOX_TEST_LOG_ACTIVE=false JAILBOX_TEST_LOG_SCRIPT='' \
     PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime > "$tmp/ci-output"
-grep -Fxq '| runtime | 3 | 0 | 0s |' "$tmp/summary" || \
-    grep -Eq '^\| runtime \| 3 \| 0 \| [0-9]+s \|$' "$tmp/summary"
+grep -Fxq '| runtime | 4 | 0 | 0s |' "$tmp/summary" || \
+    grep -Eq '^\| runtime \| 4 \| 0 \| [0-9]+s \|$' "$tmp/summary"
 grep -Eq '^\[[0-9:]+\] jailbox tests .* UTC$' "$tmp/ci-output"
 pass 'CI gate summary and compact UTC console timestamps'
 : > "$SUITE_TRACE"
 
 
 # The default dispatch includes every gate once, with matrix before editor.
-mkdir -p "$tmp/tree/scripts" "$tmp/tree/tests/unit" "$tmp/tree/tests/harness/parallel" "$tmp/tree/tests/harness/exclusive" "$tmp/tree/tests/portable"
-for suite in scripts/lint scripts/check-go scripts/gen-tested-matrix scripts/gen-public-api tests/portable/smoke tests/e2e/editor-smoke; do
+mkdir -p "$tmp/tree/scripts" "$tmp/tree/tests/unit" "$tmp/tree/tests/harness/parallel" "$tmp/tree/tests/harness/exclusive" "$tmp/tree/tests/portable" "$tmp/tree/tests/ci"
+for suite in scripts/lint scripts/check-go scripts/gen-tested-matrix scripts/gen-public-api tests/portable/smoke tests/e2e/editor-smoke tests/ci/check-minimum-git; do
     # shellcheck disable=SC2016 # Generated fixture expands its own environment.
     printf '#!/bin/bash\nprintf "%%s|%%s\\n" "%s" "$*" >> "$SUITE_TRACE"\n[[ ${FIXTURE_FAILED_SUITE:-} != "%s" ]]\n' \
         "$suite" "$suite" > "$tmp/tree/$suite.sh"
@@ -126,19 +149,20 @@ PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code bash "$tmp/tree/tests
 cat > "$tmp/expected" <<'EXPECTED'
 scripts/check-go|
 scripts/lint|
-scripts/build-programs|
+scripts/build-programs|--local
 go|test -mod=readonly -count=1 ./...
 go|build -mod=readonly ./internal/...
 scripts/gen-tested-matrix|--check
 scripts/gen-public-api|--check
 tests/portable/smoke|
-scripts/build-programs|
+scripts/build-programs|--local
+integration/build-checkout|
 integration/wrapper-images|
 e2e/headless|
-scripts/build-programs|
+scripts/build-programs|--local
 integration/wrapper-images|--prepare-only debian
 integration/lifecycle-state|
-scripts/build-programs|
+scripts/build-programs|--local
 integration/wrapper-images|--prepare-only debian fedora
 tests/e2e/editor-smoke|
 EXPECTED
@@ -156,6 +180,19 @@ grep -Fq 'setsid is required for the matrix gate' "$tmp/output" || fail 'missing
 [[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before matrix prerequisite validation'
 pass 'all five gates run once in order and prerequisites fail before any suite'
 
+# The minimum-Git check runs just in the current-Bash Linux CI job.
+for host_os in Linux Darwin; do
+    : > "$SUITE_TRACE"
+    GITHUB_ACTIONS=true FIXTURE_HOST_OS="$host_os" PATH="$tmp/bin:$PATH" \
+        bash "$tmp/tree/tests/run" portable > "$tmp/output"
+    if [[ "$host_os" = Linux && ${BASH_VERSINFO[0]} -ge 5 ]]; then
+        grep -Fxq 'tests/ci/check-minimum-git|' "$SUITE_TRACE" || fail 'Linux CI omitted minimum Git'
+    elif grep -Fxq 'tests/ci/check-minimum-git|' "$SUITE_TRACE"; then
+        fail "minimum Git ran on $host_os with Bash $BASH_VERSION"
+    fi
+done
+pass 'minimum Git runs only in the current-Bash Linux CI job'
+
 # Development selection uses real discovery/pool/supervision in this small tree.
 sed 's@tests/portable/smoke@tests/portable/syntax@g' "$tmp/tree/tests/portable/smoke.sh" > "$tmp/tree/tests/portable/syntax.sh"
 printf 'slow.sh\nharness-slow.sh\n' > "$tmp/tree/tests/lib/dev-exclude.txt"
@@ -168,15 +205,29 @@ for suite in fast slow new harness-fast harness-slow; do
 done
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev > "$tmp/output"
-printf 'scripts/build-programs|\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ntests/portable/syntax|\nscripts/lint|--worktree\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev defaults, discovery, or phase ownership'
 grep -Fq 'Development checks passed — partial coverage' "$tmp/output"
-[[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 9 ]] || fail 'wrong dev result labels'
+[[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 11 ]] || fail 'wrong dev result labels'
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev slow slow.sh fast harness-slow > "$tmp/output"
-printf 'scripts/build-programs|\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ntests/portable/syntax|\nscripts/lint|--worktree\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'explicit additions were omitted or duplicated'
-[[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 11 ]] || fail 'wrong explicit-suite result labels'
+[[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 13 ]] || fail 'wrong explicit-suite result labels'
+: > "$SUITE_TRACE"
+if PATH="$tmp/bin:$PATH" FIXTURE_HOST_OS=Darwin FIXTURE_CROSS_VET_STATUS=42 bash "$tmp/tree/tests/run" dev > "$tmp/output" 2>&1; then
+    fail 'dev accepted a failed cross-platform Go vet'
+fi
+grep -Eq 'FAIL +dev/go-cross-vet' "$tmp/output"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|linux|vet -mod=readonly ./...\n' > "$tmp/expected"
+cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev missed Linux vet on macOS or continued after failure'
+: > "$SUITE_TRACE"
+if PATH="$tmp/bin:$PATH" FIXTURE_WINDOWS_BUILD_STATUS=42 bash "$tmp/tree/tests/run" dev > "$tmp/output" 2>&1; then
+    fail 'dev accepted a failed Windows shared-package build'
+fi
+grep -Eq 'FAIL +dev/windows-shared-build' "$tmp/output"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\n' > "$tmp/expected"
+cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev continued after a failed Windows shared-package build'
 : > "$SUITE_TRACE"
 if bash "$tmp/tree/tests/run" dev missing > "$tmp/output" 2>&1; then fail 'unknown dev suite accepted'; fi
 [[ ! -s "$SUITE_TRACE" ]] || fail 'dev started before validating selection'

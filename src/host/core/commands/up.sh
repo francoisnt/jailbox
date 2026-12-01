@@ -44,6 +44,7 @@ bring_up_sandbox() {
     # The digest is the compatibility gate for every policy-bearing resource
     # that outlives a single launch, so it is computed — and every surviving
     # resource checked against it — before anything is built or created.
+    detect_git_relay || return 1
     capture_forwarding_policy || return 1
     compute_config_digest launch || return 1
     require_compatible_project_resources || return 1
@@ -61,6 +62,9 @@ bring_up_sandbox() {
         # repeats this to catch subsequent path replacement.
         finalize_project_path_policy mounted || return 1
         build_jailbox_image || return 1
+    elif [[ "$FORWARD_RECOVERY" = true ]]; then
+        describe_forwarding_policy || return 1
+        validate_forwarding_home_storage || return 1
     fi
     if [ "$OBSERVED_PROXY_STATE" = absent ]; then
         build_current_proxy_image || return 1
@@ -73,11 +77,19 @@ bring_up_sandbox() {
     trap 'rollback_launch_on_exit "$?" || true' EXIT
     trap interrupt_launch HUP INT TERM
     begin_launch_convergence
+    if [[ "$FORWARD_RECOVERY" = true ]]; then
+        recover_forwarding || return 1
+        # Only after the old mechanisms are drained does rollback own a
+        # replacement service. The pre-existing container remains a survivor.
+        LAUNCH_FORWARDING=true
+        publish_forwarding_policy || return 1
+    fi
     configure_network || return 1
     if [ "$OBSERVED_DEV_STATE" = absent ]; then
         session_mode=launch
         configure_runtime_mounts || return 1
         create_ssh_generation || return 1
+        prepare_git_relay || return 1
         build_project_mounts "$setup_mode" || return 1
         if ! observed_resource_present "volume:$VOLUME_NAME"; then
             if [[ -n "$setup_frame" ]]; then
@@ -90,7 +102,7 @@ bring_up_sandbox() {
             record_launch_resource_attempt "volume:$VOLUME_NAME"
             create_home_volume "${setup_generation:-plain}" || return $?
         fi
-        if [[ -n "$HOST_COMMAND_POLICY" ]]; then
+        if forwarding_enabled; then
             validate_forwarding_home_storage || return 1
             LAUNCH_FORWARDING=true
             publish_forwarding_policy || return 1
@@ -109,6 +121,9 @@ bring_up_sandbox() {
     configure_downloader_proxy || return $?
     post_start_validation || return 1
     if [[ "$LAUNCH_FORWARDING" = true ]]; then
+        if [[ "$FORWARD_RECOVERY" != true ]]; then
+            sync_git_relay_config || return 1
+        fi
         start_forwarding || return 1
     fi
     if [[ -n "$setup_generation" ]]; then
@@ -347,8 +362,9 @@ rollback_launch_on_exit() {
 
 rollback_launch() {
     local target kind name probe failed=false dependent=false state path index
-    local dev_retained=false proxy_retained=false home_removed=false needed
+    local dev_retained=false proxy_retained=false home_removed=false relay_quiesced=true needed
     if [[ "$LAUNCH_FORWARDING" = true ]] && ! retire_forwarding; then
+        relay_quiesced=false
         failed=true
         printf 'Error: rollback could not retire host forwarding state.\n' >&2
     fi
@@ -420,11 +436,20 @@ rollback_launch() {
         case "$path" in
             "$SSH_DIR") needed=$dependent ;;
             "$SSH_DIR/tinyproxy-filter"|"$SSH_DIR/tinyproxy.conf") needed=$proxy_retained ;;
+            "$GIT_RELAY_DIR"|"$GIT_RELAY_DIR/"*) [[ -z "$GIT_RELAY_DIR" || "$relay_quiesced" = true ]] || needed=true ;;
         esac
         if [ "$needed" = true ]; then
             printf "Retained launch material '%s' needed by a surviving container.\n" "$path" >&2
         elif [ "$path" = "$SSH_DIR" ]; then
             rmdir "$path" 2>/dev/null || true
+        elif [[ "$path" = "$GIT_RELAY_DIR/review-registration" ]]; then
+            if ! core_tool git-clean "$GIT_RELAY_DIR"; then
+                failed=true
+                printf "Error: cleanup could not remove the host review remote registered by this launch; registration retained.\n" >&2
+            fi
+        elif [[ "$path" = "$GIT_RELAY_DIR" && -d "$path" ]] && ! core_tool git-clean "$path"; then
+            failed=true
+            printf "Error: cleanup could not remove the host review remote registered by this launch; relay state retained in '%s'.\n" "$path" >&2
         elif ! rm -rf -- "$path"; then
             failed=true
             printf "Error: cleanup retained host material '%s'.\n" "$path" >&2

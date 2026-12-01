@@ -7,6 +7,15 @@ fault_baseline() {
     local command="$1" policy="$2" contract
     contract=${LIFECYCLE_COMMAND_CONTRACTS[$command]-}
     case "$contract:$policy" in
+        launch:git-relay-resume)
+            construct absent egress none false
+            prepare_relay_fault_fixture
+            expect_success up
+            assert_relay_ready
+            seed_home
+            printf retained > "$STATE/git-relay/clone/unpublished-marker"
+            podman stop "$PREFIX" >/dev/null
+            ;;
         launch:resume)
             construct stopped-egress egress false false
             ;;
@@ -22,8 +31,31 @@ fault_baseline() {
         launch:host-forwarding)
             construct absent plain none true
             export JAILBOX_CONFIG_HOST_COMMAND_POLICY=host-policy
-            printf 'hostname\n' > "$PROJECT/host-policy"
+            printf '[hostname]\nallow\nlog all\n' > "$PROJECT/host-policy"
             chmod 644 "$PROJECT/host-policy"
+            mkdir -p "$STATE"
+            chmod 700 "$STATE"
+            printf '%s\n' 'timestamp,cwd,command,match' '2026-01-01T00:00:00Z,,hostname,matched' > "$STATE/policy-matches.csv"
+            chmod 600 "$STATE/policy-matches.csv"
+            ;;
+        launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair|clean:git-relay)
+            construct absent egress none true
+            prepare_relay_fault_fixture
+            if [[ "$policy" != git-relay-new ]]; then
+                expect_success up
+                assert_relay_ready
+                if [[ "$contract" = launch ]]; then
+                    expect_success stop
+                    printf retained > "$STATE/git-relay/clone/unpublished-marker"
+                    if [[ "$policy" = git-relay-repair ]]; then
+                        # Existing clone, but the user removed its previous
+                        # registration. A failed launch must undo only the
+                        # new registration and preserve the clone.
+                        git -C "$PROJECT" remote remove jailbox
+                        rm -- "$STATE/git-relay/review-registration"
+                    fi
+                fi
+            fi
             ;;
         launch:home-setup)
             construct absent plain none true
@@ -147,13 +179,38 @@ run_mutation_faults() {
     matrix_case_begin "trace.$command.$policy$suffix"
     trace="$LOG/$CASE_KEY/events"
     fault_baseline "$command" "$policy"
+    if [[ "$policy" = git-relay-resume ]]; then
+        dev_id=$(podman container inspect "$PREFIX" --format '{{.Id}}')
+    fi
     export LIFECYCLE_EVENTS="$LOG/$CASE_KEY/events.live"
     : > "$LIFECYCLE_EVENTS"
     expect_success "$command"
     if [[ "$policy" = home-setup ]]; then assert_setup_marker; fi
     if [[ "$policy" = host-forwarding ]]; then assert_forwarding_ready; fi
+    if [[ "$policy" = git-relay* ]]; then
+        if [[ "$contract" = launch ]]; then
+            assert_relay_ready
+            if [[ "$policy" != git-relay-new ]]; then assert_relay_retained; fi
+        else
+            assert_relay_absent
+        fi
+    fi
+    if [[ "$policy" = git-relay-resume ]]; then
+        [[ $(podman container inspect "$PREFIX" --format '{{.Id}}') = "$dev_id" ]] || matrix_die 'resume replaced development container'
+        assert_resumed_relay
+    fi
     cp "$LIFECYCLE_EVENTS" "$trace"
     unset LIFECYCLE_EVENTS
+    if [[ "$policy" = host-forwarding ]]; then
+        local log_before="$LOG/$CASE_KEY/policy-matches-before.csv"
+        cp "$STATE/policy-matches.csv" "$log_before"
+        expect_success stop
+        cmp -s "$log_before" "$STATE/policy-matches.csv" || matrix_die 'stop changed retained match log'
+        expect_success up
+        assert_forwarding_ready
+        expect_success --clean
+        [[ ! -e "$STATE/policy-matches.csv" ]] || matrix_die 'clean retained policy match log'
+    fi
     lifecycle_require_fault_coverage "$trace" "$command" "$policy" || matrix_die 'persistent mutation coverage regressed'
     cases=$(lifecycle_fault_cases "$trace" "$command" "$policy" "$piece" "$pieces") || matrix_die 'could not select interruption cases'
     if [[ -n "$cases" ]]; then printf '%s\n' "$cases" >> "$LOG/expected-faults"; fi
@@ -169,7 +226,7 @@ run_mutation_faults() {
         fault_baseline "$command" "$policy"
         home_preexisting=false
         if exists volume "$HOME_VOLUME"; then home_preexisting=true; fi
-        if [[ "$policy" = resume ]]; then
+        if [[ "$policy" = resume || "$policy" = git-relay-resume ]]; then
             dev_id=$(podman container inspect "$PREFIX" --format '{{.Id}}')
             proxy_id=$(podman container inspect "$PREFIX-proxy" --format '{{.Id}}')
             podman network inspect "$NETWORK-internal" "$NETWORK-external" --format '{{.ID}}' > "$LOG/$CASE_KEY/networks-before"
@@ -189,10 +246,34 @@ run_mutation_faults() {
         lifecycle_same_fault_event "$trace" "$LIFECYCLE_EVENTS" "$point" || matrix_die 'fault point reached a different operation'
         unset LIFECYCLE_EVENTS LIFECYCLE_FAULT_AT LIFECYCLE_FAULT_MODE
         inventory=$(fault_inventory) || matrix_die "could not observe interrupted inventory"
-        matrix_observe_fault interrupted readiness
+        if [[ "$policy" = git-relay-resume ]]; then
+            matrix_observe_fault interrupted readiness live-forwarding
+        else
+            matrix_observe_fault interrupted readiness
+        fi
+        if [[ "$contract" = launch && "$policy" = git-relay* ]]; then
+            if [[ "$policy" = git-relay-new ]]; then
+                if [[ "$result" != 0 && "$fault" != barrier ]]; then assert_relay_absent; fi
+                if [[ "$fault" = barrier && $(sed -n "${point}p" "$trace") = git\ *\ clone\ * ]]; then
+                    # Git completed the private clone, but the core was
+                    # interrupted before publication. No partial clone or
+                    # registration may be visible at the final locations.
+                    assert_relay_absent
+                fi
+            else
+                assert_relay_retained
+                if [[ "$policy" = git-relay-resume ]]; then
+                    assert_relay_resume_state
+                elif [[ "$policy" = git-relay-existing ]]; then
+                    assert_relay_registration
+                elif [[ "$result" != 0 && "$fault" != barrier ]]; then
+                    assert_relay_registration_absent
+                fi
+            fi
+        fi
         if [[ "$contract" = launch ]]; then
             if [[ "$home_preexisting" = true ]]; then assert_marker keep; fi
-            if [[ "$policy" = resume ]]; then
+            if [[ "$policy" = resume || "$policy" = git-relay-resume ]]; then
                 [[ $(podman container inspect "$PREFIX" --format '{{.Id}}') = "$dev_id" ]] || matrix_die 'interrupted resume replaced development survivor'
                 [[ $(podman container inspect "$PREFIX-proxy" --format '{{.Id}}') = "$proxy_id" ]] || matrix_die 'interrupted resume replaced proxy survivor'
                 podman network inspect "$NETWORK-internal" "$NETWORK-external" --format '{{.ID}}' > "$LOG/$CASE_KEY/networks-after"
@@ -226,19 +307,52 @@ run_mutation_faults() {
             retained=delete
             if [[ "$contract:$policy" = stop:false ]]; then retained=keep; fi
         fi
+        # A hard interruption immediately after native remote add leaves
+        # the pre-published receipt. Verify that explicit clean can remove
+        # the new registration without losing any ordinary remote.
+        if [[ "$contract" = launch && "$policy" = git-relay-new && "$fault" = barrier &&
+            $(sed -n "${point}p" "$trace") = git\ remote\ add\ jailbox\ jailbox::* ]]; then
+            assert_relay_registration
+            recovery=--clean
+        fi
         # These cases have valid home metadata. Stop/clean is the
         # owning recovery for interrupted operations; execute it.
+        if [[ "$policy" = git-relay-resume ]]; then
+            if lifecycle_capture cli up; then
+                [[ $(podman container inspect "$PREFIX" --format '{{.Id}}') = "$dev_id" ]] || matrix_die 'retry replaced development survivor'
+                assert_resumed_relay
+            else
+                grep -Fq 'jailbox stop' "$LOG/$CASE_KEY/command" || matrix_die 'retry did not provide recovery guidance'
+            fi
+            assert_relay_resume_state
+        fi
         expect_success "$recovery"
+        if [[ "$policy" = git-relay-resume ]]; then
+            assert_relay_resume_state
+        fi
+        if [[ "$contract" = launch && "$policy" = git-relay-new && "$recovery" = --clean ]]; then
+            assert_relay_absent
+        fi
         [[ ! -e "$STATE/forwarding" ]] || matrix_die 'recovery left forwarding state'
-        if [[ "$contract:$policy" = launch:new-ephemeral || "$contract:$policy" = launch:home-setup ||
-            "$contract:$policy" = launch:host-forwarding ]]; then
+        if [[ "$policy" = host-forwarding ]]; then
+            grep -Fxq '2026-01-01T00:00:00Z,,hostname,matched' "$STATE/policy-matches.csv" || matrix_die 'launch rollback lost retained match records'
+        fi
+        if [[ "$policy" != git-relay-resume && ( "$contract:$policy" = launch:new-ephemeral || "$contract:$policy" = launch:home-setup ||
+            "$contract:$policy" = launch:host-forwarding || "$contract:$policy" = launch:git-relay-* ) ]]; then
             require_absent volume "$HOME_VOLUME"
         fi
-        if [[ "$contract" != launch ]]; then assert_cleanup "$command" "$policy"; fi
+        if [[ "$contract" != launch ]]; then
+            assert_cleanup "$command" "$policy"
+            if [[ "$policy" = git-relay ]]; then assert_relay_absent; fi
+        fi
         expect_success up
         assert_service
         if [[ "$policy" = home-setup ]]; then assert_setup_marker; fi
         if [[ "$policy" = host-forwarding ]]; then assert_forwarding_ready; fi
+        if [[ "$policy" = git-relay* ]]; then
+            assert_relay_ready
+            if [[ "$contract" = launch && "$policy" != git-relay-new ]]; then assert_relay_retained; fi
+        fi
         if [[ "$contract:$policy" = launch:none ]]; then
             # Forced termination may leave a newly created persistent
             # home, but it had no pre-existing user marker to retain.
@@ -251,10 +365,82 @@ run_mutation_faults() {
     done
 }
 
+# The worker starts with an empty repository for ordinary lifecycle cases.
+# Commit one stable fixture and give the relay a real, local bare destination.
+prepare_relay_fault_fixture() {
+    export LIFECYCLE_RELAY_FIXTURE=true
+    export JAILBOX_CONFIG_GIT_RELAY=hold
+    if [[ ! -d "$FIXTURE/relay-upstream.git" ]]; then
+        printf 'relay baseline\n' > "$PROJECT/relay-baseline"
+        git -C "$PROJECT" add relay-baseline
+        git -C "$PROJECT" commit -qm 'relay lifecycle fixture'
+        git init -q --bare -b main "$FIXTURE/relay-upstream.git"
+        git -C "$PROJECT" remote add origin "$FIXTURE/relay-upstream.git"
+        git -C "$PROJECT" push -q origin HEAD:refs/heads/main
+    fi
+}
+
+assert_relay_registration() {
+    [[ $(git -C "$PROJECT" config --get remote.jailbox.url) = "jailbox::$HASH" &&
+        -f "$STATE/git-relay/review-registration" ]] || matrix_die 'review registration was lost'
+    [[ $(git -C "$PROJECT" config --get remote.origin.url) = "$FIXTURE/relay-upstream.git" ]] ||
+        matrix_die 'ordinary host remote was changed'
+}
+
+assert_relay_registration_absent() {
+    if git -C "$PROJECT" remote | grep -Fxq jailbox; then matrix_die 'new review remote survived rollback or clean'; fi
+    [[ ! -e "$STATE/git-relay/review-registration" ]] || matrix_die 'review registration survived rollback or clean'
+    [[ $(git -C "$PROJECT" config --get remote.origin.url) = "$FIXTURE/relay-upstream.git" ]] ||
+        matrix_die 'ordinary host remote was removed'
+}
+
+assert_relay_ready() {
+    [[ $(cat "$STATE/git-relay/clone/relay-baseline") = 'relay baseline' &&
+        -d "$STATE/git-relay/clone/.git" && -d "$STATE/git-relay/incoming" &&
+        -d "$STATE/git-relay/served" && -f "$STATE/git-relay/manifest.json" ]] ||
+        matrix_die 'launch did not publish a complete Git relay'
+    compgen -G "$STATE/git-relay/mirror-*" >/dev/null || matrix_die 'relay mirror missing'
+    assert_relay_registration
+    local remote
+    remote=$(ssh -F "$GENERATION/ssh_config" "$PREFIX" '/usr/bin/git -C /home/jailbox/project config --local --get remote.origin.url') ||
+        matrix_die 'clone has no local relay remote configuration'
+    [[ "$remote" = 'ext::/usr/local/lib/jailbox/jailbox-container dev git origin %S' ]] ||
+        matrix_die 'clone local remote does not select its relay'
+}
+
+assert_relay_retained() {
+    [[ $(cat "$STATE/git-relay/clone/unpublished-marker") = retained ]] ||
+        matrix_die 'launch rollback lost existing clone work'
+}
+
+assert_relay_resume_state() {
+    assert_relay_retained
+    assert_relay_registration
+    [[ -d "$STATE/git-relay/incoming" && -d "$STATE/git-relay/served" ]] ||
+        matrix_die 'resume lost relay repositories'
+    compgen -G "$STATE/git-relay/mirror-*" >/dev/null || matrix_die 'resume lost relay mirror'
+}
+
+assert_resumed_relay() {
+    assert_relay_ready
+    assert_relay_retained
+    assert_marker keep
+    ssh -F "$GENERATION/ssh_config" "$PREFIX" '/usr/bin/git -C /home/jailbox/project fetch -q origin' ||
+        matrix_die 'resumed Git relay cannot fetch'
+}
+
+assert_relay_absent() {
+    [[ ! -e "$STATE/git-relay/clone" && ! -L "$STATE/git-relay/clone" ]] ||
+        matrix_die 'new or cleaned clone survived'
+    assert_relay_registration_absent
+}
+
 assert_forwarding_ready() {
     local result
     result=$(cd "$PROJECT" && "$ROOT/src/jailbox" exec hostname) || matrix_die 'forwarding did not accept the host command'
     [[ "$result" = "$(hostname)" ]] || matrix_die 'forwarded hostname did not run on the host'
+    [[ -f "$STATE/policy-matches.csv" ]] || matrix_die 'policy match log is absent'
+    grep -Fq ',"""hostname""",matched' "$STATE/policy-matches.csv" || matrix_die 'forwarding did not log a match'
 }
 
 assert_setup_marker() {
@@ -424,7 +610,10 @@ run_home_inspection_failure() {
 # edits. Independently inspect the remaining completeness and live services;
 # never infer health from status or the failed launch's return code.
 fault_attachment() {
+    local forwarding_check=${1:-files}
     local name subnet url="" attempt running recorded actual
+    [[ "$forwarding_check" = files || "$forwarding_check" = live-forwarding ]] ||
+        matrix_die 'unknown fault attachment forwarding check'
     for name in "$PREFIX" "$PREFIX-proxy"; do
         if [[ "$name" = "$PREFIX-proxy" && -z ${JAILBOX_CONFIG_EGRESS_ALLOW_0:-} ]]; then continue; fi
         if ! exists container "$name"; then
@@ -437,6 +626,18 @@ fault_attachment() {
     done
     if [[ ! -f "$GENERATION/container-id" || ! -f "$GENERATION/ssh_config" ]]; then
         printf 'refuse\n'; return
+    fi
+    # A running container and working SSH are not sufficient when the
+    # fixture requires forwarding. Cleanup retires it before removing the
+    # container; an interrupted cleanup must refuse subsequent attachment.
+    # Resume can be interrupted just after starting the asynchronous
+    # service. Its live-probe check below waits for that startup to settle.
+    if [[ "$forwarding_check" != live-forwarding &&
+        ( -n ${JAILBOX_CONFIG_HOST_COMMAND_POLICY:-} || ${JAILBOX_CONFIG_GIT_RELAY:-off} != off ) ]]; then
+        if [[ ! -f "$STATE/forwarding/manifest" || ! -S "$STATE/forwarding/control.sock" ||
+            ! -S "$STATE/forwarding/requests.sock" ]]; then
+            printf 'refuse\n'; return
+        fi
     fi
     if [[ -n ${JAILBOX_CONFIG_HOME_SETUP_SCRIPT:-} && ! -f "$STATE/home-setup-complete" ]]; then
         printf 'refuse\n'; return
@@ -453,6 +654,18 @@ fault_attachment() {
         if [[ "$attempt" = 3 ]]; then printf 'refuse\n'; return; fi
         sleep 1
     done
+    if [[ "$forwarding_check" = live-forwarding ]]; then
+        local response challenge expected result
+        for attempt in 1 2 3; do
+            if response=$("$ROOT/src/libexec/jailbox-core" dev check "$STATE/forwarding" "$actual" 2>/dev/null); then
+                read -r challenge expected <<< "$response"
+                if result=$(ssh -F "$GENERATION/ssh_config" -o ConnectTimeout=3 "$PREFIX" "/usr/local/lib/jailbox/jailbox-container dev probe $challenge" 2>/dev/null) &&
+                    [[ "$result" = "$expected" ]]; then break; fi
+            fi
+            if [[ "$attempt" = 3 ]]; then printf 'refuse\n'; return; fi
+            sleep 1
+        done
+    fi
     if [[ -n "$url" ]]; then
         if ! podman exec -i "$PREFIX" bash -s -- "$url" < "$ROOT/tests/lib/sandbox/check-fault-proxy.sh"; then printf 'refuse\n'; return; fi
     fi
@@ -462,6 +675,6 @@ fault_attachment() {
 matrix_observe_fault() {
     local inventory attachment
     inventory=$(fault_inventory) || matrix_die 'could not observe fault inventory'
-    attachment=$(fault_attachment) || matrix_die 'could not establish fault attachment expectation'
+    attachment=$(fault_attachment "${3:-files}") || matrix_die 'could not establish fault attachment expectation'
     matrix_observe "$1" "$inventory" "$attachment" "${2:-full}"
 }

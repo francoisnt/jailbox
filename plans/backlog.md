@@ -257,6 +257,17 @@ paths, and distinguish validation-time checks from runtime protection. Account
 for broken links, retargeting, conflicts, host/container resolution differences,
 and an option to ignore links. No new symlink mode is part of plan 09.
 
+### Hide gitignored paths automatically
+
+Consider an option that hides every existing Git-ignored project path, so
+local secrets such as `.env` stay out of the sandbox without listing each one
+in `HIDDEN_PATHS`. Many ignored paths are build outputs or dependency folders
+the sandbox must write, so a design must define exceptions, how they combine
+with writable lanes, and what happens to ignored files created after launch,
+since masks cover only paths that exist at launch. Determine ignored paths
+without running host Git in the sandbox-modifiable checkout, or with a
+documented safe invocation, and account for nested and global ignore files.
+
 ### Orchestrator-managed editor launch
 
 Support a host orchestrator that owns a jailbox lifecycle but wants JailIDE to
@@ -376,6 +387,88 @@ verification strategy for Linux, macOS, and Windows and a viable Windows
 sharing mechanism. VM implementation and its acceptance requirements are not
 part of the Go migration. Saved probe results and `debianimage/` remain design
 inputs, not proof of full platform support.
+
+## Host command forwarding
+
+### Forwarded commit signing with host approval
+
+Consider letting sandbox Git sign commits and tags with the user's host key,
+with every signature approved by the user on the host and the request shown
+as the commit or tag being signed. Signing is a trust point, so it must not
+happen without that approval. This needs a host approval channel, which core
+does not have. Until then, the `hold` mode of the Git relay
+(`10.3-git-clone-relay-plan.md`) lets users review and sign on the host.
+
+### Hand host branches to a running sandbox
+
+With the Git relay (`10.3-git-clone-relay-plan.md`), host commits made after
+the sandbox clone exists reach the sandbox only through a shared remote.
+Consider a host command that sends host branches to a running sandbox, for
+projects without a remote.
+
+Unconfirmed alternative: show the host's current branch and HEAD inside the
+sandbox so developers can compare host, sandbox and upstream progress. A
+fetch-only `host` remote could also let the sandbox incorporate unpublished
+host commits without publishing them upstream first. Compare this with a
+status-only indicator, which would not expose additional host commit history.
+No design or implementation is agreed.
+
+### Relayed Git submodules
+
+Consider relaying private submodule fetches and pushes through the host.
+Submodule addresses come from `.gitmodules`, which the sandbox can edit, so
+relaying them with host credentials needs a list of allowed addresses taken
+from host state, not from the sandbox. Public submodules already work through
+the sandbox's normal network access.
+
+### Relayed Git LFS
+
+Consider relaying Git LFS transfers, which bypass Git's own transfer protocol
+and go to a separate LFS server. A forwarded LFS transfer agent would need
+`git-lfs` on the host and the same destination rules as the Git relay.
+
+### Patterns in forwarding policy section headers
+
+Consider allowing regex sections in header words, such as
+`[git -C {{.+}} push]`, so a subsection's rules, insertions and settings also
+cover invocations with variable leading options. Literal headers already
+cover fixed prefixes, such as `[git -c core.quotepath=false status]`, so the
+gain is limited to variable values. A design must define which header wins
+settings resolution when several pattern headers match the same request,
+when two pattern headers count as the same section for merging, and which
+headers count as ancestors for insertion. Headers would still match a fixed
+number of arguments.
+
+### Forwarded environment variables
+
+Consider a policy directive that passes listed environment variables from the
+sandbox to a forwarded command, optionally only when the value matches a
+pattern, such as `env GIT_TERMINAL_PROMPT` or `env LANG {{[A-Za-z_.0-9-]+}}`.
+Host commands currently inherit only the service's launch-time environment.
+Passing the sandbox environment wholesale would let the sandbox run code on the
+host through variables such as `LD_PRELOAD`, `PATH`, `PAGER`, `EDITOR`,
+`GIT_SSH_COMMAND` or `GIT_CONFIG_*`, so every passed name must be listed
+explicitly and the security guide must warn about such variables.
+
+### Interactive forwarded commands
+
+Consider an opt-in per-command terminal mode (for example `tty true`) that runs
+the host program on a pseudo-terminal, puts the caller's terminal in raw mode
+and forwards window-size changes over the existing socket protocol. Many
+programs offer shell escapes only on a terminal, such as pagers, editors and
+Git's pager and editor integration, so enabling it can effectively grant a host
+shell to anything in the sandbox able to write to that terminal. Keep it off by
+default and document that risk in the security guide.
+
+### Project path translation in forwarded arguments
+
+Consider rewriting absolute container project paths in forwarded arguments,
+such as `/home/jailbox/project/icon.png`, to the host project path. Relative
+paths already work because the working directory is mapped. A rewrite must
+decide how to treat paths embedded in arguments (`--file=/home/...`), text
+that only resembles a path (such as a commit message), paths outside the
+project that have no host equivalent, and whether policy matching sees the
+original or rewritten argument. Pursue only for a concrete need.
 
 ## Developer experience
 

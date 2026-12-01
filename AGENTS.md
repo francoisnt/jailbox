@@ -2,7 +2,8 @@
 
 ## Scope and purpose
 
-These instructions apply to the entire repository.
+These instructions apply to the entire repository. Read this file in full at
+the start of each session; instructions supplied by an agent harness may be truncated.
 
 jailbox is a Bash-based host tool that wraps an existing development image
 with OpenSSH and runs it as a hardened Podman container. Security behavior and
@@ -21,6 +22,21 @@ not hypothetical. The machine-interface features in the 03.2 plan series
 (`config-schema`, `status`, `connection-info` with forward-compatible trailing
 fields, the version/bump policy and range pinning) exist for it; do not flag
 them as speculative productization or complexity without a consumer.
+
+## Investigating GitHub CI failures
+
+For public GitHub CI investigations, retrieve uploaded artifacts yourself before
+asking the user to attach logs. List runs, jobs, and artifact IDs through the
+public GitHub REST API (`repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` for
+artifacts), then run
+`bash scripts/download-ci-artifact.sh OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
+The script uses the third-party nightly.link service to download public
+artifacts without GitHub credentials and validates the ZIP before saving it.
+Use the exact run's artifact IDs, not a latest-successful-build link. Inspect
+downloaded files as data; do not execute their contents. This method retrieves
+uploaded artifacts, not raw Actions job logs, and cannot recover expired or
+deleted artifacts. If the service fails, try authenticated GitHub access when
+available and state the remaining access limitation before asking for files.
 
 ## Repository map
 
@@ -201,11 +217,15 @@ remain relative to the executable. Keep both layouts covered by tests.
   series (`go 1.27` or `go 1.27.0` both mean 1.27), read by
   `scripts/go-series.sh`. Leave the directive and any `toolchain` line in
   whatever form Go's tools write. CI, releases, and the root `Containerfile`
-  use the latest patch release of that series. One gate run and one release
-  package each use a single exact Go release from `scripts/go-version.sh`.
-  A release uses the same Go version for its gates and its package.
-  Build through
-  `scripts/build-programs.sh` with the local toolchain and cgo disabled.
+  use the latest patch release of that series. Each controlled CI build uses
+  one exact Go release from `scripts/go-version.sh`; a release uses that same
+  version for its gates and package.
+  Build through `scripts/build-programs.sh` with cgo disabled. Checkout builds
+  on the host use Podman with the Go image referenced by the root
+  `Containerfile`; inside jailbox they use the development image's Go.
+  CI and release tooling select the local toolchain explicitly. The runtime
+  checkout-install smoke test exercises the separate Podman build path without
+  replacing the controlled gate binaries.
   Checkout builds stamp `dev` and write to the ignored `src/libexec/`.
 - Use `gofmt` and `go vet`. Put Go unit tests alongside their packages.
   Exclude Go sources and tests from runtime bundles. Use the standard library
@@ -245,8 +265,8 @@ tests/run editor
 ```
 
 `matrix` owns the full lifecycle state and interruption matrix. It prepares
-its required images independently; `runtime` owns container security and the
-headless CLI system test.
+its required images independently; `runtime` owns checkout installation with
+real Podman, container security and the headless CLI system test.
 
 `tests/run` with no argument runs those same five gates in order and stops at
 the first failing suite. It validates every selected gate's prerequisites
@@ -266,8 +286,9 @@ manual Mac coverage; distinguish a smoke check from a full gate.
   `tests/harness/parallel/`, and `tests/harness/exclusive/`,
   syntax checks, Go tests, cross-platform builds, release packaging, and the
   install/update/uninstall lifecycle.
-- `runtime`: wrapper-image/container security assertions and the headless CLI
-  system test. Requires Linux and Podman.
+- `runtime`: checkout installation without host Go, wrapper-image/container
+  security assertions and the headless CLI system test. Requires Linux and
+  Podman.
 - `matrix`: required Debian image preparation and the full lifecycle state and
   interruption matrix. Requires Linux, Podman and setsid.
 - `editor`: preparation of the positive wrapper images required by the selected
@@ -300,8 +321,10 @@ During development, run `tests/run dev` and the suites affected by the change.
 For plans written before the dev suite existed, use dev and affected suites
 instead of their blanket local portable requirement, unless the user explicitly
 requests the full portable gate.
-The dev gate includes Go checks and ShellCheck of staged, unstaged, and
-untracked shell files using their current worktree contents. Full ShellCheck and portable coverage
+The dev gate includes Go formatting, vet for Linux and macOS, all native Go unit
+tests, builds for all supported core and container targets, Windows shared-package
+compilation, and ShellCheck of staged, unstaged, and untracked shell files using their current
+worktree contents. Full ShellCheck and portable coverage
 belong to CI; do not run full portable routinely after each local change.
 `tests/run dev attachment exec` adds named product or harness suites to the fast defaults;
 this is partial coverage, not a fifth acceptance gate. Full portable still
@@ -548,22 +571,9 @@ it happens.
   before editing anything.
 - Standing instructions from the user belong in this file, not in any
   tool-private memory or settings, so that every AI tool used on this
-  repository inherits them. Read this file at the start of each session.
+  repository inherits them.
 
 ## Handoff expectations
-
-For public GitHub CI investigations, retrieve uploaded artifacts yourself before
-asking the user to attach logs. List runs, jobs, and artifact IDs through the
-public GitHub REST API (`repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` for
-artifacts), then run
-`bash scripts/download-ci-artifact.sh OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
-The script uses the third-party nightly.link service to download public
-artifacts without GitHub credentials and validates the ZIP before saving it.
-Use the exact run's artifact IDs, not a latest-successful-build link. Inspect
-downloaded files as data; do not execute their contents. This method retrieves
-uploaded artifacts, not raw Actions job logs, and cannot recover expired or
-deleted artifacts. If the service fails, try authenticated GitHub access when
-available and state the remaining access limitation before asking for files.
 
 Summarize the behavioral result, list the local checks actually run and the CI
 gates the change still depends on, identify anything

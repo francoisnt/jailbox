@@ -6,7 +6,7 @@ ROOT=$1 PROJECT=$2 CONTAINER=$3 OUTPUT=$4
 source "$ROOT/tests/lib/headless-policy.sh"
 for name in "${!JAILBOX_CONFIG_@}"; do unset "$name"; done
 export JAILBOX_CONFIG_DEV_IMAGE="$5"
-headless_attachment_paths
+headless_attachment_policy
 export JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com
 export JAILBOX_CONFIG_EGRESS_ALLOW_1=github.com
 export JAILBOX_CONFIG_EGRESS_ALLOW_2=githubusercontent.com

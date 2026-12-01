@@ -26,6 +26,7 @@ choose an image, configure access, and troubleshoot your session.
 - `podman`, `ssh`, `ssh-keygen`, and either `sha256sum` or `shasum` (project
   identity is a SHA-256 hash of the project path). Filtered launches require
   an SSH client with `SetEnv` support (OpenSSH 7.8+).
+- Git 2.34 or newer on the host when using the default [Git relay](#use-git-in-the-sandbox).
 - VS Code or VSCodium with the **Remote - SSH** extension (for the editor
   workflow)
 - A project with a `Containerfile`/`Dockerfile` — or a compatible development
@@ -51,10 +52,13 @@ The installer does not install system packages or edit shell startup files.
 Release archives include the host program and the Linux programs for amd64 and
 arm64 development images. Jailbox selects the program for the development
 image's architecture, including when the host emulates that architecture.
-Go is needed only to build the programs in a source checkout. Run `bash scripts/build-programs.sh`
-before running commands that use these programs or installing with
-`bash src/install.sh`. The checkout build accepts any Go release of the series
-named in `src/go.mod`, such as 1.27.x for `go 1.27`.
+To install a source checkout, run `bash src/install.sh`. It builds missing or
+outdated programs automatically, using Podman on the host (with a running
+Podman machine on macOS) or the development image's Go inside jailbox. No host
+Go installation is needed. The build uses the Go series named in `src/go.mod`,
+such as 1.27.x for `go 1.27`. To build without installing, run
+`bash scripts/build-programs.sh`; existing binaries are replaced only after
+compilation succeeds. Release installations use prebuilt programs.
 
 ## Everyday use
 
@@ -83,7 +87,9 @@ The home directory normally persists between launches, including editor servers
 and installed user tools. With `EPHEMERAL_HOME=true`, stop deletes the home.
 Stop follows the policy recorded when the home was created.
 
-`jailbox --clean` permanently deletes the project's home, runtime state,
+The sandbox clone survives `stop` independently of the home retention policy.
+`jailbox --clean` permanently deletes the project's home, sandbox clone
+(including unpublished commits and uncommitted work), runtime state,
 containers, networks, and derived images. Changing an existing persistent home
 to ephemeral requires this full cleanup; changing ephemeral to persistent uses
 stop followed by launch. Follow the diagnostic before deleting state.
@@ -102,8 +108,8 @@ An omitted `EPHEMERAL_HOME` defaults to `true` with a setup script and `false`
 otherwise. An explicit `true` or `false` takes precedence. To keep an existing
 persistent home, set `EPHEMERAL_HOME=false`. Setup runs only for newly created
 homes, including when you stop and relaunch an ephemeral home. For a persistent
-home, back up any files you want to keep before using the destructive
-`jailbox --clean` and launching again.
+home, back up any files and unpublished sandbox work you want to keep before
+using the destructive `jailbox --clean` and launching again.
 
 With `HOME_SETUP_SCRIPT` set, you can add `SETUP_INPUT_SCRIPT=scripts/setup-input.sh`. Review this script
 before selecting or changing it. It runs on the host with your account's
@@ -148,6 +154,104 @@ a persistent home, jailbox keeps that home for recovery and blocks normal
 launches until you recover or delete it. Follow the recovery diagnostic if
 cleanup leaves resources behind.
 
+### Use Git in the sandbox
+
+When the project root is the top level of a Git checkout or linked worktree,
+the sandbox works in its own clone instead of the host checkout. Native Git,
+editors and agents commit, branch, fetch and push there as usual, with the
+host Git identity. The clone lives in jailbox state outside the project and is
+mounted at the project path; the host project and its `.git` are not mounted.
+A project outside any checkout keeps the plain project mount. A project root
+below a checkout's top level fails launch. These checks and the relay need
+host Git 2.34 or newer; `GIT_RELAY=off` keeps the plain project mount without
+a relay.
+
+The first launch creates the clone from the host's current branch, including
+unpublished commits. Only committed work is copied: staged, unstaged and
+untracked host changes are not. Launch inputs such as the home setup script
+still come from the host project, committed or not. Host commits made later
+reach the sandbox only through a host remote. The clone survives `stop` and
+`up`, including uncommitted work. `jailbox --clean` deletes it, with any
+uncommitted work and unpublished commits in it. With writable lanes, the
+clone's private Git metadata remains writable so commits still work; explicit
+read-only or hidden paths under `.git` retain their protection.
+
+If the container was stopped outside jailbox, `jailbox up` can resume it
+when forwarding serves only the Git relay. Jailbox retires the old service,
+waits for transfers to stop and establishes a fresh connection without
+replaying operations. If recovery cannot be verified or forwarding is broken
+in a running container, use `jailbox stop` then `jailbox up` once shutdown
+can be verified. Projects using `HOST_COMMAND_POLICY` still require these
+explicit commands after a forwarding failure.
+
+The clone has the host repository's remotes, under the same names, in its
+local Git configuration. Jailbox refreshes their definitions on a new
+sandbox launch, preserving unrelated Git settings and removing obsolete
+relay-managed remotes. Resuming an existing container keeps its original
+remote definitions; run `jailbox stop` then `jailbox up` to apply host-side
+remote additions, removals or URL changes. Host remote names take precedence
+over conflicting local definitions. The relay needs a writable clone
+`.git/config`; explicitly protecting it refuses launch rather than bypassing
+the protection.
+A fetch first updates from the remote with host credentials;
+the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
+
+- `hold` (default): pushes to host remotes are refused. Review the sandbox's
+  work on the host instead, then publish it there, for example after signing.
+- `direct`: pushes publish to the host remote with host credentials. The
+  remote's permissions and branch protection apply. Pushes appear in the host
+  repository after a normal `git fetch`.
+- `off`: the project, including `.git`, is mounted directly. See
+  [the security implications](security.md#git-relay).
+
+Pushes refuse branch deletion, forced updates of the remote's default branch,
+and tags, unless `GIT_RELAY_ALLOW` lists `delete`, `force-default` or `tags`.
+A push through the relay or a branch imported through the host review remote
+is refused if it introduces a commit changing a path read-only in the sandbox,
+however the commit was made. A forced update applies only if the
+destination still has the value the sandbox saw; `--force-with-lease` keeps
+its meaning. The sandbox sees each ref's result and a short reason; push from
+the host to see a provider's detailed explanation or links. A remote whose
+push address differs from its fetch address must reach the same repository.
+
+On the host, fetch the sandbox's branches from the `jailbox` remote that
+launch registers (`jailbox-<worktree>` for a linked worktree):
+
+```bash
+git fetch jailbox
+git log HEAD..jailbox/agent-work
+git diff HEAD...jailbox/agent-work
+```
+
+Replace `agent-work` with the branch you committed to in the sandbox. From the
+host branch you want to update, run `git merge jailbox/agent-work` when you
+are satisfied with the changes. Alternatively, create a host review branch
+tracking it (`git switch -c review-agent-work --track jailbox/agent-work`); later
+`git pull --ff-only` brings in new commits. Local editors can use the same
+review remote through their Git tools.
+
+Fetching never changes your local branches or working tree. Branches that change
+read-only paths are left out and reported. When the sandbox is stopped, the
+fetch serves its last checked branches. Pushing to `jailbox` is refused. If
+the host repository already has a remote with that name, launch reports it and
+registers nothing. Git finds the remote through the `git-remote-jailbox`
+command the installer places beside `jailbox`; launch warns when it is not on
+`PATH`. `jailbox --clean` removes the remote and its branches, and
+`jailbox --uninstall` offers to remove the remotes of every project.
+
+Upstream operations use your user-level Git and SSH configuration and the
+credentials available where you launched the sandbox. They never prompt.
+Credentials made available later, such as an SSH agent started afterwards,
+apply from the next launch. The host repository's own settings, such as
+`includeIf "gitdir:"` rules or project credential helpers, apply only with
+`GIT_RELAY_PROJECT_CONFIG=true`, which is also needed for addresses that run
+a program, such as `ext::` or `<helper>::`.
+
+Hooks run in the sandbox as in any clone: hooks installed by project tooling
+or the home setup script apply there, hooks only in the host `.git/hooks` do
+not. The relay does not sign commits. Forwarded host commands still run in
+the host checkout and do not see the sandbox's unpublished work.
+
 ### Forward selected host commands
 
 Set `HOST_COMMAND_POLICY=jailbox.host-policy` in `jailbox.conf`. Make each
@@ -155,36 +259,77 @@ approved executable available on the host's `PATH`. This policy permits
 `notify-send "Build finished"` inside the sandbox.
 
 ```text
-# One message argument.
-notify-send \
-    {{.*}}
+[notify-send]
+allow {{.*}}
+
+[git log]
+insert --oneline
+allow main
 ```
 
-Jailbox puts wrappers for approved names first in the sandbox's normal
-`PATH`. Jailbox refuses names that collide with required helpers or are
-shadowed by shell builtins. Use an explicit sandbox executable path to run
-the local version.
-The wrapper passes arguments unchanged and runs the program from the
-corresponding project directory on the host. Relative path arguments are
-interpreted by the host program from that directory. Absolute arguments keep
-their original spelling. The command receives pipes for stdin, stdout, and
-stderr, so pipelines and exit statuses work. Interactive terminal programs
-require a separate design.
+This also permits `git log main`, run on the host as
+`git log --oneline main`. A section header names a command and optionally
+literal leading arguments. `allow` matches the remaining arguments of the
+original invocation; an empty `allow` permits the header alone. Any matching
+rule permits the request. The host adds literal `insert` arguments after
+matching header words, from the shortest matching header to the longest.
+Repeated headers combine their rules and insertions in file order. Sections
+without `allow` rules can supply inherited insertions and settings, but do not
+grant permission or create a wrapper by themselves.
 
-Jailbox writes a diagnostic to stderr when it refuses a request or loses the
-connection. Those failures can share an exit code with a host command.
-
-Each logical policy line describes one complete invocation. Spaces and tabs
-separate arguments. Use single or double quotes to group literal text,
-`''` for an empty argument, and backslash to make the next character
-literal. `{{regex}}` matches part or all of a single argument, including
-inside quotes. Regexes use byte-oriented POSIX extended syntax in the C
-locale. Dot matches newlines. Group repetition expressions next to the
-closing delimiter, as in `{{([0-9]{2})}}`. A line-ending backslash at an
-argument boundary joins the next line. Blank lines and lines starting with
-`#` can appear between definitions. Inline `#` is literal text.
-Exactly one definition must match all the arguments. Policies are limited to
+Spaces and tabs separate arguments. Single quotes are fully literal; double
+quotes group text while keeping backslash escapes and `{{regex}}` active.
+Use `''` for an empty argument. Outside single quotes, backslash makes the
+next character literal. A regex matches part or all of a single argument and
+uses byte-oriented POSIX extended syntax in the C locale. Dot matches newlines.
+Group repetition expressions near the closing delimiter, as in
+`{{([0-9]{2})}}`. A line-ending backslash at an argument boundary joins the
+next line of a section statement; headers cannot continue. Blank lines and
+lines starting with `#` can appear between statements. Inline `#` is literal.
+The former one-line policy format is not accepted. Policies are limited to
 32 KiB, argument patterns to 512 bytes, and matching runs with a deadline.
+
+Each section may set `fallback true` (default) or `fallback false`, and
+`log none` (default), `log unmatched`, or `log all`. Settings come from the
+longest matching header that sets them, then shorter headers, regardless of
+which `allow` rule matches. Conflicting settings in repeated headers are errors.
+
+Insertions also follow the longest header's leading words, not the rule that
+permits the invocation. Options before a subcommand select a shorter header;
+command-wide settings and insertions belong in `[COMMAND]`. Inserted arguments
+precede the remaining original arguments, so a program honoring the last of
+conflicting options may let a permitted later argument override an insertion.
+A regex matching an arbitrary argument can also match an option. Prefer a
+literal `--` before free values where the program supports it, or a pattern
+that cannot start with `-`.
+
+Jailbox puts wrappers for approved names first in the sandbox's normal `PATH`.
+It refuses names that collide with required helpers or are shadowed by shell
+builtins. Use an explicit sandbox executable path to run the local version.
+Outside the project, wrappers run the local executable directly. Inside the
+project, unmatched commands and calls from hidden directories run locally
+with their original arguments, environment, working directory and streams,
+unless fallback is disabled. If the local executable is missing, the error
+includes the host refusal. Other host errors, broken connections and host
+command exits never trigger a local retry.
+
+Forwarded commands run from the corresponding validated project directory on
+the host. Relative paths are interpreted there; absolute arguments keep their
+original spelling. The host program receives pipes for stdin, stdout and
+stderr, so pipelines and exit statuses work. Signals such as Ctrl-C reach the
+host program and its process group. Interactive terminal programs require a
+separate design. When both output streams are terminals, `[HOST]` appears once
+on stderr before command output; captured output and local calls are unchanged.
+
+When enabled, match logging stores UTC timestamps, project-relative working
+directories, original command arguments and match results in
+`projects/<project-id>/policy-matches.csv` under the host state root (normally
+`~/.local/state/jailbox/`). An empty directory field means the project root.
+The private CSV log is capped at 1 MiB, dropping oldest records and skipping
+records too large to fit. It survives stops, relaunches and failed-launch
+rollbacks; `jailbox --clean` removes it. Logging does not prove a program ran,
+and a logging failure does not change the command result. Arguments may
+contain credentials, so logging is off by default.
 
 Use `jailbox stop` followed by your launch command to apply policy edits or
 recover failed forwarding. A running service retains the policy it started
@@ -202,7 +347,9 @@ and never touches your `jailbox.conf`, containers, or images.
 jailbox --uninstall
 ```
 
-This removes the installed files and the `jailbox` command. Project
+This removes the installed files, the `jailbox` command and the
+`git-remote-jailbox` link. It lists the `jailbox` Git remotes it registered in
+host repositories and removes them only if you agree. Project
 containers and images are left in place; remove them with `jailbox --clean`
 per project (or `podman rm` / `podman rmi`) beforehand if you no longer
 want them.
@@ -245,7 +392,8 @@ jailbox
 ### Protect project files
 
 Paths the host or CI later executes deserve read-only overlays inside the
-container. List only paths that already exist in the project:
+container. Pushes and `jailbox` fetches also refuse commits that change them.
+List only paths that already exist in the project:
 
 ```conf
 READONLY_PATHS=Makefile,.husky,scripts/deploy.sh
@@ -311,6 +459,9 @@ external config directly rather than a symlinked spelling.
 | `HOME_SETUP_SCRIPT` | — | Executable project-relative script run in a newly created sandbox home |
 | `SETUP_INPUT_SCRIPT` | — | Executable project-relative host script whose stdout supplies setup input |
 | `HOST_COMMAND_POLICY` | — | Project-relative file granting selected host command invocations |
+| `GIT_RELAY` | `hold` | `hold`, `direct` or `off`; how sandbox Git reaches host remotes. See [Git in the sandbox](#use-git-in-the-sandbox) |
+| `GIT_RELAY_ALLOW` | — | Comma-separated pushes `direct` allows: `delete`, `force-default`, `tags` |
+| `GIT_RELAY_PROJECT_CONFIG` | `false` | Exact lowercase `true` applies the host repository's own Git connection settings to relayed transfers |
 | `EDITOR` | `codium`, then `code` | Editor preference (`codium` or `code`); frontend-only, file-exclusive key |
 | `EGRESS_ALLOW` | unset (unrestricted) | Comma-separated domain allowlist; enables egress control |
 | `READONLY_PATHS` | — | Comma-separated existing project paths mounted read-only |
@@ -365,7 +516,7 @@ jailbox follows a clean layered approach:
 
 1. **Dev Image** — Uses or builds from your existing `Containerfile`/`Dockerfile`
 2. **Wrapper Image** — Adds OpenSSH server, creates the managed `jailbox` user, and installs hardened sshd config
-3. **Runtime** — Project mounted at `/home/jailbox/project` with the configured writable lanes and read-only protections, plus a home volume governed by the recorded retention policy
+3. **Runtime** — A separate clone for Git projects by default (otherwise the host project), mounted at `/home/jailbox/project` with the configured path protections, plus a home volume governed by the recorded retention policy
 4. **SSH & Editor** — Generates project-specific SSH state under
    `~/.local/state/jailbox/projects/` and VS Code/VSCodium user profiles under
    `~/.local/state/jailbox/editor-profiles/`. Both use `XDG_STATE_HOME` instead
@@ -419,7 +570,7 @@ of these certifies attachment health.
 | `dev image has no usable shell` / `no supported package manager` | The selected image/stage is production or distroless; set `DEV_TARGET_STAGE` to a dev stage or use `DEV_IMAGE` |
 | `managed user 'jailbox' already exists in the dev image` | Remove/rename that user in the dev image; jailbox manages its own user |
 | `managed group 'jailbox' already exists in the dev image` | Use a dev image without that reserved group; existing users with other names are preserved |
-| `refusing sandbox reuse` | Follow the stated recovery; `stop` preserves persistent homes and deletes ephemeral homes, while `--clean` permanently deletes home/runtime state |
+| `refusing sandbox reuse` | Follow the stated recovery; `stop` preserves persistent homes and deletes ephemeral homes, while `--clean` permanently deletes the home, sandbox clone and runtime state |
 | `sandbox convergence failed` | Startup or synchronization began before failure; read the cleanup and retained-resource report before retrying or performing recovery |
 | `local port N is already in use` | Another process holds the project's derived SSH port; stop it and relaunch |
 | `SSH generation is orphaned` | Credentials outlived their container; run `jailbox stop` (which removes them) then your original launch command |
@@ -427,6 +578,10 @@ of these certifies attachment health.
 | A request from inside the container fails in egress mode | Check the proxy log: `podman logs <project>-proxy` (find the name with `podman ps`). Blocked hosts appear as `Proxying refused on filtered domain` — add the domain to `EGRESS_ALLOW`, then use `jailbox stop` followed by your original launch command |
 | VS Code cannot connect to an Alpine-based container | VS Code Remote SSH does not support Alpine hosts; set `EDITOR=codium` |
 | Editor preflight reports missing binary or Remote SSH extension | Install the named requirement; select `EDITOR=codium` or `EDITOR=code` in `jailbox.conf` |
+| Git changes made on the host are absent in the sandbox | The default relay uses an independent clone. The first launch copies only committed work; later updates arrive through your configured Git remotes. See [Git in the sandbox](#use-git-in-the-sandbox). |
+| Git push reports hold mode | Commit inside the sandbox, fetch `jailbox` on the host, review and publish from the host. |
+| Git transfer fails through the relay | Check that the corresponding host remote works without prompting, and that credentials were available when jailbox launched. If the host uses repository-specific connection settings, see `GIT_RELAY_PROJECT_CONFIG` in [Git in the sandbox](#use-git-in-the-sandbox). |
+| VSCodium's commit graph is empty after publishing a branch although Git history is present | Try **Developer: Reload Window**. This restored the graph in a manual Git relay check without restarting the sandbox; the cause was not established. |
 | `sshd did not become ready in time` | Inspect the container log: `podman logs <container-name>` (printed in the error) |
 | Editor shows `Unable to watch for file changes` | The Linux kernel running the container has a low `fs.inotify.max_user_watches` limit (jailbox warns below 524288). On the Linux host running Podman — or inside its VM on macOS — raise it persistently: `echo 'fs.inotify.max_user_watches=524288' \| sudo tee /etc/sysctl.d/60-jailbox-inotify.conf` then `sudo sysctl --system`. On macOS, first enter the VM with `podman machine ssh` and run those commands there. Reapply the setting if you remove and recreate the VM. |
 
@@ -487,3 +642,6 @@ reports a later check of that release with newer editors. Its result is
 or `error` for a check that could not finish. Earlier canary results are
 available in the [historical master records](https://github.com/francoisnt/jailbox/blob/compatibility/master.csv).
 macOS coverage remains limited to portable contracts and release installation.
+
+See the [manual Git relay smoke check](https://github.com/francoisnt/jailbox/blob/master/tests/core-verification.md#manual-git-relay-verification)
+for additional developer verification, separate from CI coverage.

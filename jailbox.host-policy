@@ -1,0 +1,6 @@
+# Host command forwarding policy for this project.
+# Git uses the Git relay (GIT_RELAY in jailbox.conf), not this policy.
+
+# Harmless forwarding smoke check: display the host's hostname.
+[hostname]
+allow

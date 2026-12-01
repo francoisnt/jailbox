@@ -180,3 +180,31 @@ if TARGET=/project/a/b/c/d/hidden EXPECTED=mask-directory awk -f "$checker" "$fi
     fail 'mask checker accepted descendant overlay'
 fi
 printf 'PASS: path precedence, duplicate identity, alternating overlays and failed policy publication\n'
+
+# A relay cannot synchronize a protected Git configuration, and must not
+# create relay state before refusing it. Plain mounts keep the old policy.
+for category in readonly hidden; do
+    for protected in .git .git/config; do
+        if (
+            GIT_RELAY_ACTIVE=true GIT_RELAY_DIR="$fixture/relay"
+            PROJECT_PATH_POLICY_READY=true
+            EFFECTIVE_READONLY_PATHS=(); EFFECTIVE_HIDDEN_PATHS=()
+            if [[ "$category" = readonly ]]; then
+                EFFECTIVE_READONLY_PATHS=("$protected")
+            else
+                EFFECTIVE_HIDDEN_PATHS=("$protected")
+            fi
+            prepare_git_relay
+        ) > "$fixture/diagnostic" 2>&1; then
+            fail "relay accepted $category $protected"
+        fi
+        grep -Fq 'Git relay needs writable clone .git/config' "$fixture/diagnostic"
+        [[ ! -e "$fixture/relay" ]] || fail 'protected configuration reached relay preparation'
+    done
+done
+(
+    GIT_RELAY_ACTIVE=false EFFECTIVE_READONLY_PATHS=(.git/config)
+    prepare_git_relay
+    sync_git_relay_config
+)
+printf 'PASS: relay refuses explicit Git config protection without changing plain-mount policy\n'

@@ -33,11 +33,21 @@ install_portable_tools() {
             command -v realpath >/dev/null 2>&1 || packages+=(coreutils)
             command -v shellcheck >/dev/null 2>&1 || packages+=(shellcheck)
             command -v python3 >/dev/null 2>&1 || packages+=(python3)
+            [[ -x /usr/sbin/sshd ]] || packages+=(openssh-server)
+            command -v ssh-agent >/dev/null 2>&1 || packages+=(openssh-client)
+            # The current-Bash Linux job also exercises the oldest supported
+            # Git, built with HTTPS support from its pinned upstream source.
+            if [[ ${GITHUB_ACTIONS:-false} = true && ${BASH_VERSINFO[0]} -ge 5 ]]; then
+                packages+=(build-essential libcurl4-openssl-dev libssl-dev zlib1g-dev libexpat1-dev xz-utils)
+            fi
             if [[ -n "${packages[*]-}" ]]; then
                 sudo apt-get update
                 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
                     "${packages[@]+"${packages[@]}"}"
             fi
+            # The test starts its own unprivileged loopback sshd. OpenSSH
+            # requires this root-owned directory even with PAM disabled.
+            [[ -d /run/sshd ]] || sudo install -d -m 0755 /run/sshd
             ;;
         *)
             echo "Error: unsupported portable test host: $(uname -s)" >&2

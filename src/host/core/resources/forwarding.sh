@@ -3,6 +3,8 @@
 FORWARD_POLICY_FRAME=''
 FORWARD_POLICY_DIGEST=''
 FORWARD_POLICY_DESCRIPTION=''
+FORWARD_RECOVERY=false
+FORWARD_RECOVERY_TYPES=''
 validate_forwarding_installation() {
     local program="$SCRIPT_DIR/libexec/jailbox-core" resolved
     require_private_program "$program" || return 1
@@ -26,22 +28,34 @@ resolve_forwarding_policy_path() {
     printf '%s\n' "$relative"
 }
 
+# The Git relay reuses the forwarding service. Without a host command policy
+# the service starts with an empty policy, which forwards no commands.
+forwarding_enabled() {
+    [[ -n "${HOST_COMMAND_POLICY:-}" || "${GIT_RELAY_ACTIVE:-false}" = true ]]
+}
+
 capture_forwarding_policy() {
     FORWARD_POLICY_FRAME=''
     FORWARD_POLICY_DIGEST=''
-    [[ -n "${HOST_COMMAND_POLICY:-}" ]] || return 0
+    FORWARD_RECOVERY=false
+    FORWARD_RECOVERY_TYPES=''
+    forwarding_enabled || return 0
     # Unlike the core program's own check, this one also runs when an existing
     # sandbox is reused.
     validate_forwarding_installation || return 1
-    resolve_forwarding_policy_path "${HIDDEN_PATHS[@]}" >/dev/null || return 1
-    FORWARD_POLICY_FRAME=$(core_tool capture "$PROJECT_DIR" "$HOST_COMMAND_POLICY") || return 1
+    if [[ -n "${HOST_COMMAND_POLICY:-}" ]]; then
+        resolve_forwarding_policy_path "${HIDDEN_PATHS[@]}" >/dev/null || return 1
+        FORWARD_POLICY_FRAME=$(core_tool capture "$PROJECT_DIR" "$HOST_COMMAND_POLICY") || return 1
+    fi
     FORWARD_POLICY_DIGEST=$(core_tool hash <<< "$FORWARD_POLICY_FRAME") || return 1
     is_config_digest_value "$FORWARD_POLICY_DIGEST" || return 1
 }
 
 describe_forwarding_policy() {
-    [[ -n "${HOST_COMMAND_POLICY:-}" ]] || return 0
-    FORWARD_POLICY_DESCRIPTION=$(core_tool describe "$PROJECT_DIR" "$SCRIPT_DIR" <<< "$FORWARD_POLICY_FRAME") || return 1
+    forwarding_enabled || return 0
+    local host_policy=false
+    [[ -z "${HOST_COMMAND_POLICY:-}" ]] || host_policy=true
+    FORWARD_POLICY_DESCRIPTION=$(core_tool describe "$PROJECT_DIR" "$SCRIPT_DIR" "${GIT_RELAY_GIT:-}" "$host_policy" <<< "$FORWARD_POLICY_FRAME") || return 1
 }
 
 # 0 present, 1 absent, 2 unobservable. Test directory access before an
@@ -64,15 +78,23 @@ retire_forwarding() {
     local probe=0
     forwarding_state_present || probe=$?
     case "$probe" in
-        0) core_tool retire "$SSH_DIR/forwarding" ;;
-        1) return 0 ;;
+        0) core_tool retire "$SSH_DIR/forwarding" || return 1 ;;
+        1) ;;
         *) return 1 ;;
     esac
+    # Retired workers may have left a Git supervisor draining its children.
+    # The admission lock survives the worker, but is never inherited by Git.
+    local relay="$SSH_DIR/git-relay"
+    if [[ -e "$relay" || -L "$relay" ]]; then
+        core_tool git-quiesce "$relay" || return 1
+    fi
 }
 
 publish_forwarding_policy() {
     assert_project_path_policy_ready || return 1
-    core_tool publish "$PROJECT_DIR" "$SSH_DIR/forwarding" "$SSHD_RUNTIME_DIR" "$FORWARD_POLICY_DIGEST" \
+    local operation=publish
+    [[ "$FORWARD_RECOVERY" != true ]] || operation=republish
+    core_tool "$operation" "$PROJECT_DIR" "$SSH_DIR/forwarding" "$SSHD_RUNTIME_DIR" "$FORWARD_POLICY_DIGEST" \
         "${EFFECTIVE_HIDDEN_PATHS[@]}" \
         <<< "$FORWARD_POLICY_FRAME"$'\n'"$FORWARD_POLICY_DESCRIPTION"
 }
@@ -156,11 +178,32 @@ validate_forwarding_reuse() {
     local probe=0
     forwarding_state_present || probe=$?
     [[ "$probe" -ne 2 ]] || return 1
-    if [[ "$OBSERVED_DEV_STATE" = absent || -z "${HOST_COMMAND_POLICY:-}" ]]; then
+    if [[ "$OBSERVED_DEV_STATE" = absent ]] || ! forwarding_enabled; then
         [[ "$probe" = 1 ]] || refuse_sandbox 'orphaned host forwarding state'
         return
+    fi
+    if [[ "$probe" = 0 && ( "$OBSERVED_DEV_STATE" = stopped || "$OBSERVED_DEV_STATE" = exited ) &&
+        -z "${HOST_COMMAND_POLICY:-}" ]]; then
+        FORWARD_RECOVERY_TYPES=$(core_tool recovery-plan "$SSH_DIR/forwarding" false "${GIT_RELAY_GIT:-}" \
+            "$PROJECT_DIR" "$FORWARD_POLICY_DIGEST") ||
+            refuse_sandbox 'host forwarding is unavailable for the current container generation'
+        FORWARD_RECOVERY=true
+        return 0
     fi
     if [[ "$OBSERVED_DEV_STATE" != running || "$probe" != 0 ]] || ! require_forwarding_health; then
         refuse_sandbox 'host forwarding is unavailable for the current container generation'
     fi
+}
+
+# Eligibility was established read-only before launch convergence. Retire
+# the admission boundary before draining the previously active mechanisms.
+recover_forwarding() {
+    [[ "$FORWARD_RECOVERY" = true ]] || return 0
+    core_tool retire "$SSH_DIR/forwarding" || return 1
+    local -a types=()
+    local kind
+    read -r -a types <<< "$FORWARD_RECOVERY_TYPES"
+    for kind in "${types[@]}"; do
+        core_tool drain "$SSH_DIR" "$kind" || return 1
+    done
 }

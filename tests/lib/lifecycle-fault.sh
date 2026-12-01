@@ -33,11 +33,20 @@ case "$name" in
         ;;
     jailbox-core)
         case "${2:-}" in
-            publish|start) mutation=true ;;
+            publish|start|retire|drain|republish|git-clone|git-prepare|git-clean) mutation=true ;;
         esac
         ;;
+    git)
+        # Pause after the native clone has populated its private staging
+        # directory, before the core process can publish that directory.
+        # Also pause after native review registration, before verification.
+        if [[ ( " $* " = *' clone '* && " $* " = *' --no-local '* && " $* " = *" $XDG_STATE_HOME/"* ) ||
+            ( ${1:-} = remote && ${2:-} = add && ${3:-} = jailbox && ${4:-} = jailbox::* ) ]]; then
+            mutation=true
+        fi
+        ;;
     ssh)
-        case " $* " in *'bash -s -- launch '*|*'jailbox-manage-proxy enable'*|*'jailbox-manage-proxy disable'*) mutation=true ;; esac
+        case " $* " in *'bash -s -- launch '*|*'jailbox-manage-proxy enable'*|*'jailbox-manage-proxy disable'*|*'jailbox-container dev git-config '*) mutation=true ;; esac
         if [[ -n ${LIFECYCLE_SETUP_FRAME:-} && ${!#} = "/usr/local/lib/jailbox/jailbox-container dev exec /home/jailbox/project $LIFECYCLE_SETUP_FRAME" ]]; then
             mutation=true
         fi

@@ -1,0 +1,54 @@
+name: Bug report
+description: Report a problem with jailbox
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove credentials and secrets from your report and any diagnostic output.
+        Report suspected vulnerabilities [privately](https://github.com/francoisnt/jailbox/security/advisories/new), not here.
+  - type: input
+    id: jailbox-version
+    attributes:
+      label: Jailbox version
+      description: Output of `jailbox --version`.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Host OS and architecture
+      placeholder: Debian 13, amd64
+    validations:
+      required: true
+  - type: input
+    id: podman-version
+    attributes:
+      label: Podman version
+      description: Output of `podman --version`, or not applicable.
+  - type: input
+    id: editor
+    attributes:
+      label: Editor and version
+      placeholder: VS Code, VSCodium, or no editor
+  - type: input
+    id: git-relay
+    attributes:
+      label: Git relay mode
+      placeholder: hold, direct, off, or not applicable
+  - type: input
+    id: git-version
+    attributes:
+      label: Host Git version
+      description: Output of `git --version`, or not applicable.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe the steps to reproduce the problem, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant diagnostics
+      description: Include relevant errors or logs, with credentials and secrets removed.

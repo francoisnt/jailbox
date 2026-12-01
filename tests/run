@@ -6,7 +6,7 @@
 #   dev       Fast development checks, plus explicitly named portable suites
 #   lint      Full ShellCheck, Go formatting and vet
 #   portable  Product/harness tests and distribution/install lifecycle
-#   runtime   Container security contract and headless CLI system tests
+#   runtime   Checkout installation, container security and headless CLI tests
 #   matrix    Full lifecycle state and interruption matrix
 #   editor    Real VS Code/VSCodium Remote SSH and task execution
 #
@@ -173,6 +173,17 @@ run_go_tests() (
     CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -count=1 ./...
 )
 
+cross_go_vet() (
+    local target
+    case "$(uname -s)" in
+        Linux) target=darwin ;;
+        Darwin) target=linux ;;
+        *) die 'unsupported host for cross-platform Go vet' ;;
+    esac
+    cd "$JAILBOX_DIR/src" || return 1
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off GOOS="$target" go vet -mod=readonly ./...
+)
+
 compile_windows_shared() (
     cd "$JAILBOX_DIR/src" || return 1
     CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off GOOS=windows GOARCH=amd64 go build -mod=readonly ./internal/...
@@ -181,13 +192,17 @@ compile_windows_shared() (
 run_gate() {
     local -a editor_stages
 
-    if [[ "$1" != lint ]]; then
-        run_suite --no-failure-report "build-programs" bash "$JAILBOX_DIR/scripts/build-programs.sh"
+    if [[ "$1" = dev ]]; then
+        run_suite --no-failure-report "build-programs" bash "$JAILBOX_DIR/scripts/build-programs.sh" --check-platforms
+    elif [[ "$1" != lint ]]; then
+        run_suite --no-failure-report "build-programs" bash "$JAILBOX_DIR/scripts/build-programs.sh" --local
     fi
     case "$1" in
         dev)
             run_suite "go-check" bash "$JAILBOX_DIR/scripts/check-go.sh"
             run_suite "go-test" run_go_tests
+            run_suite "go-cross-vet" cross_go_vet
+            run_suite "windows-shared-build" compile_windows_shared
             run_suite "syntax" bash "$SCRIPT_DIR/portable/syntax.sh"
             run_suite "shellcheck-worktree" bash "$JAILBOX_DIR/scripts/lint.sh" --worktree
             run_suite "generated-files" check_generated_files
@@ -199,12 +214,18 @@ run_gate() {
             ;;
         portable)
             run_suite "go-test" run_go_tests
+            # One Linux CI job suffices for the native relay's minimum Git;
+            # the Bash 4.4 job covers the shell with its ordinary Git.
+            if [[ ${GITHUB_ACTIONS:-false} = true && $(uname -s) = Linux && ${BASH_VERSINFO[0]} -ge 5 ]]; then
+                run_suite "minimum-git" bash "$SCRIPT_DIR/ci/check-minimum-git.sh"
+            fi
             run_suite "windows-shared-build" compile_windows_shared
             run_suite "generated-files" check_generated_files
             run_portable_tests
             run_suite "distribution" bash "$SCRIPT_DIR/portable/smoke.sh"
             ;;
         runtime)
+            run_suite "checkout-build" bash "$SCRIPT_DIR/integration/build-checkout.sh"
             run_suite "container-contract" bash "$SCRIPT_DIR/integration/wrapper-images.sh"
             run_suite "system/headless" bash "$SCRIPT_DIR/e2e/headless.sh"
             ;;
@@ -236,13 +257,16 @@ Name multiple gates to run them in the given order, sharing one log directory.
 Runtime and matrix are independent gates; matrix prepares its own required images.
 
 Development checks:
-  dev [SUITE ...]  Syntax, worktree ShellCheck, generated files, fast and named suites
+  dev [SUITE ...]  Go builds for all supported targets, Windows shared-package build,
+                  Go formatting, native and cross-platform vet, native tests,
+                  syntax, worktree ShellCheck,
+                  generated files, fast and named suites
                   Partial coverage; omits full ShellCheck and distribution
 
 Test gates:
   lint      Full ShellCheck, gofmt, and go vet
   portable  All product/harness tests, release tarball, and install lifecycle
-  runtime   Wrapper/container security contract and headless jailbox CLI system tests
+  runtime   Checkout installation, wrapper/container security and headless CLI tests
   matrix    Full lifecycle state and interruption matrix with required image preparation
   editor    Build test images and verify a real Remote SSH editor session and task
 EOF
@@ -279,7 +303,18 @@ else
 fi
 
 # Help and argument validation finish before timestamped execution begins.
-test_log_entrypoint "$SCRIPT_DIR/run" "$@"
+# In CI every job runs one gate. Allocate its artifact directory before the
+# first suite, so failures during builds, Go tests or preflight retain a log.
+capture_options=()
+if [[ ${GITHUB_ACTIONS:-false} = true && ${JAILBOX_TEST_LOG_ACTIVE:-false} != true &&
+      ${JAILBOX_TEST_LOG_SCRIPT:-} != "$SCRIPT_DIR/run" && ${#GATES[@]} = 1 ]] &&
+    command -v python3 >/dev/null 2>&1; then
+    test_run_directory "$JAILBOX_DIR" || die 'could not create run log directory'
+    gate_log_dir="$JAILBOX_TEST_RUN_DIR/${GATES[0]}"
+    mkdir -p "$gate_log_dir" || die 'could not create gate log directory'
+    capture_options=(--capture "$gate_log_dir/gate.log")
+fi
+test_log_entrypoint "${capture_options[@]}" "$SCRIPT_DIR/run" "$@"
 require_gate_prerequisites "$@"
 test_run_directory "$JAILBOX_DIR" || die 'could not create run log directory'
 printf 'Run logs: %s\n' "$JAILBOX_TEST_RUN_DIR"

@@ -257,7 +257,7 @@ EOF
     fi
     # Explicit anchors let machine attachments reproduce this file-driven
     # fixture's complete mount inventory with identical environment policy.
-    printf 'READONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' >> "$project_dir/config/runtime.conf"
+    printf 'GIT_RELAY=off\nREADONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' >> "$project_dir/config/runtime.conf"
 
     # Launch requires the default policy anchor even when it selects another
     # config. Create it with the real command so this gate covers the
@@ -269,7 +269,9 @@ EOF
         return 1
     fi
 
-    export JAILBOX_E2E_PROJECT="$project_dir"
+    # The general headless contract exercises a direct project mount,
+    # including raw container resumes. The dedicated relay phase opts in.
+    export JAILBOX_E2E_PROJECT="$project_dir" JAILBOX_CONFIG_GIT_RELAY=off
 
     test_phase_begin initial-launch || return 1
     # ── Phase 1: full jailbox pipeline ────────────────────────────────────────
@@ -301,7 +303,7 @@ EOF
     assert_ssh "$ssh_cfg" "$ctr" "git available"  "git --version >/dev/null"
     if (
         export JAILBOX_CONFIG_DEV_IMAGE="$dev_image"
-        headless_attachment_paths
+        headless_attachment_policy
         if [[ "$stage" = debian ]]; then
             unset JAILBOX_CONFIG_DEV_IMAGE
             export JAILBOX_CONFIG_DEV_CONTAINERFILE=Containerfile
@@ -520,7 +522,7 @@ EOF
     fi
 
     if [[ "$stage" == egress ]]; then
-        printf 'DEV_IMAGE=%s\nEDITOR=codium\nEGRESS_ALLOW=example.com\nREADONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' "$dev_image" > "$project_dir/config/runtime.conf"
+        printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nEDITOR=codium\nEGRESS_ALLOW=example.com\nREADONLY_PATHS=jailbox.conf,config/runtime.conf,protected-policy\n' "$dev_image" > "$project_dir/config/runtime.conf"
     fi
     test_phase_begin frontend-relaunch || return 1
     # A bare launch after the explicit stop restores the positive editor-stub
@@ -599,9 +601,16 @@ EOF
         fi
         test_phase_begin host-forwarding || return 1
         if assert_host_forwarding "$project_dir" "$ctr" "$dev_image" "$log_dir/$stage.forwarding"; then
-            pass 'host forwarding uses the pinned SSH connection and preserves binary streams'
+            pass 'host forwarding uses the pinned SSH connection and preserves binary and Git streams'
         else
             fail 'host forwarding through the real sandbox'
+            return 1
+        fi
+        test_phase_begin git-relay || return 1
+        if assert_git_relay "$project_dir" "$ctr" "$dev_image" "$log_dir/$stage.git-relay"; then
+            pass 'a Git checkout gets a sandbox clone, a checked relay to its remote and a host review remote'
+        else
+            fail 'Git relay through the real sandbox'
             return 1
         fi
     fi
@@ -613,10 +622,12 @@ assert_home_setup() (
     cp "$JAILBOX_DIR/tests/fixtures/home-setup/setup.sh" setup-home.sh || return 1
     cp "$JAILBOX_DIR/tests/fixtures/home-setup/provider.sh" setup-input.sh || return 1
     chmod 755 setup-home.sh setup-input.sh || return 1
-    printf 'DEV_IMAGE=%s\nHOME_SETUP_SCRIPT=setup-home.sh\nSETUP_INPUT_SCRIPT=setup-input.sh\nEGRESS_ALLOW=example.com\n' "$image" > setup.conf || return 1
+    printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home.sh\nSETUP_INPUT_SCRIPT=setup-input.sh\nEGRESS_ALLOW=example.com\n' "$image" > setup.conf || return 1
     local key
     for key in "${!JAILBOX_CONFIG_@}"; do unset "$key"; done
     export JAILBOX_TEST_SETUP_HOST_SESSION=host-only
+    # shellcheck disable=SC2030,SC2031 # Each subshell owns its fixture policy.
+    export JAILBOX_CONFIG_GIT_RELAY=off
     for mode in file machine; do
         case "$mode" in
             file)
@@ -652,6 +663,215 @@ assert_home_setup() (
     done
 )
 
+# The project becomes a Git checkout with a host-owned bare remote. Host Git
+# uses a disposable identity and no real user configuration. The checkout's
+# git-remote-jailbox link serves the host review remote.
+assert_git_relay() (
+    local project=$1 prefix=$2 image=$3 log=$4 key upstream tip blob search container_id
+    local cli="$JAILBOX_DIR/src/jailbox"
+    mkdir -p "$log" || return 1
+    cd "$project" || return 1
+    for key in "${!JAILBOX_CONFIG_@}" "${!GIT_@}"; do unset "$key"; done
+    search="$JAILBOX_DIR/src:$PATH"
+    local -a host=(env "GIT_CONFIG_GLOBAL=$log/gitconfig" GIT_CONFIG_NOSYSTEM=1 "PATH=$search")
+    local -a sandbox=(podman exec -w /home/jailbox/project "$prefix")
+    local -a direct=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_GIT_RELAY=direct
+        JAILBOX_CONFIG_READONLY_PATHS_0=protected JAILBOX_CONFIG_EPHEMERAL_HOME=true
+        JAILBOX_CONFIG_HIDDEN_PATHS_0=relay-hidden-file JAILBOX_CONFIG_HIDDEN_PATHS_1=relay-hidden-dir
+        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-setup/home.sh "$cli")
+    local -a hold=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_READONLY_PATHS_0=protected
+        JAILBOX_CONFIG_HIDDEN_PATHS_0=relay-hidden-file JAILBOX_CONFIG_HIDDEN_PATHS_1=relay-hidden-dir
+        JAILBOX_CONFIG_WRITABLE_PATHS_0=lane JAILBOX_CONFIG_EPHEMERAL_HOME=true
+        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-tracked-setup/home.sh "$cli")
+    # Previous test phases may have left a persistent home. The relay
+    # fixture uses fresh homes to verify uncommitted launch input overlays.
+    "${host[@]}" "$cli" --clean || return 1
+    printf '[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n' > "$log/gitconfig" || return 1
+    upstream="$log/upstream.git"
+    "${host[@]}" git init -q --bare -b main "$upstream" || return 1
+    "${host[@]}" git init -q || return 1
+    printf 'host policy\n' > protected || return 1
+    printf 'hidden file fixture\n' > relay-hidden-file || return 1
+    mkdir relay-hidden-dir || return 1
+    printf 'hidden directory fixture\n' > relay-hidden-dir/marker || return 1
+    mkdir lane || return 1
+    printf 'base\n' > lane/work || return 1
+    mkdir relay-tracked-setup || return 1
+    # shellcheck disable=SC2016 # Expanded by the sandbox setup script.
+    printf '#!/bin/sh\nprintf committed-input > "$HOME/relay-marker"\n' > relay-tracked-setup/home.sh || return 1
+    chmod 755 relay-tracked-setup/home.sh || return 1
+    "${host[@]}" git add -A || return 1
+    "${host[@]}" git commit -qm fixture || return 1
+    "${host[@]}" git branch -M main || return 1
+    "${host[@]}" git remote add origin "$upstream" || return 1
+    "${host[@]}" git remote add obsolete "$upstream" || return 1
+    "${host[@]}" git push -q -u origin main || return 1
+    printf 'uncommitted host work\n' > host-only || return 1
+    mkdir relay-setup || return 1
+    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
+    printf '#!/bin/sh\nprintf host-input > "$HOME/relay-marker"\n' > relay-setup/home.sh || return 1
+    chmod 755 relay-setup/home.sh || return 1
+    "${direct[@]}" up > "$log/up" 2>&1 || { cat "$log/up" >&2; return 1; }
+    grep -Fq 'Only committed work is copied' "$log/up" || return 1
+    [[ $("${sandbox[@]}" git config --local --get remote.origin.url) = 'ext::/usr/local/lib/jailbox/jailbox-container dev git origin %S' ]] || return 1
+    "${sandbox[@]}" git config --local --get remote.obsolete.url >/dev/null || return 1
+    "${sandbox[@]}" git remote add personal /tmp/personal.git || return 1
+    if "${sandbox[@]}" test -e host-only; then return 1; fi
+    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
+    [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = host-input ]] || return 1
+    if "${sandbox[@]}" /bin/sh -c 'printf x >> relay-setup/home.sh' 2>/dev/null; then return 1; fi
+    if "${sandbox[@]}" /bin/sh -c 'printf x >> protected' 2>/dev/null; then return 1; fi
+    # Native masking exposes a null device for files and an empty directory.
+    # The tracked content remains in Git history; these are filesystem checks.
+    # shellcheck disable=SC2016 # Expanded by the sandbox shell.
+    "${sandbox[@]}" /bin/sh -c 'test -c relay-hidden-file &&
+        test ! -s relay-hidden-file && test -d relay-hidden-dir &&
+        contents=$(ls -A relay-hidden-dir) && test -z "$contents"' || return 1
+    if "${sandbox[@]}" /bin/sh -c 'printf x > relay-hidden-dir/marker' 2>/dev/null; then return 1; fi
+    [[ $(cat relay-hidden-file) = 'hidden file fixture' &&
+        $(cat relay-hidden-dir/marker) = 'hidden directory fixture' ]] || return 1
+    "${sandbox[@]}" git fetch -q origin || return 1
+    "${sandbox[@]}" /bin/sh -c 'git checkout -q -b relay &&
+        dd if=/dev/urandom of=work bs=1048576 count=4 2>/dev/null && git add work &&
+        git commit -qm work && git push -q -u origin relay' || return 1
+    "${sandbox[@]}" cat work > "$log/sandbox-work" || return 1
+    "${host[@]}" git --git-dir="$upstream" show refs/heads/relay:work > "$log/published-work" || return 1
+    cmp -s "$log/sandbox-work" "$log/published-work" || return 1
+    python3 "$JAILBOX_DIR/tests/lib/forwarding-git-cancellation.py" \
+        "$(jailbox_ssh_config "$project")" "$prefix" "$upstream" "$log/relay-cancel.pid" || return 1
+    for key in cancelled disconnected; do
+        if "${host[@]}" git --git-dir="$upstream" rev-parse -q --verify "refs/heads/$key" >/dev/null; then return 1; fi
+    done
+    "${sandbox[@]}" git fetch -q origin || return 1
+    tip=$("${sandbox[@]}" git rev-parse HEAD) || return 1
+    [[ $("${host[@]}" git --git-dir="$upstream" rev-parse refs/heads/relay) = "$tip" ]] || return 1
+    # Relay operations leave the host repository unchanged.
+    if "${host[@]}" git rev-parse -q --verify refs/remotes/origin/relay > /dev/null; then return 1; fi
+    # A commit changing a read-only path is refused even without editing it.
+    blob=$(printf 'changed\n' | "${sandbox[@]}" git hash-object -w --stdin) || return 1
+    "${sandbox[@]}" git update-index --cacheinfo "100644,$blob,protected" || return 1
+    "${sandbox[@]}" git commit -qm sneaky || return 1
+    if "${sandbox[@]}" git push origin relay > "$log/protected" 2>&1; then return 1; fi
+    grep -Fq 'read-only path' "$log/protected" || return 1
+    [[ $("${host[@]}" git --git-dir="$upstream" rev-parse refs/heads/relay) = "$tip" ]] || return 1
+    "${sandbox[@]}" git reset -q --soft HEAD~1 || return 1
+    "${sandbox[@]}" git reset -q || return 1
+    # The host fetches checked sandbox branches without touching its own.
+    "${host[@]}" git fetch -q jailbox || return 1
+    [[ $("${host[@]}" git rev-parse refs/remotes/jailbox/relay) = "$tip" ]] || return 1
+    [[ $("${host[@]}" git symbolic-ref HEAD) = refs/heads/main ]] || return 1
+    # Reusing a running relay preserves its generation and live connection.
+    # An externally stopped internal-only container gets fresh forwarding
+    # without replacing the container or losing clone work.
+    "${sandbox[@]}" /bin/sh -c 'printf kept > uncommitted' || return 1
+    container_id=$(podman container inspect "$prefix" --format '{{.Id}}') || return 1
+    "${direct[@]}" up > "$log/reuse" 2>&1 || { cat "$log/reuse" >&2; return 1; }
+    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
+    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
+    "${sandbox[@]}" git fetch -q origin || return 1
+    podman stop "$prefix" >/dev/null || return 1
+    "${direct[@]}" up > "$log/resume" 2>&1 || { cat "$log/resume" >&2; return 1; }
+    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
+    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
+    "${sandbox[@]}" git fetch -q origin || return 1
+    "${host[@]}" "$cli" stop || return 1
+    "${host[@]}" git fetch jailbox > "$log/stopped" 2>&1 || return 1
+    grep -Fq 'Sandbox stopped' "$log/stopped" || return 1
+    "${host[@]}" git remote rename obsolete replacement || return 1
+    # The first launch used a completely untracked setup directory. This
+    # launch overlays a tracked script whose host contents differ from HEAD.
+    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
+    printf '#!/bin/sh\nprintf changed-host-input > "$HOME/relay-marker"\n' > relay-tracked-setup/home.sh || return 1
+    "${hold[@]}" up > "$log/up-hold" 2>&1 || { cat "$log/up-hold" >&2; return 1; }
+    if "${sandbox[@]}" git config --local --get remote.obsolete.url; then return 1; fi
+    [[ $("${sandbox[@]}" git config --local --get remote.replacement.url) = 'ext::/usr/local/lib/jailbox/jailbox-container dev git replacement %S' ]] || return 1
+    [[ $("${sandbox[@]}" git config --local --get remote.personal.url) = /tmp/personal.git ]] || return 1
+    [[ $("${sandbox[@]}" git config --local --get branch.relay.remote) = origin ]] || return 1
+    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
+    # shellcheck disable=SC2016 # Expanded by the sandbox shell.
+    "${sandbox[@]}" /bin/sh -c 'test -c relay-hidden-file &&
+        test ! -s relay-hidden-file && test -d relay-hidden-dir &&
+        contents=$(ls -A relay-hidden-dir) && test -z "$contents"' || return 1
+    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
+    [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = changed-host-input ]] || return 1
+    if "${sandbox[@]}" /bin/sh -c 'printf x >> relay-tracked-setup/home.sh' 2>/dev/null; then return 1; fi
+    "${host[@]}" git show HEAD:relay-tracked-setup/home.sh | grep -Fq committed-input || return 1
+    grep -Fq changed-host-input relay-tracked-setup/home.sh || return 1
+    if "${sandbox[@]}" test -e host-only; then return 1; fi
+    # Writable lanes leave tracked files protected while the private clone's
+    # Git metadata remains writable.
+    "${sandbox[@]}" /bin/sh -c 'printf lane-work > lane/work && git add lane/work && git commit -qm lane-work' || return 1
+    if "${sandbox[@]}" git push origin relay:refs/heads/held > "$log/hold" 2>&1; then return 1; fi
+    grep -Fq 'GIT_RELAY=hold refuses pushes' "$log/hold" || return 1
+    "${sandbox[@]}" git fetch -q origin || return 1
+    "${host[@]}" "$cli" stop || return 1
+    # A user-defined host command policy still requires explicit stop/up.
+    printf '[hostname]\nallow\n' > relay-host-policy || return 1
+    chmod 644 relay-host-policy || return 1
+    JAILBOX_CONFIG_HOST_COMMAND_POLICY=relay-host-policy "${hold[@]}" up > "$log/mixed-up" 2>&1 ||
+        { cat "$log/mixed-up" >&2; return 1; }
+    container_id=$(podman container inspect "$prefix" --format '{{.Id}}') || return 1
+    podman stop "$prefix" >/dev/null || return 1
+    if JAILBOX_CONFIG_HOST_COMMAND_POLICY=relay-host-policy "${hold[@]}" up > "$log/mixed-resume" 2>&1; then return 1; fi
+    grep -Fq 'host forwarding is unavailable for the current container generation' "$log/mixed-resume" || return 1
+    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
+    "${host[@]}" "$cli" stop || return 1
+    # --clean removes the review remote and the clone.
+    "${host[@]}" "$cli" --clean || return 1
+    if "${host[@]}" git remote | grep -Fxq jailbox; then return 1; fi
+    rm -rf .git protected host-only lane relay-setup relay-tracked-setup relay-hidden-file relay-hidden-dir relay-host-policy
+)
+
+# Use a host-owned bare fixture and a native Git client. The only host commands
+# authorized by this fixture are the two Git transfer services on that repository.
+forwarding_fixture_git() (
+    local key
+    for key in "${!GIT_@}"; do unset "$key"; done
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    git -c core.hooksPath=/dev/null -c init.templateDir= "$@"
+)
+
+prepare_forwarding_git() {
+    local log=$1
+    export FORWARDING_TEST_GIT_REPOSITORY="$log/git-destination.git"
+    export FORWARDING_TEST_GIT_PID="$log/git-transfer.pid"
+    cp "$JAILBOX_DIR/tests/fixtures/forwarding/git-transfer.py" "$log/bin/git-transfer-fixture" || return 1
+    chmod 755 "$log/bin/git-transfer-fixture" || return 1
+    mkdir -m 755 forward-git-client || return 1
+    forwarding_fixture_git init --bare -q -b main "$FORWARDING_TEST_GIT_REPOSITORY" || return 1
+    forwarding_fixture_git init -q -b main "$log/git-seed" || return 1
+    # Incompressible bytes make both transfer directions exceed the forwarding
+    # chunk size and OS pipe capacity rather than only the unpacked file size.
+    dd if=/dev/urandom of="$log/git-seed/host.bin" bs=1048576 count=4 status=none || return 1
+    forwarding_fixture_git -C "$log/git-seed" add host.bin || return 1
+    forwarding_fixture_git -C "$log/git-seed" -c user.name=Fixture -c user.email=fixture@example.invalid \
+        commit -qm seed || return 1
+    forwarding_fixture_git -C "$log/git-seed" push -q "$FORWARDING_TEST_GIT_REPOSITORY" main || return 1
+    printf '%s\n' '[git-transfer-fixture]' 'fallback false' \
+        'allow git-upload-pack' 'allow git-receive-pack' >> host-policy
+}
+
+assert_forwarding_git() {
+    local prefix=$1 config=$2 log=$3
+    local -a client=(podman exec -w /home/jailbox/project/forward-git-client "$prefix")
+    if "${client[@]}" git-transfer-fixture git-upload-pack unexpected > "$log/git-refusal" 2>&1; then
+        return 1
+    fi
+    grep -Fq 'does not match' "$log/git-refusal" || return 1
+    podman exec -i -w /home/jailbox/project/forward-git-client "$prefix" /bin/bash -s \
+        < "$JAILBOX_DIR/tests/fixtures/forwarding/git-client.sh" || return 1
+    "${client[@]}" cat host.bin > "$log/git-received" || return 1
+    cmp -s "$log/git-seed/host.bin" "$log/git-received" || return 1
+    "${client[@]}" cat sandbox.bin > "$log/git-sent" || return 1
+    forwarding_fixture_git --git-dir="$FORWARDING_TEST_GIT_REPOSITORY" \
+        show refs/heads/transfer:sandbox.bin > "$log/git-published" || return 1
+    cmp -s "$log/git-sent" "$log/git-published" || return 1
+    python3 "$JAILBOX_DIR/tests/lib/forwarding-git-cancellation.py" \
+        "$config" "$prefix" "$FORWARDING_TEST_GIT_PID" || return 1
+    "${client[@]}" env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git fetch origin || return 1
+    "${client[@]}" forwarded-command terminal | grep -Fxq 'False False False'
+}
+
 assert_host_forwarding() (
     local project=$1 prefix=$2 image=$3 log=$4 mode status config generation state key
     mkdir -p "$log/bin" || return 1
@@ -663,13 +883,24 @@ assert_host_forwarding() (
     chmod 755 forward-hidden-parent forward-hidden-parent/hidden || return 1
     printf 'test argument\n' > forwarding-marker || return 1
     printf 'hidden fixture\n' > forward-hidden-parent/hidden/forwarding-marker || return 1
-    printf '%s\n' 'forwarded-command directory ../forwarding-marker' 'forwarded-command directory forwarding-marker' \
-        'forwarded-command stream' 'forwarded-command terminal' > host-policy || return 1
+    mkdir -m 755 local-bin || return 1
+    # The local counterpart is selected only on eligible refusal or outside the project.
+    # shellcheck disable=SC2016 # Executed by the sandbox shell.
+    printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$PWD" "$LOCAL_MARKER" "$@"' 'cat' 'exit 37' > local-bin/forwarded-command || return 1
+    chmod 755 local-bin/forwarded-command || return 1
+    ln -s /run/jailbox-sshd/host-commands shim-alias || return 1
+    printf '%s\n' '[forwarded-command]' 'allow directory ../forwarding-marker' 'allow directory forwarding-marker' \
+        'allow stream' 'allow terminal' 'allow status 37' 'log all' \
+        '[forwarded-command disabled]' 'fallback false' \
+        '[forwarded-command args]' 'insert "inserted arg"' 'allow {{.*}}' > host-policy || return 1
+    prepare_forwarding_git "$log" || return 1
     chmod 644 host-policy || return 1
-    printf 'DEV_IMAGE=%s\nHOST_COMMAND_POLICY=host-policy\nREADONLY_PATHS=jailbox.conf,forward.conf\nHIDDEN_PATHS=forward-hidden-parent/hidden\n' \
+    printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nHOST_COMMAND_POLICY=host-policy\nREADONLY_PATHS=jailbox.conf,forward.conf\nHIDDEN_PATHS=forward-hidden-parent/hidden\n' \
         "$image" > forward.conf || return 1
     for key in "${!JAILBOX_CONFIG_@}"; do unset "$key"; done
     export PATH="$log/bin:$PATH" FORWARDING_TEST_HOST=launch-time-host
+    # shellcheck disable=SC2030,SC2031 # Each subshell owns its fixture policy.
+    export JAILBOX_CONFIG_GIT_RELAY=off
     local cli="$JAILBOX_DIR/src/jailbox"
     local -a machine=(env "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_HOST_COMMAND_POLICY=host-policy
         JAILBOX_CONFIG_HIDDEN_PATHS_0=forward-hidden-parent/hidden
@@ -680,6 +911,7 @@ assert_host_forwarding() (
     env JAILBOX_CONFIG_DEV_IMAGE="$image" "$cli" up || return 1
     [[ ! -e "$state" ]] || return 1
     if podman exec "$prefix" /bin/bash -c 'command -v forwarded-command'; then return 1; fi
+    if podman exec "$prefix" /bin/bash -c 'command -v git-transfer-fixture'; then return 1; fi
     "$cli" stop || return 1
     for mode in file machine; do
         case "$mode" in
@@ -696,11 +928,35 @@ assert_host_forwarding() (
             'cd /home/jailbox/project/forward-sub && FORWARDING_TEST_HOST=container forwarded-command directory ../forwarding-marker' \
             > "$log/output" || return 1
         cmp -s "$log/expected-directory" "$log/output" || return 1
+        printf 'inserted arg\0original\0' > "$log/expected-args"
+        "${machine[@]}" exec forwarded-command args original > "$log/output" 2> "$log/error" || return 1
+        cmp -s "$log/expected-args" "$log/output" && [[ ! -s "$log/error" ]] || return 1
         ssh -tt -F "$config" "$prefix" \
             'cd /home/jailbox/project && exec bash -lc "forwarded-command terminal"' </dev/null |
             tr -d '\r' | grep -Fxq 'False False False' || return 1
         if ssh -T -F "$config" "$prefix" \
             'cd /home/jailbox/project && forwarded-command stream --unexpected'; then return 1; fi
+        status=0
+        printf 'local stdin\n' | podman exec -i -w /home/jailbox/project "$prefix" /bin/bash -c '
+            PATH="$PATH:$PWD/shim-alias:$PWD/local-bin" LOCAL_MARKER=local forwarded-command unknown "two words"' \
+            > "$log/local-output" 2> "$log/local-error" || status=$?
+        [[ "$status" = 37 && ! -s "$log/local-error" ]] || return 1
+        printf '%s\n' /home/jailbox/project local unknown 'two words' 'local stdin' > "$log/local-expected"
+        cmp -s "$log/local-output" "$log/local-expected" || return 1
+        if podman exec -w /home/jailbox/project "$prefix" /bin/bash -c '
+            PATH="$PATH:$PWD/local-bin" forwarded-command disabled' > "$log/local-output" 2> "$log/local-error"; then return 1; fi
+        [[ ! -s "$log/local-output" ]] && grep -Fq 'does not match' "$log/local-error" || return 1
+        podman exec -t -w /home/jailbox/project "$prefix" forwarded-command terminal > "$log/terminal-output" 2>&1 || return 1
+        printf '%s\n' '[HOST]' 'False False False' > "$log/terminal-expected"
+        tr -d '\r' < "$log/terminal-output" | cmp -s - "$log/terminal-expected" || return 1
+        status=0
+        podman exec -t -w /home/jailbox/project "$prefix" forwarded-command status 37 \
+            > "$log/terminal-output" 2>&1 || status=$?
+        [[ "$status" = 37 ]] && tr -d '\r' < "$log/terminal-output" | grep -Fxq '[HOST]' || return 1
+
+        if [[ "$mode" = machine ]]; then
+            assert_forwarding_git "$prefix" "$config" "$log" || return 1
+        fi
         if ssh -T -F "$config" "$prefix" \
             'cd /home/jailbox/project && printf changed > host-policy' 2>/dev/null; then return 1; fi
         generation=$(cat "${config%/*}/container-id") || return 1
@@ -723,6 +979,13 @@ assert_host_forwarding() (
     grep -Fq 'jailbox stop' "$log/refusal" || return 1
     if podman exec -w /home/jailbox/project "$prefix" forwarded-command stream > "$log/output" 2> "$log/error"; then return 1; fi
     grep -Fq 'service unavailable' "$log/error" || return 1
+    status=0
+    podman exec -w /tmp "$prefix" /bin/bash -c '
+        PATH="$PATH:/home/jailbox/project/local-bin" LOCAL_MARKER=local forwarded-command disabled' \
+        > "$log/local-output" 2> "$log/local-error" || status=$?
+    [[ "$status" = 37 && ! -s "$log/local-error" ]] || return 1
+    printf '%s\n' /tmp local disabled > "$log/local-expected"
+    cmp -s "$log/local-output" "$log/local-expected" || return 1
     "$cli" stop || return 1
     "${machine[@]}" up || return 1
     "${machine[@]}" exec forwarded-command terminal | grep -Fxq 'False False False' || return 1
@@ -739,6 +1002,13 @@ assert_host_forwarding() (
         return 1
     fi
     [[ ! -s "$log/output" ]] && grep -Fq 'working directory is hidden by HIDDEN_PATHS' "$log/error" || return 1
+    status=0
+    podman exec -w /home/jailbox/project/forward-moved-parent/hidden "$prefix" /bin/bash -c '
+        PATH="$PATH:/home/jailbox/project/local-bin" LOCAL_MARKER=local forwarded-command directory forwarding-marker' \
+        > "$log/local-output" 2> "$log/local-error" || status=$?
+    [[ "$status" = 37 && ! -s "$log/local-error" ]] || return 1
+    printf '%s\n' /home/jailbox/project/forward-moved-parent/hidden local directory forwarding-marker > "$log/local-expected"
+    cmp -s "$log/local-output" "$log/local-expected" || return 1
     "$cli" stop || return 1
     [[ ! -e "$state" ]]
 )

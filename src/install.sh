@@ -40,6 +40,7 @@ else
 fi
 
 LINK_PATH="$BIN_DIR/$APP_NAME"
+REVIEW_LINK_PATH="$BIN_DIR/git-remote-jailbox"
 
 usage() {
     cat <<EOF_USAGE
@@ -48,6 +49,7 @@ Usage: ./install.sh [--uninstall|--help]
 Installs jailbox to:
   $TARGET_DIR
   $LINK_PATH
+  $REVIEW_LINK_PATH
 
 Environment overrides:
   PREFIX                 Install under PREFIX/share and PREFIX/bin
@@ -126,6 +128,7 @@ assert_safe_target_dir() {
 
     TARGET_DIR="$abs_target"
     LINK_PATH="$BIN_DIR/$APP_NAME"
+    REVIEW_LINK_PATH="$BIN_DIR/git-remote-jailbox"
 }
 
 assert_managed_target_dir() {
@@ -231,7 +234,8 @@ copy_bundle() {
     # Checkout-only build inputs are never part of an installed runtime.
     rm -rf -- "$tmp_dir/go.mod" "$tmp_dir/go.sum" "$tmp_dir/internal" \
         "$tmp_dir/container/cmd" "$tmp_dir/container/internal" \
-        "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/libexec/native"
+        "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/libexec/native" \
+        "$tmp_dir/libexec/.build-fingerprint" "$tmp_dir/libexec"/.build.*
     # Release bundles include these documents; checkouts keep them above src/.
     for document in README.md LICENSE; do
         if [ ! -f "$tmp_dir/$document" ]; then
@@ -254,6 +258,13 @@ copy_bundle() {
 
 rollback_install() {
     local status=$?
+    if [ "${review_link_attempted:-false}" = true ] && [ -L "$REVIEW_LINK_PATH" ] &&
+        [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ]; then
+        if ! rm -f -- "$REVIEW_LINK_PATH"; then
+            printf 'Error: could not remove the new Git review command during rollback.\n' >&2
+            status=1
+        fi
+    fi
     if [ "$published" = true ] && ! mv "$TARGET_DIR" "$stage/new"; then
         printf 'Error: could not move the replacement aside during rollback. Update files are in %s\n' "$stage" >&2
     elif [ -d "$stage/previous" ] && ! mv "$stage/previous" "$TARGET_DIR"; then
@@ -265,16 +276,21 @@ rollback_install() {
 }
 
 install_jailbox() (
-    local parent_dir stage published=false
+    local parent_dir stage published=false review_link_attempted=false
 
     validate_source_tree
-    validate_programs
     # Streamed installs reach this check in the downloaded bundle's installer.
     # Recovery/help remain available even when runtime utilities are missing.
     # shellcheck source=src/host/prerequisites.sh
     source "$SOURCE_DIR/host/prerequisites.sh"
     require_host_realpath || exit 1
     require_host_sort || exit 1
+    # Only source checkouts contain the Go module and the build script.
+    # Published bundles and installed dev copies already contain programs.
+    if [ -z "$RELEASE_VERSION" ] && [ -f "$SOURCE_DIR/go.mod" ]; then
+        bash "$SOURCE_DIR/../scripts/build-programs.sh" --if-needed || die 'could not build the checkout programs'
+    fi
+    validate_programs
     assert_safe_target_dir
 
     mkdir -p "$BIN_DIR"
@@ -289,6 +305,10 @@ install_jailbox() (
 
     if [ -e "$LINK_PATH" ] && [ ! -L "$LINK_PATH" ]; then
         die "$LINK_PATH already exists and is not a symlink"
+    fi
+    if [ -e "$REVIEW_LINK_PATH" ] || [ -L "$REVIEW_LINK_PATH" ]; then
+        [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ] ||
+            die "$REVIEW_LINK_PATH already exists and is not an owned jailbox Git review command"
     fi
 
     if [ -L "$TARGET_DIR" ]; then
@@ -306,6 +326,13 @@ install_jailbox() (
 
     mv "$stage/new" "$TARGET_DIR" || die "could not publish the installation"
     published=true
+    # Publish the extra link before the main command. If either fails, the
+    # rollback owns only a review link attempted by this installation.
+    if [ ! -L "$REVIEW_LINK_PATH" ]; then
+        review_link_attempted=true
+        ln -s "$TARGET_DIR/libexec/jailbox-core" "$REVIEW_LINK_PATH" ||
+            die "could not publish the jailbox Git review command at $REVIEW_LINK_PATH"
+    fi
     if [ ! -L "$LINK_PATH" ] || [ "$(readlink "$LINK_PATH")" != "$TARGET_DIR/jailbox" ]; then
         ln -sfn "$TARGET_DIR/jailbox" "$LINK_PATH" || die "could not publish the jailbox command at $LINK_PATH"
     fi
@@ -316,12 +343,59 @@ install_jailbox() (
     echo "jailbox installed to $LINK_PATH"
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
-        *) echo "Note: $BIN_DIR is not in PATH." ;;
+        *) print_path_guidance ;;
     esac
 )
 
+# Both installed commands need BIN_DIR on PATH: Git finds the review remote
+# helper there. Print the change for the user's shell instead of making it.
+print_path_guidance() {
+    local quoted startup
+    quoted=$(printf '%q' "$BIN_DIR")
+    echo "Note: $BIN_DIR is not in PATH. Your shell cannot find jailbox, and Git"
+    echo "cannot find git-remote-jailbox for 'git fetch jailbox'."
+    case "${SHELL##*/}" in
+        fish)
+            echo "To fix it, run this once, then open a new terminal:"
+            echo "  fish_add_path $quoted"
+            return
+            ;;
+        zsh) startup="$HOME/.zshrc" ;;
+        bash)
+            startup="$HOME/.bashrc"
+            if [ "$(uname -s)" = Darwin ]; then startup="$HOME/.bash_profile"; fi
+            ;;
+        *)
+            echo "Add $BIN_DIR to PATH using your shell's configuration, then open a new terminal."
+            return
+            ;;
+    esac
+    echo "To fix it, add this line to $startup, then open a new terminal:"
+    echo "  export PATH=$quoted:\"\$PATH\""
+    if [ "$BIN_DIR" = "$HOME/.local/bin" ] && [ "$(uname -s)" = Linux ]; then
+        echo "On many Linux systems, logging out and back in also works."
+    fi
+}
+
+# Host repositories keep the jailbox review remotes launch registered. The
+# installed core lists them and removes them only after the user agrees.
+remove_review_remotes() {
+    local core="$TARGET_DIR/libexec/jailbox-core" version=dev
+    [ -x "$core" ] || return 0
+    if [ -f "$TARGET_DIR/VERSION" ]; then
+        version=$(cat "$TARGET_DIR/VERSION") || version=''
+    fi
+    if [ -z "$version" ] || ! "$core" "$version" git-review-uninstall; then
+        printf 'Warning: could not remove the Git remotes jailbox registered in host repositories.\n' >&2
+    fi
+}
+
 uninstall_jailbox() {
     assert_safe_target_dir
+
+    if [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ]; then
+        rm -f "$REVIEW_LINK_PATH"
+    fi
 
     if [ -L "$LINK_PATH" ] && [ "$(readlink "$LINK_PATH")" = "$TARGET_DIR/jailbox" ]; then
         rm -f "$LINK_PATH"
@@ -329,6 +403,7 @@ uninstall_jailbox() {
 
     if [ -d "$TARGET_DIR" ]; then
         assert_managed_target_dir
+        remove_review_remotes
         rm -rf "$TARGET_DIR"
     fi
 

@@ -21,6 +21,17 @@ SETUP_INPUT_SCRIPT=
 
 # Optional project-relative policy for commands run on the host.
 HOST_COMMAND_POLICY=
+
+# Sandbox Git works in its own clone of this checkout. hold: fetch host
+# remotes, and fetch sandbox work on the host from the jailbox remote.
+# direct: also push to host remotes with host credentials. off: mount the
+# project, including .git, directly.
+GIT_RELAY=hold
+# Comma-separated pushes direct allows: delete, force-default, tags.
+GIT_RELAY_ALLOW=
+# true applies the host repository's own Git connection settings to relayed
+# transfers and runs commands they name.
+GIT_RELAY_PROJECT_CONFIG=false
 # Home is ephemeral with a setup script and persistent otherwise. Uncomment to override.
 # EPHEMERAL_HOME=false
 

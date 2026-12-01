@@ -7,6 +7,7 @@ run_validate() {
     validate_project_boundary || return 1
     validate_configured_readonly_paths || return 1
     validate_local_build_inputs || return 1
+    detect_git_relay || return 1
     finalize_project_path_policy || return 1
     capture_forwarding_policy || return 1
     describe_forwarding_policy || return 1

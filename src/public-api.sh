@@ -23,6 +23,8 @@ CONFIG_SCALAR_KEYS=(
     HOME_SETUP_SCRIPT
     SETUP_INPUT_SCRIPT
     HOST_COMMAND_POLICY
+    GIT_RELAY
+    GIT_RELAY_PROJECT_CONFIG
 )
 
 CONFIG_ARRAY_KEYS=(
@@ -30,6 +32,7 @@ CONFIG_ARRAY_KEYS=(
     READONLY_PATHS
     WRITABLE_PATHS
     HIDDEN_PATHS
+    GIT_RELAY_ALLOW
 )
 
 # Frontend-only keys: accepted in jailbox.conf for the human editor workflow,
@@ -52,10 +55,13 @@ CONFIG_DEFAULTS=(
     "HOME_SETUP_SCRIPT="
     "SETUP_INPUT_SCRIPT="
     "HOST_COMMAND_POLICY="
+    "GIT_RELAY=hold"
+    "GIT_RELAY_PROJECT_CONFIG=false"
     "EGRESS_ALLOW="
     "READONLY_PATHS="
     "WRITABLE_PATHS="
     "HIDDEN_PATHS="
+    "GIT_RELAY_ALLOW="
 )
 
 # shellcheck disable=SC2034 # Mapping validated through its declared name.

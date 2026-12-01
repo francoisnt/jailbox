@@ -7,10 +7,12 @@ source "$ROOT/tests/lib/release-platform.sh"
 platform=$(test_release_platform)
 asset="jailbox-latest-$platform.tar.gz"
 tmp=$(mktemp -d)
+# The installer canonicalizes its target, including macOS temporary paths.
+tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/source"
 cp -R "$ROOT/src" "$ROOT/scripts" "$ROOT/docs" "$tmp/source/"
-cp "$ROOT/README.md" "$ROOT/LICENSE" "$tmp/source/"
+cp "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/Containerfile" "$tmp/source/"
 printf 'future runtime dependency\n' > "$tmp/source/src/container/runtime/lib/jailbox/future.data"
 bash "$tmp/source/scripts/build-tarball.sh" v9.8.7 > "$tmp/build.log" 2>&1
 tar -xzf "$tmp/source/dist/jailbox-v9.8.7-$platform.tar.gz" -C "$tmp"
@@ -25,6 +27,7 @@ installer_bash=bash
 if [[ $(uname -s) == Darwin ]]; then installer_bash=/bin/bash; fi
 for mask in 0022 0002; do
     (umask "$mask"; "$installer_bash" "$bundle/install.sh" > "$tmp/install.log" 2>&1)
+    [[ -L "$JAILBOX_BIN_DIR/git-remote-jailbox" && $(readlink "$JAILBOX_BIN_DIR/git-remote-jailbox") == "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
     cmp "$bundle/container/runtime/lib/jailbox/future.data" "$JAILBOX_INSTALL_DIR/container/runtime/lib/jailbox/future.data"
     cmp "$bundle/README.md" "$JAILBOX_INSTALL_DIR/README.md"
     diff -r "$bundle/docs" "$JAILBOX_INSTALL_DIR/docs"
@@ -34,16 +37,48 @@ for mask in 0022 0002; do
     (cd "$tmp/project-$mask"; umask "$mask"; "$JAILBOX_BIN_DIR/jailbox" init)
     cmp "$ROOT/src/host/frontend/jailbox.conf.template" "$tmp/project-$mask/jailbox.conf"
 done
-# A checkout install uses explicitly built programs. Without them it fails
-# clearly and leaves the working installation in place.
+# Checkout installation builds missing programs; a failed build must leave
+# the previous release intact. Portable tests model Podman with local Go,
+# and the real container build is exercised separately in runtime.
 rm -rf "$tmp/source/src/libexec"
-if "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1; then exit 1; fi
-grep -Fq 'missing jailbox program libexec/jailbox-core' "$tmp/install.log"
+mkdir "$tmp/build-tools" "$tmp/failing-build-tools"
+cp "$ROOT/tests/fixtures/go-build-podman.sh" "$tmp/build-tools/podman"
+printf '#!/bin/bash\nexit 42\n' > "$tmp/failing-build-tools/go"
+chmod 755 "$tmp/build-tools/podman" "$tmp/failing-build-tools/go"
+if PATH="$tmp/failing-build-tools:$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1; then exit 1; fi
+grep -Fq 'could not build the checkout programs' "$tmp/install.log"
 [[ $("$JAILBOX_BIN_DIR/jailbox" --version) == 'jailbox 9.8.7' ]]
-[[ ! -e "$tmp/source/src/libexec" ]]
-bash "$tmp/source/scripts/build-programs.sh" > "$tmp/build.log" 2>&1
-"$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+[[ ! -e "$tmp/source/src/libexec/jailbox-core" ]]
+SHELL=/bin/bash PATH="$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
 [[ -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
+[[ -f "$tmp/source/src/libexec/.build-fingerprint" && ! -e "$JAILBOX_INSTALL_DIR/libexec/.build-fingerprint" ]]
+# A changed source invalidates a checkout build even when the old binaries
+# exist. The failed rebuild must not replace the previous installation.
+printf 'changed runtime dependency\n' > "$tmp/source/src/container/runtime/lib/jailbox/future.data"
+if PATH="$tmp/failing-build-tools:$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/stale.log" 2>&1; then exit 1; fi
+grep -Fq 'could not build the checkout programs' "$tmp/stale.log"
+grep -Fxq 'future runtime dependency' "$JAILBOX_INSTALL_DIR/container/runtime/lib/jailbox/future.data"
+printf 'future runtime dependency\n' > "$tmp/source/src/container/runtime/lib/jailbox/future.data"
+# Restoring the source makes the previous complete build current again.
+PATH="$tmp/failing-build-tools:$tmp/build-tools:$PATH" SHELL=/bin/bash "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+grep -Fq 'Checkout programs are up to date.' "$tmp/install.log"
+# A command directory outside PATH gets a working, shell-specific fix that
+# also names the Git review helper; one already on PATH gets no note.
+grep -Fq "Note: $JAILBOX_BIN_DIR is not in PATH." "$tmp/install.log"
+grep -Fq 'git-remote-jailbox' "$tmp/install.log"
+path_line=$(sed -n 's/^  \(export PATH=.*\)$/\1/p' "$tmp/install.log")
+[[ -n "$path_line" ]]
+(eval "$path_line"; [[ $(type -P git-remote-jailbox) == "$JAILBOX_BIN_DIR/git-remote-jailbox" ]])
+SHELL=/usr/bin/zsh "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+grep -Fq "add this line to $HOME/.zshrc" "$tmp/install.log"
+SHELL=/usr/bin/fish "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+grep -Fq "  fish_add_path $JAILBOX_BIN_DIR" "$tmp/install.log"
+if grep -Fq 'export PATH=' "$tmp/install.log"; then exit 1; fi
+SHELL=/usr/bin/nu "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+grep -Fq "Add $JAILBOX_BIN_DIR to PATH using your shell's configuration" "$tmp/install.log"
+if grep -Eq 'export PATH=|fish_add_path' "$tmp/install.log"; then exit 1; fi
+PATH="$JAILBOX_BIN_DIR:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
+if grep -Fq 'not in PATH' "$tmp/install.log"; then exit 1; fi
 [[ -x "$JAILBOX_INSTALL_DIR/libexec/linux-amd64/jailbox-container" && ! -e "$JAILBOX_INSTALL_DIR/libexec/native" ]]
 cmp "$ROOT/LICENSE" "$JAILBOX_INSTALL_DIR/LICENSE"
 # Source checkout installation includes the same guides.
@@ -154,6 +189,7 @@ exec /bin/mv "$@"
 STUB
 cat > "$tmp/tools/ln" <<'STUB'
 #!/bin/bash
+case "${@: -1}" in */git-remote-jailbox) exec /bin/ln "$@" ;; esac
 exit 24
 STUB
 chmod 755 "$tmp/tools/mv" "$tmp/tools/ln"
@@ -172,6 +208,12 @@ for mask in 0022 0002; do
     fi
     grep -Fq 'could not publish the jailbox command' "$tmp/out"
     [[ ! -L "$tmp/alternate-bin/jailbox" ]]
+    [[ ! -L "$tmp/alternate-bin/git-remote-jailbox" ]]
     assert_preserved_install
 done
+ln -s "$tmp/user-owned-helper" "$tmp/alternate-bin/git-remote-jailbox"
+if JAILBOX_BIN_DIR="$tmp/alternate-bin" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/out" 2>&1; then exit 1; fi
+grep -Fq 'not an owned jailbox Git review command' "$tmp/out"
+[[ $(readlink "$tmp/alternate-bin/git-remote-jailbox") == "$tmp/user-owned-helper" ]]
+assert_preserved_install
 echo 'PASS: recursive packaging/installation and preservation after failed updates'

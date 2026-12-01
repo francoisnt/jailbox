@@ -961,7 +961,7 @@ run_stage() {
     if [[ "$stage" = debian ]]; then
         EDITOR_CACHE_SEEDED=0
         printf 'HOME_SETUP_SCRIPT=setup-home.sh\nHOST_COMMAND_POLICY=editor-host-policy\n' >> "$project_dir/jailbox.conf" || return 1
-        printf 'hostname\n' > "$project_dir/editor-host-policy" || return 1
+        printf '[hostname]\nallow\n' > "$project_dir/editor-host-policy" || return 1
         chmod 644 "$project_dir/editor-host-policy" || return 1
         printf '#!/bin/sh\nexit 37\n' > "$project_dir/setup-home.sh" || return 1
         chmod 755 "$project_dir/setup-home.sh" || return 1
@@ -1076,6 +1076,19 @@ run_stage() {
         test_phase_begin workflows || return 1
         if ! verify_editor_workflows "$project_dir" "$stage" "$ctr"; then
             fail 'public frontend reopen, resume, and policy switches'
+            rc=1
+        fi
+    fi
+
+    if [[ "$rc" -eq 0 && "$stage" = debian ]]; then
+        test_phase_begin git-relay || return 1
+        # The previous reopen refreshed the run ID in the fixture.
+        run_id=$(cat "$project_dir/.jailbox-editor-run-id") || return 1
+        [[ -n "$run_id" ]] || return 1
+        if verify_editor_git_relay "$project_dir" "$ctr" "$run_id"; then
+            pass 'built-in editor Git integration publishes, fetches and reports relay refusals'
+        else
+            fail 'built-in editor Git integration with the relay'
             rc=1
         fi
     fi

@@ -1,77 +1,229 @@
 #!/usr/bin/env bash
-# Build the private runtime programs. With no arguments, build the checkout.
-# --release builds every release program once: OUTPUT_DIR/core/OS-ARCH/jailbox-core
-# and OUTPUT_DIR/linux-ARCH/jailbox-container.
+# Build checkout programs with Podman on the host, or the development image's
+# Go toolchain inside jailbox. CI and releases select the local toolchain.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
-if (($# == 0)); then
+# The compilation, receipt and publication all share the same targets.
+container_platforms=(linux-amd64 linux-arm64)
+core_platforms=("${container_platforms[@]}" darwin-amd64 darwin-arm64)
+
+checkout_platform() {
     case "$(uname -s)/$(uname -m)" in
-        Linux/x86_64) platform=linux-amd64 ;;
-        Linux/aarch64|Linux/arm64) platform=linux-arm64 ;;
-        Darwin/x86_64) platform=darwin-amd64 ;;
-        Darwin/arm64) platform=darwin-arm64 ;;
+        Linux/x86_64|Linux/amd64) printf 'linux-amd64\n' ;;
+        Linux/aarch64|Linux/arm64) printf 'linux-arm64\n' ;;
+        Darwin/x86_64|Darwin/amd64) printf 'darwin-amd64\n' ;;
+        Darwin/arm64) printf 'darwin-arm64\n' ;;
         *) die 'unsupported platform for jailbox programs' ;;
     esac
-    output="$ROOT/src/libexec"
-    version=dev
-elif (($# == 3)) && [[ "$1" = --release ]]; then
-    platform=release output=$2 version=$3
-    [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die 'invalid release version'
-else
-    die 'Usage: scripts/build-programs.sh [--release OUTPUT_DIR VERSION]'
-fi
-
-command -v go >/dev/null || die 'Go is required to build jailbox programs'
-export CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
-# Any patch release of the series named in src/go.mod builds.
-series=$(bash "$ROOT/scripts/go-series.sh") || exit 1
-installed=$(go env GOVERSION) || die 'could not read the Go version'
-patch=${installed#"go$series."}
-[[ "$installed" = "go$series.$patch" && "$patch" =~ ^[0-9]+$ ]] ||
-    die "building jailbox requires Go $series.x (found $installed)"
-
-mkdir -p -- "$output"
-output=$(cd "$output" && pwd -P)
-stage=$(mktemp -d "$output/.build.XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-cd "$ROOT/src"
-
-build() {
-    GOOS=${1%-*} GOARCH=${1#*-} go build -mod=readonly -trimpath \
-        -ldflags "-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:$version:" -o "$stage/$2" "$3"
 }
 
-for arch in amd64 arm64; do
-    mkdir "$stage/linux-$arch"
-    build "linux-$arch" "linux-$arch/jailbox-container" ./container/cmd/jailbox-container
-done
-if [[ "$platform" = release ]]; then
-    for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-        mkdir -p "$stage/core/$target"
-        build "$target" "core/$target/jailbox-core" ./host/core/cmd/jailbox-core
-    done
-else
-    build "$platform" jailbox-core ./host/core/cmd/jailbox-core
-    mkdir "$stage/native"
-    if [[ "$platform" = linux-* ]]; then
-        cp "$stage/$platform/jailbox-container" "$stage/native/jailbox-container"
+sha256_stream() {
+    local result
+    if command -v sha256sum >/dev/null; then
+        result=$(sha256sum) || return 1
     else
-        build "$platform" native/jailbox-container ./container/cmd/jailbox-container
+        result=$(shasum -a 256) || return 1
     fi
-fi
+    printf '%s\n' "${result%% *}"
+}
 
-# Publish only after all builds have succeeded.
-for directory in linux-amd64 linux-arm64 native; do
-    [[ -d "$stage/$directory" ]] || continue
-    mkdir -p "$output/$directory"
-    mv -f -- "$stage/$directory/jailbox-container" "$output/$directory/"
-done
-if [[ "$platform" = release ]]; then
-    rm -rf -- "$output/core"
-    mv -- "$stage/core" "$output/core"
-else
-    mv -f -- "$stage/jailbox-core" "$output/"
-fi
+# The same input inventory drives the fingerprint and the container snapshot.
+# Ignore generated binaries and private local environment files.
+build_inputs() (
+    cd "$1" || return 1
+    find src -path src/libexec -prune -o -name .env -prune -o -name '.env.*' -prune -o \
+        \( -type f -o -type l \) -print0 || return 1
+    printf '%s\0' Containerfile scripts/build-programs.sh scripts/go-series.sh
+)
+
+source_fingerprint() (
+    local path digest
+    cd "$1" || return 1
+    {
+        printf '%s\0' "$2"
+        build_inputs "$1" | LC_ALL=C sort -z | while IFS= read -r -d '' path; do
+            if [[ -L "$path" ]]; then
+                digest=$(readlink "$path" | sha256_stream) || return 1
+                printf 'link\0%s\0%s\0' "$path" "$digest"
+            else
+                digest=$(sha256_stream < "$path") || return 1
+                printf 'file\0%s\0%s\0' "$path" "$digest"
+            fi
+        done || return 1
+    } | sha256_stream
+)
+
+# A receipt identifies both the source inputs and the complete output. A
+# missing, replaced or non-executable program cannot count as a current build.
+checkout_receipt() {
+    local fingerprint=$1 directory=$2 path digest
+    local -a programs=(jailbox-core)
+    for path in "${container_platforms[@]}" native; do
+        programs+=("$path/jailbox-container")
+    done
+    printf '%s\n' "$fingerprint"
+    for path in "${programs[@]}"; do
+        [[ -f "$directory/$path" && -x "$directory/$path" && ! -L "$directory/$path" ]] || return 1
+        digest=$(sha256_stream < "$directory/$path") || return 1
+        printf '%s %s\n' "$digest" "$path"
+    done
+}
+
+# All compilation, including cross-compilation for a macOS host inside the
+# Linux build container, uses this one implementation.
+compile_programs() (
+    local platform=$1 destination=$2 version=$3 check_platforms=$4
+    local series installed patch target
+    local -a core_targets=("${core_platforms[@]}")
+    command -v go >/dev/null || die 'Go is required in the development image or controlled build environment'
+    export CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
+    series=$(bash "$ROOT/scripts/go-series.sh") || return 1
+    installed=$(go env GOVERSION) || die 'could not read the Go version'
+    patch=${installed#"go$series."}
+    [[ "$installed" = "go$series.$patch" && "$patch" =~ ^[0-9]+$ ]] ||
+        die "building jailbox requires Go $series.x (found $installed)"
+
+    mkdir -p -- "$destination" || return 1
+    destination=$(cd "$destination" && pwd -P) || return 1
+    cd "$ROOT/src" || return 1
+    build() {
+        GOOS=${1%-*} GOARCH=${1#*-} go build -mod=readonly -trimpath \
+            -ldflags "-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:$version:" -o "$destination/$2" "$3"
+    }
+    for target in "${container_platforms[@]}"; do
+        mkdir "$destination/$target" || return 1
+        build "$target" "$target/jailbox-container" ./container/cmd/jailbox-container || return 1
+    done
+    if [[ "$platform" != release && "$check_platforms" = false ]]; then
+        core_targets=("$platform")
+    fi
+    for target in "${core_targets[@]}"; do
+        mkdir -p "$destination/core/$target" || return 1
+        build "$target" "core/$target/jailbox-core" ./host/core/cmd/jailbox-core || return 1
+    done
+    if [[ "$platform" != release ]]; then
+        mkdir "$destination/native" || return 1
+        if [[ "$platform" = linux-* ]]; then
+            cp "$destination/$platform/jailbox-container" "$destination/native/jailbox-container" || return 1
+        else
+            build "$platform" native/jailbox-container ./container/cmd/jailbox-container || return 1
+        fi
+        mv -- "$destination/core/$platform/jailbox-core" "$destination/" || return 1
+        rm -rf -- "$destination/core" || return 1
+    fi
+)
+
+go_build_image() {
+    local series image tag
+    series=$(bash "$ROOT/scripts/go-series.sh") || return 1
+    # The development Containerfile already selects the official Go image.
+    # Reuse that reference rather than maintaining a second image pin.
+    image=$(awk '
+        $1 == "COPY" && $2 ~ /^--from=docker[.]io\/library\/golang:/ &&
+            $3 == "/usr/local/go" && $4 == "/usr/local/go" && NF == 4 {
+            print substr($2, 8); count++
+        }
+        END { if (count != 1) exit 1 }
+    ' "$ROOT/Containerfile") || die 'could not identify one Go build image in Containerfile'
+    tag=${image#docker.io/library/golang:}
+    [[ "$tag" = "$series-"* && "$tag" =~ ^[0-9]+\.[0-9]+-[A-Za-z0-9._-]+$ ]] ||
+        die 'Go image in Containerfile does not match the Go series in src/go.mod'
+    printf '%s\n' "$image"
+}
+
+build_in_container() {
+    local platform=$1 stage=$2 fingerprint=$3 image snapshot
+    command -v podman >/dev/null || die 'Podman is required to build a checkout on the host (or build inside the jailbox development image)'
+    image=$(go_build_image) || return 1
+    mkdir -p "$stage/source" "$stage/programs" || return 1
+    build_inputs "$ROOT" > "$stage/inputs" || return 1
+    # Relabel only the operation-owned copy, never the developer's checkout.
+    (cd "$ROOT" && tar -cf - --null -T "$stage/inputs") |
+        tar -xf - -C "$stage/source" || return 1
+    snapshot=$(source_fingerprint "$stage/source" "$platform") || return 1
+    [[ "$snapshot" = "$fingerprint" ]] || die 'checkout changed while preparing the build; retry'
+    podman run --rm --userns=keep-id --cap-drop=ALL --security-opt=no-new-privileges \
+        -e HOME=/tmp -e GOPATH=/tmp/go -e GOCACHE=/tmp/go-cache \
+        -v "$stage/source:/work:ro,Z" -v "$stage/programs:/output:rw,Z" \
+        "$image" \
+        bash /work/scripts/build-programs.sh --compile "$platform" /output
+}
+
+main() (
+    local platform output version=dev option
+    local local_build=false if_needed=false check_platforms=false
+    local stage fingerprint='' current receipt directory
+
+    # Private worker entry point: the caller has already chosen the host
+    # target and owns the unpublished output directory.
+    if [[ ${1:-} = --compile && $# = 3 ]]; then
+        for platform in "${core_platforms[@]}"; do
+            if [[ "$2" = "$platform" ]]; then
+                compile_programs "$platform" "$3" dev false
+                return
+            fi
+        done
+        die 'invalid checkout build target'
+    fi
+    if [[ ${1:-} = --release && $# = 3 ]]; then
+        platform=release output=$2 version=$3 local_build=true
+        [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die 'invalid release version'
+    else
+        for option in "$@"; do
+            case "$option" in
+                --local) local_build=true ;;
+                --if-needed) if_needed=true ;;
+                --check-platforms) local_build=true check_platforms=true ;;
+                *) die 'Usage: scripts/build-programs.sh [--if-needed] [--local|--check-platforms] | --release OUTPUT_DIR VERSION' ;;
+            esac
+        done
+        platform=$(checkout_platform) || return 1
+        output="$ROOT/src/libexec"
+        # The sandbox has its own Go installation and must never attempt a
+        # nested Podman build. CI calls the explicit local build path.
+        if [[ -d /run/jailbox-sshd ]]; then local_build=true; fi
+        fingerprint=$(source_fingerprint "$ROOT" "$platform") || die 'could not fingerprint the checkout'
+        if [[ "$if_needed" = true && "$check_platforms" = false && -f "$output/.build-fingerprint" ]] &&
+            current=$(checkout_receipt "$fingerprint" "$output") &&
+            receipt=$(cat "$output/.build-fingerprint") && [[ "$current" = "$receipt" ]]; then
+            printf 'Checkout programs are up to date.\n'
+            return 0
+        fi
+    fi
+
+    mkdir -p -- "$output" || return 1
+    output=$(cd "$output" && pwd -P) || return 1
+    stage=$(mktemp -d "$output/.build.XXXXXX") || return 1
+    trap 'rm -rf -- "$stage"' EXIT
+
+    if [[ "$local_build" = true ]]; then
+        compile_programs "$platform" "$stage/programs" "$version" "$check_platforms" || return 1
+    else
+        build_in_container "$platform" "$stage" "$fingerprint" || return 1
+    fi
+    if [[ "$platform" != release ]]; then
+        current=$(source_fingerprint "$ROOT" "$platform") || return 1
+        [[ "$current" = "$fingerprint" ]] || die 'checkout changed during the build; retry'
+        checkout_receipt "$fingerprint" "$stage/programs" > "$stage/fingerprint" || die 'incomplete checkout build'
+        # Invalidate the old receipt before replacing any binaries. Publish
+        # the new receipt only after the entire new output is in place.
+        rm -f -- "$output/.build-fingerprint" || return 1
+    fi
+    for directory in "${container_platforms[@]}" native; do
+        [[ -d "$stage/programs/$directory" ]] || continue
+        mkdir -p "$output/$directory" || return 1
+        mv -f -- "$stage/programs/$directory/jailbox-container" "$output/$directory/" || return 1
+    done
+    if [[ "$platform" = release ]]; then
+        rm -rf -- "$output/core" || return 1
+        mv -- "$stage/programs/core" "$output/core" || return 1
+    else
+        mv -f -- "$stage/programs/jailbox-core" "$output/" || return 1
+        mv -f -- "$stage/fingerprint" "$output/.build-fingerprint" || return 1
+    fi
+)
+
+if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then main "$@"; fi

@@ -2,3 +2,5 @@ dist/
 testlog/
 __pycache__/
 /src/libexec/
+prototype/
+.vscode/settings.json

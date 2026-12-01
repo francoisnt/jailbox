@@ -33,6 +33,8 @@ source "$SCRIPT_DIR/host/core/resources/downloader.sh"
 source "$SCRIPT_DIR/host/core/resources/home.sh"
 # shellcheck source=src/host/core/resources/forwarding.sh
 source "$SCRIPT_DIR/host/core/resources/forwarding.sh"
+# shellcheck source=src/host/core/resources/git-relay.sh
+source "$SCRIPT_DIR/host/core/resources/git-relay.sh"
 # shellcheck source=src/host/core/resources/container.sh
 source "$SCRIPT_DIR/host/core/resources/container.sh"
 # shellcheck source=src/host/core/resources/runtime-files.sh
@@ -68,6 +70,7 @@ initialize_launch_state() {
     initialize_config_digest_state
     initialize_dev_image_state
     initialize_ssh_state
+    initialize_git_relay_state
     initialize_network_state
     initialize_container_runtime_state
     initialize_convergence_state

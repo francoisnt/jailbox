@@ -1,0 +1,321 @@
+package gitrelay
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type pushCommand struct {
+	RefUpdate
+	reason string // refusal before any upstream contact
+	forced bool
+}
+
+// ProcReceive implements Git's proc-receive hook for a mirror. It decides
+// every ref first, publishes allowed updates in one upstream push, and
+// reports a result for each ref in request order. Mirror refs never change
+// here; the next refresh shows what happened upstream.
+func ProcReceive(ctx context.Context, input io.Reader, output io.Writer) error {
+	reader := pktReader{input}
+	line, flush, err := reader.read()
+	version, capabilities, _ := strings.Cut(line, "\x00")
+	if err != nil || flush || version != "version=1" {
+		return errors.New("unsupported proc-receive protocol")
+	}
+	atomic := false
+	for _, capability := range strings.Fields(capabilities) {
+		atomic = atomic || capability == "atomic"
+	}
+	if _, flush, err := reader.read(); err != nil || !flush {
+		return errors.New("invalid proc-receive negotiation")
+	}
+	if err := writePacket(output, "version=1"); err != nil {
+		return err
+	}
+	if err := writeFlush(output); err != nil {
+		return err
+	}
+	var commands []pushCommand
+	for {
+		line, flush, err := reader.read()
+		if err != nil {
+			return err
+		}
+		if flush {
+			break
+		}
+		fields := strings.SplitN(line, " ", 3)
+		if len(fields) != 3 {
+			return errors.New("invalid proc-receive command")
+		}
+		commands = append(commands, pushCommand{RefUpdate: RefUpdate{Old: fields[0], New: fields[1], Ref: fields[2]}})
+	}
+	results := relayPush(ctx, commands, atomic)
+	for i, command := range commands {
+		line := "ok " + command.Ref
+		if results[i] != "" {
+			line = "ng " + command.Ref + " " + protocolMessage(results[i])
+		}
+		if err := writePacket(output, line); err != nil {
+			return err
+		}
+	}
+	return writeFlush(output)
+}
+
+// relayPush returns one refusal reason per command, or "" for accepted refs.
+func relayPush(ctx context.Context, commands []pushCommand, atomic bool) []string {
+	results := make([]string, len(commands))
+	fail := func(reason string) []string {
+		for i := range results {
+			results[i] = reason
+		}
+		return results
+	}
+	state, err := OpenStateLayout(os.Getenv(relayDirVariable))
+	if err != nil {
+		return fail("the Git relay state is unavailable")
+	}
+	m, err := state.readManifest()
+	if err != nil || m.Mode != ModeDirect {
+		return fail("the Git relay does not allow pushes to host remotes")
+	}
+	remote := os.Getenv(relayRemoteVariable)
+	if authorization, err := m.authorization(); err != nil || authorization.Check(remote, "git-receive-pack") != nil {
+		return fail("the Git relay does not allow pushes to this remote")
+	}
+	mirror, err := state.CachePath(MirrorCache, remote)
+	if err != nil {
+		return fail("the Git relay state is unavailable")
+	}
+	git := string(m.Git)
+	decideUpdates(ctx, git, mirror, m, commands)
+	refused := false
+	for _, command := range commands {
+		refused = refused || command.reason != ""
+	}
+	for i, command := range commands {
+		switch {
+		case command.reason != "":
+			results[i] = command.reason
+		case atomic && refused:
+			results[i] = "atomic push refused because another ref was refused"
+		}
+	}
+	if atomic && refused {
+		return results
+	}
+	var allowed []pushCommand
+	for _, command := range commands {
+		if command.reason == "" {
+			allowed = append(allowed, command)
+		}
+	}
+	if len(allowed) == 0 {
+		return results
+	}
+	snapshot, err := hookEnvironment(mirror)
+	if err != nil {
+		return fail("the Git relay state is unavailable")
+	}
+	up := &upstream{git: git, remote: remote, project: string(m.Project), dir: string(snapshot.Dir), env: toStrings(snapshot.Env)}
+	// Native user config can change during the operation. Do not publish
+	// against addresses or a transport interpretation that changed since
+	// advertisement and verification.
+	fetchURL, pushURL, network, err := up.addresses(ctx, m, true)
+	if err != nil || fetchURL != string(snapshot.FetchURL) || pushURL != string(snapshot.PushURL) || network != snapshot.Network {
+		return fail("the upstream Git configuration changed during this push; retry")
+	}
+	outcomes := up.publish(ctx, allowed, atomic, network, pushURL)
+	for i, command := range commands {
+		if command.reason != "" {
+			continue
+		}
+		outcome, ok := outcomes[command.Ref]
+		switch {
+		case !ok:
+			results[i] = fmt.Sprintf("the push to host remote %s failed", remote)
+		case outcome.ok:
+		case outcome.remoteRejected && network != "" && outcome.reason != "":
+			results[i] = outcome.reason
+		case outcome.remoteRejected:
+			results[i] = fmt.Sprintf("rejected by host remote %s", remote)
+		default:
+			results[i] = outcome.reason
+		}
+	}
+	return results
+}
+
+// decideUpdates applies the fixed ref rules and push protection. Commits
+// already at the destination are those reachable from the mirror's refs.
+func decideUpdates(ctx context.Context, git, mirror string, m LaunchManifest, commands []pushCommand) {
+	head, headErr := localGit(ctx, git, mirror, "", "symbolic-ref", "-q", "HEAD")
+	if headErr != nil {
+		for i := range commands {
+			commands[i].reason = "the relay could not establish the destination default branch"
+		}
+		return
+	}
+	defaultRef := strings.TrimSuffix(string(head), "\n")
+	destination, destinationErr := destinationTips(ctx, git, mirror)
+	for i := range commands {
+		command := &commands[i]
+		reason, err := RefusalReason(ctx, git, mirror, defaultRef, command.RefUpdate, m.Allow)
+		switch {
+		case err != nil:
+			command.reason = "the relay could not check this update"
+		case reason != "":
+			command.reason = reason
+		case zeroID(command.New):
+		case destinationErr != nil:
+			command.reason = "the relay could not read the destination history"
+		default:
+			command.reason, command.forced = checkProposed(ctx, git, mirror, *command, destination, m.policy())
+		}
+	}
+}
+
+func checkProposed(ctx context.Context, git, mirror string, command pushCommand, destination []string, policy PathPolicy) (string, bool) {
+	if _, err := localGit(ctx, git, mirror, "", "rev-parse", "--verify", "--quiet", command.New+"^{commit}"); err != nil {
+		return "only commits and tags of commits can be pushed through the relay", false
+	}
+	violations, err := CheckHistory(ctx, git, mirror, command.New, destination, policy)
+	if err != nil {
+		return "the relay could not check the pushed history", false
+	}
+	if len(violations) > 0 {
+		return protectionReason(violations), false
+	}
+	if zeroID(command.Old) {
+		return "", false
+	}
+	if strings.HasPrefix(command.Ref, "refs/tags/") {
+		return "", true
+	}
+	err = gitCommand(ctx, git, mirror, "", "--no-replace-objects", "--git-dir="+mirror,
+		"merge-base", "--is-ancestor", command.Old, command.New).Run()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return "the relay could not check this update", false
+	}
+	return "", err != nil
+}
+
+// protectionReason names a few refused paths; Git shows it on one line.
+func protectionReason(violations []Violation) string {
+	var reasons []string
+	for _, violation := range violations[:min(len(violations), 3)] {
+		reasons = append(reasons, fmt.Sprintf("commit %s changes read-only path %s",
+			violation.Commit[:12], strconv.Quote(violation.Path)))
+	}
+	if len(violations) > len(reasons) {
+		reasons = append(reasons, fmt.Sprintf("and %d more protected changes", len(violations)-len(reasons)))
+	}
+	return strings.Join(reasons, "; ")
+}
+
+// destinationTips lists the commits the mirror's refs point at, peeling tags.
+func destinationTips(ctx context.Context, git, repository string) ([]string, error) {
+	output, err := localGit(ctx, git, repository, "", "for-each-ref", "--format=%(objectname) %(objecttype) %(*objecttype)", "refs/heads/", "refs/tags/")
+	if err != nil {
+		return nil, err
+	}
+	var tips []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(output), "\n"), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && validObjectID(fields[0]) && (fields[1] == "commit" || len(fields) == 3 && fields[2] == "commit") {
+			tips = append(tips, fields[0])
+		}
+	}
+	return tips, nil
+}
+
+// Git's own local rejection reasons, such as "non-fast-forward" or "stale
+// info", are fixed phrases. Anything else is not forwarded.
+var localRejections = []string{
+	"non-fast-forward", "fetch first", "stale info", "already exists",
+	"needs force", "remote ref updated since checkout", "atomic push failed",
+	"remote failed to report status", "no match",
+}
+
+type pushOutcome struct {
+	ok             bool
+	remoteRejected bool
+	reason         string
+}
+
+// publish sends all allowed updates in one native push. Forced updates carry
+// a lease on the advertised value; atomicity is never downgraded. Results
+// come from the porcelain per-ref lines, never from Git's error output.
+func (u *upstream) publish(ctx context.Context, commands []pushCommand, atomic bool, network, pushURL string) map[string]pushOutcome {
+	target, config, err := u.target(ctx, pushURL)
+	if err != nil {
+		return nil
+	}
+	args := append(config, "push", "--porcelain", "--no-verify", "--no-recurse-submodules", "--no-mirror")
+	if atomic {
+		args = append(args, "--atomic")
+	}
+	for _, command := range commands {
+		if command.forced {
+			args = append(args, "--force-with-lease="+command.Ref+":"+command.Old)
+		}
+	}
+	args = append(args, target)
+	for _, command := range commands {
+		if zeroID(command.New) {
+			args = append(args, ":"+command.Ref)
+		} else {
+			args = append(args, command.New+":"+command.Ref)
+		}
+	}
+	cmd := u.command(ctx, args...)
+	if network != "" {
+		// Do not mutate the reusable configuration slice.
+		cmd.Env = append(slices.DeleteFunc(slices.Clone(cmd.Env), func(entry string) bool {
+			return strings.HasPrefix(entry, "GIT_ALLOW_PROTOCOL=")
+		}), "GIT_ALLOW_PROTOCOL="+network)
+	}
+	output, _ := cmd.Output()
+	return parsePorcelain(string(output))
+}
+
+// parsePorcelain reads "<flag>\t<from>:<to>\t<summary> (<reason>)" lines.
+// The "To <url>" line and anything else is ignored.
+func parsePorcelain(output string) map[string]pushOutcome {
+	outcomes := make(map[string]pushOutcome)
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.SplitN(line, "\t", 3)
+		if len(fields) != 3 || len(fields[0]) != 1 {
+			continue
+		}
+		_, ref, ok := strings.Cut(fields[1], ":")
+		if !ok || !strings.HasPrefix(ref, "refs/") {
+			continue
+		}
+		summary := fields[2]
+		reason := ""
+		if open := strings.Index(summary, " ("); open >= 0 && strings.HasSuffix(summary, ")") {
+			reason = summary[open+2 : len(summary)-1]
+		}
+		switch fields[0] {
+		case " ", "+", "-", "*", "=":
+			outcomes[ref] = pushOutcome{ok: true}
+		case "!":
+			outcome := pushOutcome{remoteRejected: strings.HasPrefix(summary, "[remote rejected]"), reason: reason}
+			if !outcome.remoteRejected && !slices.Contains(localRejections, reason) {
+				outcome.reason = "rejected"
+			}
+			outcomes[ref] = outcome
+		}
+	}
+	return outcomes
+}

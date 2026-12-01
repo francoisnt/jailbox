@@ -3,6 +3,9 @@
 EFFECTIVE_READONLY_PATHS=()
 EFFECTIVE_WRITABLE_PATHS=()
 EFFECTIVE_HIDDEN_PATHS=()
+# Launch inputs among the effective read-only paths. Their mounts always come
+# from the host project, also when the sandbox works in a Git relay clone.
+EFFECTIVE_HOST_INPUT_PATHS=()
 PROJECT_PATH_POLICY_READY=false
 PROJECT_MOUNTS=()
 HIDDEN_MASK_OPTIONS=()
@@ -14,6 +17,7 @@ initialize_container_runtime_state() {
     EFFECTIVE_READONLY_PATHS=()
     EFFECTIVE_WRITABLE_PATHS=()
     EFFECTIVE_HIDDEN_PATHS=()
+    EFFECTIVE_HOST_INPUT_PATHS=()
     PROJECT_MOUNTS=()
     HIDDEN_MASK_OPTIONS=()
     GITCONFIG_MOUNT=()
@@ -32,11 +36,12 @@ validate_configured_readonly_paths() {
 # must stop on failure rather than consume partial or stale policy.
 finalize_project_path_policy() {
     local setup_mode=${1:-initialize} key path relative classified sorted
-    local -a readonly=() writable=() hidden=() effective_readonly=() effective_writable=()
+    local -a readonly=() writable=() hidden=() effective_readonly=() effective_writable=() inputs=() effective_inputs=()
     PROJECT_PATH_POLICY_READY=false
     EFFECTIVE_READONLY_PATHS=()
     EFFECTIVE_WRITABLE_PATHS=()
     EFFECTIVE_HIDDEN_PATHS=()
+    EFFECTIVE_HOST_INPUT_PATHS=()
     validate_disjoint_paths_lexical HIDDEN_PATHS "${HIDDEN_PATHS[@]}" || return 1
     for path in "${HIDDEN_PATHS[@]}"; do
         relative=$(check_hidden_path "$path") || return 1
@@ -55,10 +60,12 @@ finalize_project_path_policy() {
         [[ -n "$path" ]] || continue
         relative=$(resolve_setup_script_path "$path" "$key" "$setup_mode" "${hidden[@]}") || return 1
         readonly+=("$relative")
+        inputs+=("$relative")
     done
     if [[ -n "${HOST_COMMAND_POLICY:-}" ]]; then
         relative=$(resolve_forwarding_policy_path "${hidden[@]}") || return 1
         readonly+=("$relative")
+        inputs+=("$relative")
     fi
     if [[ -n "$SELECTED_DEV_CONTAINERFILE_INPUT" ]]; then
         classified=$(classify_trusted_file "$SELECTED_DEV_CONTAINERFILE_INPUT" "launch input") || return 1
@@ -66,16 +73,28 @@ finalize_project_path_policy() {
         # Automatic inputs are regular files: an exact RO entry cannot be
         # overridden by a more-specific configured writable directory.
         [[ -z "$relative" ]] || readonly+=("$relative")
+        [[ -z "$relative" ]] || inputs+=("$relative")
     fi
     for path in "${readonly[@]}"; do
         project_path_covered_by "$path" "${hidden[@]}" && continue
         project_path_in_list "$path" "${effective_readonly[@]}" || effective_readonly+=("$path")
+    done
+    for path in "${inputs[@]}"; do
+        project_path_covered_by "$path" "${hidden[@]}" && continue
+        project_path_in_list "$path" "${effective_inputs[@]}" || effective_inputs+=("$path")
     done
     for path in "${writable[@]}"; do
         project_path_covered_by "$path" "${hidden[@]}" && continue
         project_path_in_list "$path" "${effective_readonly[@]}" && continue
         project_path_in_list "$path" "${effective_writable[@]}" || effective_writable+=("$path")
     done
+    # Writable lanes protect tracked project files, not the private clone's
+    # Git metadata. Explicit protection of .git or paths below it still wins.
+    if [[ "${GIT_RELAY_ACTIVE:-false}" = true && -n "${WRITABLE_PATHS[*]-}" ]] &&
+        ! project_path_covered_by .git "${hidden[@]}" "${effective_readonly[@]}" &&
+        ! project_path_in_list .git "${effective_writable[@]}"; then
+        effective_writable+=(.git)
+    fi
     # Hidden options have a canonical order too, independent of array order.
     if [[ -n "${hidden[*]-}" ]]; then
         sorted=$(printf '%s\n' "${hidden[@]}" | LC_ALL=C sort) || return 1
@@ -84,6 +103,7 @@ finalize_project_path_policy() {
     EFFECTIVE_READONLY_PATHS=("${effective_readonly[@]}")
     EFFECTIVE_WRITABLE_PATHS=("${effective_writable[@]}")
     EFFECTIVE_HIDDEN_PATHS=("${hidden[@]}")
+    EFFECTIVE_HOST_INPUT_PATHS=("${effective_inputs[@]}")
     PROJECT_PATH_POLICY_READY=true
 }
 
@@ -103,7 +123,7 @@ build_hidden_mask_option() {
 }
 
 build_project_mounts() {
-    local path mask sorted mode
+    local path mask sorted mode source
     local -a mounts=() masks=() paths=()
     PROJECT_MOUNTS=()
     HIDDEN_MASK_OPTIONS=()
@@ -121,7 +141,8 @@ build_project_mounts() {
         while IFS= read -r path; do
             mode=rw
             if project_path_in_list "$path" "${EFFECTIVE_READONLY_PATHS[@]}"; then mode=ro; fi
-            mounts+=(-v "$PROJECT_DIR/$path:$REMOTE_PATH/$path:Z,$mode,rprivate")
+            source=$(project_path_mount_source "$path") || return 1
+            mounts+=(-v "$source:$REMOTE_PATH/$path:Z,$mode,rprivate")
         done <<< "$sorted"
     fi
     PROJECT_MOUNTS=("${mounts[@]}")
@@ -159,7 +180,8 @@ start_jailbox_container() {
     assert_container_launch_state || return 1
 
     [[ "${MANAGED_ID:-}" =~ ^[1-9][0-9]{0,4}$ ]] || die 'managed image identity is not initialized'
-    local project_options=Z,rprivate
+    local project_options=Z,rprivate project_source
+    project_source=$(project_root_mount_source) || return 1
     [[ -z "${WRITABLE_PATHS[*]-}" ]] || project_options=Z,ro,rprivate
     echo "🚢 Starting jailbox..."
     # Authentication files are prepared on the host and mounted read-only.
@@ -186,7 +208,7 @@ start_jailbox_container() {
         -v "$VOLUME_NAME:/home/$MANAGED_USER" \
         "${GITCONFIG_MOUNT[@]}" \
         -p 127.0.0.1:"$LOCAL_PORT":2222 \
-        -v "$PROJECT_DIR:$REMOTE_PATH:$project_options" \
+        -v "$project_source:$REMOTE_PATH:$project_options" \
         "${PROJECT_MOUNTS[@]}" \
         "${HIDDEN_MASK_OPTIONS[@]}" \
         --memory="$MEMORY_LIMIT" \
@@ -299,10 +321,11 @@ validate_development_identity() {
 validate_development_mounts() {
     assert_project_path_policy_ready || return 1
     validate_development_identity || return 1
-    local path template allowed mask project_rw=true
+    local path template allowed mask project_rw=true source
     [[ -z "${WRITABLE_PATHS[*]-}" ]] || project_rw=false
     local -a properties=()
-    template=$(container_mount_predicate "$REMOTE_PATH" bind "$PROJECT_DIR" "$project_rw" rprivate) || return 1
+    source=$(project_root_mount_source) || return 1
+    template=$(container_mount_predicate "$REMOTE_PATH" bind "$source" "$project_rw" rprivate) || return 1
     properties+=("$template" "mount '$REMOTE_PATH'")
     template=$(container_mount_predicate "/home/$MANAGED_USER" volume "$VOLUME_NAME" true) || return 1
     properties+=("$template" "mount '/home/$MANAGED_USER'")
@@ -310,11 +333,13 @@ validate_development_mounts() {
     validate_ssh_container_mount || return 1
     properties=()
     for path in "${EFFECTIVE_READONLY_PATHS[@]}"; do
-        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$PROJECT_DIR/$path" false rprivate) || return 1
+        source=$(project_path_mount_source "$path") || return 1
+        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$source" false rprivate) || return 1
         properties+=("$template" "mount '$REMOTE_PATH/$path'")
     done
     for path in "${EFFECTIVE_WRITABLE_PATHS[@]}"; do
-        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$PROJECT_DIR/$path" true rprivate) || return 1
+        source=$(project_path_mount_source "$path") || return 1
+        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$source" true rprivate) || return 1
         properties+=("$template" "mount '$REMOTE_PATH/$path'")
     done
     # Podman exposes native masks in neither .Mounts nor SecurityOpt. Its
