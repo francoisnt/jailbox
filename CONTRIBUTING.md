@@ -99,8 +99,9 @@ Configure GitHub's merge requirements before activating the automation:
 3. Set the repository Actions variable `DEPENDABOT_AUTO_MERGE` to `true`.
 
 GitHub enforces required checks, branch freshness, and reviews; the workflow
-does not duplicate those settings or approve PRs. Existing major action tags
-remain unchanged, so most current Dependabot proposals still require manual review.
+does not duplicate those settings or approve PRs. Actions are pinned to commit
+SHAs with exact release-version comments that Dependabot updates together, so
+verified patch and minor updates can qualify for the existing auto-merge policy.
 
 ### Dependency updates
 

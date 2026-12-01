@@ -485,12 +485,11 @@ home volume, and designated temporary filesystems. Protected project files are
 validated and overmounted read-only. Core protects its known build inputs;
 the frontend contributes anchors for the policy files it consumes.
 Launch and attachment reject a project that contains the host home or jailbox
-state directory, before sandbox access or creation. Protected directories add
-their symlinks' in-project targets transitively to the read-only mount inventory;
-intermediate link directories are protected against retargeting too. Unresolvable
-links and dependencies requiring the entire project to be read-only refuse.
-External targets add no host mounts. Writable hard-link aliases remain outside
-the integrity guarantee of a pathname overlay.
+state directory, before sandbox access or creation. Explicit configured paths
+cannot contain symlink components. Symlinks inside configured directories do
+not extend protection or introduce host mounts; see the
+[path rules](docs/security.md#important-realities). Writable hard-link aliases
+remain outside the integrity guarantee of a pathname overlay.
 
 In unfiltered mode the development container has normal outbound networking.
 In filtered mode it attaches only to an internal network with no direct external
