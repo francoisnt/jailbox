@@ -133,6 +133,15 @@ done
 unset -f construct matrix_die
 pass
 
+TEST_CASE='fault inventory counts a maintenance-only home'
+# shellcheck disable=SC2030 # Independent fixture scope.
+(
+    PREFIX=fixture NETWORK=fixture-net HOME_VOLUME=fixture-home
+    exists() { [[ "$1:$2" = volume:fixture-maintenance-home ]]; }
+    [[ $(fault_inventory) = stopped ]]
+)
+pass
+
 TEST_CASE='forwarding attachment checks distinguish retired and starting services'
 # shellcheck disable=SC2030 # Fixture environment and mocked commands are intentionally isolated.
 (
@@ -194,9 +203,17 @@ TEST_CASE='independent fault coverage rejects each missing operation'
 cp "$ROOT/tests/fixtures/lifecycle-matrix/up.trace" "$FIXTURE/up-trace"
 cp "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace" "$FIXTURE/cleanup-trace"
 for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:home-setup \
-    up:git-relay-new up:git-relay-existing up:git-relay-repair up:git-relay-resume stop:false stop:true --clean:false --clean:true --clean:git-relay; do
+    up:git-relay-new up:git-relay-existing up:git-relay-repair up:git-relay-resume up-maintain:maintenance stop:false stop:true --clean:false --clean:true --clean:git-relay; do
     command=${scenario%:*}; policy=${scenario#*:}
-    if [[ "$policy" = git-relay-new || "$policy" = git-relay-existing || "$policy" = git-relay-repair ]]; then
+    if [[ "$policy" = maintenance ]]; then
+        printf '%s\n' 'podman volume create --label retention jailbox-project-abc-maintenance-home' \
+            'cp -- /project/setup /state/ssh-generation/server/home-setup' \
+            'jailbox-core dev git-mounts prepare /project /state/clone /state/ssh-generation normal' \
+            'jailbox-core dev git-mounts save /project /state/clone /state/ssh-generation normal' \
+            'podman run --name fixture --cidfile /state/container-id' \
+            'ssh -F /ssh -T fixture /usr/local/lib/jailbox/jailbox-container\ dev\ exec\ /home/jailbox/project\ Zml4dHVyZQA=' \
+            'mv -f -- /state/.home-setup-complete.temp /state/maintenance-home-setup-complete' > "$FIXTURE/coverage"
+    elif [[ "$policy" = git-relay-new || "$policy" = git-relay-existing || "$policy" = git-relay-repair ]]; then
         : > "$FIXTURE/coverage"
         if [[ "$policy" = git-relay-new ]]; then
             printf '%s\n' 'mkdir -m 700 -- /state/git-relay' >> "$FIXTURE/coverage"
@@ -205,7 +222,9 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
         if [[ "$policy" = git-relay-new ]]; then
             printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-123' >> "$FIXTURE/coverage"
         fi
-        printf '%s\n' 'jailbox-core dev git-prepare /state/git-relay /usr/bin/git /project' >> "$FIXTURE/coverage"
+        printf '%s\n' 'jailbox-core dev git-mounts prepare /project /state/clone /state/ssh-generation normal' \
+            'jailbox-core dev git-prepare /state/git-relay /usr/bin/git /project' \
+            'jailbox-core dev git-mounts save /project /state/clone /state/ssh-generation normal' >> "$FIXTURE/coverage"
         if [[ "$policy" != git-relay-existing ]]; then
             printf '%s\n' 'git remote add jailbox jailbox::0123456789ab' >> "$FIXTURE/coverage"
         fi

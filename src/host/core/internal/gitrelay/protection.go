@@ -9,46 +9,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-)
 
-// PathPolicy describes the finalized project mounts. RootWritable records the
-// actual root mount mode, even when every configured writable lane was removed
-// from the effective list. The paths use Git's project-relative spelling.
-type PathPolicy struct {
-	RootWritable bool
-	ReadOnly     []string
-	Writable     []string
-	Hidden       []string
-}
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+)
 
 func atOrBelow(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
-}
-
-// allows mirrors the nested mount rules: the most specific mount wins, except
-// that hidden paths never become writable. A changed file that is an ancestor
-// of a protected mount would replace the directory containing that mount.
-func (policy PathPolicy) allows(path string) bool {
-	for _, hidden := range policy.Hidden {
-		if atOrBelow(path, hidden) || atOrBelow(hidden, path) {
-			return false
-		}
-	}
-	writable, specificity := policy.RootWritable, 0
-	for _, lane := range policy.Writable {
-		if atOrBelow(path, lane) && len(lane) > specificity {
-			writable, specificity = true, len(lane)
-		}
-	}
-	for _, protected := range policy.ReadOnly {
-		if atOrBelow(protected, path) {
-			return false
-		}
-		if atOrBelow(path, protected) && len(protected) >= specificity {
-			writable, specificity = false, len(protected)
-		}
-	}
-	return writable
 }
 
 // Violation identifies a commit and a changed path that cannot be published.
@@ -57,6 +23,7 @@ func (policy PathPolicy) allows(path string) bool {
 type Violation struct {
 	Commit string
 	Path   string
+	Class  pathpolicy.PathClass
 }
 
 func validObjectID(id string) bool {
@@ -65,15 +32,6 @@ func validObjectID(id string) bool {
 	}
 	for _, c := range id {
 		if !strings.ContainsRune("0123456789abcdef", c) {
-			return false
-		}
-	}
-	return true
-}
-
-func validGitPath(path string) bool {
-	for _, component := range strings.Split(path, "/") {
-		if component == "" || component == "." || component == ".." {
 			return false
 		}
 	}
@@ -107,7 +65,7 @@ func localGit(ctx context.Context, git, repository, input string, args ...string
 // clone. Object IDs must resolve to commits; ref deletion and non-commit tags
 // are outside this check. An error means the check did not complete and must
 // not be treated as approval.
-func CheckHistory(ctx context.Context, git, repository, proposed string, destination []string, policy PathPolicy) ([]Violation, error) {
+func CheckHistory(ctx context.Context, git, repository, proposed string, destination []string, policy pathpolicy.PathPolicy) ([]Violation, error) {
 	if !filepath.IsAbs(git) || !filepath.IsAbs(repository) || !validObjectID(proposed) {
 		return nil, errors.New("invalid Git history inspection input")
 	}
@@ -134,6 +92,7 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 		return nil, err
 	}
 	var violations []Violation
+	classifier := policy.Classifier()
 	for _, commit := range strings.Fields(string(commits)) {
 		if !validObjectID(commit) || len(commit) != len(proposed) {
 			return nil, errors.New("invalid Git commit enumeration")
@@ -152,14 +111,14 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 		}
 		// A merge can report the same path relative to several parents.
 		// Keep each violation once and return deterministic path order.
-		blocked := make(map[string]bool)
+		blocked := make(map[string]pathpolicy.PathClass)
 		for pathBytes := range bytes.SplitSeq(paths[:len(paths)-1], []byte{0}) {
 			path := string(pathBytes)
-			if !validGitPath(path) {
+			if !pathpolicy.ValidPath(path) {
 				return nil, errors.New("invalid Git changed path")
 			}
-			if !policy.allows(path) {
-				blocked[path] = true
+			if class := classifier.Classify(path); class != pathpolicy.Writable {
+				blocked[path] = class
 			}
 		}
 		var names []string
@@ -168,7 +127,7 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 		}
 		sort.Strings(names)
 		for _, path := range names {
-			violations = append(violations, Violation{Commit: commit, Path: path})
+			violations = append(violations, Violation{Commit: commit, Path: path, Class: blocked[path]})
 		}
 	}
 	return violations, nil

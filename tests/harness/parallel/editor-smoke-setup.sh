@@ -58,7 +58,7 @@ grep -qx 'EGRESS_ALLOW=api.ipify.org' "$tmp/project/jailbox.conf"
     export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=stale.sh
     shell_connection_proxy() {
         [[ "$JAILBOX_CONFIG_DEV_IMAGE" = test-image &&
-            "$JAILBOX_CONFIG_READONLY_PATHS_0" = jailbox.conf &&
+            "$JAILBOX_CONFIG_PROTECTION_ANCHORS_0" = jailbox.conf &&
             "$JAILBOX_CONFIG_HOME_SETUP_SCRIPT" = setup-home.sh &&
             "$JAILBOX_CONFIG_EPHEMERAL_HOME" = false &&
             ! -v JAILBOX_CONFIG_EGRESS_ALLOW_0 ]]

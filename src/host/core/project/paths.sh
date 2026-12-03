@@ -1,5 +1,27 @@
 # project — paths
 
+declare -A PROJECT_PATH_POLICY_KINDS=(
+    [EGRESS_ALLOW]=ignore
+    [READONLY_PATHS]=ro
+    [REVIEW_REQUIRED_PATHS]=review
+    [PROTECTION_ANCHORS]=anchor
+    [WRITABLE_PATHS]=rw
+    [HIDDEN_PATHS]=hidden
+    [GIT_RELAY_ALLOW]=ignore
+)
+
+validate_path_policy_mapping() {
+    local key
+    public_api_validate_mapping 'path policy kinds' CONFIG_ARRAY_KEYS PROJECT_PATH_POLICY_KINDS
+    for key in "${CONFIG_ARRAY_KEYS[@]}"; do
+        case "${PROJECT_PATH_POLICY_KINDS[$key]}" in
+            ignore|ro|rw|review|anchor|hidden) ;;
+            *) public_api_error "unknown path policy kind for '$key'" ;;
+        esac
+    done
+}
+
+
 # A project may be beneath HOME, but must never expose HOME or jailbox state
 # through its writable bind. Resolve missing state ancestors without creating
 # them; recovery/inventory commands deliberately do not impose launch policy.
@@ -49,6 +71,7 @@ validate_project_mount_path_lexical() {
     local path
 
     path="$1"
+    ! contains_control_character "$path" || return 1
     case "$path" in
         "") return 1 ;;
         /*) return 1 ;;
@@ -67,6 +90,7 @@ check_project_path_no_symlinks() {
     current=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || return 1
     IFS='/' read -ra components <<< "$relative"
     for component in "${components[@]}"; do
+        [[ ! -e "$current" || -d "$current" ]] || return 1
         current="$current/$component"
         [ ! -L "$current" ] || return 1
     done
@@ -86,30 +110,19 @@ project_path_type() {
 }
 
 check_project_mount_path() {
-    local path candidate relative type
+    local path candidate canonical root_abs type
 
     path="$1"
     validate_project_mount_path_lexical "$path" || return 1
-    candidate=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || return 4
-    candidate+="/$path"
+    root_abs=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || return 4
+    candidate="$root_abs/$path"
     check_project_path_no_symlinks "$path" || return 3
     [ -e "$candidate" ] || return 2
-    relative=$(canonical_project_relative_path "$candidate") || return 4
+    canonical=$(realpath -- "$candidate" 2>/dev/null) || return 4
+    [[ "$canonical" = "$root_abs/"* ]] || return 4
     type=$(project_path_type "$candidate")
     [ "$type" != special ] || return 5
-    printf '%s\n' "$relative"
-}
-
-check_readonly_path() {
-    check_configured_project_path "$1" READONLY_PATHS
-}
-
-check_hidden_path() {
-    check_configured_project_path "$1" HIDDEN_PATHS
-}
-
-check_writable_path() {
-    check_configured_project_path "$1" WRITABLE_PATHS
+    printf '%s\n' "$path"
 }
 
 check_configured_project_path() {
@@ -125,8 +138,16 @@ check_configured_project_path() {
     fi
     case "$status" in
         1) die "invalid $key path '$path' (use a non-empty project-relative path without dot segments, colons, or a trailing slash)" ;;
-        2) die "$key path does not exist: $path" ;;
-        3) die "$key path contains a symlink: $path" ;;
+        2)
+            if [[ "${GIT_RELAY_ACTIVE:-false}" = true && "$key" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
+                case "${PROJECT_PATH_POLICY_KINDS[$key]-}" in
+                    ro|rw|review|anchor)
+                        printf '%s\n' "$path"; return 0 ;;
+                esac
+            fi
+            die "$key path does not exist: $path"
+            ;;
+        3) die "$key path contains a symlink or non-directory component: $path" ;;
         4) die "$key path resolves outside the project: $path" ;;
         5) die "$key path is not a regular file or directory: $path" ;;
     esac
@@ -144,8 +165,9 @@ require_script_shebang() {
 resolve_setup_script_path() {
     local path=$1 key=$2 mode=$3 relative=$1 hidden file
     shift 3
-    # Reuse checks the established bind mount and the unchanged configuration
-    # digest. Only a new bind reads the current source on the host.
+    # Reuse checks the established runtime and unchanged configuration
+    # digest. A fresh launch validates the host source; only a newly
+    # initialized home needs to execute the staged script.
     if [[ "$mode" != mounted ]]; then
         relative=$(check_configured_project_path "$path" "$key") || return 1
         file="$PROJECT_DIR/$relative"

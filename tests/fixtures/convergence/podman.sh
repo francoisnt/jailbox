@@ -45,6 +45,7 @@ case "$kind $action" in
                 original=true
                 [[ ! -f "$file.recreated" ]] || original=false
                 printf '%064d %s\n' 3 "$original" ;;
+            *jailbox.launch-mode*) printf "%s\n" "${CONVERGENCE_MODE:-normal}" ;;
             *jailbox.config-digest*) cat "$file" ;;
             *jailbox.home-generation*)
                 generation="$state/home-generation.$name"

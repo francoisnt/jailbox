@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -29,6 +31,8 @@ type LaunchManifest struct {
 	RootWritable  bool               `json:"root_writable"`
 	ReadOnly      [][]byte           `json:"readonly"`
 	Writable      [][]byte           `json:"writable"`
+	ReviewPaths   [][]byte           `json:"review_paths"`
+	Anchors       [][]byte           `json:"anchors"`
 	Hidden        [][]byte           `json:"hidden"`
 	Remotes       [][]byte           `json:"remotes"`
 	Addresses     []remoteDefinition `json:"addresses"`
@@ -79,9 +83,9 @@ func toStrings(values [][]byte) []string {
 	return result
 }
 
-func (m LaunchManifest) policy() PathPolicy {
-	return PathPolicy{RootWritable: m.RootWritable, ReadOnly: toStrings(m.ReadOnly),
-		Writable: toStrings(m.Writable), Hidden: toStrings(m.Hidden)}
+func (m LaunchManifest) policy() pathpolicy.PathPolicy {
+	return pathpolicy.PathPolicy{RootWritable: m.RootWritable, ReadOnly: toStrings(m.ReadOnly),
+		Writable: toStrings(m.Writable), Review: toStrings(m.ReviewPaths), Anchors: toStrings(m.Anchors), Hidden: toStrings(m.Hidden)}
 }
 
 func (m LaunchManifest) checkout() Checkout {

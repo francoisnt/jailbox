@@ -7,12 +7,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 )
 
 func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	f := newHistoryFixture(t)
 	ctx := context.Background()
-	policy := PathPolicy{RootWritable: true, ReadOnly: []string{"policy"}}
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"policy"}}
 	base := f.commit(map[string]string{"policy": "initial"})
 	good := f.commit(map[string]string{"policy": "initial", "notes": "good"}, base)
 	bad := f.commit(map[string]string{"policy": "unchecked content", "notes": "bad"}, base)
@@ -25,7 +27,7 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	}
 	check := func(destination []string, want ...RejectedBranch) {
 		t.Helper()
-		got, err := PublishCheckedBranches(ctx, f.git, f.repo, served, destination, policy)
+		got, err := PublishCheckedBranches(ctx, f.git, f.repo, served, destination, policy, nil)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("checked publication: %#v, %v; want %#v", got, err, want)
 		}
@@ -43,7 +45,7 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 			t.Errorf("unchecked object %s was stored in served", oid)
 		}
 	}
-	check([]string{base}, RejectedBranch{"refs/heads/bad", []Violation{{bad, "policy"}}})
+	check([]string{base}, RejectedBranch{"refs/heads/bad", []Violation{{bad, "policy", pathpolicy.ReadOnly}}})
 	assertTips(map[string]string{"refs/heads/good": good})
 	assertAbsent(bad)
 	assertAbsent(badBlob)
@@ -51,7 +53,7 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	// A failed check cannot publish any refs or even copy candidate objects.
 	newGood := f.commit(map[string]string{"policy": "initial", "notes": "new branch"}, good)
 	f.run("", "update-ref", "refs/heads/new-good", newGood)
-	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{strings.Repeat("f", 40)}, policy); err == nil {
+	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{strings.Repeat("f", 40)}, policy, nil); err == nil {
 		t.Fatal("missing destination history was accepted")
 	}
 	assertTips(map[string]string{"refs/heads/good": good})
@@ -60,7 +62,7 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	newBad := f.commit(map[string]string{"policy": "second unchecked change", "notes": "good"}, good)
 	f.run("", "update-ref", "refs/heads/good", newBad)
 	f.run("", "update-ref", "-d", "refs/heads/bad")
-	check([]string{base, good}, RejectedBranch{"refs/heads/good", []Violation{{newBad, "policy"}}})
+	check([]string{base, good}, RejectedBranch{"refs/heads/good", []Violation{{newBad, "policy", pathpolicy.ReadOnly}}})
 	assertTips(map[string]string{"refs/heads/new-good": newGood})
 	assertAbsent(newBad)
 	assertAbsent(bad)
@@ -72,14 +74,52 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	f.run("", "update-ref", "-d", "refs/heads/new-good")
 	check([]string{base, good, newGood})
 	assertTips(map[string]string{})
-	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, f.repo, []string{base}, policy); err == nil {
+	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, f.repo, []string{base}, policy, nil); err == nil {
 		t.Fatal("shared incoming and served storage accepted")
 	}
 	// Even a previously checked served state cannot borrow incoming storage.
 	if err := os.WriteFile(filepath.Join(served, "objects", "info", "alternates"), []byte(filepath.Join(f.repo, "objects")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, policy); err == nil {
+	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, policy, nil); err == nil {
 		t.Fatal("alternate served storage accepted")
+	}
+}
+
+func TestReviewRequiredBranches(t *testing.T) {
+	f := newHistoryFixture(t)
+	ctx := context.Background()
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"locked"}, Review: []string{"policy", "config/new"}}
+	base := f.commit(map[string]string{"locked": "original", "policy": "initial"})
+	review := f.commit(map[string]string{"locked": "original", "policy": "updated", "config": "replaced"}, base)
+	bad := f.commit(map[string]string{"locked": "modified", "policy": "updated"}, base)
+	f.run("", "update-ref", "refs/heads/review", review)
+	f.run("", "update-ref", "refs/heads/bad", bad)
+	served := filepath.Join(filepath.Dir(f.repo), "review-required.git")
+	if err := CreateBareRepository(ctx, f.git, Checkout{Root: f.repo, Commit: base}, served, ""); err != nil {
+		t.Fatal(err)
+	}
+	var reported []Violation
+	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, policy, func(ref string, hits []Violation) {
+		if ref != "refs/heads/review" {
+			t.Errorf("reported %s", ref)
+		}
+		reported = append(reported, hits...)
+	})
+	if err != nil || !reflect.DeepEqual(rejected, []RejectedBranch{{"refs/heads/bad", []Violation{{bad, "locked", pathpolicy.ReadOnly}}}}) {
+		t.Fatalf("review fetch: %v %v", rejected, err)
+	}
+	if !reflect.DeepEqual(reported, []Violation{{review, "config", pathpolicy.Review}, {review, "policy", pathpolicy.Review}}) {
+		t.Fatalf("review hits: %v", reported)
+	}
+	tips, err := branchTips(ctx, f.git, served)
+	if err != nil || !reflect.DeepEqual(tips, map[string]string{"refs/heads/review": review}) {
+		t.Fatalf("served: %v %v", tips, err)
+	}
+	f.check(review, []string{base}, policy, Violation{review, "config", pathpolicy.Review}, Violation{review, "policy", pathpolicy.Review})
+	f.check(review, []string{review}, policy)
+	reason, _ := checkProposed(ctx, f.git, f.repo, pushCommand{New: review}, []string{base}, policy)
+	if !strings.Contains(reason, "review-required path") {
+		t.Fatalf("push reason: %s", reason)
 	}
 }

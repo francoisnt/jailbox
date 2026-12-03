@@ -92,6 +92,8 @@ compose_machine_environment example.org example.com 2> "$TMP/notice"
 policy_has JAILBOX_CONFIG_READONLY_PATHS_0=jailbox.conf
 policy_has JAILBOX_CONFIG_READONLY_PATHS_1=selected.conf
 policy_has JAILBOX_CONFIG_READONLY_PATHS_2=jailbox.conf
+policy_has JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf
+policy_has JAILBOX_CONFIG_PROTECTION_ANCHORS_1=selected.conf
 policy_lacks_prefix JAILBOX_CONFIG_READONLY_PATHS_3=
 policy_has JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com
 policy_has JAILBOX_CONFIG_EGRESS_ALLOW_1=example.org
@@ -109,8 +111,8 @@ grep -q 'jailbox up' "$TMP/notice"
 if grep -q secret "$TMP/notice"; then fail 'notice leaks values'; fi
 load "$TMP/external.conf"
 compose_machine_environment example.org 2> "$TMP/notice"
-policy_has JAILBOX_CONFIG_READONLY_PATHS_0=jailbox.conf
-policy_lacks_prefix JAILBOX_CONFIG_READONLY_PATHS_1=
+policy_has JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf
+policy_lacks_prefix JAILBOX_CONFIG_PROTECTION_ANCHORS_1=
 policy_lacks_prefix JAILBOX_CONFIG_EGRESS_ALLOW
 # A relative --config remains relative to the invocation directory.
 (cd "$TMP"; load external.conf; [[ $FRONTEND_CONFIG == "$TMP/external.conf" ]])
@@ -166,7 +168,7 @@ validate_file_config "$TMP/core" "$project" "$project/jailbox.conf" > "$TMP/out"
 [[ $(cat "$TMP/calls") == validate && ! -s "$TMP/out" ]]
 while IFS= read -r -d '' entry; do
     case "$entry" in
-        JAILBOX_CONFIG_DEV_IMAGE=alpine|JAILBOX_CONFIG_READONLY_PATHS_0=jailbox.conf) ;;
+        JAILBOX_CONFIG_DEV_IMAGE=alpine|JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf) ;;
         JAILBOX_CONFIG_*) fail "unexpected child policy: $entry" ;;
     esac
 done < "$TMP/environment"
@@ -200,5 +202,5 @@ compose_machine_environment 2> "$TMP/notice"
 policy_has JAILBOX_CONFIG_WRITABLE_PATHS_0=src
 policy_has JAILBOX_CONFIG_WRITABLE_PATHS_1=build
 policy_has JAILBOX_CONFIG_WRITABLE_PATHS_2=src
-policy_has JAILBOX_CONFIG_READONLY_PATHS_0=jailbox.conf
+policy_has JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf
 printf 'PASS: prepared frontend file grammar, trust, policy, and validation\n'

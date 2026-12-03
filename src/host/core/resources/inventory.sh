@@ -105,17 +105,28 @@ resolve_present_resources() {
     done
 }
 
-# Probe the project's containers, networks and home volume, plus any extra
-# targets, and record those present in the named caller array. The order is
-# removal order: containers first so the networks, the volume and images are
-# free.
+# Shared project resource names, in dependency-safe removal order. Consumers
+# choose their own inspection scope; listing names does not inspect Podman.
+project_resource_targets() {
+    # shellcheck disable=SC2178 # Nameref receives an array name.
+    local -n targets_ref="$1"
+    [[ -n "$NORMAL_VOLUME_NAME" && -n "$MAINTENANCE_VOLUME_NAME" ]] || die 'internal error: project home identities not initialized'
+    # shellcheck disable=SC2034 # Published through the caller's nameref.
+    targets_ref=(
+        "container:$CONTAINER_NAME" "container:$PROXY_NAME"
+        "network:$NETWORK_NAME" "network:${NETWORK_NAME}-internal"
+        "network:${NETWORK_NAME}-external" "volume:$NORMAL_VOLUME_NAME"
+        "volume:$MAINTENANCE_VOLUME_NAME"
+    )
+}
+
+# Probe the shared inventory plus any extra targets.
 resolve_project_resources() {
     local result_name="$1"
     shift
-    resolve_present_resources "$result_name" \
-        "container:$CONTAINER_NAME" "container:$PROXY_NAME" \
-        "network:$NETWORK_NAME" "network:${NETWORK_NAME}-internal" \
-        "network:${NETWORK_NAME}-external" "volume:$VOLUME_NAME" "$@"
+    local -a targets=()
+    project_resource_targets targets || return 1
+    resolve_present_resources "$result_name" "${targets[@]}" "$@"
 }
 
 # Remove the given targets in order, stopping at the first failure.

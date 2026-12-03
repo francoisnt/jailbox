@@ -9,11 +9,7 @@ run_status() {
 
     require_command podman
     initialize_project_names
-    inventory=(
-        "container:$CONTAINER_NAME" "container:$PROXY_NAME"
-        "network:$NETWORK_NAME" "network:${NETWORK_NAME}-internal"
-        "network:${NETWORK_NAME}-external" "volume:$VOLUME_NAME"
-    )
+    project_resource_targets inventory || return 1
     for target in "${inventory[@]}"; do
         probe=0
         jailbox_resource_exists "${target%%:*}" "${target#*:}" >/dev/null || probe=$?

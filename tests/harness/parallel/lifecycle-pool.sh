@@ -46,6 +46,7 @@ lifecycle_select_sample "$TEST_ROOT/sample"
 lifecycle_fixed_cases > "$TEST_ROOT/all-fixed"
 while IFS='|' read -r row _; do
     for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
+        [[ "$command" != up-maintain ]] || continue # Maintenance has its own trace.
         printf '%s.%s\n' "$row" "$command"
     done
 done < <(lifecycle_matrix_rows) > "$TEST_ROOT/benchmark-rows"
@@ -297,7 +298,7 @@ record_focused_traces() {
             pieces=$(lifecycle_fault_piece_count "$command" "$policy")
             [[ "$pieces" = 1 ]] || key=$key.p1
             fixture=$TEST_ROOT/focused-up.trace
-            [[ "$command" = up ]] || fixture=$TEST_ROOT/focused-cleanup.trace
+            [[ "${LIFECYCLE_COMMAND_CONTRACTS[$command]}" = launch ]] || fixture=$TEST_ROOT/focused-cleanup.trace
             mkdir -p "$run/worker-1/trace.$key"
             cp "$fixture" "$run/worker-1/trace.$key/events"
         done

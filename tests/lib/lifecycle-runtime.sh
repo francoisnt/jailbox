@@ -282,7 +282,7 @@ verify_exec_proxy_environment() {
 }
 # Expected values come from fixture identity and direct network evidence.
 observe_connection() {
-    local expected="$1" output="$2" result=0 subnet proxy=""
+    local expected="$1" output="$2" result=0 subnet proxy="" mode=${3:-${MATRIX_EXPECT_MODE:-normal}}
     LIFECYCLE_READONLY=true cli connection-info > "$output.stdout" 2> "$output.stderr" || result=$?
     if grep -q 'read-only observer attempted mutation' "$output.stderr"; then matrix_die 'attachment attempted mutation'; fi
     if [[ "$expected" = refuse ]]; then
@@ -296,8 +296,8 @@ observe_connection() {
             matrix_die 'could not inspect fixture subnet'
         proxy="http://${subnet%.0/24}.2:8888"
     fi
-    printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0' \
-        "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" > "$output.expected"
+    printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0mode\t%s\0' \
+        "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" "$mode" > "$output.expected"
     cmp -s "$output.expected" "$output.stdout" || matrix_die 'invalid connection records'
 }
 

@@ -10,6 +10,12 @@ run_launch() {
     launch_file_editor "$SCRIPT_DIR/jailbox" "$PROJECT_DIR" "$CONFIG_PATH_ARG"
 }
 
+run_maintain() {
+    # shellcheck source=src/host/frontend/editor.sh
+    source "$SCRIPT_DIR/host/frontend/editor.sh"
+    launch_file_editor "$SCRIPT_DIR/jailbox" "$PROJECT_DIR" "$CONFIG_PATH_ARG" maintenance
+}
+
 run_headless() {
     load_file_policy "$PROJECT_DIR" "$CONFIG_PATH_ARG" || return $?
     # shellcheck disable=SC2119 # Headless launch contributes no editor hosts.

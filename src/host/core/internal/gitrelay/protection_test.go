@@ -10,15 +10,18 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 )
 
 func TestPathPolicy(t *testing.T) {
-	policy := PathPolicy{
+	policy := pathpolicy.PathPolicy{
 		RootWritable: false,
 		ReadOnly:     []string{"src/private", "src/private/generated/policy", "src/locked/file"},
 		Writable:     []string{"src", "src/private/generated"},
 		Hidden:       []string{"src/hidden"},
 	}
+	classifier := policy.Classifier()
 	for path, want := range map[string]bool{
 		"src/main.go":                    true,
 		"src2/main.go":                   false,
@@ -38,14 +41,14 @@ func TestPathPolicy(t *testing.T) {
 		"src/locked/file":                false,
 		"src":                            false,
 	} {
-		if got := policy.allows(path); got != want {
+		if got := classifier.Classify(path) == pathpolicy.Writable; got != want {
 			t.Errorf("allows(%q) = %t, want %t", path, got, want)
 		}
 	}
-	if (PathPolicy{}).allows("anything") {
+	if (pathpolicy.PathPolicy{}).Classifier().Classify("anything") == pathpolicy.Writable {
 		t.Error("a read-only root with no effective writable lanes allowed a change")
 	}
-	if !(PathPolicy{RootWritable: true, ReadOnly: []string{"config"}}).allows("configuration") {
+	if (pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"config"}}).Classifier().Classify("configuration") != pathpolicy.Writable {
 		t.Error("a writable project was denied based on a partial path component")
 	}
 }
@@ -112,7 +115,7 @@ func (f historyFixture) commit(files map[string]string, parents ...string) strin
 	return f.run("", args...)
 }
 
-func (f historyFixture) check(tip string, destination []string, policy PathPolicy, want ...Violation) {
+func (f historyFixture) check(tip string, destination []string, policy pathpolicy.PathPolicy, want ...Violation) {
 	f.t.Helper()
 	got, err := CheckHistory(context.Background(), f.git, f.repo, tip, destination, policy)
 	if err != nil {
@@ -133,7 +136,7 @@ func (f historyFixture) check(tip string, destination []string, policy PathPolic
 
 func TestNewHistoryProtection(t *testing.T) {
 	f := newHistoryFixture(t)
-	policy := PathPolicy{RootWritable: true, ReadOnly: []string{"policy", "protected"}}
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"policy", "protected"}}
 	base := f.commit(map[string]string{"policy": "original", "protected/file": "original", "notes": "old"})
 	clean := f.commit(map[string]string{"policy": "original", "protected/file": "original", "notes": "new"}, base)
 	bad := f.commit(map[string]string{"policy": "changed", "protected/file": "original", "notes": "new"}, clean)
@@ -142,34 +145,34 @@ func TestNewHistoryProtection(t *testing.T) {
 	// A ref elsewhere in this object store is not part of the destination.
 	f.run("", "update-ref", "refs/heads/other-destination", bad)
 	f.check(clean, []string{base}, policy)
-	f.check(bad, []string{base}, policy, Violation{bad, "policy"})
-	f.check(reverted, []string{base}, policy, Violation{bad, "policy"}, Violation{reverted, "policy"})
-	f.check(deleted, []string{base}, policy, Violation{deleted, "protected/file"})
+	f.check(bad, []string{base}, policy, Violation{bad, "policy", pathpolicy.ReadOnly})
+	f.check(reverted, []string{base}, policy, Violation{bad, "policy", pathpolicy.ReadOnly}, Violation{reverted, "policy", pathpolicy.ReadOnly})
+	f.check(deleted, []string{base}, policy, Violation{deleted, "protected/file", pathpolicy.ReadOnly})
 	f.check(bad, []string{bad}, policy)
-	f.check(base, nil, policy, Violation{base, "policy"}, Violation{base, "protected/file"})
+	f.check(base, nil, policy, Violation{base, "policy", pathpolicy.ReadOnly}, Violation{base, "protected/file", pathpolicy.ReadOnly})
 	// A name need not be representable as a line of text to be protected.
 	odd := "protected/file\n\t\xff"
 	bytesCommit := f.commit(map[string]string{"policy": "original", "protected/file": "original", "notes": "new", odd: "new"}, clean)
-	f.check(bytesCommit, []string{clean}, policy, Violation{bytesCommit, odd})
+	f.check(bytesCommit, []string{clean}, policy, Violation{bytesCommit, odd, pathpolicy.ReadOnly})
 }
 
 func TestMergeProtectionChecksEveryParent(t *testing.T) {
 	f := newHistoryFixture(t)
-	policy := PathPolicy{RootWritable: true, ReadOnly: []string{"policy"}}
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"policy"}}
 	base := f.commit(map[string]string{"policy": "old"})
 	other := f.commit(map[string]string{"policy": "different"}, base)
 	first := f.commit(map[string]string{"policy": "old", "notes": "first"}, base)
 	// The merge leaves the first parent's policy unchanged but differs from
 	// the second parent's policy. Both parent histories are already accepted.
 	merge := f.commit(map[string]string{"policy": "old", "notes": "first"}, first, other)
-	f.check(merge, []string{first, other}, policy, Violation{merge, "policy"})
+	f.check(merge, []string{first, other}, policy, Violation{merge, "policy", pathpolicy.ReadOnly})
 	both := f.commit(map[string]string{"policy": "third"}, first, other)
-	f.check(both, []string{first, other}, policy, Violation{both, "policy"})
+	f.check(both, []string{first, other}, policy, Violation{both, "policy", pathpolicy.ReadOnly})
 }
 
 func TestHistoryProtectionRespectsWritableLanes(t *testing.T) {
 	f := newHistoryFixture(t)
-	policy := PathPolicy{
+	policy := pathpolicy.PathPolicy{
 		ReadOnly: []string{"src/locked", "src/locked/output/policy"},
 		Writable: []string{"src", "src/locked/output"},
 		Hidden:   []string{"src/hidden"},
@@ -192,12 +195,12 @@ func TestHistoryProtectionRespectsWritableLanes(t *testing.T) {
 	}, clean)
 	f.check(clean, []string{base}, policy)
 	f.check(bad, []string{base}, policy,
-		Violation{bad, "outside"}, Violation{bad, "src/hidden/new"}, Violation{bad, "src/locked/output/policy"})
+		Violation{bad, "outside", pathpolicy.ReadOnly}, Violation{bad, "src/hidden/new", pathpolicy.Hidden}, Violation{bad, "src/locked/output/policy", pathpolicy.ReadOnly})
 }
 
 func TestHistoryInspectionFailsClosed(t *testing.T) {
 	f := newHistoryFixture(t)
-	policy := PathPolicy{RootWritable: true, ReadOnly: []string{"policy"}}
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"policy"}}
 	base := f.commit(map[string]string{"policy": "original"})
 	bad := f.commit(map[string]string{"policy": "changed"}, base)
 	missing := strings.Repeat("f", 40)
@@ -218,7 +221,7 @@ func TestHistoryInspectionFailsClosed(t *testing.T) {
 	// object database or repository for the read-only checks.
 	t.Setenv("GIT_DIR", "/nonexistent")
 	t.Setenv("GIT_OBJECT_DIRECTORY", "/nonexistent")
-	f.check(bad, []string{base}, policy, Violation{bad, "policy"})
+	f.check(bad, []string{base}, policy, Violation{bad, "policy", pathpolicy.ReadOnly})
 	// A shallow boundary could conceal a parent that must be checked.
 	if err := os.WriteFile(filepath.Join(f.repo, "shallow"), []byte(bad+"\n"), 0600); err != nil {
 		t.Fatal(err)

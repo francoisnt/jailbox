@@ -7,6 +7,9 @@ CONTAINER_NAME=""
 PROXY_NAME=""
 PROXY_IMAGE=""
 VOLUME_NAME=""
+NORMAL_VOLUME_NAME=""
+MAINTENANCE_VOLUME_NAME=""
+LAUNCH_MODE=normal
 NETWORK_NAME=""
 LOCAL_PORT=""
 MY_UID=""
@@ -30,7 +33,10 @@ initialize_project_names() {
     CONTAINER_NAME="${PROJECT_RESOURCE_PREFIX}"
     PROXY_NAME="${PROJECT_RESOURCE_PREFIX}-proxy"
     PROXY_IMAGE="${PROJECT_RESOURCE_PREFIX}-proxy"
-    VOLUME_NAME="${PROJECT_RESOURCE_PREFIX}-home"
+    NORMAL_VOLUME_NAME="${PROJECT_RESOURCE_PREFIX}-home"
+    MAINTENANCE_VOLUME_NAME="${PROJECT_RESOURCE_PREFIX}-maintenance-home"
+    VOLUME_NAME="$NORMAL_VOLUME_NAME"
+    LAUNCH_MODE=normal
     NETWORK_NAME="${PROJECT_RESOURCE_PREFIX}-net"
 }
 
@@ -41,4 +47,31 @@ initialize_runtime_ids() {
     offset=$(jailbox_project_hash_port_offset "$PROJECT_HASH") || exit 1
     LOCAL_PORT=$(( 49152 + offset ))
     MY_UID=$(id -u)
+}
+
+select_launch_mode() {
+    case "$1" in
+        normal) VOLUME_NAME=$NORMAL_VOLUME_NAME ;;
+        maintenance) VOLUME_NAME=$MAINTENANCE_VOLUME_NAME ;;
+        *) die 'invalid sandbox mode' ;;
+    esac
+    LAUNCH_MODE=$1
+}
+
+# Recovery names the core command for the selected launch or recorded mode.
+launch_command() {
+    if [[ "$LAUNCH_MODE" = maintenance ]]; then
+        printf 'jailbox up-maintain\n'
+    else
+        printf 'jailbox up\n'
+    fi
+}
+
+inspect_launch_mode() {
+    local result
+    result=$(podman container inspect "$CONTAINER_NAME" --format '{{with index .Config.Labels "jailbox.launch-mode"}}{{if eq . "normal"}}normal{{else if eq . "maintenance"}}maintenance{{else}}invalid{{end}}{{else}}normal{{end}}') || return 1
+    case "$result" in
+        normal|maintenance) printf '%s\n' "$result" ;;
+        *) die 'invalid recorded sandbox mode' ;;
+    esac
 }

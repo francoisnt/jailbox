@@ -8,12 +8,12 @@ fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 PROJECT_DIR=$(cd "$fixture" && pwd -P)/project
 REMOTE_PATH=/home/jailbox/project
-mkdir -p "$PROJECT_DIR/lane/hidden/child" "$PROJECT_DIR/readonly/child" "$PROJECT_DIR/-option"
+mkdir -p "$PROJECT_DIR/lane/protected" "$PROJECT_DIR/lane/hidden/child" "$PROJECT_DIR/readonly/child" "$PROJECT_DIR/-option"
 printf original > "$PROJECT_DIR/lane/Containerfile"
 printf hidden > "$PROJECT_DIR/dir,comma"
 printf literal > "$PROJECT_DIR/-option/*[literal]"
 printf 'FROM scratch\n' > "$PROJECT_DIR/lane/hidden/Containerfile"
-chmod 755 "$PROJECT_DIR" "$PROJECT_DIR/lane" "$PROJECT_DIR/lane/hidden" "$PROJECT_DIR/lane/hidden/child" "$PROJECT_DIR/readonly" "$PROJECT_DIR/readonly/child" "$PROJECT_DIR/-option"
+chmod 755 "$PROJECT_DIR" "$PROJECT_DIR/lane/protected" "$PROJECT_DIR/lane" "$PROJECT_DIR/lane/hidden" "$PROJECT_DIR/lane/hidden/child" "$PROJECT_DIR/readonly" "$PROJECT_DIR/readonly/child" "$PROJECT_DIR/-option"
 chmod 644 "$PROJECT_DIR/lane/Containerfile" "$PROJECT_DIR/dir,comma" "$PROJECT_DIR/-option/*[literal]" "$PROJECT_DIR/lane/hidden/Containerfile"
 mkfifo "$PROJECT_DIR/fifo"
 ln -s lane "$PROJECT_DIR/link"
@@ -26,23 +26,24 @@ rejects() {
     fi
 }
 for path in '' /tmp . .. ./lane lane/../file lane/ lane//hidden lane:hidden missing fifo link link/hidden; do
-    rejects check_hidden_path "$path"
+    rejects check_configured_project_path "$path" HIDDEN_PATHS
 done
 for paths in 'lane lane/hidden' 'lane/hidden lane'; do
     read -r -a HIDDEN_PATHS <<< "$paths"
     rejects finalize_project_path_policy
 done
 # A host alias above the physical project is allowed.
-[[ $(PROJECT_DIR="$fixture/project-alias" check_hidden_path lane/hidden) = lane/hidden ]]
+[[ $(PROJECT_DIR="$fixture/project-alias" check_configured_project_path lane/hidden HIDDEN_PATHS) = lane/hidden ]]
 HIDDEN_PATHS=('dir,comma' '-option/*[literal]' lane/Containerfile)
 WRITABLE_PATHS=(lane)
-READONLY_PATHS=(lane/Containerfile readonly)
+READONLY_PATHS=(lane/Containerfile readonly lane/protected)
 SELECTED_DEV_CONTAINERFILE_INPUT="$PROJECT_DIR/lane/Containerfile"
 build_project_mounts
 [[ ${#HIDDEN_MASK_OPTIONS[@]} = 2 && ${HIDDEN_MASK_OPTIONS[0]} = --security-opt ]]
 [[ ${HIDDEN_MASK_OPTIONS[1]} = "mask=$REMOTE_PATH/-option/*[literal]:$REMOTE_PATH/dir,comma:$REMOTE_PATH/lane/Containerfile" ]]
 [[ ${#PROJECT_MOUNTS[@]} = 4 ]]
-[[ ${PROJECT_MOUNTS[3]} = "$PROJECT_DIR/readonly:$REMOTE_PATH/readonly:Z,ro,rprivate" ]]
+[[ ${PROJECT_MOUNTS[0]} = -v && ${PROJECT_MOUNTS[1]} = "$PROJECT_DIR/lane:$REMOTE_PATH/lane:Z,rw,rprivate" ]]
+[[ ${PROJECT_MOUNTS[2]} = -v && ${PROJECT_MOUNTS[3]} = "$PROJECT_DIR/lane/protected:$REMOTE_PATH/lane/protected:Z,ro,rprivate" ]]
 # Hidden ancestors suppress both read-only and writable children, after full
 # semantic validation. The base remains read-only even if every lane is masked.
 HIDDEN_PATHS=(lane)

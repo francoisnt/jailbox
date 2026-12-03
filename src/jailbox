@@ -82,11 +82,11 @@ main() {
 
     parse_args "$@"
     case "${1:-}" in
-        ''|--no-editor|validate) ;;
+        ''|--no-editor|maintain|validate) ;;
         *) [[ -z "$CONFIG_PATH_ARG" ]] || { echo "Error: --config cannot be used with ${1:-}" >&2; exit 2; } ;;
     esac
     case "${1:-}" in
-        ''|--no-editor|init)
+        ''|--no-editor|maintain|init)
             # shellcheck source=src/host/frontend/entry.sh
             source "$SCRIPT_DIR/host/frontend/entry.sh"
             ;;

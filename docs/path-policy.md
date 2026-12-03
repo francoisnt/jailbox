@@ -1,8 +1,5 @@
 # Project path protection
 
-> Working draft of the target behaviour after 10.4 and 10.5, not a
-> description of the current release.
-
 Jailbox controls which project files the sandbox can edit and, when the Git
 relay is active, which changes it can publish. The two protections are
 separate.
@@ -45,9 +42,12 @@ For example:
 | `src/../config.json` | No: parent component |
 | `src/` | No: trailing slash |
 
-Every declared path is validated, including entries that are overridden by
-another rule. Existing path components must not be symlinks, even when the
-final pathname is absent.
+Every declaration is validated against the trusted host checkout, including
+entries overridden by another rule. Existing host path components must not
+be symlinks, even when the final pathname is absent. In the relay clone,
+only paths used as mount sources or hidden mask points require these
+filesystem checks. Publication rules remain effective by pathname,
+independent of the clone's file types.
 
 Distinct hidden entries cannot contain one another. Hidden paths must not
 overlap selected setup scripts or the host command policy.
@@ -56,31 +56,8 @@ Jailbox does not follow symbolic links inside a configured directory to
 extend protection to their destinations; protection applies to the
 configured pathname, not to destinations reached through links.
 
-### Additional requirements in Git projects
-
-These requirements apply with or without the relay.
-
-| Configuration | Additional Git requirements |
-|---|---|
-| `WRITABLE_PATHS` | None. |
-| `READONLY_PATHS` | None. |
-| `REVIEW_REQUIRED_PATHS` | None. |
-| `PROTECTION_ANCHORS` | None. |
-| `HIDDEN_PATHS` | Ignored by Git, no tracked or staged entries at or below the path, absent from the current commit, and not a tracked submodule or inside one. |
-
-All effective Git ignore sources count, including `.gitignore`,
-`.git/info/exclude` and the user's global ignore configuration. Jailbox
-checks hidden paths on the host before launch and during validation. A
-failed or unverifiable check refuses launch.
-
-If the effective host ignore rules stop ignoring a hidden path, the next
-launch or validation refuses it. Changes only in the clone do not change
-the host's ignore rules. Ignore files themselves follow ordinary path
-policy; list them in `REVIEW_REQUIRED_PATHS` if you want changes to require
-host review. Validation does not prevent an accidental host commit made
-before the next check.
-
-Projects outside Git have no additional Git requirements.
+Hidden paths must exist on the host even with the relay. A hidden tracked
+file remains readable from Git history.
 
 ## Nested and overlapping paths
 
@@ -125,14 +102,10 @@ Declaration order does not matter; reversed pairs (—) have the same
 result as their displayed counterparts. An exact duplicate has the same
 effect as a single declaration.
 
-With the relay, Hidden wins publication policy but does not determine
-filesystem access: resolve the remaining non-hidden declarations and use
-the resulting access policy. Without the relay, Hidden masks the path.
+Hidden masks the path in every launch mode and wins relay publication checks.
 
 Replacing or removing an ancestor of a protected path also counts as a
-change to that protection. Case and Unicode spelling comparisons in relay
-publication can make the result stricter but never grant extra writable
-paths.
+change to that protection.
 
 ## With the Git relay (`GIT_RELAY=direct` or `GIT_RELAY=hold`)
 
@@ -142,8 +115,7 @@ trusted launch configuration from the host, not from the clone.
 
 These requirements concern the host checkout. A valid configured path may
 be absent from either the host checkout or sandbox clone; the declarations
-reserve pathnames. Hidden paths must still pass Git validation even when
-absent from the host.
+reserve pathnames. Hidden paths must exist on the host.
 
 ### Filesystem access
 
@@ -152,11 +124,9 @@ absent from the host.
 | Writable | Read-write | Read-write |
 | Read-only | Read-only | Read-write |
 | Review required | Read-write | Read-write |
-| Hidden | Inherit other permissions | Read-write |
+| Hidden | Masked | Masked |
 
-Hidden paths do not create runtime masks with the relay. The sandbox can
-create its own files at those names when its ordinary filesystem permissions
-allow it.
+Hidden paths remain masked in maintenance mode; Git cannot update them.
 
 When read-only mounts prevent a Git update, stop the normal sandbox and run
 `jailbox maintain` on the host. This opens the clone and editor without
@@ -193,7 +163,7 @@ in either checkout, both or neither.
 | Writable file | Writable | No mount |
 | Read-only | Read-only | No mount |
 | Review required | Writable | No mount |
-| Hidden | Inherit other access rules | No mount |
+| Hidden | Masked | Prepare required mask point |
 
 A missing writable directory is created only for an explicit
 `WRITABLE_PATHS` lane, when needed and its host directory type is known.
@@ -210,6 +180,12 @@ exists. If a path is absent, its parent determines whether the sandbox can
 create it. A newly created read-only path in a writable parent is protected
 against publication immediately, but becomes read-only only on the next
 container creation.
+
+If a regular file occupies a parent pathname, its descendants are absent:
+normal launch skips their individual mounts, including writable lanes that
+cannot be created without replacing the existing file. Publication rules
+still apply to those pathnames. Hidden mask points and the recorded sources
+of a restarting container must still pass their required filesystem checks.
 
 Any individual mount source used in the clone must be a regular file or
 directory with no unsafe symlink components.
@@ -243,14 +219,10 @@ review the reported changes and publish from the host using ordinary Git.
 
 ### Hidden host files
 
-The additional hidden-path checks safeguard against accidentally tracking
-private host files. Secrets
-already in Git history, arriving from remotes or deliberately supplied through
-image builds or launch inputs are outside this guarantee.
-
-General-purpose host command forwarding is unavailable with the relay.
-Configuring `HOST_COMMAND_POLICY` together with an active relay is invalid.
-The Git relay uses its own restricted transfer service.
+Untracked host files are not copied into the clone. Runtime masks do not
+remove tracked content from Git history, images, or other copies. General
+host command forwarding is independent of the Git relay and runs approved
+programs with your host permissions.
 
 ## Without the Git relay
 
@@ -282,19 +254,12 @@ Hidden masks prevent access through the masked pathname, but do not remove
 data from Git history, images or other copies.
 
 In a Git project without the relay, the sandbox can modify the host's Git
-metadata. Jailbox performs the same limited host Git inspection for hidden
-paths as with the relay, using the host's effective ignore rules. It does
-not run configured programs during this check.
-
-The reason to use the same checks is consistency: host editors and developers
-already use this shared Git checkout. The checks catch accidental tracking
-but cannot establish the integrity of a repository the sandbox can modify.
-Filesystem mounts are not a substitute for the relay's Git trust boundary.
+metadata. Filesystem mounts are not a substitute for the relay's Git trust
+boundary.
 
 ### Host command forwarding
 
-General host command forwarding (`HOST_COMMAND_POLICY`) is available only
-without the relay and is optional. Use it at your own risk: approved
+General host command forwarding (`HOST_COMMAND_POLICY`) is optional. Use it at your own risk: approved
 programs execute with your host permissions and can access files and
 services beyond the sandbox's filesystem and network restrictions.
 Jailbox refuses forwarding from hidden working directories, but this is
@@ -316,20 +281,19 @@ Hidden protection still takes precedence.
 | Selected Containerfile or Dockerfile (when building the image) | Review required | Read-only | — |
 | `HOME_SETUP_SCRIPT` | Review required | Read-only | — |
 | `SETUP_INPUT_SCRIPT` | Review required | Read-only | — |
-| `HOST_COMMAND_POLICY` | Unavailable | Read-only | Cannot be configured with an active relay. |
+| `HOST_COMMAND_POLICY` | Review required | Read-only | — |
 | `.git` | Writable | Ordinary policy | The relay grants the clone's private Git metadata a writable lane; explicit protection still applies, but `.git/config` must remain writable. The host's `.git` is not mounted. |
 
 A dash means there is no additional exception beyond the automatic-protection
 rules above.
 
-The relay's writable Git configuration requirement concerns effective
-filesystem access; hidden-path Git validation applies independently.
+The relay requires effective writable filesystem access to the clone's Git configuration.
 
 `PROTECTION_ANCHORS` is an optional array in `jailbox.conf` and the machine
 interface (`JAILBOX_CONFIG_PROTECTION_ANCHORS_n`). File-driven launches include the
 default and selected project-local configuration files in this list in
 addition to any configured entries. Machine callers may supply their own
-entries. Without the relay, anchors are protected read-only. The core's other
+entries. Without the relay, effective review protection is read-only. The core's other
 automatic protections apply independently.
 Automatic review paths absent from the clone retain publication protection
 without creating placeholder files.

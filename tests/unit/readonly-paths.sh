@@ -34,18 +34,18 @@ test_validation() {
     with_project
     mkdir -p "$PROJECT_DIR/docs/api"
     : > "$PROJECT_DIR/Makefile"
-    assert_success "regular file accepted" check_readonly_path Makefile
-    assert_success "directory accepted" check_readonly_path docs
+    assert_success "regular file accepted" check_configured_project_path Makefile READONLY_PATHS
+    assert_success "directory accepted" check_configured_project_path docs READONLY_PATHS
     for path in "" /etc/passwd . .. ./Makefile docs/../Makefile docs/api/ docs:api missing; do
-        assert_failure "invalid path rejected: ${path:-empty}" check_readonly_path "$path"
+        assert_failure "invalid path rejected: ${path:-empty}" check_configured_project_path "$path" READONLY_PATHS
     done
-    assert_failure "empty path component rejected" check_readonly_path docs//api
+    assert_failure "empty path component rejected" check_configured_project_path docs//api READONLY_PATHS
     ln -s Makefile "$PROJECT_DIR/link"
     ln -s api "$PROJECT_DIR/docs/link"
-    assert_failure "leaf symlink rejected" check_readonly_path link
-    assert_failure "intermediate symlink rejected" check_readonly_path docs/link/missing
+    assert_failure "leaf symlink rejected" check_configured_project_path link READONLY_PATHS
+    assert_failure "intermediate symlink rejected" check_configured_project_path docs/link/missing READONLY_PATHS
     mkfifo "$PROJECT_DIR/fifo"
-    assert_failure "special file rejected" check_readonly_path fifo
+    assert_failure "special file rejected" check_configured_project_path fifo READONLY_PATHS
     rm -rf "$PROJECT_DIR"
 }
 test_order_and_mounts() {
@@ -59,8 +59,8 @@ test_order_and_mounts() {
     READONLY_PATHS=(docs/policy jailbox.conf config/lane.conf)
     SELECTED_DEV_CONTAINERFILE_INPUT="$PROJECT_DIR/Containerfile"
     finalize_project_path_policy
-    if [ "${EFFECTIVE_READONLY_PATHS[*]}" = "docs/policy jailbox.conf config/lane.conf Containerfile" ]; then
-        pass "effective order is composed paths then Containerfile"
+    if [ "${EFFECTIVE_READONLY_PATHS[*]}" = "Containerfile config/lane.conf docs/policy jailbox.conf" ]; then
+        pass "effective order is canonical path order"
     else
         fail "effective order (${EFFECTIVE_READONLY_PATHS[*]})"
     fi
@@ -74,7 +74,7 @@ test_order_and_mounts() {
     build_project_mounts
     case "${PROJECT_MOUNTS[*]}" in *"$PROJECT_DIR/docs:$REMOTE_PATH/docs:Z,ro"*) pass "directory gets read-only mount" ;; *) fail "directory gets read-only mount" ;; esac
     READONLY_PATHS=(docs/policy docs/policy)
-    assert_success "duplicate configured path accepted" validate_readonly_paths_lexical
+    assert_success "duplicate configured path accepted" validate_project_paths_lexical READONLY_PATHS "${READONLY_PATHS[@]}"
     rm -rf "$PROJECT_DIR"
 }
 test_anchor_and_empty_regression() {
@@ -117,7 +117,7 @@ test_symlinked_project_root() {
     : > "$project_real/docs/policy"
     ln -s "$project_real" "$project_link"
     PROJECT_DIR="$project_link"
-    if [ "$(check_readonly_path docs/policy)" = docs/policy ]; then pass "symlinked prefix above project root accepted"; else fail "symlinked prefix above project root accepted"; fi
+    if [ "$(check_configured_project_path docs/policy READONLY_PATHS)" = docs/policy ]; then pass "symlinked prefix above project root accepted"; else fail "symlinked prefix above project root accepted"; fi
     rm -f "$project_link"
     rm -rf "$project_real"
 }

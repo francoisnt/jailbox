@@ -5,7 +5,8 @@ reset_fixture() {
     local name
     unset LIFECYCLE_EVENTS LIFECYCLE_FAULT_AT LIFECYCLE_FAULT_MODE LIFECYCLE_FAIL_SSH LIFECYCLE_FAIL_REMOVE
     unset LIFECYCLE_FAIL_HOME_INSPECT
-    unset LIFECYCLE_SETUP_FRAME JAILBOX_CONFIG_HOME_SETUP_SCRIPT JAILBOX_CONFIG_HOST_COMMAND_POLICY
+    unset MATRIX_EXPECT_MODE
+    unset LIFECYCLE_SETUP_FRAME JAILBOX_CONFIG_HOME_SETUP_SCRIPT JAILBOX_CONFIG_SETUP_INPUT_SCRIPT JAILBOX_CONFIG_HOST_COMMAND_POLICY
     if [[ -d "$STATE/forwarding" ]]; then
         (cd "$PROJECT" && "$ROOT/src/jailbox" stop) >/dev/null || matrix_die 'could not retire forwarding fixture'
     fi
@@ -15,7 +16,9 @@ reset_fixture() {
     for name in "$NETWORK" "$NETWORK-internal" "$NETWORK-external" "$EXTRA"; do
         if exists network "$name"; then podman network rm "$name" >/dev/null; fi
     done
-    if exists volume "$HOME_VOLUME"; then podman volume rm "$HOME_VOLUME" >/dev/null; fi
+    for name in "$HOME_VOLUME" "$PREFIX-maintenance-home"; do
+        if exists volume "$name"; then podman volume rm "$name" >/dev/null; fi
+    done
     podman unshare rm -rf -- "$STATE"
     # The worker owns its fixture repository. Reset only the review remote
     # installed by a previous relay row, never the ordinary origin.

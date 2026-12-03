@@ -23,6 +23,7 @@ write_scripts() {
 set -eu
 test "$#" = 0
 test "$PWD" = "$SETUP_TEST_PROJECT"
+test "$JAILBOX_MODE" = normal
 printf 'setup\n' >> "$SETUP_TEST_ROOT/calls"
 cat > "$SETUP_TEST_ROOT/received"
 SETUP
@@ -31,6 +32,7 @@ SETUP
 set -eu
 test "$#" = 0
 test "$PWD" = "$SETUP_TEST_PROJECT"
+test "$JAILBOX_MODE" = normal
 printf 'provider\n' >> "$SETUP_TEST_ROOT/calls"
 printf 'home-setup-test-payload\000\377\n\n'
 PROVIDER
@@ -57,6 +59,7 @@ assert_private_cleanup() {
 }
 
 write_scripts
+export JAILBOX_MODE=inherited-invalid
 export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=provider
 mkdir "$SETUP_TEST_PROJECT/scripts"
 ln -s . "$SETUP_TEST_PROJECT/linked"
@@ -76,6 +79,7 @@ runtime="$FIXTURE/runtime"
 mkdir -p "$runtime/libexec"
 cp -p "$ROOT/src/jailbox" "$runtime/jailbox"
 for asset in host container public-api.sh; do ln -s "$ROOT/src/$asset" "$runtime/$asset"; done
+export CONVERGENCE_REAL_CORE="$ROOT/src/libexec/jailbox-core"
 cp -p "$ROOT/tests/fixtures/exec/encoder.sh" "$runtime/libexec/jailbox-core"
 CONVERGENCE_CLI="$runtime/jailbox" expect_exit 1 'could not encode jailbox up home setup arguments' up
 [[ ! -e "$CONVERGENCE_LOG" && ! -e "$FIXTURE/calls" ]]

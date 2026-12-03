@@ -11,6 +11,7 @@ import (
 
 	"github.com/francoisnt/jailbox/host/core/internal/forwarding"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 )
@@ -48,6 +49,12 @@ func main() {
 	switch args[1] {
 	case "version":
 		return
+	case "path-policy":
+		if len(args) != 4 || (args[2] != "true" && args[2] != "false") {
+			err = errors.New("invalid path policy arguments")
+		} else {
+			err = pathpolicy.WriteResolvedPolicy(os.Stdin, os.Stdout, args[2] == "true", args[3])
+		}
 	case "encode":
 		if len(args) < 3 {
 			os.Exit(2)

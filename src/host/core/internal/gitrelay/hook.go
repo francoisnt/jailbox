@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 )
 
 type pushCommand struct {
@@ -183,7 +185,7 @@ func decideUpdates(ctx context.Context, git, mirror string, m LaunchManifest, co
 	}
 }
 
-func checkProposed(ctx context.Context, git, mirror string, command pushCommand, destination []string, policy PathPolicy) (string, bool) {
+func checkProposed(ctx context.Context, git, mirror string, command pushCommand, destination []string, policy pathpolicy.PathPolicy) (string, bool) {
 	if _, err := localGit(ctx, git, mirror, "", "rev-parse", "--verify", "--quiet", command.New+"^{commit}"); err != nil {
 		return "only commits and tags of commits can be pushed through the relay", false
 	}
@@ -213,8 +215,12 @@ func checkProposed(ctx context.Context, git, mirror string, command pushCommand,
 func protectionReason(violations []Violation) string {
 	var reasons []string
 	for _, violation := range violations[:min(len(violations), 3)] {
-		reasons = append(reasons, fmt.Sprintf("commit %s changes read-only path %s",
-			violation.Commit[:12], strconv.Quote(violation.Path)))
+		rule := "read-only"
+		if violation.Class == pathpolicy.Review {
+			rule = "review-required"
+		}
+		reasons = append(reasons, fmt.Sprintf("commit %s changes %s path %s",
+			violation.Commit[:12], rule, strconv.Quote(violation.Path)))
 	}
 	if len(violations) > len(reasons) {
 		reasons = append(reasons, fmt.Sprintf("and %d more protected changes", len(violations)-len(reasons)))

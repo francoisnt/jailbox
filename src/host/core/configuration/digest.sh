@@ -26,6 +26,8 @@ CONFIG_DIGEST_LABEL="jailbox.config-digest"
 declare -A DIGEST_ARRAY_MODES=(
     [EGRESS_ALLOW]=set
     [READONLY_PATHS]=ordered
+    [REVIEW_REQUIRED_PATHS]=ordered
+    [PROTECTION_ANCHORS]=ordered
     [WRITABLE_PATHS]=ordered
     [HIDDEN_PATHS]=ordered
     [GIT_RELAY_ALLOW]=set
@@ -168,6 +170,7 @@ config_digest_stream() {
     # Whether the relay applies decides the project mount, independently of
     # the configured mode: the host project can become a Git checkout.
     printf 'git-relay\t%s\n' "${GIT_RELAY_ACTIVE:-false}"
+    printf 'launch-mode\t%s\n' "${LAUNCH_MODE:-normal}"
     config_digest_containerfile_record "$mode"
 }
 

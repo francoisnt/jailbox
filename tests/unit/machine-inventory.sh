@@ -33,7 +33,7 @@ failure() {
     [[ ! -s "$tmp/out" && -s "$tmp/err" ]] || fail "wrong failure streams: $*"
 }
 
-schema=$'DEV_IMAGE\tscalar\nDEV_CONTAINERFILE\tscalar\nDEV_BUILD_CONTEXT\tscalar\nDEV_TARGET_STAGE\tscalar\nMEMORY_LIMIT\tscalar\nCPU_LIMIT\tscalar\nPIDS_LIMIT\tscalar\nEPHEMERAL_HOME\tscalar\nHOME_SETUP_SCRIPT\tscalar\nSETUP_INPUT_SCRIPT\tscalar\nHOST_COMMAND_POLICY\tscalar\nGIT_RELAY\tscalar\nGIT_RELAY_PROJECT_CONFIG\tscalar\nEGRESS_ALLOW\tarray\nREADONLY_PATHS\tarray\nWRITABLE_PATHS\tarray\nHIDDEN_PATHS\tarray\nGIT_RELAY_ALLOW\tarray'
+schema=$'DEV_IMAGE\tscalar\nDEV_CONTAINERFILE\tscalar\nDEV_BUILD_CONTEXT\tscalar\nDEV_TARGET_STAGE\tscalar\nMEMORY_LIMIT\tscalar\nCPU_LIMIT\tscalar\nPIDS_LIMIT\tscalar\nEPHEMERAL_HOME\tscalar\nHOME_SETUP_SCRIPT\tscalar\nSETUP_INPUT_SCRIPT\tscalar\nHOST_COMMAND_POLICY\tscalar\nGIT_RELAY\tscalar\nGIT_RELAY_PROJECT_CONFIG\tscalar\nEGRESS_ALLOW\tarray\nREADONLY_PATHS\tarray\nREVIEW_REQUIRED_PATHS\tarray\nPROTECTION_ANCHORS\tarray\nWRITABLE_PATHS\tarray\nHIDDEN_PATHS\tarray\nGIT_RELAY_ALLOW\tarray'
 success "$schema" cli config-schema
 failure cli status # Podman is required, even for absence.
 for command in config-schema status; do
@@ -82,7 +82,7 @@ if command -v sha256sum >/dev/null; then hash_tool=sha256sum; else hash_tool=sha
 ln -s "$(command -v "$hash_tool")" "$tmp/bin/$hash_tool"
 
 resources=("$TEST_PREFIX" "$TEST_PREFIX-proxy" "$TEST_PREFIX-net" \
-    "$TEST_PREFIX-net-internal" "$TEST_PREFIX-net-external" "$TEST_PREFIX-home")
+    "$TEST_PREFIX-net-internal" "$TEST_PREFIX-net-external" "$TEST_PREFIX-home" "$TEST_PREFIX-maintenance-home")
 # Exhaust every combination at the production status handler with an in-process
 # engine double. CLI cases below retain real dispatch, identity and tool lookup.
 (
@@ -98,12 +98,13 @@ resources=("$TEST_PREFIX" "$TEST_PREFIX-proxy" "$TEST_PREFIX-net" \
     require_command() { command -v "$1" >/dev/null; }
     initialize_project_names() {
         CONTAINER_NAME=$TEST_PREFIX PROXY_NAME=$TEST_PREFIX-proxy
-        NETWORK_NAME=$TEST_PREFIX-net VOLUME_NAME=$TEST_PREFIX-home
+        NETWORK_NAME=$TEST_PREFIX-net VOLUME_NAME=$TEST_PREFIX-home NORMAL_VOLUME_NAME=$TEST_PREFIX-home
+        MAINTENANCE_VOLUME_NAME=$TEST_PREFIX-maintenance-home
     }
     podman() { inventory_podman "$@"; }
-    for ((mask=0; mask<64; mask++)); do
+    for ((mask=0; mask<(1 << ${#resources[@]}); mask++)); do
         TEST_PRESENT=''
-        for ((i=0; i<6; i++)); do
+        for ((i=0; i<${#resources[@]}; i++)); do
             if ((mask & (1 << i))); then TEST_PRESENT+=" ${resources[i]}"; fi
         done
         for TEST_RUNNING in true false; do
@@ -112,7 +113,7 @@ resources=("$TEST_PREFIX" "$TEST_PREFIX-proxy" "$TEST_PREFIX-net" \
             if ((mask & 1)) && [[ "$TEST_RUNNING" = true ]]; then expected=running; fi
             : > "$TEST_CALLS"
             success "$expected" run_status
-            [[ $(wc -l < "$TEST_CALLS") -eq $((6 + (mask & 1))) ]] || fail 'incomplete inventory inspection'
+            [[ $(wc -l < "$TEST_CALLS") -eq $((${#resources[@]} + (mask & 1))) ]] || fail 'incomplete inventory inspection'
         done
     done
 )
@@ -125,8 +126,8 @@ for TEST_PRESENT in '' "${resources[@]}" "${resources[*]}"; do
         if [[ " $TEST_PRESENT " = *" $TEST_PREFIX "* && "$TEST_RUNNING" = true ]]; then expected=running; fi
         : > "$TEST_CALLS"
         success "$expected" cli status
-        calls=6
-        [[ " $TEST_PRESENT " != *" $TEST_PREFIX "* ]] || calls=7
+        calls=${#resources[@]}
+        [[ " $TEST_PRESENT " != *" $TEST_PREFIX "* ]] || calls=$((calls + 1))
         [[ $(wc -l < "$TEST_CALLS") = "$calls" ]] || fail 'incomplete CLI inventory inspection'
     done
 done

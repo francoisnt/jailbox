@@ -38,7 +38,7 @@ editor_stage_machine_policy() {
     for name in "${!JAILBOX_CONFIG_@}"; do unset "$name"; done
     export JAILBOX_CONFIG_DEV_IMAGE
     JAILBOX_CONFIG_DEV_IMAGE=$(stage_test_image "$stage") || return 1
-    export JAILBOX_CONFIG_READONLY_PATHS_0=jailbox.conf
+    export JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf
     if [[ $stage == debian ]]; then
         export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh JAILBOX_CONFIG_EPHEMERAL_HOME=false
         export JAILBOX_CONFIG_HOST_COMMAND_POLICY=editor-host-policy

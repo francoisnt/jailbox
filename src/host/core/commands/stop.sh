@@ -6,16 +6,16 @@ stop_jailbox() {
 
     resolve_project_resources present
 
-    if [[ " ${present[*]} " == *" volume:$VOLUME_NAME "* ]]; then
-        policy=$(home_retention_policy) || return $?
+    if [[ " ${present[*]} " == *" volume:$NORMAL_VOLUME_NAME "* ]]; then
+        policy=$(home_retention_policy "$NORMAL_VOLUME_NAME") || return $?
         [ "$policy" != corrupt ] || \
-            printf "Warning: home '%s' has corrupt retention metadata; preserving it.\n" "$VOLUME_NAME" >&2
+            printf "Warning: home '%s' has corrupt retention metadata; preserving it.\n" "$NORMAL_VOLUME_NAME" >&2
     fi
 
     retire_forwarding || return 1
 
     for target in "${present[@]}"; do
-        if [[ "$target" = "volume:$VOLUME_NAME" && "$policy" != true ]]; then
+        if [[ "$target" = "volume:$NORMAL_VOLUME_NAME" && "$policy" != true ]]; then
             continue
         fi
         removable+=("$target")
@@ -26,8 +26,9 @@ stop_jailbox() {
     fi
     # A prior stop can have removed the volume before reaching its receipt.
     if [[ "$policy" = true || "$policy" = absent ]]; then
-        remove_home_setup_record || return 1
+        remove_home_setup_record normal || return 1
     fi
+    remove_home_setup_record maintenance || return 1
     if [ -z "${removable[*]-}" ]; then
         # Orphaned credentials are removable state even when no Podman object is,
         # so report the cleanup instead of claiming there was nothing to do.

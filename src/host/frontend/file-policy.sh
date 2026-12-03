@@ -273,7 +273,9 @@ compose_machine_environment() {
     local -a environment=() ignored=() items=() unique=()
     local -A composition=(
         [EGRESS_ALLOW]=egress
-        [READONLY_PATHS]=protected
+        [READONLY_PATHS]=ordered
+        [REVIEW_REQUIRED_PATHS]=ordered
+        [PROTECTION_ANCHORS]=protected
         [WRITABLE_PATHS]=ordered
         [HIDDEN_PATHS]=ordered
         [GIT_RELAY_ALLOW]=ordered

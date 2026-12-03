@@ -19,7 +19,7 @@ cli() {
     printf '%s' "$diagnostic" >&2
     return "$reply_status"
 }
-printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t\0' \
+printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t\0mode\tnormal\0' \
     "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" > "$tmp/golden"
 cp "$tmp/golden" "$tmp/reply"
 reply_status=0 diagnostic=''

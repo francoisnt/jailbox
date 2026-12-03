@@ -54,7 +54,7 @@ for editor in code codium; do
     if grep -q ignored-secret "$FIXTURE/error"; then fail 'ignored value leaked'; fi
     [[ $(cat "$FAKE_TRACE") = "inventory:$editor"$'\n'"launch:$editor" ]]
     # The equivalent machine policy reaches connection-info, exec, and shell.
-    export JAILBOX_CONFIG_READONLY_PATHS_0=jailbox.conf
+    export JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf
     export JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com
     if [[ $editor == code ]]; then
         hosts=(example.com update.code.visualstudio.com vscode.download.prss.microsoft.com main.vscode-cdn.net vo.msecnd.net)
@@ -121,7 +121,7 @@ for editor in code codium; do
         done
     fi
     launch --clean >/dev/null
-    unset JAILBOX_CONFIG_READONLY_PATHS_0
+    unset JAILBOX_CONFIG_PROTECTION_ANCHORS_0
 done
 printf 'PASS: public file validation, editor sequencing, equivalent reuse, and machine attachment\n'
 
@@ -145,15 +145,15 @@ for anchor in jailbox.conf selected.conf; do
     grep -Fq -- "$FIXTURE/project/$anchor:/home/jailbox/project/$anchor:Z,ro" "$CONVERGENCE_LOG"
 done
 export JAILBOX_CONFIG_DEV_IMAGE=localhost/convergence
-export JAILBOX_CONFIG_READONLY_PATHS_0=jailbox.conf JAILBOX_CONFIG_READONLY_PATHS_1=selected.conf
+export JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf JAILBOX_CONFIG_PROTECTION_ANCHORS_1=selected.conf
 launch connection-info > "$FIXTURE/records"
-unset JAILBOX_CONFIG_READONLY_PATHS_1
+unset JAILBOX_CONFIG_PROTECTION_ANCHORS_1
 before=$(snapshot)
 : > "$CONVERGENCE_LOG"
 if launch connection-info > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'anchor absent from digest'; fi
 assert_no_mutation
 # Prelisting automatic anchors makes default and selected policies equivalent.
-printf 'READONLY_PATHS=jailbox.conf,selected.conf\n' >> "$FIXTURE/project/jailbox.conf"
+printf 'PROTECTION_ANCHORS=jailbox.conf,selected.conf\n' >> "$FIXTURE/project/jailbox.conf"
 cp "$FIXTURE/project/jailbox.conf" "$FIXTURE/project/selected.conf"
 launch --no-editor > "$FIXTURE/out"
 launch --config selected.conf --no-editor > "$FIXTURE/out"
@@ -161,13 +161,13 @@ launch --config selected.conf --no-editor > "$FIXTURE/out"
 if grep -Eq '^(run|start|stop|rm|network create|volume create)' "$CONVERGENCE_LOG"; then fail 'prelisted anchors recreated resources'; fi
 : > "$CONVERGENCE_LOG"
 # Explicit repetitions still participate in the digest.
-sed 's/READONLY_PATHS=.*/READONLY_PATHS=jailbox.conf,selected.conf,jailbox.conf/' "$FIXTURE/project/jailbox.conf" > "$FIXTURE/repeated.conf"
+sed 's/PROTECTION_ANCHORS=.*/PROTECTION_ANCHORS=jailbox.conf,selected.conf,jailbox.conf/' "$FIXTURE/project/jailbox.conf" > "$FIXTURE/repeated.conf"
 cp "$FIXTURE/repeated.conf" "$FIXTURE/project/jailbox.conf"
 if launch --no-editor > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'repeated anchor reused a different digest'; fi
 grep -q 'jailbox stop' "$FIXTURE/error"
 assert_no_mutation
 launch stop > "$FIXTURE/out"
 launch --no-editor > "$FIXTURE/out"
-export JAILBOX_CONFIG_READONLY_PATHS_1=selected.conf JAILBOX_CONFIG_READONLY_PATHS_2=jailbox.conf
+export JAILBOX_CONFIG_PROTECTION_ANCHORS_1=selected.conf JAILBOX_CONFIG_PROTECTION_ANCHORS_2=jailbox.conf
 launch connection-info > "$FIXTURE/records"
 printf 'PASS: config anchors affect digest and mounts; repetitions require explicit recovery\n'

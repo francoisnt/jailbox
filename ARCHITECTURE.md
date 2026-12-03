@@ -169,7 +169,7 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Project bind mount | Exposes the sandbox clone at `/home/jailbox/project`, or the host project when relay is inactive | Writes affect the mounted working tree |
 | Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
 | Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories; retain last checked review branches after `stop` |
-| Protected path overlays | Make selected project inputs read-only inside the container | Applied over the project mount on each container creation |
+| Protected path overlays | Enforce ordinary filesystem access rules independently of relay publication | Applied over the project mount on each container creation |
 | Host runtime state | Holds SSH credentials/configuration and other project state outside the checkout | SSH generation follows the container; full cleanup removes project state |
 | Derived images | Cache built development, wrapper, and proxy images | Retained by `stop`; exact derived names removed by `--clean` |
 
@@ -403,13 +403,13 @@ then run user code, which can of course modify writable files inside the sandbox
 
 | Command | Result after validation |
 |---|---|
-| `connection-info` | Five connection records; no attachment |
+| `connection-info` | Six connection records; no attachment |
 | `exec [--] CMD [ARG...]` | Literal argv and binary stdin over SSH; no implicit login shell or PTY |
 | `shell` | Interactive login Bash with a remote PTY; local stdin/stdout must be terminals |
 | `ssh-config` | Human connection instructions; not a validated machine-data interface |
 
 Connection records have a field name, TAB, value, and terminating NUL. Required
-fields are `ssh_config`, `ssh_host`, `remote_path`, `project_id`, and `proxy_url`
+fields are `ssh_config`, `ssh_host`, `remote_path`, `project_id`, `proxy_url`, and `mode`
 in that order. Consumers check command success, framing, field names, uniqueness,
 and required value meanings. Valid future fields may follow and have opaque
 values. Bash command substitution cannot retain NUL bytes, so a parser must use

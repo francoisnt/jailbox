@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 )
 
 const checkedMarker = "jailbox-checked"
@@ -97,7 +99,7 @@ func sortedRefs(tips map[string]string) []string {
 // The caller owns both repositories and holds the project review lock for
 // the entire operation, including the incoming refresh and any subsequent
 // read of served. Neither repository may be the sandbox working copy.
-func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination []string, policy PathPolicy) ([]RejectedBranch, error) {
+func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination []string, policy pathpolicy.PathPolicy, reportReview func(string, []Violation)) ([]RejectedBranch, error) {
 	if !filepath.IsAbs(git) || !filepath.IsAbs(incoming) || !filepath.IsAbs(served) {
 		return nil, errors.New("invalid Git review repository paths")
 	}
@@ -123,17 +125,29 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 	}
 	approved := make(map[string]string)
 	var rejected []RejectedBranch
+	reviewed := make(map[string][]Violation)
 	for _, ref := range sortedRefs(branches) {
 		tip := branches[ref]
 		violations, err := CheckHistory(ctx, git, incoming, tip, destination, policy)
 		if err != nil {
 			return nil, err
 		}
-		if len(violations) != 0 {
-			rejected = append(rejected, RejectedBranch{Ref: ref, Violations: violations})
+		var refused, review []Violation
+		for _, violation := range violations {
+			if violation.Class == pathpolicy.Review {
+				review = append(review, violation)
+			} else {
+				refused = append(refused, violation)
+			}
+		}
+		if len(refused) != 0 {
+			rejected = append(rejected, RejectedBranch{Ref: ref, Violations: refused})
 			continue
 		}
 		approved[ref] = tip
+		if len(review) != 0 {
+			reviewed[ref] = review
+		}
 	}
 	if len(approved) > 0 {
 		var wants strings.Builder
@@ -175,6 +189,13 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 	}
 	if err := markChecked(served); err != nil {
 		return nil, err
+	}
+	if reportReview != nil {
+		for _, ref := range sortedRefs(approved) {
+			if hits := reviewed[ref]; len(hits) != 0 {
+				reportReview(ref, hits)
+			}
+		}
 	}
 	return rejected, nil
 }

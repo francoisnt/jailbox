@@ -146,9 +146,17 @@ validate_machine_config() {
     done
     validate_git_relay_config
     validate_egress_allow
-    validate_readonly_paths_lexical
-    validate_writable_paths_lexical
-    validate_disjoint_paths_lexical HIDDEN_PATHS "${HIDDEN_PATHS[@]}"
+    validate_path_policy_mapping
+    for key in "${CONFIG_ARRAY_KEYS[@]}"; do
+        [[ "${PROJECT_PATH_POLICY_KINDS[$key]}" != ignore ]] || continue
+        # shellcheck disable=SC2178 # Nameref to a declared configuration array.
+        local -n declared_paths="$key"
+        if [[ "${PROJECT_PATH_POLICY_KINDS[$key]}" = hidden ]]; then
+            validate_disjoint_paths_lexical "$key" "${declared_paths[@]}" || return 1
+        else
+            validate_project_paths_lexical "$key" "${declared_paths[@]}" || return 1
+        fi
+    done
 }
 
 validate_git_relay_config() {
@@ -180,19 +188,12 @@ validate_egress_allow() {
     done
 }
 
-validate_readonly_paths_lexical() {
-    local path
-
-    for path in "${READONLY_PATHS[@]}"; do
-        validate_project_mount_path_lexical "$path" || \
-            die "invalid READONLY_PATHS path '$path' (use a non-empty project-relative path without dot segments, colons, or a trailing slash)"
-    done
-}
-
-validate_writable_paths_lexical() {
-    local path
-    for path in "${WRITABLE_PATHS[@]}"; do
-        validate_project_mount_path_lexical "$path" || die "invalid WRITABLE_PATHS path '$path'"
+validate_project_paths_lexical() {
+    local key=$1 path
+    shift
+    for path in "$@"; do
+        validate_project_mount_path_lexical "$path" ||
+            die "invalid $key path '$path' (use a non-empty project-relative path without dot segments, colons, or a trailing slash)"
     done
 }
 

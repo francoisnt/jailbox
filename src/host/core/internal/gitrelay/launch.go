@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
@@ -143,7 +144,7 @@ type LaunchSettings struct {
 	SSHConfig     string
 	ServerDir     string // the read-only sandbox SSH runtime directory
 	Core          string // the jailbox-core program the push hook runs
-	Policy        PathPolicy
+	Policy        pathpolicy.PathPolicy
 }
 
 // ParseAllow validates GIT_RELAY_ALLOW members.
@@ -162,37 +163,6 @@ func ParseAllow(members []string) (PushAllow, error) {
 		}
 	}
 	return allow, nil
-}
-
-// ReadPolicy reads "root\ttrue|false", "ro\tPATH", "rw\tPATH" and
-// "hidden\tPATH" records describing the finalized sandbox mounts.
-func ReadPolicy(input io.Reader) (PathPolicy, error) {
-	var policy PathPolicy
-	scanner := bufio.NewScanner(input)
-	root := false
-	for scanner.Scan() {
-		kind, path, ok := strings.Cut(scanner.Text(), "\t")
-		switch {
-		case !ok:
-			return policy, errors.New("invalid Git relay path policy record")
-		case kind == "root" && (path == "true" || path == "false") && !root:
-			policy.RootWritable, root = path == "true", true
-		case kind != "root" && !validGitPath(path):
-			return policy, errors.New("invalid Git relay path policy path")
-		case kind == "ro":
-			policy.ReadOnly = append(policy.ReadOnly, path)
-		case kind == "rw":
-			policy.Writable = append(policy.Writable, path)
-		case kind == "hidden":
-			policy.Hidden = append(policy.Hidden, path)
-		default:
-			return policy, errors.New("invalid Git relay path policy record")
-		}
-	}
-	if err := scanner.Err(); err != nil || !root {
-		return policy, errors.New("incomplete Git relay path policy")
-	}
-	return policy, nil
 }
 
 // PrepareLaunch makes the relay state match the host repository for a new
@@ -250,7 +220,7 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 		Mode: settings.Mode, Allow: settings.Allow, ProjectConfig: settings.ProjectConfig,
 		Project: []byte(checkout.Root), Commit: checkout.Commit, Git: []byte(git),
 		RootWritable: settings.Policy.RootWritable, ReadOnly: toBytes(settings.Policy.ReadOnly),
-		Writable: toBytes(settings.Policy.Writable), Hidden: toBytes(settings.Policy.Hidden),
+		Writable: toBytes(settings.Policy.Writable), ReviewPaths: toBytes(settings.Policy.Review), Anchors: toBytes(settings.Policy.Anchors), Hidden: toBytes(settings.Policy.Hidden),
 		Remotes: toBytes(remoteNames(remotes)), Addresses: remoteDefinitions(remotes), Review: []byte(registration.Remote.Name),
 		ReviewAddress: registration.Remote.Address, ReviewReady: registration.Available,
 		Container: settings.Container, SSHConfig: []byte(ssh), SSHGeneration: generation,

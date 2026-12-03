@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -40,11 +42,11 @@ func hostGit() string {
 
 // Run dispatches the private Git relay operations of the jailbox-core program.
 func Run(operation string, args []string) error {
-	unix.Umask(0077)
+	originalUmask := unix.Umask(0077)
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	count := map[string]int{
-		"git-detect": 2, "git-clone": 3, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
+		"git-mounts": 5, "git-detect": 2, "git-clone": 3, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
 		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0,
 	}
 	want, ok := count[operation]
@@ -52,6 +54,11 @@ func Run(operation string, args []string) error {
 		return errors.New("invalid Git relay operation or arguments")
 	}
 	switch operation {
+	case "git-mounts":
+		// Clone directories and mask points keep the caller's umask.
+		// The privately owned mount receipt is explicitly written as 0600.
+		unix.Umask(originalUmask)
+		return ResolveCloneMounts(args[0], args[1], args[2], args[3], args[4], os.Stdin, os.Stdout, os.Stderr)
 	case "git-detect":
 		result, err := Detect(ctx, args[0], args[1])
 		if err != nil {
@@ -75,13 +82,13 @@ func Run(operation string, args []string) error {
 		if err != nil {
 			return err
 		}
-		policy, err := ReadPolicy(os.Stdin)
+		declarations, err := pathpolicy.ReadPolicy(os.Stdin)
 		if err != nil {
 			return err
 		}
 		return PrepareLaunch(ctx, args[0], args[1], args[2], LaunchSettings{
 			Mode: mode, ProjectConfig: args[5] == "true", Allow: allow, ProjectID: args[3],
-			Container: args[6], SSHConfig: args[7], ServerDir: args[8], Core: args[9], Policy: policy,
+			Container: args[6], SSHConfig: args[7], ServerDir: args[8], Core: args[9], Policy: declarations.PathPolicy,
 		}, os.Stderr)
 	case "git-transfer":
 		// Only the forwarding worker holds the write end. Its death or

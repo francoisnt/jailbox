@@ -62,6 +62,7 @@ REMOTE_PATH='/project with spaces'
 # This transport fixture supplies finalized state directly, including unusual
 # bytes used to test argument encoding independently of config validation.
 PROJECT_PATH_POLICY_READY=true
+GIT_RELAY_ACTIVE=false
 EFFECTIVE_READONLY_PATHS=('policy with spaces' $'literal\\path\nnext')
 EGRESS_ALLOW=()
 validation_ssh() {

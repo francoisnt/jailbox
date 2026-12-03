@@ -27,7 +27,7 @@ validate_development_session() {
     assert_project_path_policy_ready || return 1
     local mode="$1" path arguments result proxy="" index payload status=0 project_rw=true kind required_readonly_count source
     local -a paths=(/) writable=() hidden=() missing_setup_paths=()
-    if [[ -n "${WRITABLE_PATHS[*]-}" ]]; then
+    if [[ "$PROJECT_ROOT_WRITABLE" = false ]]; then
         paths+=("$REMOTE_PATH")
         project_rw=false
     fi
@@ -35,9 +35,9 @@ validate_development_session() {
         writable+=("$REMOTE_PATH/$path")
     done
     for path in "${EFFECTIVE_READONLY_PATHS[@]}"; do
-        # A host rename can move a live file bind. Keep its declared bind
-        # check and permit the original pathname to be absent on both sides.
-        if [[ "$mode" = full &&
+        # Without the relay a host rename can move a live project bind.
+        # Relay mounts belong to the clone, not the staged host script.
+        if [[ "$mode" = full && "$GIT_RELAY_ACTIVE" = false &&
             ( "$path" = "${HOME_SETUP_SCRIPT:-}" || "$path" = "${SETUP_INPUT_SCRIPT:-}" ) &&
             ! -e "$PROJECT_DIR/$path" && ! -L "$PROJECT_DIR/$path" ]]; then
             missing_setup_paths+=("$REMOTE_PATH/$path")
@@ -47,9 +47,11 @@ validate_development_session() {
     done
     required_readonly_count=${#paths[@]}
     paths+=("${missing_setup_paths[@]}")
+    if [[ -n "${EFFECTIVE_HIDDEN_PATHS[*]-}" ]]; then
+        source=$(project_root_mount_source) || return 1
+    fi
     for path in "${EFFECTIVE_HIDDEN_PATHS[@]}"; do
-        source=$(project_path_mount_source "$path") || return 1
-        kind=$(project_path_type "$source") || return 1
+        kind=$(project_path_type "$source/$path") || return 1
         hidden+=("$kind" "$REMOTE_PATH/$path")
     done
     if [[ "$mode" != mounts && -n "${EGRESS_ALLOW[*]-}" ]]; then proxy=${NETWORK_STATE[proxy_url]}; fi
@@ -108,7 +110,7 @@ assert_ssh_state_initialized() {
 }
 
 ssh_state_error() {
-    printf 'Error: SSH generation %s; run '\''jailbox stop'\'' then '\''jailbox up'\''.\n' "$*" >&2
+    printf "Error: SSH generation %s; run 'jailbox stop' then '%s'.\n" "$*" "$(launch_command)" >&2
     return 1
 }
 
@@ -116,7 +118,7 @@ ssh_state_error() {
 # component and the manual fix is the only recovery a caller can act on.
 ssh_state_path_error() {
     printf "Error: SSH state path '%s' %s; jailbox will not read or remove credentials through it.\n" "$1" "$2" >&2
-    printf "Replace that path with a real directory, or point XDG_STATE_HOME at one, then run 'jailbox up'.\n" >&2
+    printf "Replace that path with a real directory, or point XDG_STATE_HOME at one, then run '%s'.\n" "$(launch_command)" >&2
     return 1
 }
 
@@ -183,7 +185,7 @@ create_ssh_generation() (
     stage=$(mktemp -d "$SSH_DIR/.ssh-generation.XXXXXXXX") || exit 1
     cleanup_ssh_stage() {
         if ! rm -rf -- "$stage"; then
-            echo "Error: SSH preparation cleanup failed; run jailbox stop then jailbox up." >&2
+            echo "Error: SSH preparation cleanup failed; run jailbox stop then $(launch_command)." >&2
             exit 1
         fi
     }

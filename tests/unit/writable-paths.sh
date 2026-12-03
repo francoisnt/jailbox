@@ -20,11 +20,11 @@ rejects() {
     fi
 }
 for path in '' /tmp . .. ./src src/../file src/ src//policy src:policy missing fifo link link/policy; do
-    rejects check_writable_path "$path"
+    rejects check_configured_project_path "$path" WRITABLE_PATHS
 done
 for paths in 'src src' 'src src/policy' 'src/policy src'; do
     read -r -a WRITABLE_PATHS <<< "$paths"
-    validate_writable_paths_lexical
+    validate_project_paths_lexical WRITABLE_PATHS "${WRITABLE_PATHS[@]}"
 done
 WRITABLE_PATHS=(src build 'dir,comma' file)
 READONLY_PATHS=(src/policy)
@@ -77,6 +77,7 @@ grep -Fq "(eq .Source \"$PROJECT_DIR/src\")" "$fixture/predicates"
 grep -Fq "(eq .Destination \"$REMOTE_PATH/file\")" "$fixture/predicates"
 # Empty policy retains the original writable project mount predicate.
 WRITABLE_PATHS=()
+finalize_project_path_policy
 : > "$fixture/predicates"
 validate_development_mounts
 head -2 "$fixture/predicates" | grep -Fq '(eq .RW true)'

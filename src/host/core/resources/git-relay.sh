@@ -51,14 +51,10 @@ git_checkout_marker_exists() {
     done
 }
 
-# Finalized sandbox mounts, as the protection check reads them.
+# Publication always uses the normal policy, even in maintenance.
 git_relay_policy_records() {
-    local path root=true
-    [[ -z "${WRITABLE_PATHS[*]-}" ]] || root=false
-    printf 'root\t%s\n' "$root"
-    for path in "${EFFECTIVE_READONLY_PATHS[@]}"; do printf 'ro\t%s\n' "$path"; done
-    for path in "${EFFECTIVE_WRITABLE_PATHS[@]}"; do printf 'rw\t%s\n' "$path"; done
-    for path in "${EFFECTIVE_HIDDEN_PATHS[@]}"; do printf 'hidden\t%s\n' "$path"; done
+    assert_project_path_policy_ready || return 1
+    printf '%s\n' "$RELAY_POLICY_RECORDS"
 }
 
 # Launch-only preparation, while no sandbox container exists. Launch rollback
@@ -67,9 +63,6 @@ git_relay_policy_records() {
 prepare_git_relay() {
     [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
     assert_project_path_policy_ready || return 1
-    if project_path_covered_by .git/config "${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_HIDDEN_PATHS[@]}"; then
-        die 'Git relay needs writable clone .git/config; remove its explicit protection or set GIT_RELAY=off'
-    fi
     local records new_relay=false
     if [[ ! -e "$GIT_RELAY_DIR" && ! -L "$GIT_RELAY_DIR" ]]; then
         record_launch_host_path_attempt "$GIT_RELAY_DIR"
@@ -80,6 +73,7 @@ prepare_git_relay() {
         record_launch_host_path_attempt "$GIT_RELAY_DIR/clone"
     fi
     core_tool git-clone "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" || return 1
+    resolve_clone_mounts prepare || return 1
     records=$(git_relay_policy_records) || return 1
     # A retained clone can acquire its first review remote on this launch.
     # Record that attempt independently; the existing clone is not rollback
@@ -91,7 +85,6 @@ prepare_git_relay() {
     core_tool git-prepare "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" "$PROJECT_HASH" "$GIT_RELAY" \
         "$GIT_RELAY_PROJECT_CONFIG" "$CONTAINER_NAME" "$SSH_CONFIG" "$SSHD_RUNTIME_DIR" \
         "$SCRIPT_DIR/libexec/jailbox-core" "${GIT_RELAY_ALLOW[@]}" <<< "$records" || return 1
-    prepare_git_relay_mount_points || return 1
     warn_git_remote_helper_path
 }
 
@@ -115,71 +108,30 @@ warn_git_remote_helper_path() {
     printf "Warning: git-remote-jailbox is not on PATH, so host Git cannot fetch the jailbox remote. Install jailbox with its installer, or add a directory containing a git-remote-jailbox link to %s to PATH.\n" "$expected" >&2
 }
 
-# Bind mounts need their mount points. Create missing ones in the clone with
-# the host path's type, refusing symlinks the sandbox may have left.
-prepare_git_relay_mount_points() {
-    local path type
-    for path in "${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_WRITABLE_PATHS[@]}" "${EFFECTIVE_HIDDEN_PATHS[@]}"; do
-        if [[ "$path" = .git ]]; then
-            # A linked host worktree has a .git file, but its independent
-            # sandbox clone always has a real Git directory. Missing clone
-            # metadata is not a cache and must not be recreated silently.
-            [[ -d "$GIT_RELAY_DIR/clone/.git" && ! -L "$GIT_RELAY_DIR/clone/.git" ]] ||
-                die 'the sandbox Git clone has missing or invalid metadata; recover it or run jailbox --clean'
-            type=directory
-        else
-            type=$(project_path_type "$PROJECT_DIR/$path") || return 1
-        fi
-        ensure_git_relay_mount_point "$path" "$type" || return 1
-    done
+resolve_clone_mounts() {
+    assert_project_path_policy_ready || return 1
+    local result kind path root=''
+    local -a readonly=() writable=()
+    result=$(core_tool git-mounts "$1" "$PROJECT_DIR" "$GIT_RELAY_DIR/clone" "$SSH_GENERATION_DIR" "$LAUNCH_MODE" <<< "$PROJECT_POLICY_DECLARATIONS") || return 1
+    while IFS=$'\t' read -r kind path; do
+        case "$kind" in
+            root) [[ -z "$root" && "$path" = "$PROJECT_ROOT_WRITABLE" ]] || return 1; root=$path ;;
+            ro) readonly+=("$path") ;;
+            rw) writable+=("$path") ;;
+            *) return 1 ;;
+        esac
+    done <<< "$result"
+    [[ -n "$root" ]] || return 1
+    EFFECTIVE_READONLY_PATHS=("${readonly[@]}")
+    EFFECTIVE_WRITABLE_PATHS=("${writable[@]}")
 }
 
-ensure_git_relay_mount_point() {
-    local relative=$1 type=$2 current="$GIT_RELAY_DIR/clone" component index=0
-    local -a components
-    IFS='/' read -ra components <<< "$relative"
-    for component in "${components[@]}"; do
-        index=$((index + 1))
-        current+="/$component"
-        if [[ -L "$current" ]]; then
-            die "the sandbox Git clone has a symlink at protected path '$relative'; remove it inside the sandbox clone or run jailbox --clean"
-        fi
-        if ((index < ${#components[@]})); then
-            if [[ ! -e "$current" ]]; then
-                mkdir -- "$current" || return 1
-            elif [[ ! -d "$current" ]]; then
-                die "the sandbox Git clone has a file where protected path '$relative' needs a directory"
-            fi
-        elif [[ ! -e "$current" ]]; then
-            if [[ "$type" = directory ]]; then
-                mkdir -- "$current" || return 1
-            else
-                : > "$current" || return 1
-            fi
-        fi
-    done
-    if [[ "$type" = directory ]]; then
-        [[ -d "$current" ]] || die "the sandbox Git clone needs a directory at protected path '$relative'"
-    else
-        [[ -f "$current" ]] || die "the sandbox Git clone needs a regular file at protected path '$relative'"
-    fi
-}
-
-# Mount sources. Launch inputs always come from the host project; with the
-# relay, every other project path comes from the clone.
+# All project mounts come from the same selected working tree.
 project_root_mount_source() {
     if [[ "$GIT_RELAY_ACTIVE" = true ]]; then
         printf '%s\n' "$GIT_RELAY_DIR/clone"
     else
         printf '%s\n' "$PROJECT_DIR"
-    fi
-}
-
-project_path_mount_source() {
-    if [[ "$GIT_RELAY_ACTIVE" = true ]] && ! project_path_in_list "$1" "${EFFECTIVE_HOST_INPUT_PATHS[@]}"; then
-        printf '%s\n' "$GIT_RELAY_DIR/clone/$1"
-    else
-        printf '%s\n' "$PROJECT_DIR/$1"
     fi
 }
 

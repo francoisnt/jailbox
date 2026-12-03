@@ -126,6 +126,7 @@ fi
 
 # Even a complete-looking encoded frame cannot mask producer failure.
 mkdir -p "$FIXTURE/encoder-tools/libexec"
+export CONVERGENCE_REAL_CORE="$ROOT/src/libexec/jailbox-core"
 cp "$ROOT/tests/fixtures/exec/encoder.sh" "$FIXTURE/encoder-tools/libexec/jailbox-core"
 chmod 755 "$FIXTURE/encoder-tools/libexec/jailbox-core"
 for interrupt in false true; do

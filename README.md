@@ -115,12 +115,17 @@ details and security implications.
 
 ## Choose what the sandbox can access
 
-Edit `jailbox.conf` to match your project. These examples use paths that must
-already exist; choose the ones you need:
+Edit `jailbox.conf` to match your project. Choose the paths you need.
+With the Git relay, protection can reserve a path that does not exist yet.
+Without the relay, declared paths must exist; hidden paths must exist on the
+host in either case:
 
 ```conf
 # Protect selected files from modification.
 READONLY_PATHS=Makefile,scripts/deploy.sh
+
+# Editable in the relay clone; host review required before publication.
+REVIEW_REQUIRED_PATHS=.github/workflows
 
 # Or restrict writes to selected directories; the rest becomes read-only.
 WRITABLE_PATHS=src,build
@@ -196,8 +201,13 @@ With the Git relay enabled, the sandbox cannot write your host `.git`. It
 uses your host credentials for relayed transfers without receiving them.
 Git transfers through the relay use host networking, outside `EGRESS_ALLOW`.
 `GIT_RELAY=direct` grants publication authority under your identity.
-The relay rejects changes to read-only paths during publication or host review,
-but code the sandbox writes can still run in CI or on your host after a merge.
+The relay excludes changes to read-only and hidden paths from pushes and host
+review fetches. Review-required paths can be edited and committed in the
+clone, but only the host developer can publish those changes. Read-only
+mounts prevent accidental edits; stop the sandbox and use `jailbox maintain`
+to update protected files through Git with a temporary home. Relay publication
+restrictions still apply. Code the sandbox writes can still run in CI or on
+your host after a merge.
 
 Read the [security guide](docs/security.md) for the full protections, path rules,
 and threat model.

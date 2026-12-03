@@ -3,9 +3,9 @@
 EFFECTIVE_READONLY_PATHS=()
 EFFECTIVE_WRITABLE_PATHS=()
 EFFECTIVE_HIDDEN_PATHS=()
-# Launch inputs among the effective read-only paths. Their mounts always come
-# from the host project, also when the sandbox works in a Git relay clone.
-EFFECTIVE_HOST_INPUT_PATHS=()
+PROJECT_ROOT_WRITABLE=true
+RELAY_POLICY_RECORDS=''
+PROJECT_POLICY_DECLARATIONS=''
 PROJECT_PATH_POLICY_READY=false
 PROJECT_MOUNTS=()
 HIDDEN_MASK_OPTIONS=()
@@ -17,7 +17,9 @@ initialize_container_runtime_state() {
     EFFECTIVE_READONLY_PATHS=()
     EFFECTIVE_WRITABLE_PATHS=()
     EFFECTIVE_HIDDEN_PATHS=()
-    EFFECTIVE_HOST_INPUT_PATHS=()
+    RELAY_POLICY_RECORDS=''
+    PROJECT_POLICY_DECLARATIONS=''
+    PROJECT_ROOT_WRITABLE=true
     PROJECT_MOUNTS=()
     HIDDEN_MASK_OPTIONS=()
     GITCONFIG_MOUNT=()
@@ -27,7 +29,7 @@ initialize_container_runtime_state() {
 validate_configured_readonly_paths() {
     local path
     for path in "${READONLY_PATHS[@]}"; do
-        check_readonly_path "$path" >/dev/null || return 1
+        check_configured_project_path "$path" READONLY_PATHS >/dev/null || return 1
     done
 }
 
@@ -35,75 +37,64 @@ validate_configured_readonly_paths() {
 # unchanged for digest identity. Only a complete result is published; callers
 # must stop on failure rather than consume partial or stale policy.
 finalize_project_path_policy() {
-    local setup_mode=${1:-initialize} key path relative classified sorted
-    local -a readonly=() writable=() hidden=() effective_readonly=() effective_writable=() inputs=() effective_inputs=()
+    local setup_mode=${1:-initialize} key path relative classified records resolved kind root=true resolved_root='' published_root=''
+    local -a readonly=() writable=() hidden=() anchors=() publication=()
     PROJECT_PATH_POLICY_READY=false
     EFFECTIVE_READONLY_PATHS=()
     EFFECTIVE_WRITABLE_PATHS=()
     EFFECTIVE_HIDDEN_PATHS=()
-    EFFECTIVE_HOST_INPUT_PATHS=()
+    RELAY_POLICY_RECORDS=''
+    PROJECT_POLICY_DECLARATIONS=''
+    [[ -z "${WRITABLE_PATHS[*]-}" ]] || root=false
+    records="root"$'\t'"$root"
     validate_disjoint_paths_lexical HIDDEN_PATHS "${HIDDEN_PATHS[@]}" || return 1
-    for path in "${HIDDEN_PATHS[@]}"; do
-        relative=$(check_hidden_path "$path") || return 1
-        project_path_in_list "$relative" "${hidden[@]}" || hidden+=("$relative")
-    done
-    for path in "${READONLY_PATHS[@]}"; do
-        relative=$(check_readonly_path "$path") || return 1
-        readonly+=("$relative")
-    done
-    for path in "${WRITABLE_PATHS[@]}"; do
-        relative=$(check_writable_path "$path") || return 1
-        writable+=("$relative")
+    validate_path_policy_mapping
+    for key in "${CONFIG_ARRAY_KEYS[@]}"; do
+        kind=${PROJECT_PATH_POLICY_KINDS[$key]}
+        [[ "$kind" != ignore ]] || continue
+        # shellcheck disable=SC2178 # Nameref to a declared array.
+        local -n paths="$key"
+        for path in "${paths[@]}"; do
+            relative=$(check_configured_project_path "$path" "$key") || return 1
+            records+=$'\n'"$kind"$'\t'"$relative"
+        done
     done
     for key in HOME_SETUP_SCRIPT SETUP_INPUT_SCRIPT; do
         path=${!key}
         [[ -n "$path" ]] || continue
-        relative=$(resolve_setup_script_path "$path" "$key" "$setup_mode" "${hidden[@]}") || return 1
-        readonly+=("$relative")
-        inputs+=("$relative")
+        relative=$(resolve_setup_script_path "$path" "$key" "$setup_mode" "${HIDDEN_PATHS[@]}") || return 1
+        anchors+=("$relative")
     done
     if [[ -n "${HOST_COMMAND_POLICY:-}" ]]; then
-        relative=$(resolve_forwarding_policy_path "${hidden[@]}") || return 1
-        readonly+=("$relative")
-        inputs+=("$relative")
+        relative=$(resolve_forwarding_policy_path "${HIDDEN_PATHS[@]}") || return 1
+        anchors+=("$relative")
     fi
     if [[ -n "$SELECTED_DEV_CONTAINERFILE_INPUT" ]]; then
         classified=$(classify_trusted_file "$SELECTED_DEV_CONTAINERFILE_INPUT" "launch input") || return 1
         relative=${classified#*$'\t'}
-        # Automatic inputs are regular files: an exact RO entry cannot be
-        # overridden by a more-specific configured writable directory.
-        [[ -z "$relative" ]] || readonly+=("$relative")
-        [[ -z "$relative" ]] || inputs+=("$relative")
+        [[ -z "$relative" ]] || anchors+=("$relative")
     fi
-    for path in "${readonly[@]}"; do
-        project_path_covered_by "$path" "${hidden[@]}" && continue
-        project_path_in_list "$path" "${effective_readonly[@]}" || effective_readonly+=("$path")
-    done
-    for path in "${inputs[@]}"; do
-        project_path_covered_by "$path" "${hidden[@]}" && continue
-        project_path_in_list "$path" "${effective_inputs[@]}" || effective_inputs+=("$path")
-    done
-    for path in "${writable[@]}"; do
-        project_path_covered_by "$path" "${hidden[@]}" && continue
-        project_path_in_list "$path" "${effective_readonly[@]}" && continue
-        project_path_in_list "$path" "${effective_writable[@]}" || effective_writable+=("$path")
-    done
-    # Writable lanes protect tracked project files, not the private clone's
-    # Git metadata. Explicit protection of .git or paths below it still wins.
-    if [[ "${GIT_RELAY_ACTIVE:-false}" = true && -n "${WRITABLE_PATHS[*]-}" ]] &&
-        ! project_path_covered_by .git "${hidden[@]}" "${effective_readonly[@]}" &&
-        ! project_path_in_list .git "${effective_writable[@]}"; then
-        effective_writable+=(.git)
-    fi
-    # Hidden options have a canonical order too, independent of array order.
-    if [[ -n "${hidden[*]-}" ]]; then
-        sorted=$(printf '%s\n' "${hidden[@]}" | LC_ALL=C sort) || return 1
-        mapfile -t hidden <<< "$sorted"
-    fi
-    EFFECTIVE_READONLY_PATHS=("${effective_readonly[@]}")
-    EFFECTIVE_WRITABLE_PATHS=("${effective_writable[@]}")
+    for path in "${anchors[@]}"; do records+=$'\nautomatic-anchor\t'"$path"; done
+    resolved=$(core_tool path-policy "$GIT_RELAY_ACTIVE" "${LAUNCH_MODE:-normal}" <<< "$records") || return 1
+    while IFS=$'\t' read -r kind path; do
+        case "$kind" in
+            root) [[ -z "$published_root" && ( "$path" = true || "$path" = false ) ]] || return 1
+                published_root=$path; publication+=("$kind"$'\t'"$path") ;;
+            ro|rw|review|hidden) publication+=("$kind"$'\t'"$path") ;;
+            mount-root) [[ -z "$resolved_root" && ( "$path" = true || "$path" = false ) ]] || return 1; resolved_root=$path ;;
+            mount-ro) readonly+=("$path") ;;
+            mount-rw) writable+=("$path") ;;
+            mount-hidden) hidden+=("$path") ;;
+            *) die 'invalid resolved path policy record' ;;
+        esac
+    done <<< "$resolved"
+    [[ -n "$published_root" && -n "$resolved_root" ]] || return 1
+    RELAY_POLICY_RECORDS=$(printf '%s\n' "${publication[@]}") || return 1
+    PROJECT_ROOT_WRITABLE=$resolved_root
+    EFFECTIVE_READONLY_PATHS=("${readonly[@]}")
+    EFFECTIVE_WRITABLE_PATHS=("${writable[@]}")
     EFFECTIVE_HIDDEN_PATHS=("${hidden[@]}")
-    EFFECTIVE_HOST_INPUT_PATHS=("${effective_inputs[@]}")
+    PROJECT_POLICY_DECLARATIONS=$records
     PROJECT_PATH_POLICY_READY=true
 }
 
@@ -130,10 +121,14 @@ build_project_mounts() {
     # Recheck original trusted-input spellings immediately before assembling
     # arguments, so replacement with a symlink still fails.
     finalize_project_path_policy "${1:-initialize}" || return 1
+    if [[ "$GIT_RELAY_ACTIVE" = true ]]; then
+        resolve_clone_mounts save || return 1
+    fi
     mask=$(build_hidden_mask_option) || return 1
     [[ -z "$mask" ]] || masks=(--security-opt "$mask")
     paths=("${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_WRITABLE_PATHS[@]}")
     if [[ -n "${paths[*]-}" ]]; then
+        source=$(project_root_mount_source) || return 1
         # Bytewise sorting puts a prefix before its descendants, regardless of
         # category. Nested overlays implement most-specific policy; retain RO
         # entries below writable exceptions even with another RO ancestor.
@@ -141,8 +136,7 @@ build_project_mounts() {
         while IFS= read -r path; do
             mode=rw
             if project_path_in_list "$path" "${EFFECTIVE_READONLY_PATHS[@]}"; then mode=ro; fi
-            source=$(project_path_mount_source "$path") || return 1
-            mounts+=(-v "$source:$REMOTE_PATH/$path:Z,$mode,rprivate")
+            mounts+=(-v "$source/$path:$REMOTE_PATH/$path:Z,$mode,rprivate")
         done <<< "$sorted"
     fi
     PROJECT_MOUNTS=("${mounts[@]}")
@@ -182,7 +176,7 @@ start_jailbox_container() {
     [[ "${MANAGED_ID:-}" =~ ^[1-9][0-9]{0,4}$ ]] || die 'managed image identity is not initialized'
     local project_options=Z,rprivate project_source
     project_source=$(project_root_mount_source) || return 1
-    [[ -z "${WRITABLE_PATHS[*]-}" ]] || project_options=Z,ro,rprivate
+    [[ "$PROJECT_ROOT_WRITABLE" = true ]] || project_options=Z,ro,rprivate
     echo "🚢 Starting jailbox..."
     # Authentication files are prepared on the host and mounted read-only.
     # /run stays private to the managed UID and contains only mutable daemon
@@ -195,6 +189,7 @@ start_jailbox_container() {
     podman run -d \
         --name "$CONTAINER_NAME" \
         --cidfile "$SSH_GENERATION_DIR/container-id" \
+        --label "jailbox.launch-mode=$LAUNCH_MODE" \
         --http-proxy=false \
         --env "JAILBOX_SSH_PROXY_URL=${NETWORK_STATE[proxy_url]}" \
         "${CONFIG_DIGEST_LABEL_ARGS[@]}" \
@@ -322,7 +317,7 @@ validate_development_mounts() {
     assert_project_path_policy_ready || return 1
     validate_development_identity || return 1
     local path template allowed mask project_rw=true source
-    [[ -z "${WRITABLE_PATHS[*]-}" ]] || project_rw=false
+    project_rw=$PROJECT_ROOT_WRITABLE
     local -a properties=()
     source=$(project_root_mount_source) || return 1
     template=$(container_mount_predicate "$REMOTE_PATH" bind "$source" "$project_rw" rprivate) || return 1
@@ -333,13 +328,11 @@ validate_development_mounts() {
     validate_ssh_container_mount || return 1
     properties=()
     for path in "${EFFECTIVE_READONLY_PATHS[@]}"; do
-        source=$(project_path_mount_source "$path") || return 1
-        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$source" false rprivate) || return 1
+        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$source/$path" false rprivate) || return 1
         properties+=("$template" "mount '$REMOTE_PATH/$path'")
     done
     for path in "${EFFECTIVE_WRITABLE_PATHS[@]}"; do
-        source=$(project_path_mount_source "$path") || return 1
-        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$source" true rprivate) || return 1
+        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$source/$path" true rprivate) || return 1
         properties+=("$template" "mount '$REMOTE_PATH/$path'")
     done
     # Podman exposes native masks in neither .Mounts nor SecurityOpt. Its

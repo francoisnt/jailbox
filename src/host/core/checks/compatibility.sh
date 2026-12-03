@@ -23,7 +23,7 @@ sandbox_stop_guidance() {
         1) ;;
         *) printf 'Could not inspect home retention; resolve the engine error before choosing recovery.\n' >&2; return 1 ;;
     esac
-    printf "Run 'jailbox stop' then 'jailbox up'. Stop removes containers, networks and SSH credentials; "
+    printf "Run 'jailbox stop' then '%s'. Stop removes containers, networks and SSH credentials; " "$(launch_command)"
     case "$policy" in
         true) printf 'it deletes the recorded ephemeral home.\n' ;;
         *) printf 'it preserves the persistent home.\n' ;;
@@ -74,6 +74,13 @@ inspect_sandbox_compatibility() {
         fi
     fi
     finalize_project_path_policy "$setup_mode" || return 1
+    if [[ "$GIT_RELAY_ACTIVE" = true && "$OBSERVED_DEV_STATE" != absent ]]; then
+        local mount_action=restore
+        if [[ "$mode" = launch && "$OBSERVED_DEV_STATE" != running ]]; then
+            mount_action=resume
+        fi
+        resolve_clone_mounts "$mount_action" || { refuse_sandbox 'invalid clone mount inventory or source'; return 1; }
+    fi
     validate_sandbox_structure
 }
 
@@ -154,7 +161,7 @@ require_compatible_project_resources() {
     for reason in "${incompatible[@]}"; do
         summary="${summary:+$summary; }$reason"
     done
-    guidance="Run 'jailbox stop' and then 'jailbox up' to recreate the containers and networks."
+    guidance="Run 'jailbox stop' and then '$(launch_command)' to recreate the containers and networks."
     resolve_present_resources homes "volume:$VOLUME_NAME"
     if [ -n "${homes[*]-}" ]; then
         policy=$(home_retention_policy) || return 1
@@ -210,5 +217,5 @@ refuse_local_validation() {
 
 refuse_downloader_sync() {
     if [ "$LAUNCH_CONVERGING" = true ]; then fail_sandbox_readiness "$@"; fi
-    die "$*; run 'jailbox up' before attaching"
+    die "$*; run '$(launch_command)' before attaching"
 }

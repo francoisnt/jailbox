@@ -54,12 +54,12 @@ For editor or SSH integrations, use `connection-info` to obtain validated
 connection records. Its binary output and parsing contract are described below.
 
 Machine commands consume only declared `JAILBOX_CONFIG_*` environment variables.
-The frontend owns `jailbox.conf`: bare launch, `--no-editor`, and
+The frontend owns `jailbox.conf`: bare launch, `maintain`, `--no-editor`, and
 `--config PATH validate` parse the selected file and pass composed policy to
 machine commands as child processes. These file workflows replace inherited
 `JAILBOX_CONFIG_*` entries, reporting ignored variable names on stderr without
 printing values. Unrelated environment entries remain available to children.
-Use `jailbox up` for environment-driven launches.
+Use `jailbox up` or `jailbox up-maintain` for environment-driven launches.
 
 ## Environment configuration (`JAILBOX_CONFIG_*`)
 
@@ -70,6 +70,8 @@ JAILBOX_CONFIG_DEV_IMAGE=node:22-bookworm \
 JAILBOX_CONFIG_EGRESS_ALLOW_0=github.com \
 JAILBOX_CONFIG_EGRESS_ALLOW_1=api.github.com \
 JAILBOX_CONFIG_READONLY_PATHS= \
+JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS= \
+JAILBOX_CONFIG_PROTECTION_ANCHORS= \
 jailbox up
 ```
 
@@ -90,8 +92,8 @@ jailbox up
   Inherited `JAILBOX_EDITOR` and shell `EDITOR` do not override that selection.
 
 `jailbox up` never reads `jailbox.conf`, even when no environment keys are set.
-`up`, `exec`, `shell`, `connection-info`, and plain `validate` consume environment
-configuration; bare launch and `--no-editor` consume file configuration; `stop`, `status`, `config-schema`, `ssh-config`, `init`,
+`up`, `up-maintain`, `exec`, `shell`, `connection-info`, and plain `validate` consume environment
+configuration; bare launch, `maintain` and `--no-editor` consume file configuration; `stop`, `status`, `config-schema`, `ssh-config`, `init`,
 `--clean`, `--version`, `--help`, and `--uninstall` never read it.
 
 The [configuration key table](development.md#file-configuration-jailboxconf)
@@ -112,7 +114,7 @@ persistent home when selecting a setup script. See the
 
 Set `JAILBOX_CONFIG_HOST_COMMAND_POLICY` to enable host forwarding for
 machine launches. Use the same project-relative path on `up` and attachment
-commands. Core protects the file read-only and includes its exact contents in
+commands. Core applies automatic protection and includes its exact contents in
 the configuration digest. Run `stop` before launching with changed contents
 or after a forwarding failure. `status`, `stop`, and `--clean`
 remain available with missing or invalid policy input. See the
@@ -137,7 +139,7 @@ policies still require explicit `stop` then `up`. See
 
 ## Command reference
 
-This is the complete CLI reference. Bare launch, `--no-editor`, `--config`,
+This is the complete CLI reference. Bare launch, `maintain`, `--no-editor`, `--config`,
 and `init` belong to the [development workflow](development.md).
 
 <!-- BEGIN GENERATED: public-api -->
@@ -145,9 +147,11 @@ and `init` belong to the [development workflow](development.md).
 ```bash
 jailbox --config PATH   # Load configuration from PATH instead of project jailbox.conf
 jailbox up              # Launch the sandbox using environment configuration
+jailbox up-maintain     # Launch maintenance mode using environment configuration
 jailbox stop            # Stop and remove this project's jailbox containers, networks, and ephemeral home
 jailbox --clean         # Permanently delete this project's containers, networks, home, runtime state, and derived images
 jailbox --no-editor     # Launch from the config file without opening an editor
+jailbox maintain        # Open the editor in maintenance mode
 jailbox exec            # Run a command: exec [--] CMD [ARG...]
 jailbox shell           # Open an interactive login shell in a running sandbox
 jailbox init            # Create the default project jailbox.conf
@@ -217,7 +221,7 @@ sandboxes and stale managed downloader settings need `up`; incompatible state
 needs the recovery reported by the command, with recorded home retention or
 deletion explained.
 
-Success emits exactly these five records in order, each terminated by NUL,
+Success emits these six required records in order, each terminated by NUL,
 with a literal TAB separating its name and verbatim value:
 
 | Name | Value |
@@ -227,6 +231,7 @@ with a literal TAB separating its name and verbatim value:
 | `remote_path` | Absolute sandbox project path, currently `/home/jailbox/project` |
 | `project_id` | First 12 lowercase hexadecimal SHA-256 characters of the canonical host project path |
 | `proxy_url` | Live internal `http://<IPv4-address>:8888`, or empty without filtering |
+| `mode` | `normal` or `maintenance`, according to the running container |
 
 The release version governs the schema. Consumers must require exit success,
 split each NUL-delimited record on its first TAB, check names against
@@ -316,7 +321,7 @@ editor. `jailbox --no-editor` uses the same file workflow without editor discove
 bootstrap hosts, or editor launch. `jailbox up` launches using only
 `JAILBOX_CONFIG_*` environment configuration. Bare launch opens the editor after
 successful creation, resume, or reuse. It composes one environment and invokes
-public `up` and then `connection-info` child processes, just as an external
+public `up` (or `up-maintain` for maintenance) and then `connection-info` child processes, just as an external
 orchestrator would. A failure from either command prevents editor launch. No
 launch automatically replaces an incompatible sandbox.
 
@@ -382,6 +387,21 @@ it before `up`, even when requesting the same mode. These home refusals take
 precedence over a configuration digest mismatch; cleanup never runs
 automatically.
 
+`jailbox up-maintain` is the environment-configured equivalent of
+`jailbox maintain`. It requires the relay, warns that read-only project
+mounts are lifted, and uses a separate ephemeral volume and setup receipt.
+The ordinary configuration digest includes the launch mode; changing modes
+requires stop. Attachment commands validate against the running mode.
+`stop` removes the maintenance home and receipt even with invalid or absent
+launch configuration; `--clean` removes both homes. Status includes either
+home without changing its output format.
+
+Both setup scripts receive `JAILBOX_MODE=normal` or
+`JAILBOX_MODE=maintenance`, overriding inherited values. The home setup
+script is staged at a read-only runtime location in both relay modes and
+runs with the project root as its working directory. Resolve project
+dependencies from that directory, not the script filename.
+
 Core runs setup after sandbox readiness checks and before `up` succeeds. A
 failed provider or setup command makes `up` fail. Normal launch and attachment
 refuse a surviving home whose required setup completion cannot be verified.
@@ -410,8 +430,8 @@ only the new default `jailbox.conf`.
 Each development-container object owns one SSH generation, prepared on the host
 before creation. Its client private key, pinned server identity, and client
 configuration stay host-only under the project's `ssh-generation/` directory.
-Only server keys and authorized keys enter the container through a read-only
-mount. Jailbox passes the proxy address through the container environment;
+Server keys, authorized keys and any staged home setup script enter the
+container through a read-only mount. Jailbox passes the proxy address through the container environment;
 startup validates it and configures SSH to supply session proxy variables even
 when an editor's SSH client does not forward them. Reuse validates the container's
 proxy address against the current policy. The keep-id user mapping preserves
@@ -461,7 +481,7 @@ contents never change it; the configured values and the Containerfile's path
 do. `jailbox.conf` formatting — quoting, spacing, comments, an explicitly
 spelled default — does not change it either, because the digest is taken over
 effective values. A path is not formatting: it reaches the digest when it is
-listed in `READONLY_PATHS`, `WRITABLE_PATHS`, or `HIDDEN_PATHS`, so the same content mounted
+listed in `READONLY_PATHS`, `WRITABLE_PATHS`, `REVIEW_REQUIRED_PATHS`, `PROTECTION_ANCHORS`, or `HIDDEN_PATHS`, so the same content mounted
 from a different project path is a different sandbox. Reordering `EGRESS_ALLOW`
 is stable because that allowlist is a set. All three path arrays are serialized in
 declared order, so reordering any of them changes the digest.

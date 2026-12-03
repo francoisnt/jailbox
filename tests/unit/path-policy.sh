@@ -45,7 +45,7 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
     finalize_project_path_policy
     WRITABLE_PATHS=(a)
     # shellcheck disable=SC2329 # Fail after a prior successful finalization.
-    check_writable_path() { printf 'a\n'; return 42; }
+    check_configured_project_path() { printf 'a\n'; return 42; }
     if finalize_project_path_policy; then fail 'failed preparation accepted'; fi
     reject_unready_consumers
 )
@@ -63,8 +63,8 @@ while read -r ro rw hidden expected_ro expected_rw expected_hidden; do
        ${EFFECTIVE_WRITABLE_PATHS[*]:--} = "$expected_rw" &&
        ${EFFECTIVE_HIDDEN_PATHS[*]:--} = "$expected_hidden" ]] || fail "overlap result: $ro $rw $hidden"
 done <<'CASES'
-a a - a - -
-a a/b - a a/b -
+a a - - - -
+a a/b - - a/b -
 a/b a - a/b a -
 a - a - - a
 a - a/b a - a/b
@@ -73,13 +73,13 @@ a/b - a - - a
 - a a/b - a a/b
 - a/b a - - a
 a a a - - a
-a a/b a/b/c a a/b a/b/c
-a a/b/c a/b a - a/b
+a a/b a/b/c - a/b a/b/c
+a a/b/c a/b - - a/b
 a/b a a/b/c a/b a a/b/c
 a/b/c a a/b - a a/b
 a/b a/b/c a - - a
 a/b/c a/b a - - a
-a a a/b a - a/b
+a a a/b - - a/b
 a/b a a - - a
 a - ab a - ab
 CASES
@@ -87,8 +87,10 @@ CASES
 # Exact duplicates leave configuration/digest identity intact while producing
 # one mount or mask. Check each public path category separately.
 DEV_IMAGE=fixture EPHEMERAL_HOME=false
-for key in READONLY_PATHS WRITABLE_PATHS HIDDEN_PATHS; do
+for key in READONLY_PATHS WRITABLE_PATHS HIDDEN_PATHS REVIEW_REQUIRED_PATHS PROTECTION_ANCHORS; do
     READONLY_PATHS=(); WRITABLE_PATHS=(); HIDDEN_PATHS=()
+    set_config_array REVIEW_REQUIRED_PATHS
+    set_config_array PROTECTION_ANCHORS
     set_config_array "$key" a
     before=$(config_digest_value launch)
     set_config_array "$key" a a
@@ -107,12 +109,13 @@ done
 # Several alternating exceptions in reverse input order; a same-category
 # ancestor cannot make the inner restriction redundant. Automatic files win.
 HIDDEN_PATHS=()
+set_config_array REVIEW_REQUIRED_PATHS
+set_config_array PROTECTION_ANCHORS
 READONLY_PATHS=(a/b/c a)
 WRITABLE_PATHS=(a/b/c/d a/b a/b/Containerfile)
 SELECTED_DEV_CONTAINERFILE_INPUT=$PROJECT_DIR/a/b/Containerfile
 build_project_mounts
-expected=(-v "$PROJECT_DIR/a:/project/a:Z,ro,rprivate"
-    -v "$PROJECT_DIR/a/b:/project/a/b:Z,rw,rprivate"
+expected=(-v "$PROJECT_DIR/a/b:/project/a/b:Z,rw,rprivate"
     -v "$PROJECT_DIR/a/b/Containerfile:/project/a/b/Containerfile:Z,ro,rprivate"
     -v "$PROJECT_DIR/a/b/c:/project/a/b/c:Z,ro,rprivate"
     -v "$PROJECT_DIR/a/b/c/d:/project/a/b/c/d:Z,rw,rprivate")
@@ -125,7 +128,7 @@ READONLY_PATHS=()
 WRITABLE_PATHS=(a/b/Containerfile)
 build_project_mounts
 [[ -z ${EFFECTIVE_WRITABLE_PATHS[*]-} && -n ${WRITABLE_PATHS[*]-} &&
-   ${EFFECTIVE_READONLY_PATHS[*]} = a/b/Containerfile ]] || fail 'automatic file tie'
+   -z ${EFFECTIVE_READONLY_PATHS[*]-} ]] || fail 'automatic file tie'
 HIDDEN_PATHS=(a/b)
 build_project_mounts
 [[ -z ${PROJECT_MOUNTS[*]-} && -n ${WRITABLE_PATHS[*]-} ]] || fail 'hidden automatic input'
@@ -143,16 +146,16 @@ done
     READONLY_PATHS=(a); WRITABLE_PATHS=(); HIDDEN_PATHS=()
     SELECTED_DEV_CONTAINERFILE_INPUT=''
     # shellcheck disable=SC2329 # Inject a failed required producer.
-    check_readonly_path() { printf 'a\n'; return 42; }
+    check_configured_project_path() { printf 'a\n'; return 42; }
     if build_project_mounts; then fail 'failed validator accepted'; fi
     [[ -z ${PROJECT_MOUNTS[*]-} && -z ${EFFECTIVE_READONLY_PATHS[*]-} &&
        -z ${EFFECTIVE_WRITABLE_PATHS[*]-} && -z ${EFFECTIVE_HIDDEN_PATHS[*]-} ]]
 )
 (
-    # shellcheck disable=SC2329 # Sorting failure must not publish mask state.
-    sort() { printf 'a\n'; return 42; }
-    if build_project_mounts; then fail 'failed sorting accepted'; fi
-    [[ "$PROJECT_PATH_POLICY_READY" = false ]] || fail 'failed sorting retained ready policy'
+    # shellcheck disable=SC2329 # A failed resolver must not publish mask state.
+    core_tool() { printf 'mount-root\ttrue\n'; return 42; }
+    if build_project_mounts; then fail 'failed resolution accepted'; fi
+    [[ "$PROJECT_PATH_POLICY_READY" = false ]] || fail 'failed resolution retained ready policy'
     [[ -z ${PROJECT_MOUNTS[*]-} && -z ${HIDDEN_MASK_OPTIONS[*]-} &&
        -z ${EFFECTIVE_HIDDEN_PATHS[*]-} ]]
 )
@@ -183,18 +186,15 @@ printf 'PASS: path precedence, duplicate identity, alternating overlays and fail
 
 # A relay cannot synchronize a protected Git configuration, and must not
 # create relay state before refusing it. Plain mounts keep the old policy.
-for category in readonly hidden; do
+mkdir -p "$PROJECT_DIR/.git"
+: > "$PROJECT_DIR/.git/config"
+for category in READONLY_PATHS HIDDEN_PATHS; do
     for protected in .git .git/config; do
         if (
             GIT_RELAY_ACTIVE=true GIT_RELAY_DIR="$fixture/relay"
-            PROJECT_PATH_POLICY_READY=true
-            EFFECTIVE_READONLY_PATHS=(); EFFECTIVE_HIDDEN_PATHS=()
-            if [[ "$category" = readonly ]]; then
-                EFFECTIVE_READONLY_PATHS=("$protected")
-            else
-                EFFECTIVE_HIDDEN_PATHS=("$protected")
-            fi
-            prepare_git_relay
+            apply_config_defaults
+            set_config_array "$category" "$protected"
+            finalize_project_path_policy
         ) > "$fixture/diagnostic" 2>&1; then
             fail "relay accepted $category $protected"
         fi
@@ -202,9 +202,34 @@ for category in readonly hidden; do
         [[ ! -e "$fixture/relay" ]] || fail 'protected configuration reached relay preparation'
     done
 done
+
 (
     GIT_RELAY_ACTIVE=false EFFECTIVE_READONLY_PATHS=(.git/config)
     prepare_git_relay
     sync_git_relay_config
 )
 printf 'PASS: relay refuses explicit Git config protection without changing plain-mount policy\n'
+
+# New public arrays require an explicit path-policy decision, just as they
+# require a digest and frontend composition decision.
+(
+    CONFIG_ARRAY_KEYS+=(FUTURE_PATHS)
+    CONFIG_DEFAULTS+=('FUTURE_PATHS=')
+    initialize_public_api_lookups
+    apply_config_defaults
+    EPHEMERAL_HOME=false
+    if (finalize_project_path_policy) > "$fixture/diagnostic" 2>&1; then
+        fail 'missing path-policy mapping accepted'
+    fi
+    grep -Fq "missing mapping 'FUTURE_PATHS'" "$fixture/diagnostic"
+    if (validate_machine_config) > "$fixture/diagnostic" 2>&1; then
+        fail 'missing lexical path-policy mapping accepted'
+    fi
+    grep -Fq "missing mapping 'FUTURE_PATHS'" "$fixture/diagnostic"
+    PROJECT_PATH_POLICY_KINDS[FUTURE_PATHS]=review
+    set_config_array FUTURE_PATHS '../outside'
+    if (validate_machine_config) > "$fixture/diagnostic" 2>&1; then
+        fail 'new mapped path array escaped lexical validation'
+    fi
+    grep -Fq 'invalid FUTURE_PATHS path' "$fixture/diagnostic"
+)

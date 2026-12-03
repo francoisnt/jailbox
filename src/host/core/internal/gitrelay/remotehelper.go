@@ -142,11 +142,21 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 		if err != nil {
 			return err
 		}
-		refused, err := PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy())
+		reportReview := func(ref string, hits []Violation) {
+			seen := make(map[string]bool)
+			for _, hit := range hits {
+				if !seen[hit.Path] {
+					fmt.Fprintf(diagnostics, "jailbox: branch %s requires review of %s\n",
+						strconv.Quote(strings.TrimPrefix(ref, "refs/heads/")), strconv.Quote(hit.Path))
+					seen[hit.Path] = true
+				}
+			}
+		}
+		refused, err := PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy(), reportReview)
 		if err != nil && brokenHistory(ctx, git, served) {
 			err = state.ReplaceDamagedCache(ctx, git, checkout, ServedCache, "")
 			if err == nil {
-				refused, err = PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy())
+				refused, err = PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy(), reportReview)
 			}
 		}
 		if err != nil {

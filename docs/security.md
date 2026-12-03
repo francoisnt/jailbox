@@ -38,51 +38,22 @@ unrestricted by default; choose additional restrictions to match your work.
 - Launch and attachment refuse projects that equal or contain the host home
   directory or jailbox runtime-state directory. Normal projects beneath the
   home directory remain supported.
-- The sandbox's project files are mounted writable by default. With non-empty `WRITABLE_PATHS`,
-  the project base is read-only and only the declared lanes are writable.
-  Core automatically overlays the exact in-project Containerfile used for the
-  build read-only, along with the selected home setup and host input scripts.
-  File-driven launches
-  also protect the default `jailbox.conf` and selected in-project config.
-  Selecting an external config does not remove protection from the default.
-- File-driven launch requires that default config even when an external config is selected.
-  Keeping this anchor present and read-only prevents the sandbox from creating
-  policy that a later bare launch would trust.
-- Only additional paths explicitly listed in `READONLY_PATHS` receive
-  read-only overlays. They must already exist as regular files or directories;
-  missing paths are rejected and no stubs are created. Other project paths,
-  including unused Containerfile candidates, follow the base or writable-lane
-  policy unless explicitly configured otherwise.
-- Writable lanes must be existing project-relative regular files or directories,
-  without dot segments, colons, trailing slashes, or symlink components.
-  Read-only and writable entries may nest: the most specific entry wins,
-  with read-only winning an exact tie. Automatic Containerfile and frontend
-  config-file protection remains read-only unless hidden. A hidden path
-  overlapping either setup script fails validation. Overlaps are
-  resolved silently, including writable declarations for automatically protected
-  files. Every declared path is validated even if stronger policy suppresses it. Control
-  characters cannot be represented by either configuration interface. Indexed
-  environment members support literal commas; file configuration uses commas
-  as separators.
-- For example, `WRITABLE_PATHS=src,build` allows changes in those directories
-  while other project paths stay read-only. A regular-file lane supports
-  in-place writes, but its read-only parent prevents sibling temporary files
-  and atomic replacement. List its parent directory if those operations are needed.
-  `READONLY_PATHS=src,src/generated/policy` with `WRITABLE_PATHS=src/generated`
-  allows writes under `src/generated` except its `policy` child; the rest of
-  `src` stays read-only. Array order does not change this precedence. A nonempty
-  writable list keeps the project base read-only even if every lane is suppressed.
-- `HIDDEN_PATHS=secrets,private.key` masks those existing paths at runtime.
-  Machine callers use indexed `JAILBOX_CONFIG_HIDDEN_PATHS_0`, `_1`, etc.; each
-  indexed value is literal, including commas. Entries must be project-relative
-  regular files or directories, with no symlink components, dot segments,
-  colons, trailing slash, or distinct entries with overlapping hidden ancestors.
-  Missing paths are rejected; masks do not reserve names.
-- Hidden masks take precedence over protected read-only paths, writable lanes,
-  and the project base. All paths are validated before launch; overlays at or
-  below a hidden path are omitted. A selected Containerfile or frontend configuration file may
-  be hidden after the host consumes it. Project mounts use private propagation.
-  Unsupported masking fails creation without retrying with weaker protection.
+- Project access follows the [path-policy rules](path-policy.md). Read-only
+  mounts prevent accidental edits in a relay clone; the relay enforces
+  publication restrictions independently. Review-required paths are writable
+  where their policy permits, but the sandbox cannot publish changes to
+  them through the relay. Host review fetches report those changes.
+- Launch configuration and selected inputs always come from the trusted host
+  checkout, not writable clone files. The selected home setup script runs
+  from a separate read-only runtime location. Automatic protection cannot
+  grant write permissions or be removed by a writable declaration.
+- Maintenance mode requires an active relay and a separate temporary home.
+  It lifts ordinary project mounts but not hidden masks, publication
+  controls, network restrictions, or container hardening. Without a relay,
+  review-required paths are read-only and maintenance is unavailable.
+- Hidden masks take precedence over other mount rules. Unsupported masking
+  fails creation without retrying with weaker protection. Project mounts
+  use private propagation.
 - Native masking hides original contents and prevents their modification through
   the masked path. Filenames can remain visible. Reads or directory listings may
   succeed with empty results, and file writes may succeed while discarding data;
@@ -96,14 +67,10 @@ unrestricted by default; choose additional restrictions to match your work.
 - With the Git relay enabled, the sandbox works in its own clone, so it cannot
   write the host `.git`. Path policy applies to the clone; a hidden tracked
   file remains readable through Git history. See [Git relay](#git-relay).
-- Changing writable policy requires explicit `jailbox stop` then `jailbox up`;
-  existing resources refuse reuse or attachment under a different policy.
-- Exact duplicates in read-only, writable, and hidden lists are accepted and
-  produce no duplicate overlays or masks. Configuration digests still include
-  entry order and repetitions, so changing them requires explicit stop/up even
-  when effective access stays the same. File-driven commands append config-file
-  protection anchors only when not already listed; machine callers reproducing
-  that configuration must include any appended entries.
+- Changing path policy requires explicit stop and relaunch. Configuration
+  digests include the original declared order and repetitions, even when
+  effective mounts and publication rules are unchanged. Machine callers
+  reproducing file-driven launches must include their protection anchors.
 - Symlinks inside configured directories are not scanned and do not propagate
   policy. Making `src` read-only does not protect a writable destination reached
   through `src/link`; configure that destination separately. Intermediate link
@@ -192,8 +159,8 @@ tools belong to the sandbox home and follow its retention policy.
 Forwarding is off until you set `HOST_COMMAND_POLICY` in the launch
 configuration. Review both that configuration and the selected policy file
 before launch, especially if an earlier sandbox could write either file.
-Core mounts the selected file read-only and keeps a private snapshot on the
-host. Edits take effect after `jailbox stop` and a fresh launch.
+Core keeps a private snapshot on the host and applies automatic review
+protection to the selected path. Edits take effect after `jailbox stop` and a fresh launch.
 
 Any sandbox process that reaches the forwarding socket can request the
 invocations listed in the policy. The host checks every request against the
@@ -265,8 +232,8 @@ or change the host repository's refs, objects or files.
   host repository's connection and authentication settings and runs commands
   they name, such as credential helpers, with your permissions. Hooks always
   come from jailbox.
-- Push protection blocks only commits changing protected paths. Code the
-  sandbox writes can still run wherever it runs, such as CI or your host after
+- Push protection blocks commits changing read-only, hidden or review-required
+  paths. Code the sandbox writes can still run wherever it runs, such as CI or your host after
   a merge. `direct` lets the sandbox publish under your identity, subject to
   the remote's own permissions and branch protection.
 - With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the

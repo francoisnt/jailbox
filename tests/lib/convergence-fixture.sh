@@ -58,8 +58,17 @@ write_convergence_exec_helper() {
     export CONVERGENCE_EXEC_HELPER="$FIXTURE/exec-helper"
     export CONVERGENCE_EXEC_PROJECT="${1:-$CONVERGENCE_ENGINE}"
     export CONVERGENCE_CONTAINER_PROGRAM="$ROOT/src/libexec/native/jailbox-container"
+    export CONVERGENCE_GENERATION="$GENERATION"
+    export CONVERGENCE_CORE_PROGRAM="$ROOT/src/libexec/jailbox-core"
     cat > "$CONVERGENCE_EXEC_HELPER" <<'HELPER'
 #!/bin/bash
-exec "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$@"
+if [[ "$#" != 1 ]]; then
+    exec "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$@"
+fi
+frame=$1
+if [[ "$frame" = "$(printf 'env\0JAILBOX_MODE=normal\0/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')" ]]; then
+    frame=$("$CONVERGENCE_CORE_PROGRAM" dev encode fixture env JAILBOX_MODE=normal "$CONVERGENCE_GENERATION/server/home-setup")
+fi
+exec "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$frame"
 HELPER
 }

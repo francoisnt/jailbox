@@ -140,13 +140,15 @@ Keep secrets out of both scripts' diagnostics and the sandbox script's stdout.
 Sandbox tools may keep credentials in the home after setup. Review the
 [host script trust boundary](security.md#home-setup-and-host-input).
 
-Both script paths must stay within the project, with no symlink components.
-Jailbox mounts them read-only and refuses conflicting hidden paths. You can
-edit a mounted script in place while the sandbox runs. If you move a script,
-the sandbox can keep running while its original path is absent. A replacement
-at the original path needs a read-only mount to pass attachment checks.
-Starting a stopped container needs the configured files for mounting. Changing
-a configured path requires stop and relaunch.
+Both script paths must stay within the project, with no symlink components
+or conflicting hidden paths. Jailbox stages the trusted host scripts outside
+the clone; the clone shows its own checked-out files. Use the project working
+directory, not the script's own filename, to find project dependencies. Both
+scripts receive `JAILBOX_MODE=normal` or `JAILBOX_MODE=maintenance`, replacing
+any inherited value. Maintenance creates a separate temporary home and runs
+the same setup pipeline; scripts can branch on the mode to skip installing
+AI tools. Tools built into the image remain available, so prefer installing
+AI tools through `HOME_SETUP_SCRIPT`.
 
 If the provider fails before setup runs, jailbox rolls back the fresh home.
 After fixing the provider, relaunch. If the sandbox script may have written to
@@ -206,9 +208,11 @@ the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
 
 Pushes refuse branch deletion, forced updates of the remote's default branch,
 and tags, unless `GIT_RELAY_ALLOW` lists `delete`, `force-default` or `tags`.
-A push through the relay or a branch imported through the host review remote
-is refused if it introduces a commit changing a path read-only in the sandbox,
-however the commit was made. A forced update applies only if the
+The relay refuses pushes introducing commits that change read-only, hidden
+or review-required paths. Host review fetches also exclude read-only and
+hidden changes, but accept and report review-required changes. The check is
+specific to each destination: publishing a reviewed commit to one remote
+does not authorize the sandbox to push it to another. A forced update applies only if the
 destination still has the value the sandbox saw; `--force-with-lease` keeps
 its meaning. The sandbox sees each ref's result and a short reason; push from
 the host to see a provider's detailed explanation or links. A remote whose
@@ -218,20 +222,30 @@ On the host, fetch the sandbox's branches from the `jailbox` remote that
 launch registers (`jailbox-<worktree>` for a linked worktree):
 
 ```bash
+git fetch origin
 git fetch jailbox
-git log HEAD..jailbox/agent-work
-git diff HEAD...jailbox/agent-work
+git log origin/main..jailbox/agent-work
+git diff origin/main jailbox/agent-work
 ```
 
-Replace `agent-work` with the branch you committed to in the sandbox. From the
-host branch you want to update, run `git merge jailbox/agent-work` when you
-are satisfied with the changes. Alternatively, create a host review branch
-tracking it (`git switch -c review-agent-work --track jailbox/agent-work`); later
-`git pull --ff-only` brings in new commits. Local editors can use the same
-review remote through their Git tools.
+Replace `agent-work` and `origin/main` with the sandbox branch and intended
+destination (or intended base for a new branch). Inspect the exact candidate
+commit without checking it out, using the host's Git or your editor's Source
+Control Graph branch comparison where supported. Publish the reviewed commit
+with ordinary host Git. Rebase or fast-forward in the sandbox and make merge
+commits on the host: a sandbox merge can introduce a protected-path change
+relative to one parent even if it takes the upstream version unchanged.
+
+If an upstream update needs to replace a read-only mount, stop the normal
+sandbox and run `jailbox maintain`. The editor opens the writable clone with
+a temporary home, so pull, rebase, merge, checkout and conflict resolution can
+run normally (hidden masks still apply). Relay publication rules do not
+change. Stop maintenance and launch normally to restore read-only mounts
+and the persistent home.
 
 Fetching never changes your local branches or working tree. Branches that change
-read-only paths are left out and reported. When the sandbox is stopped, the
+read-only or hidden paths are left out and reported; review-required paths
+are accepted and named. When the sandbox is stopped, the
 fetch serves its last checked branches. Pushing to `jailbox` is refused. If
 the host repository already has a remote with that name, launch reports it and
 registers nothing. Git finds the remote through the `git-remote-jailbox`
@@ -391,12 +405,15 @@ jailbox
 
 ### Protect project files
 
-Paths the host or CI later executes deserve read-only overlays inside the
-container. Pushes and `jailbox` fetches also refuse commits that change them.
-List only paths that already exist in the project:
+Use review-required paths for files the host or CI later executes, so
+sandbox edits can be committed but must be reviewed on the host before
+publication. Use read-only paths when you want accidental edits to fail
+immediately. The relay also excludes read-only changes from host review
+fetches. See the [complete path policy](path-policy.md).
 
 ```conf
 READONLY_PATHS=Makefile,.husky,scripts/deploy.sh
+REVIEW_REQUIRED_PATHS=.github/workflows
 ```
 
 ## File configuration (`jailbox.conf`)
@@ -407,8 +424,8 @@ with its default value. A `# OR` separates using an existing image from the
 Containerfile build settings. The path-protection section starts with:
 
 ```conf
-# Comma-separated existing paths, relative to the project root.
-# jailbox.conf and the selected Containerfile are protected automatically.
+# Comma-separated paths, relative to the project root.
+# jailbox.conf and the selected Containerfile receive automatic review protection.
 READONLY_PATHS=
 ```
 
@@ -432,15 +449,16 @@ other hooks or commands. Making `.git/config` read-only prevents in-sandbox
 Configuration uses strict `KEY=value` lines (no shell syntax, values cannot
 contain whitespace or ASCII control characters):
 
-Use `jailbox --config PATH`, `jailbox --config PATH --no-editor`, or
-`jailbox --config PATH validate` to select a complete config file. The option must
-precede the command and is rejected for all other commands. The selected file
+Use `jailbox --config PATH`, `jailbox --config PATH --no-editor`,
+`jailbox --config PATH maintain`, or `jailbox --config PATH validate` to select a
+complete config file. The option must precede the command and is rejected for all other commands. The selected file
 replaces rather than merges with the project config. Relative settings still
 resolve from the project root. The default `jailbox.conf` is still required when
-selecting an external file; it remains a persistent read-only anchor so a sandbox cannot
-plant policy for a later bare launch. The selected file is the only file
-parsed. A selected config inside the project is also mounted read-only; an
-external config is outside the project mount and needs no overlay.
+selecting an external file; it remains an automatic protection anchor.
+The selected file is the only file parsed. Both the default and any selected
+project-local file receive review protection with the relay and read-only
+protection without it, without granting writable exceptions. Actual launch
+inputs always come from the trusted host checkout.
 
 Default, selected in-project, and directly selected external config paths
 reject a symlink in any supplied path component. Pass the physical path to an
@@ -464,8 +482,10 @@ external config directly rather than a symlinked spelling.
 | `GIT_RELAY_PROJECT_CONFIG` | `false` | Exact lowercase `true` applies the host repository's own Git connection settings to relayed transfers |
 | `EDITOR` | `codium`, then `code` | Editor preference (`codium` or `code`); frontend-only, file-exclusive key |
 | `EGRESS_ALLOW` | unset (unrestricted) | Comma-separated domain allowlist; enables egress control |
-| `READONLY_PATHS` | — | Comma-separated existing project paths mounted read-only |
-| `WRITABLE_PATHS` | — | Comma-separated existing project paths allowed to remain writable; non-empty makes the project base read-only |
+| `READONLY_PATHS` | — | Comma-separated project paths mounted read-only during normal development |
+| `REVIEW_REQUIRED_PATHS` | — | Paths editable in the relay clone but requiring host publication |
+| `PROTECTION_ANCHORS` | — | Additional automatic review protection without granting write access |
+| `WRITABLE_PATHS` | — | Comma-separated project paths allowed to remain writable; non-empty makes the project base read-only |
 | `HIDDEN_PATHS` | — | Comma-separated existing project files/directories whose contents are hidden at runtime |
 
 Resource-limit values are passed to Podman verbatim; Podman validates them
@@ -487,8 +507,9 @@ EDITOR=codium
 
 EGRESS_ALLOW=github.com,githubusercontent.com,api.github.com,claude.ai
 
-# Existing paths to mount read-only. Every listed path must exist before launch.
+# Paths to mount read-only during ordinary development.
 READONLY_PATHS=Makefile,.husky,scripts/deploy.sh
+REVIEW_REQUIRED_PATHS=.github/workflows
 ```
 
 Alpine-based dev images require `EDITOR=codium`: VS Code Remote SSH does not

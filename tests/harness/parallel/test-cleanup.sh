@@ -122,7 +122,7 @@ while IFS= read -r target; do
         *"${target%%:*} ${target#*:}"*) ;;
         *) missing="${missing:+$missing, }$target" ;;
     esac
-done < <(config_digest_inventory; printf 'volume:%s\n' "$VOLUME_NAME")
+done < <(config_digest_inventory; printf 'volume:%s\n' "$VOLUME_NAME" "$MAINTENANCE_VOLUME_NAME")
 if [ -z "$missing" ]; then
     pass "the ledger covers every resource a launch of the fixture can create"
 else

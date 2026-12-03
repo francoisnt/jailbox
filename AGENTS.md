@@ -252,9 +252,12 @@ documented security-model change:
   can write. Without the relay, the sandbox can modify the host repository's
   Git metadata; narrowly scoped host Git inspections for hidden-path
   validation are permitted but must not run configured programs.
-- Protected project paths are validated before launch and mounted read-only,
-  and project configuration cannot remove a path jailbox protects
-  automatically.
+- Protected project paths are validated before launch. Ordinary read-only
+  mounts prevent accidental edits with the relay; maintenance lifts these
+  mounts only while preserving relay publication policy. Review-required
+  changes cannot be published by the sandbox through the relay. Automatic
+  review protection cannot be removed by writable declarations and never
+  grants write access. Trusted launch inputs come from the host checkout.
 - Egress mode has no direct external route; outbound HTTP(S) passes through the
   allowlisting proxy sidecar.
 - Configuration remains a strict data format and cannot execute shell syntax.
@@ -400,8 +403,11 @@ new test scripts cannot silently escape ShellCheck.
   generated public API diff and documentation when changing config keys or CLI
   flags.
 
-When `.github/workflows`, the `src/jailbox` entrypoint, or another protected path
-is mounted read-only, do not bypass that protection. Write the replacement
+Review-required paths such as `.github/workflows` and `src/jailbox` may be
+edited and committed normally in the relay clone; the maintainer reviews
+their changes on the host before publication.
+
+When a protected path is actually mounted read-only, do not bypass that protection. Write the replacement
 beside the original in the repository as `<original-name>.new`, matching the
 original's mode, and tell the user to rename it over the original; the user
 performs that rename, never an agent. If the destination directory is also

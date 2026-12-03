@@ -39,9 +39,16 @@ GIT_RELAY_PROJECT_CONFIG=false
 # Accepted values: codium, code.
 EDITOR=
 
-# Comma-separated existing paths, relative to the project root.
-# jailbox.conf, the selected Containerfile, and both setup scripts are protected automatically.
+# Comma-separated paths, relative to the project root.
+# Launch inputs receive automatic review protection (read-only without the relay).
 READONLY_PATHS=
+
+# Paths editable in a relay clone but requiring host review before publication.
+# Without the relay, these paths are read-only.
+REVIEW_REQUIRED_PATHS=
+
+# Additional automatic review protection, without granting write access.
+PROTECTION_ANCHORS=
 
 # Non-empty makes the project read-only except for these paths.
 WRITABLE_PATHS=

@@ -73,6 +73,27 @@ reply=unexpected
 reject home_retention_policy
 reply=false producer_status=125
 reject home_retention_policy
+(
+    VOLUME_NAME=fixture-maintenance-home
+    # shellcheck disable=SC2329 # Invoked indirectly through expect.
+    podman() {
+        [[ "$1:$2:$3" = volume:inspect:fixture-home ]] || fail 'explicit home lookup inspected the selected home'
+        printf 'false\n'
+    }
+    expect false home_retention_policy fixture-home
+)
+(
+    LAUNCH_MODE=maintenance VOLUME_NAME=fixture-maintenance-home
+    # shellcheck disable=SC2329 # Invoked indirectly through reject.
+    resolve_present_resources() {
+        local -n result="$1"
+        result=("volume:$VOLUME_NAME")
+    }
+    # shellcheck disable=SC2329 # Invoked indirectly through reject.
+    podman() { printf 'true|plain|\n'; }
+    reject require_compatible_home
+    grep -Fq "and then 'jailbox up-maintain'" "$tmp/err" || fail 'orphaned maintenance home gave normal launch guidance'
+)
 # Negative control: a detector returning the wrong known state must fail the
 # independently specified expectation, not redefine the expected result.
 if (
