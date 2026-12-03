@@ -25,14 +25,19 @@ trap 'rm -rf -- "$tmp"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 die() { fail "$@"; }
 LIST_FAILURE=false
+VOLUME_LIST_FAILURE=false
+VOLUME_PROBE_FAILURE=false
 podman() {
     printf '%s\n' "$*" >> "$tmp/calls"
     case "$2" in
         ls)
+            if [[ "$1" = volume && "$VOLUME_LIST_FAILURE" = true ]]; then return 125; fi
             if [[ "$1" = container && "$*" != 'container ls --all --format {{.Names}}' ]]; then return 99; fi
             cat "$tmp/$1"
             [[ "$LIST_FAILURE" = false ]] || return 125 ;;
-        exists) grep -Fxq -- "$3" "$tmp/$1" ;;
+        exists)
+            if [[ "$1" = volume && "$VOLUME_PROBE_FAILURE" = true ]]; then return 125; fi
+            grep -Fxq -- "$3" "$tmp/$1" ;;
         *) return 99 ;;
     esac
 }
@@ -48,9 +53,16 @@ if grep -q ' ls ' "$tmp/calls"; then fail 'small groups used listings'; fi
 printf 'a\nab\nxa\n' > "$tmp/network"
 printf 'c\n' > "$tmp/container"
 printf 'v\n' > "$tmp/volume"
+# Global enumeration may fail during another project's volume removal.
+VOLUME_LIST_FAILURE=true
 resolve_present_resources present network:a container:c network:b volume:v volume:w
 [[ ${present[*]} = 'network:a container:c volume:v' ]] || fail 'membership or input order changed'
-[[ $(grep -c ' ls ' "$tmp/calls") = 2 && $(grep -c ' exists ' "$tmp/calls") = 1 ]]
+[[ $(grep -c ' ls ' "$tmp/calls") = 1 && $(grep -c ' exists ' "$tmp/calls") = 3 ]]
+VOLUME_PROBE_FAILURE=true
+if (resolve_present_resources present volume:v volume:w) > "$tmp/out" 2>&1; then
+    fail 'failed exact-name volume probe was accepted'
+fi
+VOLUME_PROBE_FAILURE=false
 # Four container probes remain cheaper; five use one listing, including stopped.
 : > "$tmp/calls"
 resolve_present_resources present container:a container:b container:c container:d

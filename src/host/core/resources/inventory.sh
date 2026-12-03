@@ -67,23 +67,26 @@ resolve_present_resources() {
     for target in "$@"; do
         kind=${target%%:*}
         case "$kind" in
-            container|network|volume) ;;
-            image) continue ;;
+            container|network) ;;
+            # Podman volume ls can fail during another project's volume
+            # removal. Probe each derived home name instead of enumerating
+            # unrelated volumes.
+            volume|image) continue ;;
             *) die "internal error: unknown resource type '$kind'" ;;
         esac
         counts[$kind]=$((${counts[$kind]:-0} + 1))
     done
     # Listings win only for sufficiently large groups. Never retain an
     # inventory beyond this call, especially across a lifecycle mutation.
-    for kind in container network volume; do
+    for kind in container network; do
         case "$kind" in
             container)
                 [[ ${counts[$kind]:-0} -ge 5 ]] || continue
                 inventory=$(podman container ls --all --format '{{.Names}}') || die 'could not determine whether containers exist with Podman'
                 ;;
-            *)
+            network)
                 [[ ${counts[$kind]:-0} -ge 2 ]] || continue
-                inventory=$(podman "$kind" ls --format '{{.Name}}') || die "could not determine whether ${kind}s exist with Podman"
+                inventory=$(podman network ls --format '{{.Name}}') || die 'could not determine whether networks exist with Podman'
                 ;;
         esac
         listings[$kind]=$'\n'"$inventory"$'\n'
