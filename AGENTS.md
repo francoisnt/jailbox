@@ -87,6 +87,10 @@ processes; it never sources core modules or accesses private core state.
 The frontend parses and composes configuration for core, including its required
 protection anchors. Core owns machine path-policy validation and resolution;
 do not duplicate that policy logic in the frontend.
+Keep path-policy precedence and mode-specific protection outcomes in one
+auditable, declarative source. Derive or verify mount policy, relay publication
+policy and documentation against it; do not maintain independent copies of
+the rules. Cover the declared outcomes with an explicit case grid in tests.
 Jailbox runtime must not patch or modify externally installed editor extensions
 to work around upstream bugs.
 
@@ -230,7 +234,9 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Use `gofmt` and `go vet`. Put Go unit tests alongside their packages.
   Exclude Go sources and tests from runtime bundles. Use the standard library
   and `golang.org/x/sys` where a needed OS call is unavailable in the standard
-  library. Keep Python in repository tooling and tests.
+  library. `golang.org/x/text` may be used for Unicode normalization and case
+  folding in Git path protection checks. Keep Python in repository tooling and
+  tests.
 
 ## Security invariants
 
@@ -242,6 +248,10 @@ documented security-model change:
 - No Docker or Podman socket mounted into the development container.
 - Project-scoped runtime state outside the project tree.
 - Fresh SSH credentials and strict host-key checking.
+- With the Git relay active, host Git never runs in a directory the sandbox
+  can write. Without the relay, the sandbox can modify the host repository's
+  Git metadata; narrowly scoped host Git inspections for hidden-path
+  validation are permitted but must not run configured programs.
 - Protected project paths are validated before launch and mounted read-only,
   and project configuration cannot remove a path jailbox protects
   automatically.
@@ -422,6 +432,12 @@ it happens.
   an implementer could otherwise miss. Avoid exhaustive edge-case lists,
   repeated safeguards, and routine implementation steps. Required structure
   does not require long sections.
+- Record the rationale for every important design decision in a numbered
+  "Design rationale" section at the end of the implementation detail part.
+  Reference the relevant rationale number next to each decision. Explain why
+  the choice was made, its tradeoff, and any significant alternatives rejected;
+  distinguish evidence from assumptions. Keep these entries concise and do
+  not restate requirements or turn rationale into additional specifications.
 - New plans must use numbers not already used by active or archived plans.
   Check both inventories before assigning a number; preserve filename
   implementation order with an unused number or dotted insertion number.
