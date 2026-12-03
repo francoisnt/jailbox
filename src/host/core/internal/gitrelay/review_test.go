@@ -89,12 +89,16 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 func TestReviewRequiredBranches(t *testing.T) {
 	f := newHistoryFixture(t)
 	ctx := context.Background()
-	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"locked"}, Review: []string{"policy", "config/new"}}
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"locked"}, Review: []string{"policy", "config/new"}, Hidden: []string{"private"}}
 	base := f.commit(map[string]string{"locked": "original", "policy": "initial"})
 	review := f.commit(map[string]string{"locked": "original", "policy": "updated", "config": "replaced"}, base)
 	bad := f.commit(map[string]string{"locked": "modified", "policy": "updated"}, base)
+	ordinary := f.commit(map[string]string{"locked": "original", "policy": "initial", "notes": "development"}, base)
+	hidden := f.commit(map[string]string{"locked": "original", "policy": "initial", "private": "fixture"}, base)
 	f.run("", "update-ref", "refs/heads/review", review)
 	f.run("", "update-ref", "refs/heads/bad", bad)
+	f.run("", "update-ref", "refs/heads/ordinary", ordinary)
+	f.run("", "update-ref", "refs/heads/hidden", hidden)
 	served := filepath.Join(filepath.Dir(f.repo), "review-required.git")
 	if err := CreateBareRepository(ctx, f.git, Checkout{Root: f.repo, Commit: base}, served, ""); err != nil {
 		t.Fatal(err)
@@ -106,20 +110,28 @@ func TestReviewRequiredBranches(t *testing.T) {
 		}
 		reported = append(reported, hits...)
 	})
-	if err != nil || !reflect.DeepEqual(rejected, []RejectedBranch{{"refs/heads/bad", []Violation{{bad, "locked", pathpolicy.ReadOnly}}}}) {
+	wantRejected := []RejectedBranch{
+		{"refs/heads/bad", []Violation{{bad, "locked", pathpolicy.ReadOnly}}},
+		{"refs/heads/hidden", []Violation{{hidden, "private", pathpolicy.Hidden}}},
+	}
+	if err != nil || !reflect.DeepEqual(rejected, wantRejected) {
 		t.Fatalf("review fetch: %v %v", rejected, err)
 	}
 	if !reflect.DeepEqual(reported, []Violation{{review, "config", pathpolicy.Review}, {review, "policy", pathpolicy.Review}}) {
 		t.Fatalf("review hits: %v", reported)
 	}
 	tips, err := branchTips(ctx, f.git, served)
-	if err != nil || !reflect.DeepEqual(tips, map[string]string{"refs/heads/review": review}) {
+	if err != nil || !reflect.DeepEqual(tips, map[string]string{"refs/heads/review": review, "refs/heads/ordinary": ordinary}) {
 		t.Fatalf("served: %v %v", tips, err)
 	}
 	f.check(review, []string{base}, policy, Violation{review, "config", pathpolicy.Review}, Violation{review, "policy", pathpolicy.Review})
 	f.check(review, []string{review}, policy)
-	reason, _ := checkProposed(ctx, f.git, f.repo, pushCommand{New: review}, []string{base}, policy)
-	if !strings.Contains(reason, "review-required path") {
-		t.Fatalf("push reason: %s", reason)
+	for _, tc := range []struct{ tip, reason string }{
+		{ordinary, ""}, {review, "review-required path"}, {bad, "read-only path"}, {hidden, "read-only path"},
+	} {
+		reason, _ := checkProposed(ctx, f.git, f.repo, pushCommand{New: tc.tip, Old: strings.Repeat("0", len(base))}, []string{base}, policy)
+		if (tc.reason == "" && reason != "") || !strings.Contains(reason, tc.reason) {
+			t.Fatalf("push %s: reason %q, want %q", tc.tip, reason, tc.reason)
+		}
 	}
 }

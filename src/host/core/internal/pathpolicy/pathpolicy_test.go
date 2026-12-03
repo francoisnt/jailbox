@@ -27,6 +27,26 @@ func TestClassifierDefaults(t *testing.T) {
 	}
 }
 
+func TestPublicationOutcomes(t *testing.T) {
+	want := map[PathClass]PublicationOutcome{
+		Writable: {true, FetchAccepted},
+		Review:   {false, FetchReviewRequired},
+		ReadOnly: {false, FetchExcluded},
+		Hidden:   {false, FetchExcluded},
+	}
+	if len(want) != int(pathClassCount) || len(pathOutcomes) != len(want) {
+		t.Fatal("publication outcomes do not cover all path classes")
+	}
+	for class, expected := range want {
+		if got := class.Publication(); got != expected {
+			t.Errorf("class %v: publication outcome %v, want %v", class, got, expected)
+		}
+	}
+	if got := pathClassCount.Publication(); got.DirectPushAllowed || got.ReviewFetch != FetchExcluded {
+		t.Fatal("unknown class permitted publication")
+	}
+}
+
 // Read the same serialized publication records that the relay consumes.
 // Check declared names, their ancestors and ordinary descendants, including
 // the implicit clone metadata lane when the root is restricted.
@@ -261,7 +281,7 @@ func TestDocumentedPathOutcomes(t *testing.T) {
 	}
 
 	for _, class := range classes {
-		outcomes := mountOutcomes[class]
+		outcomes := pathOutcomes[class].mount
 		for _, row := range []string{
 			fmt.Sprintf("| %s | %s | %s |", labels[class], mountLabels[outcomes[1]], mountLabels[outcomes[2]]),
 			fmt.Sprintf("| %s | %s |", labels[class], mountLabels[outcomes[0]]),
@@ -270,12 +290,14 @@ func TestDocumentedPathOutcomes(t *testing.T) {
 				t.Fatalf("missing documented path-policy row: %s", row)
 			}
 		}
-		push, fetch := "Refused", "Excluded"
-		if class == Writable {
-			push, fetch = "Allowed", "Accepted"
-		} else if class == Review {
-			fetch = "Accepted with review report"
+		publication := class.Publication()
+		push := "Refused"
+		if publication.DirectPushAllowed {
+			push = "Allowed"
 		}
+		fetch := map[FetchOutcome]string{
+			FetchExcluded: "Excluded", FetchAccepted: "Accepted", FetchReviewRequired: "Accepted with review report",
+		}[publication.ReviewFetch]
 		row := fmt.Sprintf("| %s | %s | Refused | %s |", labels[class], push, fetch)
 		if !strings.Contains(doc, row+"\n") {
 			t.Fatalf("missing documented publication row: %s", row)

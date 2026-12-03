@@ -37,13 +37,36 @@ func (policy Classifier) effectiveRules(outcome func(PathClass) PathClass) []Rul
 	return rules
 }
 
-// Mount outcomes and publication classification share the same rules.
-var mountOutcomes = map[PathClass][3]PathClass{
-	//                         no relay, relay normal, relay maintenance
-	Writable: {Writable, Writable, Writable},
-	Review:   {ReadOnly, Writable, Writable},
-	ReadOnly: {ReadOnly, ReadOnly, Writable},
-	Hidden:   {Hidden, Hidden, Hidden},
+// FetchOutcome describes how the host review remote handles a path change.
+type FetchOutcome int
+
+const (
+	FetchExcluded FetchOutcome = iota
+	FetchAccepted
+	FetchReviewRequired
+)
+
+// PublicationOutcome is independent of the mount mode. Hold-mode authorization
+// separately refuses all sandbox pushes.
+type PublicationOutcome struct {
+	DirectPushAllowed bool
+	ReviewFetch       FetchOutcome
+}
+
+var pathOutcomes = map[PathClass]struct {
+	mount       [3]PathClass // no relay, relay normal, relay maintenance
+	publication PublicationOutcome
+}{
+	Writable: {mount: [3]PathClass{Writable, Writable, Writable}, publication: PublicationOutcome{true, FetchAccepted}},
+	Review:   {mount: [3]PathClass{ReadOnly, Writable, Writable}, publication: PublicationOutcome{false, FetchReviewRequired}},
+	ReadOnly: {mount: [3]PathClass{ReadOnly, ReadOnly, Writable}, publication: PublicationOutcome{false, FetchExcluded}},
+	Hidden:   {mount: [3]PathClass{Hidden, Hidden, Hidden}, publication: PublicationOutcome{false, FetchExcluded}},
+}
+
+// Publication returns the declared outcome; unknown classes deny both paths
+// by default.
+func (class PathClass) Publication() PublicationOutcome {
+	return pathOutcomes[class].publication
 }
 
 var ruleNames = map[PathClass]string{
@@ -62,7 +85,7 @@ type Resolved struct {
 func Resolve(policy PathPolicy, relay bool, mode string) (Resolved, error) {
 	var result Resolved
 	for class := PathClass(0); class < pathClassCount; class++ {
-		if _, ok := mountOutcomes[class]; !ok || ruleNames[class] == "" {
+		if _, ok := pathOutcomes[class]; !ok || ruleNames[class] == "" {
 			return result, fmt.Errorf("missing path-policy outcome for class %d", class)
 		}
 	}
@@ -85,7 +108,7 @@ func Resolve(policy PathPolicy, relay bool, mode string) (Resolved, error) {
 	default:
 		return result, fmt.Errorf("unknown launch mode")
 	}
-	mount := func(class PathClass) PathClass { return mountOutcomes[class][column] }
+	mount := func(class PathClass) PathClass { return pathOutcomes[class].mount[column] }
 	classifier := policy.Classifier()
 	if relay && mount(classifier.classAt(".git/config")) != Writable {
 		return result, fmt.Errorf("Git relay needs writable clone .git/config; remove its explicit protection or set GIT_RELAY=off")

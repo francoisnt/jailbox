@@ -212,7 +212,7 @@ assert_readonly_mount_validation() {
 
     # Supply finalized expectations directly to exercise the live mount checker
     # independently of the policy planner, including deliberately wrong mounts.
-    PROJECT_PATH_POLICY_READY=true
+    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
     EFFECTIVE_READONLY_PATHS=("Containerfile" ".git/hooks")
     if output=$(check_readonly_mounts 2>&1); then
         pass "read-only validation passes for correctly mounted paths"

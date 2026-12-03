@@ -66,12 +66,3 @@ launch_command() {
         printf 'jailbox up\n'
     fi
 }
-
-inspect_launch_mode() {
-    local result
-    result=$(podman container inspect "$CONTAINER_NAME" --format '{{with index .Config.Labels "jailbox.launch-mode"}}{{if eq . "normal"}}normal{{else if eq . "maintenance"}}maintenance{{else}}invalid{{end}}{{else}}normal{{end}}') || return 1
-    case "$result" in
-        normal|maintenance) printf '%s\n' "$result" ;;
-        *) die 'invalid recorded sandbox mode' ;;
-    esac
-}

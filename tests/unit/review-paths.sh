@@ -30,27 +30,44 @@ finalize_project_path_policy
 normal_policy=$RELAY_POLICY_RECORDS
 DEV_IMAGE=fixture
 normal_digest=$(config_digest_value launch)
-resolve_clone_mounts prepare 2> "$fixture/warnings"
+reject_unready_inventory() {
+    [[ "$PROJECT_PATH_POLICY_READY" = true && "$PROJECT_MOUNT_INVENTORY_READY" = false ]]
+    [[ -z "${EFFECTIVE_READONLY_PATHS[*]-}" && -z "${EFFECTIVE_WRITABLE_PATHS[*]-}" ]]
+    local consumer
+    for consumer in validate_development_mounts validate_running_development; do
+        if "$consumer" > "$fixture/output" 2> "$fixture/diagnostic"; then return 1; fi
+        grep -Fq 'project mount inventory has not been established' "$fixture/diagnostic" || return 1
+    done
+}
+reject_unready_inventory
+clone_mount_records prepare > /dev/null 2> "$fixture/warnings"
+reject_unready_inventory
 grep -Fq "'open/neither' is absent from both checkouts" "$fixture/warnings"
 [[ -d "$clone/open/protected/lane" ]]
 for path in open/host-only.conf open/host-only-ro open/neither open/protected/unknown review-missing; do
     [[ ! -e "$clone/$path" ]]
 done
+resolve_clone_mounts save
+assert_project_mount_inventory_ready
 [[ "${EFFECTIVE_READONLY_PATHS[*]}" = 'open/clone-only-ro open/protected' ]]
 [[ "${EFFECTIVE_WRITABLE_PATHS[*]}" = '.git clone-only-review open open/protected/edit open/protected/lane' ]]
 grep -Fxq $'review\topen/host-only.conf' <<< "$normal_policy"
 grep -Fxq $'ro\topen/neither' <<< "$normal_policy"
 grep -Fxq $'review\treview-missing' <<< "$normal_policy"
-resolve_clone_mounts save
 validate_ssh_file "$SSH_GENERATION_DIR/project-mounts" 600 file
 # A missing source is still protected by name, but attachment uses the mount
 # inventory made at the original launch.
 : > "$clone/open/neither"
 finalize_project_path_policy
+reject_unready_inventory
 resolve_clone_mounts restore
+assert_project_mount_inventory_ready
 [[ "${EFFECTIVE_READONLY_PATHS[*]}" = 'open/clone-only-ro open/protected' ]]
 LAUNCH_MODE=maintenance
 finalize_project_path_policy
+reject_unready_inventory
+resolve_clone_mounts save
+assert_project_mount_inventory_ready
 [[ "$PROJECT_ROOT_WRITABLE" = true && -z "${EFFECTIVE_READONLY_PATHS[*]-}" && -z "${EFFECTIVE_WRITABLE_PATHS[*]-}" ]]
 [[ "$RELAY_POLICY_RECORDS" = "$normal_policy" ]]
 [[ $(config_digest_value launch) != "$normal_digest" ]]
@@ -64,22 +81,39 @@ printf 'PASS: review mounts, absent paths, launch inventory, and mode-independen
 
 # The Bash bridge must not publish partial helper output on failure.
 (
-    before="${EFFECTIVE_READONLY_PATHS[*]}"
+    assert_project_mount_inventory_ready
     # shellcheck disable=SC2329 # Inject a failed private helper.
     core_tool() { printf 'root\ttrue\nro\tpartial\n'; return 42; }
     if resolve_clone_mounts save; then
         printf 'FAIL: failed mount helper accepted\n' >&2
         exit 1
     fi
-    [[ "${EFFECTIVE_READONLY_PATHS[*]}" = "$before" ]]
+    reject_unready_inventory
 )
-printf 'PASS: mount bridge preserves state on helper failure\n'
+printf 'PASS: mount bridge invalidates the inventory on helper failure\n'
+
+for bad_mount_records in $'root\tfalse' $'ro\tpath' $'root\ttrue\nroot\ttrue' \
+    $'root\ttrue\nunknown\tpath' $'root\ttrue\nro\t'; do
+    (
+        assert_project_mount_inventory_ready
+        # shellcheck disable=SC2329 # Inject malformed successful helper output.
+        core_tool() { printf '%s\n' "$bad_mount_records"; }
+        if resolve_clone_mounts save > "$fixture/output" 2> "$fixture/error"; then
+            printf 'FAIL: malformed clone mount inventory accepted\n' >&2
+            exit 1
+        fi
+        grep -Fxq 'Error: invalid clone mount inventory returned by jailbox-core' "$fixture/error"
+        [[ ! -s "$fixture/output" ]]
+        reject_unready_inventory
+    )
+done
+printf 'PASS: malformed clone mount inventories provide a diagnostic and remain unready\n'
 
 # A missing host setup filename is relevant only to a shared-project bind,
 # never to an established clone mount. Check the validation payload boundary.
 (
     apply_config_defaults
-    PROJECT_PATH_POLICY_READY=true
+    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
     PROJECT_ROOT_WRITABLE=true
     EFFECTIVE_READONLY_PATHS=(setup)
     EFFECTIVE_WRITABLE_PATHS=() EFFECTIVE_HIDDEN_PATHS=()

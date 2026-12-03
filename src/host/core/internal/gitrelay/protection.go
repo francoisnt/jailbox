@@ -117,7 +117,9 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 			if !pathpolicy.ValidPath(path) {
 				return nil, errors.New("invalid Git changed path")
 			}
-			if class := classifier.Classify(path); class != pathpolicy.Writable {
+			class := classifier.Classify(path)
+			outcome := class.Publication()
+			if !outcome.DirectPushAllowed || outcome.ReviewFetch != pathpolicy.FetchAccepted {
 				blocked[path] = class
 			}
 		}

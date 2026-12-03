@@ -182,7 +182,7 @@ if grep -q 'jailbox stop\|jailbox --clean' "$FIXTURE/diagnostic"; then fail 'hos
 if (
     SCRIPT_DIR="$FIXTURE/missing-installation"
     LAUNCH_CONVERGING=false
-    PROJECT_PATH_POLICY_READY=true # Isolate the missing-payload diagnostic.
+    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true # Isolate the missing-payload diagnostic.
     EFFECTIVE_READONLY_PATHS=()
     EGRESS_ALLOW=()
     validate_development_session full

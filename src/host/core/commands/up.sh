@@ -203,7 +203,8 @@ interrupt_launch() {
 }
 
 run_home_setup() {
-    local frame=$1 generation=$2 record result=0
+    local frame=$1 generation=$2 record result=0 retention
+    retention=$(effective_home_retention) || return 1
     LAUNCH_SETUP_ACTIVE=true
     if [[ -n "$LAUNCH_SETUP_PROVIDER" ]]; then
         LAUNCH_SETUP_TEMP=$(umask 077; mktemp "$SSH_DIR/.setup-input.XXXXXXXX") || return 1
@@ -224,7 +225,7 @@ run_home_setup() {
         exec {LAUNCH_SETUP_INPUT_FD}< /dev/null || return 1
     fi
     # From here on the sandbox script may have written into the home.
-    [[ "$LAUNCH_MODE" = maintenance || "$EPHEMERAL_HOME" = true ]] || LAUNCH_RETAIN_HOME=true
+    [[ "$retention" = true ]] || LAUNCH_RETAIN_HOME=true
     run_setup_job ssh exec_sandbox_setup "$frame" || result=$?
     exec {LAUNCH_SETUP_INPUT_FD}<&-
     LAUNCH_SETUP_INPUT_FD=''

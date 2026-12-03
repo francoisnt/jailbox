@@ -24,7 +24,7 @@ exec_ssh_command() {
 }
 
 validate_development_session() {
-    assert_project_path_policy_ready || return 1
+    assert_project_mount_inventory_ready || return 1
     local mode="$1" path arguments result proxy="" index payload status=0 project_rw=true kind required_readonly_count source
     local -a paths=(/) writable=() hidden=() missing_setup_paths=()
     if [[ "$PROJECT_ROOT_WRITABLE" = false ]]; then

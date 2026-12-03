@@ -193,8 +193,11 @@ func checkProposed(ctx context.Context, git, mirror string, command pushCommand,
 	if err != nil {
 		return "the relay could not check the pushed history", false
 	}
-	if len(violations) > 0 {
-		return protectionReason(violations), false
+	refused := slices.DeleteFunc(violations, func(change Violation) bool {
+		return change.Class.Publication().DirectPushAllowed
+	})
+	if len(refused) > 0 {
+		return protectionReason(refused), false
 	}
 	if zeroID(command.Old) {
 		return "", false

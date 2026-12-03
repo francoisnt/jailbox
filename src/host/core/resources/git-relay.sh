@@ -73,7 +73,7 @@ prepare_git_relay() {
         record_launch_host_path_attempt "$GIT_RELAY_DIR/clone"
     fi
     core_tool git-clone "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" || return 1
-    resolve_clone_mounts prepare || return 1
+    clone_mount_records prepare >/dev/null || return 1
     records=$(git_relay_policy_records) || return 1
     # A retained clone can acquire its first review remote on this launch.
     # Record that attempt independently; the existing clone is not rollback
@@ -108,22 +108,9 @@ warn_git_remote_helper_path() {
     printf "Warning: git-remote-jailbox is not on PATH, so host Git cannot fetch the jailbox remote. Install jailbox with its installer, or add a directory containing a git-remote-jailbox link to %s to PATH.\n" "$expected" >&2
 }
 
-resolve_clone_mounts() {
+clone_mount_records() {
     assert_project_path_policy_ready || return 1
-    local result kind path root=''
-    local -a readonly=() writable=()
-    result=$(core_tool git-mounts "$1" "$PROJECT_DIR" "$GIT_RELAY_DIR/clone" "$SSH_GENERATION_DIR" "$LAUNCH_MODE" <<< "$PROJECT_POLICY_DECLARATIONS") || return 1
-    while IFS=$'\t' read -r kind path; do
-        case "$kind" in
-            root) [[ -z "$root" && "$path" = "$PROJECT_ROOT_WRITABLE" ]] || return 1; root=$path ;;
-            ro) readonly+=("$path") ;;
-            rw) writable+=("$path") ;;
-            *) return 1 ;;
-        esac
-    done <<< "$result"
-    [[ -n "$root" ]] || return 1
-    EFFECTIVE_READONLY_PATHS=("${readonly[@]}")
-    EFFECTIVE_WRITABLE_PATHS=("${writable[@]}")
+    core_tool git-mounts "$1" "$PROJECT_DIR" "$GIT_RELAY_DIR/clone" "$SSH_GENERATION_DIR" "$LAUNCH_MODE" <<< "$PROJECT_POLICY_DECLARATIONS"
 }
 
 # All project mounts come from the same selected working tree.

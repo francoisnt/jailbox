@@ -159,6 +159,15 @@ done
     [[ -z ${PROJECT_MOUNTS[*]-} && -z ${HIDDEN_MASK_OPTIONS[*]-} &&
        -z ${EFFECTIVE_HIDDEN_PATHS[*]-} ]]
 )
+for malformed in $'root\tinvalid\nmount-root\ttrue' $'root\ttrue\nmount-root\tinvalid' \
+    $'root\ttrue\nmount-root\ttrue\nunknown\tpath' $'root\ttrue\nmount-root\ttrue\nmount-ro\t' $'root\ttrue'; do
+    if (
+        # shellcheck disable=SC2329 # Inject malformed successful resolver output.
+        core_tool() { printf '%s\n' "$malformed"; }
+        finalize_project_path_policy
+    ) > "$fixture/output" 2> "$fixture/diagnostic"; then fail 'malformed resolved policy accepted'; fi
+    grep -Eq 'invalid resolved path policy|incomplete resolved path policy' "$fixture/diagnostic"
+done
 # The live mount checker validates exact mount flags across nested exceptions.
 # A child mount below a mask remains forbidden even when its own flags are RO.
 cat > "$fixture/mountinfo" <<'MOUNTS'

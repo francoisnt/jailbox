@@ -7,6 +7,7 @@ PROJECT_ROOT_WRITABLE=true
 RELAY_POLICY_RECORDS=''
 PROJECT_POLICY_DECLARATIONS=''
 PROJECT_PATH_POLICY_READY=false
+PROJECT_MOUNT_INVENTORY_READY=false
 PROJECT_MOUNTS=()
 HIDDEN_MASK_OPTIONS=()
 GITCONFIG_MOUNT=()
@@ -14,16 +15,21 @@ ROOTFS_FLAG=()
 
 initialize_container_runtime_state() {
     PROJECT_PATH_POLICY_READY=false
-    EFFECTIVE_READONLY_PATHS=()
-    EFFECTIVE_WRITABLE_PATHS=()
+    invalidate_project_mount_inventory
     EFFECTIVE_HIDDEN_PATHS=()
     RELAY_POLICY_RECORDS=''
     PROJECT_POLICY_DECLARATIONS=''
     PROJECT_ROOT_WRITABLE=true
-    PROJECT_MOUNTS=()
-    HIDDEN_MASK_OPTIONS=()
     GITCONFIG_MOUNT=()
     ROOTFS_FLAG=()
+}
+
+invalidate_project_mount_inventory() {
+    PROJECT_MOUNT_INVENTORY_READY=false
+    EFFECTIVE_READONLY_PATHS=()
+    EFFECTIVE_WRITABLE_PATHS=()
+    PROJECT_MOUNTS=()
+    HIDDEN_MASK_OPTIONS=()
 }
 
 validate_configured_readonly_paths() {
@@ -40,8 +46,7 @@ finalize_project_path_policy() {
     local setup_mode=${1:-initialize} key path relative classified records resolved kind root=true resolved_root='' published_root=''
     local -a readonly=() writable=() hidden=() anchors=() publication=()
     PROJECT_PATH_POLICY_READY=false
-    EFFECTIVE_READONLY_PATHS=()
-    EFFECTIVE_WRITABLE_PATHS=()
+    invalidate_project_mount_inventory
     EFFECTIVE_HIDDEN_PATHS=()
     RELAY_POLICY_RECORDS=''
     PROJECT_POLICY_DECLARATIONS=''
@@ -77,25 +82,31 @@ finalize_project_path_policy() {
     for path in "${anchors[@]}"; do records+=$'\nautomatic-anchor\t'"$path"; done
     resolved=$(core_tool path-policy "$GIT_RELAY_ACTIVE" "${LAUNCH_MODE:-normal}" <<< "$records") || return 1
     while IFS=$'\t' read -r kind path; do
+        [[ -n "$path" ]] || die 'invalid resolved path policy record'
         case "$kind" in
-            root) [[ -z "$published_root" && ( "$path" = true || "$path" = false ) ]] || return 1
+            root) [[ -z "$published_root" && ( "$path" = true || "$path" = false ) ]] || die 'invalid resolved path policy root'
                 published_root=$path; publication+=("$kind"$'\t'"$path") ;;
             ro|rw|review|hidden) publication+=("$kind"$'\t'"$path") ;;
-            mount-root) [[ -z "$resolved_root" && ( "$path" = true || "$path" = false ) ]] || return 1; resolved_root=$path ;;
+            mount-root) [[ -z "$resolved_root" && ( "$path" = true || "$path" = false ) ]] || die 'invalid resolved path policy mount root'; resolved_root=$path ;;
             mount-ro) readonly+=("$path") ;;
             mount-rw) writable+=("$path") ;;
             mount-hidden) hidden+=("$path") ;;
             *) die 'invalid resolved path policy record' ;;
         esac
     done <<< "$resolved"
-    [[ -n "$published_root" && -n "$resolved_root" ]] || return 1
+    [[ -n "$published_root" && -n "$resolved_root" ]] || die 'incomplete resolved path policy'
     RELAY_POLICY_RECORDS=$(printf '%s\n' "${publication[@]}") || return 1
     PROJECT_ROOT_WRITABLE=$resolved_root
-    EFFECTIVE_READONLY_PATHS=("${readonly[@]}")
-    EFFECTIVE_WRITABLE_PATHS=("${writable[@]}")
     EFFECTIVE_HIDDEN_PATHS=("${hidden[@]}")
     PROJECT_POLICY_DECLARATIONS=$records
     PROJECT_PATH_POLICY_READY=true
+    # Without the relay, declarations were validated against the actual
+    # working tree. The relay still needs its separate clone inventory.
+    if [[ "$GIT_RELAY_ACTIVE" = false ]]; then
+        EFFECTIVE_READONLY_PATHS=("${readonly[@]}")
+        EFFECTIVE_WRITABLE_PATHS=("${writable[@]}")
+        PROJECT_MOUNT_INVENTORY_READY=true
+    fi
 }
 
 assert_project_path_policy_ready() {
@@ -103,6 +114,44 @@ assert_project_path_policy_ready() {
         printf 'Error: internal error: project path policy has not been finalized\n' >&2
         return 1
     fi
+}
+
+assert_project_mount_inventory_ready() {
+    assert_project_path_policy_ready || return 1
+    if [[ "$PROJECT_MOUNT_INVENTORY_READY" != true ]]; then
+        printf 'Error: internal error: project mount inventory has not been established\n' >&2
+        return 1
+    fi
+}
+
+# Only save/restore/resume establish actual clone mounts. Preparation may
+# create directories, but cannot publish an attachment or launch inventory.
+resolve_clone_mounts() {
+    assert_project_path_policy_ready || return 1
+    invalidate_project_mount_inventory
+    local result kind path root='' malformed=false
+    local -a readonly=() writable=()
+    case "$1" in
+        save|restore|resume) ;;
+        *) return 1 ;;
+    esac
+    result=$(clone_mount_records "$1") || return 1
+    while IFS=$'\t' read -r kind path; do
+        [[ -n "$path" ]] || { malformed=true; break; }
+        case "$kind" in
+            root) [[ -z "$root" && "$path" = "$PROJECT_ROOT_WRITABLE" ]] || { malformed=true; break; }; root=$path ;;
+            ro) readonly+=("$path") ;;
+            rw) writable+=("$path") ;;
+            *) malformed=true; break ;;
+        esac
+    done <<< "$result"
+    if [[ "$malformed" = true || -z "$root" ]]; then
+        printf 'Error: invalid clone mount inventory returned by jailbox-core\n' >&2
+        return 1
+    fi
+    EFFECTIVE_READONLY_PATHS=("${readonly[@]}")
+    EFFECTIVE_WRITABLE_PATHS=("${writable[@]}")
+    PROJECT_MOUNT_INVENTORY_READY=true
 }
 
 build_hidden_mask_option() {
@@ -116,14 +165,13 @@ build_hidden_mask_option() {
 build_project_mounts() {
     local path mask sorted mode source
     local -a mounts=() masks=() paths=()
-    PROJECT_MOUNTS=()
-    HIDDEN_MASK_OPTIONS=()
     # Recheck original trusted-input spellings immediately before assembling
     # arguments, so replacement with a symlink still fails.
     finalize_project_path_policy "${1:-initialize}" || return 1
     if [[ "$GIT_RELAY_ACTIVE" = true ]]; then
         resolve_clone_mounts save || return 1
     fi
+    assert_project_mount_inventory_ready || return 1
     mask=$(build_hidden_mask_option) || return 1
     [[ -z "$mask" ]] || masks=(--security-opt "$mask")
     paths=("${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_WRITABLE_PATHS[@]}")
@@ -144,6 +192,10 @@ build_project_mounts() {
 }
 
 assert_container_launch_state() {
+    assert_project_mount_inventory_ready || return 1
+    if [[ -n "${EFFECTIVE_READONLY_PATHS[*]-}${EFFECTIVE_WRITABLE_PATHS[*]-}" && -z "${PROJECT_MOUNTS[*]-}" ]]; then
+        die 'internal error: container launch requires assembled project mount arguments'
+    fi
     local mask
     mask=$(build_hidden_mask_option) || return 1
     if [[ -n "$mask" ]]; then
@@ -216,6 +268,15 @@ start_jailbox_container() {
 
 resume_jailbox_container() {
     podman start "$CONTAINER_NAME" || fail_sandbox_readiness "could not start development container '$CONTAINER_NAME'"
+}
+
+inspect_launch_mode() {
+    local result
+    result=$(podman container inspect "$CONTAINER_NAME" --format '{{with index .Config.Labels "jailbox.launch-mode"}}{{if eq . "normal"}}normal{{else if eq . "maintenance"}}maintenance{{else}}invalid{{end}}{{else}}normal{{end}}') || return 1
+    case "$result" in
+        normal|maintenance) printf '%s\n' "$result" ;;
+        *) die 'invalid recorded sandbox mode' ;;
+    esac
 }
 
 # Uses the compatibility snapshot for presence, then reads engine lifecycle
@@ -314,7 +375,7 @@ validate_development_identity() {
 }
 
 validate_development_mounts() {
-    assert_project_path_policy_ready || return 1
+    assert_project_mount_inventory_ready || return 1
     validate_development_identity || return 1
     local path template allowed mask project_rw=true source
     project_rw=$PROJECT_ROOT_WRITABLE

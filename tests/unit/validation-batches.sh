@@ -61,7 +61,7 @@ if (validate_container_hardening fixture) > "$tmp/out" 2>&1; then fail 'accepted
 REMOTE_PATH='/project with spaces'
 # This transport fixture supplies finalized state directly, including unusual
 # bytes used to test argument encoding independently of config validation.
-PROJECT_PATH_POLICY_READY=true
+PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
 GIT_RELAY_ACTIVE=false
 EFFECTIVE_READONLY_PATHS=('policy with spaces' $'literal\\path\nnext')
 EGRESS_ALLOW=()

@@ -134,9 +134,11 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 		}
 		var refused, review []Violation
 		for _, violation := range violations {
-			if violation.Class == pathpolicy.Review {
+			switch violation.Class.Publication().ReviewFetch {
+			case pathpolicy.FetchAccepted:
+			case pathpolicy.FetchReviewRequired:
 				review = append(review, violation)
-			} else {
+			default:
 				refused = append(refused, violation)
 			}
 		}

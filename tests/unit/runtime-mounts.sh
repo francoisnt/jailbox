@@ -81,6 +81,7 @@ with_valid_launch_state() {
     REMOTE_PATH="/home/jailbox/project"
     CONFIG_DIGEST="$TEST_CONFIG_DIGEST"
     CONFIG_DIGEST_LABEL_ARGS=(--label "$CONFIG_DIGEST_LABEL=$TEST_CONFIG_DIGEST")
+    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
     mkdir -p "$SSHD_RUNTIME_DIR" "$PROJECT_DIR"
     : > "$SSHD_RUNTIME_DIR/authorized_keys"
 }
@@ -102,6 +103,12 @@ test_container_launch_preconditions() {
     else
         fail "complete container launch state accepted"
     fi
+    PROJECT_MOUNT_INVENTORY_READY=false
+    assert_launch_state_rejects "missing mount inventory rejected" "project mount inventory has not been established"
+    with_valid_launch_state
+    EFFECTIVE_READONLY_PATHS=(fixture)
+    assert_launch_state_rejects "missing assembled mounts rejected" "assembled project mount arguments"
+    EFFECTIVE_READONLY_PATHS=()
 
     JAILBOX_IMAGE=""
     assert_launch_state_rejects "missing image state rejected" "initialized image state"
@@ -241,7 +248,7 @@ test_resource_limit_flags() {
 }
 
 test_initialize_container_runtime_state_clears_outputs() {
-    PROJECT_PATH_POLICY_READY=true
+    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
     READONLY_PATHS=(stale)
     EFFECTIVE_READONLY_PATHS=(stale)
     PROJECT_MOUNTS=(stale)
@@ -253,6 +260,7 @@ test_initialize_container_runtime_state_clears_outputs() {
 
     initialize_container_runtime_state
     [[ "$PROJECT_PATH_POLICY_READY" = false ]] || fail 'policy readiness was not cleared'
+    [[ "$PROJECT_MOUNT_INVENTORY_READY" = false ]] || fail 'mount inventory readiness was not cleared'
     [[ -z ${HIDDEN_MASK_OPTIONS[*]-} ]] || fail 'hidden mask state was not cleared'
 
     if [[ "${READONLY_PATHS[*]}" = stale && "${#EFFECTIVE_READONLY_PATHS[@]}" -eq 0 && \
