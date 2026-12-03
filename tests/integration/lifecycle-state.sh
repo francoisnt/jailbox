@@ -47,6 +47,11 @@ for tool in podman ssh ssh-keygen git setsid python3; do
 done
 [[ $(uname -s) = Linux ]] || die 'Linux is required'
 podman image exists jailbox-test-debian || die 'run wrapper-images.sh first'
+# Like the prepared development wrapper, keep the proxy cache image tagged
+# independently of worker projects. Otherwise one worker's --clean can delete
+# the image while another worker is committing a cached build of it.
+proxy_context="$ROOT/src/container/tinyproxy"
+podman build -t jailbox-wrapper-proxy -f "$proxy_context/Containerfile" "$proxy_context" || die 'could not prepare proxy image'
 LIFECYCLE_STARTED=$SECONDS
 test_suite_directory "$ROOT" matrix lifecycle || die 'could not create log directory'
 RUN=$TEST_SUITE_LOG_DIR

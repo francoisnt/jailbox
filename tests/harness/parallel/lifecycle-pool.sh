@@ -566,6 +566,15 @@ for mapping in LIFECYCLE_COMMAND_CONTRACTS LIFECYCLE_FAULT_SCENARIOS; do
 done
 cp "$tree/contracts-backup" "$tree/tests/lib/lifecycle-contracts.sh"
 pass
+TEST_CASE='proxy cache preparation failure prevents worker startup'
+if PATH="$tree/bin:$PATH" JAILBOX_TEST_LEDGER_DIR="$tree/ledger" \
+    POOL_TEST_PROXY_BUILD_STATUS=42 JAILBOX_LIFECYCLE_JOBS=2 \
+    bash "$tree/tests/integration/lifecycle-state.sh" > "$tree/output" 2>&1; then
+    echo 'FAIL: proxy cache build failure accepted' >&2; exit 1
+fi
+grep -Fq 'could not prepare proxy image' "$tree/output"
+[[ ! -e "$tree/ledger" ]]
+pass
 TEST_CASE='the coordinator consolidates complete coverage and cleans every worker'
 # Locate new artifacts in the fixture tree, independently of display formatting.
 declare -A known_runs=()

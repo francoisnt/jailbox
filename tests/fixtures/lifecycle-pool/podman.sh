@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 [[ "$*" != 'image exists jailbox-test-debian' ]] || exit 0
+if [[ "$#" = 6 && "$1 $2 $3 $4" = 'build -t jailbox-wrapper-proxy -f' &&
+    "$5" = "$6/Containerfile" && "$6" = */src/container/tinyproxy ]]; then
+    exit "${POOL_TEST_PROXY_BUILD_STATUS:-0}"
+fi
 [[ ${2:-} != exists ]] || exit 1
 # Host networks: POOL_TEST_HOST_OCTETS lists occupied 10.240.N.0/24 subnets.
 if [[ "$*" = 'network ls --format {{.Name}}' ]]; then printf 'podman\n'; exit 0; fi
