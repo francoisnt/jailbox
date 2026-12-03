@@ -325,6 +325,19 @@ printf '%s\n' 'mv -f -- /state/.home-setup-complete.DEF456 /other/home-setup-com
 if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then echo "FAIL: $TEST_CASE" >&2; exit 1; fi
 pass
 
+TEST_CASE='home creation identities tolerate only the fresh setup generation'
+generation_a=$(printf '%064d' 1)
+generation_b=$(printf '%064d' 2)
+printf 'podman volume create --label jailbox.ephemeral-home=true --label jailbox.home-generation=%s --opt o=uid=0\\,gid=0 fixture-maintenance-home\n' "$generation_a" > "$FIXTURE/reference"
+sed "s/$generation_a/$generation_b/" "$FIXTURE/reference" > "$FIXTURE/actual"
+lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1
+for change in 's/ephemeral-home=true/ephemeral-home=false/' 's/fixture-maintenance-home/fixture-home/' \
+    's/home-generation=/other-label=/' "s/$generation_a/plain/" "s/$generation_a/${generation_b}0/"; do
+    sed "$change" "$FIXTURE/reference" > "$FIXTURE/actual"
+    if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then exit 1; fi
+done
+pass
+
 TEST_CASE='clone staging identities normalize only the allocation suffix'
 printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-123' > "$FIXTURE/reference"
 printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-789' > "$FIXTURE/actual"

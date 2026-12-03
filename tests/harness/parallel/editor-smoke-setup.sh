@@ -157,6 +157,28 @@ printf 'PASS: public reopen/resume requires fresh task proof and propagates laun
 editor_policy_fixture "$tmp/policy" different-stage-image codium example.com jailbox.conf
 grep -qx 'DEV_IMAGE=different-stage-image' "$tmp/policy"
 
+# The actual switch fixture must compose the same machine policy with either
+# editor, the headless frontend, or the alternate configuration file.
+(
+    # shellcheck source=src/host/frontend/file-policy.sh
+    source "$ROOT/src/host/frontend/file-policy.sh"
+    mkdir "$tmp/switch-project"
+    project=$(cd "$tmp/switch-project" && pwd -P)
+    editor_policy_fixture "$project/jailbox.conf" different-stage-image codium example.com,editor.example jailbox.conf,selected.conf
+    cp "$project/jailbox.conf" "$project/selected.conf"
+    load_file_policy "$project"
+    compose_machine_environment
+    printf '%s\n' "${FRONTEND_ENVIRONMENT[@]}" | grep '^JAILBOX_CONFIG_' > "$tmp/headless-policy"
+    editor_policy_fixture "$project/jailbox.conf" different-stage-image code example.com,editor.example jailbox.conf,selected.conf
+    for selected in jailbox.conf selected.conf; do
+        load_file_policy "$project" "$project/$selected"
+        compose_machine_environment editor.example
+        printf '%s\n' "${FRONTEND_ENVIRONMENT[@]}" | grep '^JAILBOX_CONFIG_' > "$tmp/editor-policy"
+        cmp "$tmp/headless-policy" "$tmp/editor-policy"
+    done
+)
+printf 'PASS: editor switch fixtures compose equivalent machine policy\n'
+
 # A network can disappear between listing and inspection. Only confirmed
 # absence permits continuing to another network with the required subnet.
 LOG_DIR="$tmp/logs"

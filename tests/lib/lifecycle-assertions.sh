@@ -17,12 +17,13 @@ lifecycle_require_fault_coverage() {
     done <<< "$requirements"
 }
 
-# Normalize only allocation suffixes, retaining the operation and its operands.
-# Staging file and directory names vary between otherwise identical fixtures,
-# and forwarding start receives the newly created container's random ID.
+# Normalize only fresh allocation identities, retaining the operation and
+# its other operands. Staging names, the container ID used by forwarding
+# start, and the home setup generation vary between otherwise identical fixtures.
 lifecycle_event_identity() {
     sed -E 's/(\.ssh-generation\.|gitconfig\.tmp\.|\.home-setup-complete\.|\.gitrelay-)[[:alnum:]]+/\1ALLOCATED/g
-        s/^(jailbox-core [^ ]+ start [^ ]+ )[0-9a-f]{64}( |$)/\1CONTAINER\2/'
+        s/^(jailbox-core [^ ]+ start [^ ]+ )[0-9a-f]{64}( |$)/\1CONTAINER\2/
+        /^podman volume create /s/( --label jailbox\.home-generation=)[0-9a-f]{64}( |$)/\1GENERATION\2/'
 }
 
 # Also blank what legitimately differs between workers: the fixture directory,

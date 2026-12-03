@@ -98,7 +98,7 @@ editor_reopen() {
 }
 
 editor_policy_fixture() {
-    printf 'DEV_IMAGE=%s\nEDITOR=%s\nEGRESS_ALLOW=%s\nREADONLY_PATHS=%s\n' "$2" "$3" "$4" "$5" > "$1"
+    printf 'DEV_IMAGE=%s\nEDITOR=%s\nEGRESS_ALLOW=%s\nPROTECTION_ANCHORS=%s\n' "$2" "$3" "$4" "$5" > "$1"
 }
 
 verify_editor_workflows() {
