@@ -2,8 +2,8 @@
 
 The frontend uses the public CLI as a consumer. This map identifies existing
 coverage and the integration cases added during its closing verification;
-it does not introduce a fifth gate. A listed test is coverage, not a claim that
-a platform or complete gate has passed. Run results belong in the handoff.
+it does not introduce a separate frontend gate. A listed test is coverage, not
+a claim that a platform or complete gate has passed. Run results belong in the handoff.
 
 ## Portable contracts
 
@@ -93,9 +93,9 @@ is not implemented by jailbox and needs no duplicate consumer fixture here.
 
 ## Release verification
 
-Release acceptance requires all five complete gates against the final tree,
-including the separate VS Code and VSCodium editor jobs. Runtime and matrix
-require Linux and Podman; editor also needs its selected editor and a display
+Release acceptance requires all six complete gates against the final tree,
+including the separate VS Code and VSCodium editor jobs. Runtime, matrix and
+relay require Linux and Podman; editor also needs its selected editor and a display
 or Xvfb. Portable simulations cannot establish these results. Run outcomes,
 revision identity, environment limitations, and local evidence locations belong
 in the handoff, not this coverage inventory.

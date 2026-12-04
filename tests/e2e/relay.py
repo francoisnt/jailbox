@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Run the independent relay image preparation or end-to-end fixture suite."""
+import argparse
+import os
+from pathlib import Path
+import signal
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from relay_fixture import FixtureError, Interrupted, RelayFixture, ServerRepository, SIGNALS, write_file
+from relay_retained import REF_FORMAT, exercise_retained, host_snapshot, same_host
+from relay_cancellation import exercise_cancellation
+from relay_additional import (exercise_transports, exercise_project_config, exercise_push_rules,
+                              exercise_remotes, exercise_review, exercise_collision, exercise_uninstall)
+
+
+def smoke(fixture):
+    project = fixture.new_project("smoke")
+    write_file(project / "README", "relay fixture\n", 0o644)
+    fixture.git("add", "README", cwd=project)
+    fixture.git("commit", "-m", "Fixture", cwd=project)
+    base = fixture.git("rev-parse", "HEAD", cwd=project).stdout.strip()
+    fixture.git("remote", "add", "origin", fixture.ssh_url, cwd=project)
+    fixture.git("remote", "add", "https-fixture", fixture.https_url, cwd=project)
+    fixture.git("push", "-u", "origin", "main", cwd=project, timeout=30)
+    fixture.git("push", "https-fixture", "main", cwd=project, timeout=30)
+    repositories = (ServerRepository("ssh", "/srv/git/upstream.git", fixture.ssh_url),
+                    ServerRepository("https", "/srv/git/upstream.git", fixture.https_url))
+
+    def upstream_refs():
+        return tuple(fixture.server_git(repo, "for-each-ref", f"--format={REF_FORMAT}").stdout for repo in repositories)
+
+    def assert_remote(remote):
+        result = fixture.git("ls-remote", remote, "refs/heads/main", cwd=project, timeout=15)
+        if result.stdout.strip() != f"{base}\trefs/heads/main":
+            raise FixtureError(f"unexpected server ref for {remote}")
+
+    assert_remote("origin")
+    assert_remote("https-fixture")
+    host, remote = host_snapshot(fixture, project), upstream_refs()
+    fixture.run("ssh-add", "-D")
+    rejected = fixture.git("ls-remote", "origin", cwd=project, timeout=15, check=False)
+    if rejected.returncode == 0 or "Permission denied (publickey)" not in rejected.stderr:
+        raise FixtureError("SSH remote did not refuse absent agent credential")
+    same_host(host, host_snapshot(fixture, project))
+    if upstream_refs() != remote:
+        raise FixtureError("refused SSH authentication changed server refs")
+    fixture.load_ssh_key()
+    assert_remote("origin")
+    fixture.store.unlink()
+    rejected = fixture.git("ls-remote", "https-fixture", cwd=project, timeout=15, check=False)
+    if rejected.returncode == 0 or not any(message in rejected.stderr for message in
+                                           ("could not read Username", "Authentication failed")):
+        raise FixtureError("HTTPS remote did not refuse absent helper credential")
+    same_host(host, host_snapshot(fixture, project))
+    if upstream_refs() != remote:
+        raise FixtureError("refused HTTPS authentication changed server refs")
+    fixture.restore_https_credential()
+    assert_remote("https-fixture")
+
+    exercise_transports(fixture, project, repositories)
+
+
+def run_fixture(fixture, prepare_only):
+    status = 0
+    try:
+        fixture.setup()
+        if prepare_only:
+            fixture.case("prepare development and Git server images", fixture.prepare)
+        else:
+            fixture.case("install checkout", fixture.install)
+            fixture.case("start SSH server and agent", fixture.setup_ssh)
+            fixture.case("start HTTPS server and credential helper", fixture.setup_https)
+            fixture.audit_auth = True
+            fixture.case("authenticated host and sandbox transports", lambda: smoke(fixture))
+            fixture.case("retained runtime relay contract", lambda: exercise_retained(fixture))
+            fixture.case("relay transfer interruption", lambda: exercise_cancellation(fixture))
+            fixture.case("conditional HTTPS credentials and hook ownership", lambda: exercise_project_config(fixture))
+            fixture.case("history rewriting and push opt-ins", lambda: exercise_push_rules(fixture))
+            remotes = fixture.case("remote refresh and retained clone", lambda: exercise_remotes(fixture))
+            review = fixture.case("host review, pruning and linked worktree", lambda: exercise_review(fixture))
+            fixture.case("user-owned review remote collision", lambda: exercise_collision(fixture))
+            fixture.case("uninstall decline and confirmation", lambda: exercise_uninstall(fixture, (remotes, review)))
+        fixture.check_interruption()
+    except Exception as error:
+        status = error.status if isinstance(error, Interrupted) else 1
+        fixture.log(f"FAIL: {type(error).__name__}: {error}")
+    finally:
+        if not status and fixture.interruption:
+            status = 128 + fixture.interruption
+        try:
+            if not fixture.cleanup(status != 0) and status == 0:
+                status = 1
+        except Exception as error:
+            fixture.log(f"Cleanup failed: {type(error).__name__}: {error}")
+            status = status or 1
+    if not status and fixture.interruption:
+        status = 128 + fixture.interruption
+    return status
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--log-dir", type=Path, required=True)
+    parser.add_argument("--prepare-only", action="store_true")
+    args = parser.parse_args()
+    fixture = RelayFixture(args.log_dir, os.environ.copy())
+    for sig in SIGNALS:
+        signal.signal(sig, fixture.interrupted)
+    return run_fixture(fixture, args.prepare_only)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

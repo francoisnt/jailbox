@@ -36,6 +36,7 @@ export GITHUB_ACTIONS=false
 mkdir -p "$tmp/tree/tests/lib" "$tmp/tree/tests/integration" "$tmp/tree/tests/e2e" "$tmp/bin"
 cp "$ROOT/tests/run" "$tmp/tree/tests/run"
 cp "$ROOT/tests/lib/logging.sh" "$tmp/tree/tests/lib/"
+cp "$ROOT/tests/lib/gates.sh" "$tmp/tree/tests/lib/"
 cp "$ROOT/tests/lib/portable-pool.sh" "$ROOT/tests/lib/run-suite.py" "$tmp/tree/tests/lib/"
 mkdir -p "$tmp/tree/scripts/lib"
 cp "$ROOT/scripts/lib/"{process-pool,worker-resources}.sh "$tmp/tree/scripts/lib/"
@@ -60,11 +61,21 @@ chmod 755 "$tmp/bin/go"
 printf '#!/bin/bash\nexit 0\n' > "$tmp/bin/podman"
 chmod +x "$tmp/bin/podman"
 cp "$tmp/bin/podman" "$tmp/bin/setsid"
+for tool in ssh ssh-agent ssh-add ssh-keygen openssl; do
+    cp "$tmp/bin/podman" "$tmp/bin/$tool"
+done
+cat > "$tmp/bin/git" <<'GIT'
+#!/bin/bash
+[[ "$*" = --version ]] || exit 1
+printf '%s\n' "${FIXTURE_GIT_VERSION:-git version 2.34.0}"
+exit "${FIXTURE_GIT_STATUS:-0}"
+GIT
+chmod 755 "$tmp/bin/git"
 # The dispatcher fixture models a Linux host even in the macOS portable gate.
 # shellcheck disable=SC2016 # The fixture expands its own environment.
 printf '#!/bin/bash\nprintf "%%s\\n" "${FIXTURE_HOST_OS:-Linux}"\n' > "$tmp/bin/uname"
 chmod 755 "$tmp/bin/uname"
-for suite in integration/build-checkout integration/wrapper-images integration/lifecycle-state e2e/headless; do
+for suite in integration/build-checkout integration/wrapper-images integration/lifecycle-state e2e/headless e2e/relay; do
     # shellcheck disable=SC2016 # Generated fixture expands its own environment.
     printf '#!/bin/bash\nprintf "%%s|%%s\\n" "%s" "$*" >> "$SUITE_TRACE"\n[[ ${FIXTURE_FAILED_SUITE:-} != "%s" ]]\n' \
         "$suite" "$suite" > "$tmp/tree/tests/$suite.sh"
@@ -73,6 +84,7 @@ export SUITE_TRACE="$tmp/suites"
 for option in --help -h; do
     bash "$tmp/tree/tests/run" "$option" > "$tmp/help"
     grep -Fxq 'Usage: run [dev [SUITE ...]|GATE ...]' "$tmp/help" || fail 'help usage missing'
+    grep -Eq '^  relay +Prepare test images' "$tmp/help" || fail 'relay help missing'
     if grep -q '^\[' "$tmp/help"; then fail 'help contains timestamps'; fi
     [[ ! -s "$SUITE_TRACE" ]] || fail 'help executed a suite'
 done
@@ -85,7 +97,18 @@ PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" matrix > "$tmp/output"
 printf 'scripts/build-programs|--local\nintegration/wrapper-images|--prepare-only debian\nintegration/lifecycle-state|\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'matrix must prepare only its images and run its own assertions'
 : > "$SUITE_TRACE"
+PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" relay > "$tmp/output"
+printf 'scripts/build-programs|--local\ne2e/relay|--prepare-only\ne2e/relay|\n' > "$tmp/expected"
+cmp "$tmp/expected" "$SUITE_TRACE" || fail 'relay must prepare its own images and run its own assertions'
+: > "$SUITE_TRACE"
+if PATH="$tmp/bin:$PATH" FIXTURE_FAILED_SUITE=e2e/relay bash "$tmp/tree/tests/run" relay > "$tmp/output" 2>&1; then
+    fail 'relay accepted failed image preparation'
+fi
+printf 'scripts/build-programs|--local\ne2e/relay|--prepare-only\n' > "$tmp/expected"
+cmp "$tmp/expected" "$SUITE_TRACE" || fail 'relay ran after failed image preparation'
+: > "$SUITE_TRACE"
 if PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime-full > "$tmp/output" 2>&1; then fail 'removed runtime-full alias accepted'; fi
+grep -Eq 'unknown test gate: runtime-full .*relay' "$tmp/output" || fail 'gate error omitted relay'
 [[ ! -s "$SUITE_TRACE" ]] || fail 'suite ran before option validation'
 pass 'runtime and matrix own separate assertions; matrix prepares its own images'
 if PATH="$tmp/bin:$PATH" FIXTURE_BUILD_STATUS=42 bash "$tmp/tree/tests/run" runtime > "$tmp/output" 2>&1; then
@@ -112,7 +135,7 @@ pass 'CI gate summary and compact UTC console timestamps'
 : > "$SUITE_TRACE"
 
 
-# The default dispatch includes every gate once, with matrix before editor.
+# The default dispatch includes every gate once, with relay last.
 mkdir -p "$tmp/tree/scripts" "$tmp/tree/tests/unit" "$tmp/tree/tests/harness/parallel" "$tmp/tree/tests/harness/exclusive" "$tmp/tree/tests/portable" "$tmp/tree/tests/ci"
 for suite in scripts/lint scripts/check-go scripts/gen-tested-matrix scripts/gen-public-api tests/portable/smoke tests/e2e/editor-smoke tests/ci/check-minimum-git; do
     # shellcheck disable=SC2016 # Generated fixture expands its own environment.
@@ -165,6 +188,9 @@ integration/lifecycle-state|
 scripts/build-programs|--local
 integration/wrapper-images|--prepare-only debian fedora
 tests/e2e/editor-smoke|
+scripts/build-programs|--local
+e2e/relay|--prepare-only
+e2e/relay|
 EXPECTED
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'default gate order or suite ownership'
 : > "$SUITE_TRACE"
@@ -178,7 +204,34 @@ if PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code BASH_ENV="$tmp/mis
     bash "$tmp/tree/tests/run" > "$tmp/output" 2>&1; then fail 'missing matrix prerequisite accepted'; fi
 grep -Fq 'setsid is required for the matrix gate' "$tmp/output" || fail 'missing prerequisite diagnosis'
 [[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before matrix prerequisite validation'
-pass 'all five gates run once in order and prerequisites fail before any suite'
+cat > "$tmp/missing-relay-tool" <<'ENVIRONMENT'
+command() {
+    if [[ "$*" = "-v $FIXTURE_MISSING_TOOL" ]]; then return 1; fi
+    builtin command "$@"
+}
+ENVIRONMENT
+for tool in podman git ssh ssh-agent ssh-add ssh-keygen openssl; do
+    if PATH="$tmp/bin:$PATH" FIXTURE_MISSING_TOOL="$tool" BASH_ENV="$tmp/missing-relay-tool" \
+        bash "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then fail "missing relay prerequisite $tool accepted"; fi
+    grep -Fq "$tool is required for the relay gate" "$tmp/output" || fail 'missing relay prerequisite diagnosis'
+    [[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before relay prerequisite validation'
+done
+if PATH="$tmp/bin:$PATH" FIXTURE_HOST_OS=Darwin bash "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
+    fail 'non-Linux relay host accepted'
+fi
+grep -Fq 'Linux is required for the relay gate' "$tmp/output" || fail 'missing relay OS diagnosis'
+[[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before relay OS validation'
+if PATH="$tmp/bin:$PATH" FIXTURE_GIT_VERSION='git version 2.33.9' bash "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
+    fail 'unsupported relay Git version accepted'
+fi
+grep -Fq 'host Git 2.34 or newer is required for the relay gate' "$tmp/output" || fail 'missing relay Git version diagnosis'
+[[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before relay Git version validation'
+if PATH="$tmp/bin:$PATH" FIXTURE_GIT_STATUS=42 bash "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
+    fail 'failed relay Git version probe accepted'
+fi
+grep -Fq 'could not determine host Git version for the relay gate' "$tmp/output" || fail 'missing relay Git probe diagnosis'
+[[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran after failed relay Git version probe'
+pass 'all six gates run once in order and prerequisites fail before any suite'
 
 # The minimum-Git check runs just in the current-Bash Linux CI job.
 for host_os in Linux Darwin; do

@@ -614,7 +614,7 @@ of these certifies attachment health.
 CI runs portable tests on Linux and macOS: shell and CLI contracts, configuration,
 packaging, and installation. These tests use simulated engine/transport behavior
 where needed; they do not start a real Podman container or attach a real editor.
-The runtime, lifecycle matrix, and editor gates run on Linux hosts only. The
+The runtime, lifecycle matrix, editor, and relay gates run on Linux hosts only. The
 container OS/editor combinations below describe that Linux-host coverage.
 
 The limitation comes from the available CI infrastructure. Linux hosts can run
@@ -667,5 +667,8 @@ or `error` for a check that could not finish. Earlier canary results are
 available in the [historical master records](https://github.com/francoisnt/jailbox/blob/compatibility/master.csv).
 macOS coverage remains limited to portable contracts and release installation.
 
-See the [manual Git relay smoke check](https://github.com/francoisnt/jailbox/blob/master/tests/core-verification.md#manual-git-relay-verification)
-for additional developer verification, separate from CI coverage.
+The Linux relay gate tests authenticated Git transfers, credential isolation,
+publication policy, host review and recovery with disposable SSH and HTTPS
+servers. See the [relay coverage inventory](https://github.com/francoisnt/jailbox/blob/master/tests/core-verification.md#git-relay-coverage)
+for CI test scope. The [manual Git relay smoke check](https://github.com/francoisnt/jailbox/blob/master/tests/core-verification.md#manual-git-relay-verification)
+records separate evidence from a real provider.

@@ -20,7 +20,9 @@ install_base_tools() {
         ca-certificates
         curl
         fuse-overlayfs
+        git
         openssh-client
+        openssl
         podman
         python3
         shellcheck

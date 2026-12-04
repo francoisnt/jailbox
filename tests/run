@@ -9,8 +9,9 @@
 #   runtime   Checkout installation, container security and headless CLI tests
 #   matrix    Full lifecycle state and interruption matrix
 #   editor    Real VS Code/VSCodium Remote SSH and task execution
+#   relay     End-to-end Git relay and authentication tests
 #
-# Naming no gate runs all five in order. Prerequisites for every selected gate
+# Naming no gate runs all six in order. Prerequisites for every selected gate
 # are checked before any suite runs, so a missing dependency fails immediately
 # instead of after a long gate.
 set -euo pipefail
@@ -20,7 +21,8 @@ JAILBOX_DIR="$(dirname "$SCRIPT_DIR")"
 # shellcheck source=tests/lib/logging.sh
 source "$SCRIPT_DIR/lib/logging.sh"
 
-ALL_GATES=(lint portable runtime matrix editor)
+# shellcheck source=tests/lib/gates.sh
+source "$SCRIPT_DIR/lib/gates.sh" || exit 1
 
 SUITES_PASSED=0
 SUITES_FAILED=0
@@ -106,15 +108,19 @@ print_summary() {
     fi
 }
 
-gate_selected() {
-    local gate
-
-    for gate in "${GATES[@]}"; do
-        if [[ "$gate" == "$1" ]]; then
+gate_list_contains() {
+    local wanted=$1 gate
+    shift
+    for gate in "$@"; do
+        if [[ "$gate" == "$wanted" ]]; then
             return 0
         fi
     done
     return 1
+}
+
+gate_selected() {
+    gate_list_contains "$1" "${GATES[@]}"
 }
 
 # Refuse a run that cannot finish before spending time on its first gate. The
@@ -143,6 +149,21 @@ require_gate_prerequisites() {
         for tool in podman setsid ssh ssh-keygen git; do
             command -v "$tool" >/dev/null 2>&1 || die "$tool is required for the matrix gate"
         done
+    fi
+    if gate_selected relay; then
+        local tool version host_os
+        host_os=$(uname -s) || die "could not determine host OS for the relay gate"
+        [[ "$host_os" = Linux ]] || die "Linux is required for the relay gate"
+        for tool in podman git ssh ssh-agent ssh-add ssh-keygen openssl; do
+            command -v "$tool" >/dev/null 2>&1 || die "$tool is required for the relay gate"
+        done
+        # Match the product's minimum (gitrelay.supportedGitVersion). The Go
+        # implementation is not available yet: preflight precedes all builds.
+        version=$(git --version) || die "could not determine host Git version for the relay gate"
+        if ! [[ $version =~ ^git\ version\ ([0-9]+)\.([0-9]+)(\.|[[:space:]]|$) ]] ||
+            ! ((10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 34))); then
+            die "host Git 2.34 or newer is required for the relay gate"
+        fi
     fi
     if gate_selected editor; then
         command -v podman >/dev/null 2>&1 || die "podman is required for the editor gate"
@@ -245,6 +266,11 @@ run_gate() {
                 bash "$SCRIPT_DIR/integration/wrapper-images.sh" --prepare-only "${editor_stages[@]}"
             run_suite "system/editor" bash "$SCRIPT_DIR/e2e/editor-smoke.sh"
             ;;
+        relay)
+            run_suite "relay-image-preparation" bash "$SCRIPT_DIR/e2e/relay.sh" --prepare-only
+            run_suite "system/relay" bash "$SCRIPT_DIR/e2e/relay.sh"
+            ;;
+        *) die "no implementation for test gate: $1" ;;
     esac
 }
 
@@ -269,6 +295,7 @@ Test gates:
   runtime   Checkout installation, wrapper/container security and headless CLI tests
   matrix    Full lifecycle state and interruption matrix with required image preparation
   editor    Build test images and verify a real Remote SSH editor session and task
+  relay     Prepare test images and verify end-to-end Git relay and authentication
 EOF
 }
 
@@ -292,10 +319,8 @@ else
         exit 0
     else
         for gate in "$@"; do
-            case "$gate" in
-                lint|portable|runtime|matrix|editor) ;;
-                *) die "unknown test gate: $gate (expected lint, portable, runtime, matrix, or editor)" ;;
-            esac
+            gate_list_contains "$gate" "${ALL_GATES[@]}" ||
+                die "unknown test gate: $gate (expected one of: ${ALL_GATES[*]})"
             gate_selected "$gate" && die "duplicate test gate: $gate"
             GATES+=("$gate")
         done

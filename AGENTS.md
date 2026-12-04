@@ -50,8 +50,8 @@ run to finish.
 - `src/host/`: host-side orchestration modules sourced by `jailbox`.
 - `src/container/`: wrapper/proxy image files and container-side scripts.
 - `scripts/`: repository, release, and generated-file tooling.
-- `tests/`: unit, distribution, runtime, and editor tests.
-- `.github/workflows/test-gates.yml`: reusable definition of the five CI gates.
+- `tests/`: unit, distribution, runtime, editor, and relay tests.
+- `.github/workflows/test-gates.yml`: reusable definition of the six CI gates.
 - `src/public-api.sh`: canonical public configuration keys and CLI flags.
 
 Commands, flags, and configuration-key membership must come from
@@ -146,8 +146,13 @@ remain relative to the executable. Keep both layouts covered by tests.
   in Go where an existing component fits, and keep Bash changes to thin
   wiring. Do not migrate unrelated existing Bash as part of a focused
   change. Shell tests may continue to exercise the wiring; keep them lean.
-- Use Bash for `src/jailbox`, `src/host/`, `scripts/`, and tests. Preserve
-  `set -euo pipefail` in executable Bash scripts.
+- Use Bash for `src/jailbox` and `src/host/`. Preserve `set -euo pipefail`
+  in executable Bash scripts.
+- Write new tests and repository tooling that jailbox does not ship
+  (`tests/`, `scripts/`) in Python, using only the standard library. Keep
+  small changes to existing Bash tests and tools in Bash; convert one to
+  Python only when a change already rewrites much of it. Shipped Bash keeps
+  tests that run real Bash at its supported versions.
 - Host modules and the portable gate require Bash 4.4 or newer. The `src/jailbox`
   entrypoint before its version guard must remain parseable by macOS Bash 3.2,
   and `src/install.sh` must remain compatible with Bash 3.2.
@@ -282,7 +287,7 @@ at the lowest useful layer and ensure the README threat model stays accurate.
 
 ## Test gates
 
-There are five primary test gates:
+There are six primary test gates:
 
 ```bash
 tests/run lint
@@ -290,20 +295,21 @@ tests/run portable
 tests/run runtime
 tests/run matrix
 tests/run editor
+tests/run relay
 ```
 
 `matrix` owns the full lifecycle state and interruption matrix. It prepares
 its required images independently; `runtime` owns checkout installation with
 real Podman, container security and the headless CLI system test.
 
-`tests/run` with no argument runs those same five gates in order and stops at
+`tests/run` with no argument runs those same six gates in order and stops at
 the first failing suite. It validates every selected gate's prerequisites
 before the first suite, so an environment missing Podman, an editor, or a
 display fails immediately instead of after the earlier gates.
 
 Keep platform coverage claims explicit and evidence-based. macOS CI runs portable
-tests and release installs. Runtime, matrix, and editor CI run on Linux. Explain
-the hosted Mac virtualization limitation in user documentation, and do not
+tests and release installs. Runtime, matrix, editor, and relay CI run on Linux.
+Explain the hosted Mac virtualization limitation in user documentation, and do not
 present portable tests, Linux results, or Intel results as Apple Silicon runtime
 verification. Record actual checks and platform/tool versions before claiming
 manual Mac coverage; distinguish a smoke check from a full gate.
@@ -324,6 +330,11 @@ manual Mac coverage; distinguish a smoke check from a full gate.
   gate exclusively owns the editor-independent wrapper/container security
   contract and its negative image cases. Requires Podman, an editor, and a
   display or Xvfb.
+- `relay`: end-to-end Git relay interaction between the host, sandbox and
+  disposable SSH and HTTPS Git servers. Prepares its own images. Requires
+  Linux, Podman, Git 2.34 or newer, SSH client and agent tools, OpenSSL, and
+  the common Python and Go prerequisites. No host SSH or web server or editor
+  is needed.
 
 Keep editor-gate assertions focused on editor integration: actual editor
 attachment, isolated settings, bootstrap, and reopen/switch behavior. Core SSH,
@@ -332,6 +343,9 @@ or matrix. Editor tests rely on public core readiness checks rather than
 duplicate those assertions; a dependency failure can still fail an editor test.
 Portable coverage includes frontend, core, and shared-product contracts within
 one gate. Preserve core coverage when moving or removing duplicate assertions.
+The matrix keeps relay lifecycle and interruption checks, editor keeps relay
+behavior inside VS Code and VSCodium, and portable keeps the Go relay transport
+and policy tests.
 
 Product and release behavior tests belong in `tests/unit/` and run in a
 bounded parallel pool. Keep their mutable fixtures isolated; do not depend on
@@ -355,15 +369,16 @@ compilation, and ShellCheck of staged, unstaged, and untracked shell files using
 worktree contents. Full ShellCheck and portable coverage
 belong to CI; do not run full portable routinely after each local change.
 `tests/run dev attachment exec` adds named product or harness suites to the fast defaults;
-this is partial coverage, not a fifth acceptance gate. Full portable still
+this is partial coverage, not an acceptance gate. Full portable still
 includes every discovered product and harness suite. Repeat affected checks
 when subsequent changes or failures invalidate their results.
-The five gates run in CI, not locally. Do not run `tests/run lint`, `portable`,
-`runtime`, `matrix`, or `editor` (or bare `tests/run`) unless the user
+The six gates run in CI, not locally. Do not run `tests/run lint`, `portable`,
+`runtime`, `matrix`, `editor`, or `relay` (or bare `tests/run`) unless the user
 explicitly asks. In the handoff, name the gates whose CI results the change
 depends on, for example `runtime` for host, container, SSH, mount, network, or
-lifecycle changes, `matrix` for lifecycle or matrix changes, and `editor` for
-editor integration changes.
+lifecycle changes, `matrix` for lifecycle or matrix changes, `editor` for
+editor integration changes, and `relay` for relay, transport and credential
+changes.
 
 Permission-sensitive test fixtures must explicitly set the permissions required
 by their scenario rather than inherit the caller's umask. Verify relevant
@@ -393,18 +408,19 @@ new test scripts cannot silently escape ShellCheck.
   tests the commit. Releases use committed pins and stop if a tracked pin is
   outdated or its latest version cannot be verified.
 - Every push to `dev` and every pull request runs lint, portable, runtime,
-  matrix, and editor (both VS Code and VSCodium), always with the full matrix.
+  matrix, editor (both VS Code and VSCodium), and relay, always with the full
+  matrix.
   Merging into `master` adds no post-merge run. The matrix runs as eight CI
   shards, and a final coverage job proves from every shard's logs that they
   ran the complete matrix. Auto-merge is limited to verified
-  Dependabot patch/minor GitHub Actions updates after all five gates pass; major
+  Dependabot patch/minor GitHub Actions updates after all six gates pass; major
   updates require manual review. Enforce the combined PR gates status and an
   up-to-date branch in GitHub branch protection or rulesets, without bypasses.
   Configure these requirements before removing post-merge checks or activating
   auto-merge.
-- Releases use all five gates, always with the
-  full matrix: lint, portable, runtime, matrix, editor. The daily check of the
-  newest release runs only the editor gate, from that release's
+- Releases use all six gates, always with the
+  full matrix: lint, portable, runtime, matrix, editor, relay. The daily check
+  of the newest release runs only the editor gate, from that release's
   `tests/ci/editor-gate.sh`.
   Run fresh gates on the exact release commit with the Go version used to
   build the package.
@@ -475,7 +491,7 @@ it happens.
   rewrites. When restructuring is needed, move existing text with minimal
   rewording and limit other edits to what the requested change requires.
 - The current machine-boundary series is one release unit: no release occurs
-  until all its plans are implemented and all five test gates pass. Work may
+  until all its plans are implemented and all six test gates pass. Work may
   depend on later plans when dependencies and remaining integration are
   explicitly tracked and accounted for, and all test gates continue to pass.
   Do not require temporary compatibility behavior solely for unreleased

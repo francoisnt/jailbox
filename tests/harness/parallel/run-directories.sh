@@ -6,6 +6,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/tests/lib"
 cp "$ROOT/tests/lib/logging.sh" "$tmp/tests/lib/"
+cp "$ROOT/tests/lib/gates.sh" "$tmp/tests/lib/"
+# shellcheck source=tests/lib/gates.sh
+source "$ROOT/tests/lib/gates.sh"
+[[ ${ALL_GATES[*]} = *' relay' ]]
 # Keep the actual argument parsing, logging entrypoint and gate loop. Other
 # harness suites cover prerequisites and the individual gate implementations.
 # shellcheck disable=SC2016 # Variables expand when the generated runner executes.
@@ -20,7 +24,7 @@ run_gate() {\
 }' "$ROOT/tests/run" > "$tmp/tests/run"
 
 run_count() { find "$tmp/testlog" -mindepth 1 -maxdepth 1 -type d | wc -l; }
-for selection in runtime 'runtime matrix' ''; do
+for selection in relay 'runtime matrix' ''; do
     # Intentional splitting supplies the requested gate list.
     # shellcheck disable=SC2086
     bash "$tmp/tests/run" $selection > "$tmp/output"
@@ -31,9 +35,9 @@ for run in "$tmp"/testlog/*; do
     [[ ${run##*/} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}\.[0-9]{3}Z$ ]]
     order=$(paste -sd ' ' "$run/order")
     case "$order" in
-        runtime) single=1 ;;
+        relay) single=1 ;;
         'runtime matrix') mixed=1 ;;
-        'lint portable runtime matrix editor') all=1 ;;
+        "${ALL_GATES[*]}") all=1 ;;
         *) exit 1 ;;
     esac
     while IFS= read -r gate; do [[ -f "$run/$gate/fixture/output" ]]; done < "$run/order"

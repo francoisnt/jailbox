@@ -156,8 +156,10 @@ cleanup_wrapper_stage() {
     rm -rf "$sshd_runtime_dir"
     rm -rf "$project_dir"
     rm -rf "$build_context"
-    podman stop "$ctr" >/dev/null 2>&1 || true
-    podman rm "$ctr" >/dev/null 2>&1 || true
+    if [[ "$PREPARE_ONLY" = false ]]; then
+        podman stop "$ctr" >/dev/null 2>&1 || true
+        podman rm "$ctr" >/dev/null 2>&1 || true
+    fi
     test_phase_end "$status" || true
 }
 
@@ -203,8 +205,10 @@ run_case() {
     echo ""
     echo "── $stage (user: jailbox, port: $port) ──────────────────────────────"
 
-    podman stop "$ctr" 2>/dev/null || true
-    podman rm   "$ctr" 2>/dev/null || true
+    if [[ "$PREPARE_ONLY" = false ]]; then
+        podman stop "$ctr" 2>/dev/null || true
+        podman rm   "$ctr" 2>/dev/null || true
+    fi
 
     test_phase_begin dev-image-build || return 1
     # Build test dev image

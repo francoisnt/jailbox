@@ -5,6 +5,8 @@ workflow=${1:-"$ROOT/.github/workflows/release.yml"}
 canary=${2:-"$ROOT/.github/workflows/release-check.yml"}
 gates=${3:-"$ROOT/.github/workflows/test-gates.yml"}
 pr_checks="$ROOT/.github/workflows/pr-checks.yml"
+# shellcheck source=tests/lib/gates.sh
+source "$ROOT/tests/lib/gates.sh"
 
 job() { awk -v job="  $2:" '$0 == job {found=1; next} found && /^  [[:alnum:]_-]+:/ {exit} found' "$1"; }
 
@@ -50,6 +52,19 @@ grep -Fxq '        run: bash tests/run lint' <<< "$lint_job"
 grep -Fq 'path: testlog/shellcheck-cache/success' <<< "$lint_job"
 portable_job=$(job "$gates" portable)
 if grep -Fq 'shellcheck-cache' <<< "$portable_job"; then exit 1; fi
+# Relay is mandatory on Linux and needs neither editor nor server setup on the host.
+relay_job=$(job "$gates" relay)
+grep -Fxq '    runs-on: ubuntu-24.04' <<< "$relay_job"
+grep -Fxq '    needs: go-version' <<< "$relay_job"
+if grep -Eq '^    if:' <<< "$relay_job"; then exit 1; fi
+[[ $(grep -cE '^        if:' <<< "$relay_job") = 1 ]]
+grep -Fxq '        run: bash tests/ci/capture-step.sh relay setup-host bash tests/ci/setup-linux.sh' <<< "$relay_job"
+grep -Fxq '        run: bash tests/run relay' <<< "$relay_job"
+relay_upload=$(awk '/^      - name: Upload relay logs$/{found=1; next} found && /^      - /{exit} found' <<< "$relay_job")
+grep -Fxq '        if: always()' <<< "$relay_upload"
+grep -Fq '        uses: actions/upload-artifact@' <<< "$relay_upload"
+grep -Fxq '          name: relay-logs' <<< "$relay_upload"
+grep -Fxq '            testlog/*/relay/' <<< "$relay_upload"
 if grep -Fq 'matrix-scope' "$gates" "$pr_checks"; then exit 1; fi
 # shellcheck disable=SC2016 # Literal GitHub Actions expression.
 grep -Fq 'JAILBOX_LIFECYCLE_SHARD: ${{ matrix.shard }}/8' "$gates"
@@ -71,8 +86,13 @@ for file in "$workflow" "$gates"; do
 done
 # shellcheck disable=SC2016 # Match the workflow expression literally.
 resolved='${{ needs.go-version.outputs.version }}'
-[[ $(grep -cF "go-version: $resolved" "$gates") = 5 ]]
-[[ $(grep -cFx '    needs: go-version' "$gates") = 5 ]]
+for gate in "${ALL_GATES[@]}"; do
+    gate_job=$(job "$gates" "$gate")
+    grep -Fxq '    needs: go-version' <<< "$gate_job"
+    grep -Fxq "          go-version: $resolved" <<< "$gate_job"
+done
+[[ $(grep -cF "go-version: $resolved" "$gates") = "${#ALL_GATES[@]}" ]]
+[[ $(grep -cFx '    needs: go-version' "$gates") = "${#ALL_GATES[@]}" ]]
 # shellcheck disable=SC2016 # Match the workflow command literally.
 grep -Fq 'version=$(bash scripts/go-version.sh "$REQUESTED")' "$gates"
 [[ $(grep -cF "go-version: $resolved" "$workflow") = 1 ]]

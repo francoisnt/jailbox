@@ -10,7 +10,12 @@ if (($# < 2)); then
 fi
 gate=$1 step=$2
 shift 2
-case "$gate" in lint|portable|runtime|matrix|editor) ;; *) exit 2 ;; esac
+# shellcheck source=tests/lib/gates.sh
+source "$ROOT_DIR/tests/lib/gates.sh" || exit 2
+for known_gate in "${ALL_GATES[@]}"; do
+    [[ "$gate" != "$known_gate" ]] || break
+done
+[[ "$gate" = "$known_gate" ]] || exit 2
 [[ "$step" =~ ^[a-z0-9-]+$ ]] || exit 2
 log_dir="$ROOT_DIR/testlog/ci-setup/$gate"
 mkdir -p "$log_dir"

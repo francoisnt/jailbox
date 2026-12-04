@@ -36,6 +36,7 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Interrupted launch/stop/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle-contracts.sh`, fixture snapshots/marker assertions and real recovery remain unchanged |
 | Observer effectiveness and missing coverage | `lifecycle-observer.sh`, `lifecycle-recovery.sh`, `connection-observer.sh`, `exec-observer.sh`, `shell-observer.sh`, `lifecycle-matrix.sh`, `lifecycle-pool.sh`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
 | Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Portable declaration/dispatch/boundary/distribution suites, `core-layout.sh`, `bundle-install.sh` |
+| End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
 
 ## Observation workloads
 
@@ -72,8 +73,8 @@ work avoided. The 150-case sample needs a new baseline or an exact shared-work
 comparison because its recovery workload changed.
 
 Acceptance requires portable coverage on Linux, macOS, and Bash 4.4,
-permission-sensitive checks under both `0022` and `0002`, the runtime and matrix
-gates, and both real editor clients. Coverage listed here is not a claim that a
+permission-sensitive checks under both `0022` and `0002`, the runtime, matrix
+and relay gates, and both real editor clients. Coverage listed here is not a claim that a
 gate or platform passed. Run results, environment limitations, timing evidence,
 and local log locations belong in the handoff.
 
@@ -105,10 +106,45 @@ baselines for this expanded workload. Portable hidden-path and attachment checks
 cover policy/refusal and batched inspection; runtime fixtures build selected
 Containerfiles before masking and assert hidden contents, denied deletion and
 replacement, writable siblings, readable aliases, and unchanged host contents.
-These native-mask fixtures use the relay-off policy. Relay fixtures use ignored
-host-only names, test initial clone separation and ordinary filesystem access
-in normal and maintenance modes, and check publication refusals and forwarding
+These native-mask fixtures use the relay-off policy. The relay gate uses ignored
+host-only names, tests initial clone separation and ordinary filesystem access
+in normal and maintenance modes, and checks publication refusals and forwarding
 mode restrictions.
+
+## Git relay coverage
+
+The Linux relay gate replaces the headless runtime relay cases. It uses public
+jailbox commands, an isolated checkout installation, and disposable SSH and
+HTTPS Git servers with test credentials. Its cases cover:
+
+- Fetch, pull and push over both transports; missing and restored credentials,
+  server rejection, conditional HTTPS configuration and sandbox-only hooks.
+- Credential isolation from the sandbox, diagnostics and logs, and relayed
+  transfers despite an unrelated egress allowlist.
+- Rebase and force-with-lease, stale leases, tag/delete/default-branch force
+  policy, and hold-to-direct publication.
+- Host review of live and stopped branches, pruning, read-only review remotes,
+  linked worktrees, remote-name collisions and missing review helpers.
+- Clone separation, trusted launch inputs, read-only mounts, writable lanes
+  and Git metadata, hidden-path revalidation, and forwarding incompatibility.
+- Publication and review policy in normal and maintenance modes, including
+  exact host-reviewed commits and refusal to publish them to another remote;
+  maintenance Git operations and restored mounts.
+- Large-transfer integrity, terminal cancellation and relay-client
+  disconnection, with independent host-process termination checks.
+- Remote synchronization, reuse, resume, stop/relaunch, retained clone work,
+  clean/fresh clone and uninstall review-remote removal or preservation.
+
+Cases check server refs, host repository state and sandbox results, including
+unchanged state after refusals. Runtime retains direct network denial, proxy
+enforcement and general host-forwarding cancellation. Matrix retains its
+relay lifecycle and interruption checks, editor covers relay behavior within
+both editors, and portable retains the detailed Go transport and policy tests.
+
+Real Git providers, macOS desktop credential helpers and visual editor
+verification remain outside this gate. The manual record below is separate
+evidence, not a substitute for a passing CI gate. Image preparation and case
+timings from the first complete CI run will inform the relay job timeout.
 
 ## Manual Git relay verification
 

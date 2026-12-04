@@ -6,9 +6,12 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/tests/ci" "$tmp/tests/lib"
 cp "$ROOT/tests/ci/capture-step.sh" "$tmp/tests/ci/"
 cp "$ROOT/tests/lib/logging.sh" "$tmp/tests/lib/"
+cp "$ROOT/tests/lib/gates.sh" "$tmp/tests/lib/"
+# shellcheck source=tests/lib/gates.sh
+source "$ROOT/tests/lib/gates.sh"
 capture="$tmp/tests/ci/capture-step.sh"
 
-for gate in lint portable runtime matrix editor; do
+for gate in "${ALL_GATES[@]}"; do
     status=0
     bash "$capture" "$gate" setup bash -c 'printf "setup stdout\n"; printf "setup stderr\n" >&2; exit 42' \
         > "$tmp/console" || status=$?
@@ -17,6 +20,12 @@ for gate in lint portable runtime matrix editor; do
     cmp "$tmp/console" "$log"
     grep -Fq 'setup stdout' "$log"
     grep -Fq 'setup stderr' "$log"
+done
+[[ -f "$tmp/testlog/ci-setup/relay/setup.log" ]]
+for invalid in unknown dev 'lint portable'; do
+    status=0
+    bash "$capture" "$invalid" setup true || status=$?
+    [[ "$status" = 2 ]]
 done
 
 # Inline workflow programs execute with pipefail and retain their diagnostics.

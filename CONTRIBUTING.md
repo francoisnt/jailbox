@@ -74,9 +74,9 @@ the fourth argument for defaults. Keep value-specific checks with the consumer.
 Push ongoing work to `dev`. Open a PR from `dev` into `master` when the
 batch is ready. Use a merge commit so Git records which `dev` commits landed.
 
-Every push to `dev` and every PR runs lint, portable, runtime, matrix, and both
-editor variants through the shared gate workflow, including the full lifecycle
-matrix. The `PR gates` check succeeds only when all five gates succeed. If
+Every push to `dev` and every PR runs lint, portable, runtime, matrix, both
+editor variants, and relay through the shared gate workflow, including the full
+lifecycle matrix. The `PR gates` check succeeds only when all six gates succeed. If
 `master` advances, update the PR branch and let the gates pass again before
 merging. The merge into `master` adds no post-merge run.
 
@@ -122,7 +122,7 @@ git diff
 
 For VSCodium, pass both assignments from its line so the desktop and server
 stay together. The script updates the pins and regenerates the affected files.
-Review and commit each update through the usual workflow. CI runs all five
+Review and commit each update through the usual workflow. CI runs all six
 gates on the commit. Alpine is the base of the egress proxy and Debian is the
 default for `jailbox init`. Fedora provides test coverage.
 
@@ -152,7 +152,7 @@ Development checks report **partial coverage**. They omit full ShellCheck,
 distribution checks, and expensive CLI/infrastructure suites. Run affected
 suites even when excluded from the defaults. CI runs full portable; local full
 portable runs are reserved for explicit requests or a specific failure or coverage
-gap. Applicable runtime, matrix, and editor gates remain required. CI and the
+gap. Applicable runtime, matrix, editor, and relay gates remain required. CI and the
 no-argument `tests/run` still run the same acceptance gates; `dev` is not part
 of that sequence.
 
@@ -169,6 +169,10 @@ and matrix own core SSH, networking, proxy enforcement, and sandbox-security
 assertions; do not repeat those checks in editor tests. Portable combines
 frontend contracts, core contracts, and shared declaration, boundary,
 packaging, and installation checks in one gate.
+Relay owns end-to-end Git relay interaction between the host, sandbox and Git
+servers. Matrix keeps relay lifecycle and interruption checks, editor keeps
+relay behavior inside both editors, and portable keeps the Go relay transport
+and policy tests.
 
 Host orchestration and the portable test gate require Bash 4.4 or newer. On
 macOS, install it with `brew install bash`. The `jailbox` entrypoint remains
@@ -181,7 +185,7 @@ runs, put their Homebrew `libexec/gnubin` directories on `PATH`.
 
 macOS CI runs the portable gate and native release installation checks. Engine and transport doubles in those
 tests verify contracts, not real Podman Machine integration. Runtime, matrix,
-and editor CI jobs run on Linux. Unlike Linux hosts, Macs need a Linux VM to
+editor, and relay CI jobs run on Linux. Unlike Linux hosts, Macs need a Linux VM to
 run Podman containers. GitHub's hosted ARM Mac runners are already VMs and
 cannot start that additional VM. We do not yet have a dedicated Apple Silicon
 runtime CI host. Intel runners would require older Podman versions (Podman 6
@@ -192,11 +196,12 @@ Before claiming Mac runtime coverage, record the exact checks performed, date,
 source revision, macOS version, architecture, Podman client/server versions,
 image digests, and editor/extension versions where applicable. State which
 behaviors were verified and which remain untested. A manual smoke result must
-not be described as a passing full runtime, matrix, or editor gate. Keep the
+not be described as a passing full runtime, matrix, editor, or relay gate. Keep the
 README coverage statement consistent with that evidence.
 
-All five gates require Python 3: lint uses it for its cache key; portable, runtime, and matrix use it for
-bounded pseudoterminal tests, and editor uses it to package the proof extension.
+All six gates require Python 3: lint uses it for its cache key; portable, runtime, and matrix use it for
+bounded pseudoterminal tests, editor uses it to package the proof extension,
+and relay uses it to run the Git server fixtures and cases.
 CI installs Python for those tools. The gates also use the latest Go release of
 the `src/go.mod` series for formatting, analysis, tests, and helper builds. Runtime binaries ship
 with each release.
@@ -222,7 +227,7 @@ Each `tests/run` invocation groups its logs under one
 for example `2026-10-08_02-00-37.123Z`. Gate and suite folders sit underneath it,
 for example `matrix/lifecycle/worker-1/running.up/`.
 `tests/run runtime matrix` runs those gates in the given order under the same
-run directory; `tests/run` groups all five gates there. Direct integration
+run directory; `tests/run` groups all six gates there. Direct integration
 scripts also create dated run directories. Existing logs are not moved.
 
 Editor runs retain each launch's stdout/stderr and native trace logs under
@@ -318,19 +323,25 @@ tests/run portable   # Product/harness tests, packaging, installer lifecycle
 tests/run runtime    # Checkout installation, container security and headless CLI behavior (Podman)
 tests/run matrix     # Full lifecycle state and interruption matrix (Linux + Podman)
 tests/run editor     # Real Remote SSH editor behavior (Podman + GUI/xvfb)
+tests/run relay      # End-to-end Git relay with SSH and HTTPS servers (Linux + Podman)
 ```
 
 For a specific editor, run `JAILBOX_EDITOR=code tests/run editor` or use
 `codium`. This is a test-harness selector: fixtures write the chosen editor to
 file `EDITOR`. Product launches never use `JAILBOX_EDITOR` as an override.
 
-The five gates are independent, self-contained quality gates. Naming no gate
-runs all five in order and stops at the first failing suite; it checks every
-gate's prerequisites before the first suite, so a missing Podman or editor
-fails immediately rather than after the earlier gates. Pushes to `dev`, pull
-requests, and releases run all five gates. The daily check of the newest
+The six gates are independent, self-contained quality gates. Naming no gate
+runs all six in order and stops at the first failing suite; it checks every
+gate's prerequisites before the first suite, so a missing Podman, editor or
+relay prerequisite fails immediately rather than after the earlier gates.
+Pushes to `dev`, pull requests, and releases run all six gates. The daily check of the newest
 release runs only the editor gate. Run `tests/run lint portable` before sending
 a change, plus `tests/run runtime` when Podman is available.
+
+Relay also requires host Git 2.34 or newer, `ssh`, `ssh-agent`, `ssh-add`,
+`ssh-keygen` and OpenSSL. It prepares its own development and Git server
+images and uses disposable credentials and repositories. It needs no host
+SSH or web server, editor, or external Git provider.
 
 The full lifecycle matrix runs on `dev` pushes, PRs, and releases. Each run uses
 eight shards on separate machines. `JAILBOX_LIFECYCLE_SHARD=INDEX/COUNT` runs
@@ -390,7 +401,7 @@ files, symlinks, directories, FIFOs, and a directory with an unsafe mode.
 Sharing relaunch proof changes the 150-case workload.
 Establish a new 150-case baseline or compare exactly shared
 work; identical case names do not make old timings comparable. Samples remain partial coverage, never replacements
-for the five gates.
+for the six gates.
 
 Case labels separate constructed state/command cases, discovery traces,
 targeted failures, and interruption cases numbered within each trace.
@@ -491,8 +502,8 @@ previews the automatic version and allows a higher bump interactively or with
 minimum and the optional highlights. The Release workflow re-selects the
 version and prepares a draft with the notes and assets after validation.
 Publishing the draft creates the version tag at the tested commit.
-Each release runs lint, portable, runtime, the full matrix, and both editors on
-the exact release commit. The gates and versioned package build use the same Go
+Each release runs lint, portable, runtime, the full matrix, both editors, and
+relay on the exact release commit. The gates and versioned package build use the same Go
 release. The workflow validates the package before publication and records the
 tested versions, timestamp, and test-run link. The daily published-release
 editor check has its own test history. See the [version compatibility policy](docs/automation.md#versions-and-releases).

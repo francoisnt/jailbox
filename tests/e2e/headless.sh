@@ -269,8 +269,8 @@ EOF
         return 1
     fi
 
-    # The general headless contract exercises a direct project mount,
-    # including raw container resumes. The dedicated relay phase opts in.
+    # The headless contract exercises a direct project mount, including raw
+    # container resumes. The separate relay gate owns the Git clone contract.
     export JAILBOX_E2E_PROJECT="$project_dir" JAILBOX_CONFIG_GIT_RELAY=off
 
     test_phase_begin initial-launch || return 1
@@ -606,13 +606,6 @@ EOF
             fail 'host forwarding through the real sandbox'
             return 1
         fi
-        test_phase_begin git-relay || return 1
-        if assert_git_relay "$project_dir" "$ctr" "$dev_image" "$log_dir/$stage.git-relay"; then
-            pass 'a Git checkout gets a sandbox clone, a checked relay to its remote and a host review remote'
-        else
-            fail 'Git relay through the real sandbox'
-            return 1
-        fi
     fi
 }
 
@@ -661,251 +654,6 @@ assert_home_setup() (
         fi
         "$JAILBOX_DIR/src/jailbox" stop || return 1
     done
-)
-
-# The project becomes a Git checkout with a host-owned bare remote. Host Git
-# uses a disposable identity and no real user configuration. The checkout's
-# git-remote-jailbox link serves the host review remote.
-assert_git_relay() (
-    local project=$1 prefix=$2 image=$3 log=$4 key upstream tip blob search container_id
-    local cli="$JAILBOX_DIR/src/jailbox"
-    mkdir -p "$log" || return 1
-    cd "$project" || return 1
-    for key in "${!JAILBOX_CONFIG_@}" "${!GIT_@}"; do unset "$key"; done
-    search="$JAILBOX_DIR/src:$PATH"
-    local -a host=(env "GIT_CONFIG_GLOBAL=$log/gitconfig" GIT_CONFIG_NOSYSTEM=1 "PATH=$search")
-    local -a sandbox=(podman exec -w /home/jailbox/project "$prefix")
-    local -a direct=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_GIT_RELAY=direct
-        JAILBOX_CONFIG_READONLY_PATHS_0=protected JAILBOX_CONFIG_READONLY_PATHS_1=protected-dir
-        JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_0=review-file JAILBOX_CONFIG_EPHEMERAL_HOME=true
-        JAILBOX_CONFIG_HIDDEN_PATHS_0=relay-hidden-file JAILBOX_CONFIG_HIDDEN_PATHS_1=relay-hidden-dir JAILBOX_CONFIG_HIDDEN_PATHS_2=relay-hidden-absent
-        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-setup/home.sh "$cli")
-    local -a hold=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_READONLY_PATHS_0=protected
-        JAILBOX_CONFIG_HIDDEN_PATHS_0=relay-hidden-file JAILBOX_CONFIG_HIDDEN_PATHS_1=relay-hidden-dir JAILBOX_CONFIG_HIDDEN_PATHS_2=relay-hidden-absent
-        JAILBOX_CONFIG_WRITABLE_PATHS_0=lane JAILBOX_CONFIG_EPHEMERAL_HOME=true
-        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=relay-tracked-setup/home.sh "$cli")
-    # Previous test phases may have left a persistent home. The relay
-    # fixture uses fresh homes to verify trusted, separately staged launch inputs.
-    "${host[@]}" "$cli" --clean || return 1
-    printf '[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n[core]\n\texcludesFile = /dev/null\n' > "$log/gitconfig" || return 1
-    upstream="$log/upstream.git"
-    "${host[@]}" git init -q --bare -b main "$upstream" || return 1
-    "${host[@]}" git init -q || return 1
-    printf 'host policy\n' > protected || return 1
-    mkdir protected-dir || return 1
-    printf 'original\n' > protected-dir/file || return 1
-    printf 'review baseline\n' > review-file || return 1
-    mkdir -p .git/info || return 1
-    printf 'relay-hidden-file\nrelay-hidden-dir/\nrelay-hidden-absent\n' >> .git/info/exclude || return 1
-    printf 'hidden file fixture\n' > relay-hidden-file || return 1
-    mkdir relay-hidden-dir || return 1
-    printf 'hidden directory fixture\n' > relay-hidden-dir/marker || return 1
-    mkdir lane || return 1
-    printf 'base\n' > lane/work || return 1
-    mkdir relay-tracked-setup || return 1
-    # shellcheck disable=SC2016 # Expanded by the sandbox setup script.
-    printf '#!/bin/sh\ntest "$PWD" = /home/jailbox/project || exit 1\nprintf committed-input > "$HOME/relay-marker"\n' > relay-tracked-setup/home.sh || return 1
-    chmod 755 relay-tracked-setup/home.sh || return 1
-    "${host[@]}" git add -A || return 1
-    "${host[@]}" git commit -qm fixture || return 1
-    "${host[@]}" git branch -M main || return 1
-    "${host[@]}" git remote add origin "$upstream" || return 1
-    "${host[@]}" git remote add obsolete "$upstream" || return 1
-    "${host[@]}" git push -q -u origin main || return 1
-    printf 'uncommitted host work\n' > host-only || return 1
-    mkdir relay-setup || return 1
-    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
-    printf '#!/bin/sh\ntest "$PWD" = /home/jailbox/project || exit 1\nprintf host-input > "$HOME/relay-marker"\n' > relay-setup/home.sh || return 1
-    chmod 755 relay-setup/home.sh || return 1
-    "${direct[@]}" up > "$log/up" 2>&1 || { cat "$log/up" >&2; return 1; }
-    grep -Fq 'Only committed work is copied' "$log/up" || return 1
-    [[ $("${sandbox[@]}" git config --local --get remote.origin.url) = 'ext::/usr/local/lib/jailbox/jailbox-container dev git origin %S' ]] || return 1
-    "${sandbox[@]}" git config --local --get remote.obsolete.url >/dev/null || return 1
-    "${sandbox[@]}" git remote add personal /tmp/personal.git || return 1
-    if "${sandbox[@]}" test -e host-only; then return 1; fi
-    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
-    [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = host-input ]] || return 1
-    if "${sandbox[@]}" test -e relay-setup/home.sh; then return 1; fi
-    if "${sandbox[@]}" /bin/sh -c 'printf x >> protected' 2>/dev/null; then return 1; fi
-    # Independent clone: host-only paths stay absent, with no mask points.
-    "${sandbox[@]}" /bin/sh -c 'test ! -e relay-hidden-file &&
-        test ! -e relay-hidden-dir && test ! -e relay-hidden-absent' || return 1
-    "${sandbox[@]}" /bin/sh -c 'printf local > relay-hidden-absent' || return 1
-    [[ ! -e relay-hidden-absent ]] || return 1
-    [[ $(cat relay-hidden-file) = 'hidden file fixture' &&
-        $(cat relay-hidden-dir/marker) = 'hidden directory fixture' ]] || return 1
-    "${sandbox[@]}" git fetch -q origin || return 1
-    "${sandbox[@]}" /bin/sh -c 'git checkout -q -b relay &&
-        dd if=/dev/urandom of=work bs=1048576 count=4 2>/dev/null && git add work &&
-        git commit -qm work && git push -q -u origin relay' || return 1
-    "${sandbox[@]}" cat work > "$log/sandbox-work" || return 1
-    "${host[@]}" git --git-dir="$upstream" show refs/heads/relay:work > "$log/published-work" || return 1
-    cmp -s "$log/sandbox-work" "$log/published-work" || return 1
-    python3 "$JAILBOX_DIR/tests/lib/forwarding-git-cancellation.py" \
-        "$(jailbox_ssh_config "$project")" "$prefix" "$upstream" "$log/relay-cancel.pid" || return 1
-    for key in cancelled disconnected; do
-        if "${host[@]}" git --git-dir="$upstream" rev-parse -q --verify "refs/heads/$key" >/dev/null; then return 1; fi
-    done
-    "${sandbox[@]}" git fetch -q origin || return 1
-    tip=$("${sandbox[@]}" git rev-parse HEAD) || return 1
-    [[ $("${host[@]}" git --git-dir="$upstream" rev-parse refs/heads/relay) = "$tip" ]] || return 1
-    # Relay operations leave the host repository unchanged.
-    if "${host[@]}" git rev-parse -q --verify refs/remotes/origin/relay > /dev/null; then return 1; fi
-    # A commit changing a read-only path is refused even without editing it.
-    blob=$(printf 'changed\n' | "${sandbox[@]}" git hash-object -w --stdin) || return 1
-    "${sandbox[@]}" git update-index --cacheinfo "100644,$blob,protected" || return 1
-    "${sandbox[@]}" git commit -qm sneaky || return 1
-    if "${sandbox[@]}" git push origin relay > "$log/protected" 2>&1; then return 1; fi
-    grep -Fq 'read-only path' "$log/protected" || return 1
-    [[ $("${host[@]}" git --git-dir="$upstream" rev-parse refs/heads/relay) = "$tip" ]] || return 1
-    "${sandbox[@]}" git reset -q --soft HEAD~1 || return 1
-    "${sandbox[@]}" git reset -q || return 1
-    # The host fetches checked sandbox branches without touching its own.
-    "${host[@]}" git fetch -q jailbox || return 1
-    [[ $("${host[@]}" git rev-parse refs/remotes/jailbox/relay) = "$tip" ]] || return 1
-    [[ $("${host[@]}" git symbolic-ref HEAD) = refs/heads/main ]] || return 1
-    # Review-required edits are ordinary Git changes. The sandbox cannot
-    # publish them, but the host can fetch, inspect and publish the exact tip.
-    "${sandbox[@]}" git switch -c review-work || return 1
-    "${sandbox[@]}" /bin/sh -c 'printf reviewed > review-file && git add review-file && git commit -qm review' || return 1
-    if "${sandbox[@]}" git push origin review-work > "$log/review-push" 2>&1; then return 1; fi
-    grep -Fq 'review-required path' "$log/review-push" || return 1
-    local before_status before_head review_tip
-    before_status=$("${host[@]}" git status --porcelain) || return 1
-    before_head=$("${host[@]}" git rev-parse HEAD) || return 1
-    "${host[@]}" git fetch jailbox > "$log/review-fetch" 2>&1 || return 1
-    grep -Fq 'requires review of "review-file"' "$log/review-fetch" || return 1
-    review_tip=$("${host[@]}" git rev-parse refs/remotes/jailbox/review-work) || return 1
-    [[ "$review_tip" = "$("${sandbox[@]}" git rev-parse HEAD)" ]] || return 1
-    [[ $("${host[@]}" git status --porcelain) = "$before_status" && $("${host[@]}" git rev-parse HEAD) = "$before_head" ]] || return 1
-    "${host[@]}" git diff "$before_head" "$review_tip" -- review-file > "$log/review-diff" || return 1
-    "${host[@]}" git push origin "$review_tip:refs/heads/reviewed" || return 1
-    "${sandbox[@]}" git switch relay || return 1
-    "${sandbox[@]}" git switch -c hidden-work || return 1
-    "${sandbox[@]}" git add -f relay-hidden-absent || return 1
-    "${sandbox[@]}" git commit -qm hidden-work || return 1
-    if "${sandbox[@]}" git push origin hidden-work > "$log/hidden-push" 2>&1; then return 1; fi
-    grep -Fq 'read-only path "relay-hidden-absent"' "$log/hidden-push" || return 1
-    "${host[@]}" git fetch jailbox > "$log/hidden-fetch" 2>&1 || return 1
-    if "${host[@]}" git rev-parse --verify refs/remotes/jailbox/hidden-work >/dev/null 2>&1; then return 1; fi
-    "${sandbox[@]}" git switch relay || return 1
-    "${sandbox[@]}" /bin/sh -c 'printf local > relay-hidden-absent' || return 1
-    # Reusing a running relay preserves its generation and live connection.
-    # An externally stopped internal-only container gets fresh forwarding
-    # without replacing the container or losing clone work.
-    "${sandbox[@]}" /bin/sh -c 'printf kept > uncommitted' || return 1
-    container_id=$(podman container inspect "$prefix" --format '{{.Id}}') || return 1
-    cp .git/info/exclude "$log/saved-excludes" || return 1
-    printf '' > .git/info/exclude || return 1
-    for key in up validate; do
-        if "${direct[@]}" "$key" > "$log/ignore-$key" 2>&1; then return 1; fi
-        grep -Fq 'not ignored by Git' "$log/ignore-$key" || return 1
-    done
-    cp "$log/saved-excludes" .git/info/exclude || return 1
-    "${direct[@]}" up > "$log/reuse" 2>&1 || { cat "$log/reuse" >&2; return 1; }
-    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
-    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
-    "${sandbox[@]}" git fetch -q origin || return 1
-    podman stop "$prefix" >/dev/null || return 1
-    printf '' > .git/info/exclude || return 1
-    if "${direct[@]}" up > "$log/ignore-resume" 2>&1; then return 1; fi
-    grep -Fq 'not ignored by Git' "$log/ignore-resume" || return 1
-    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
-    cp "$log/saved-excludes" .git/info/exclude || return 1
-    "${direct[@]}" up > "$log/resume" 2>&1 || { cat "$log/resume" >&2; return 1; }
-    [[ $(podman container inspect "$prefix" --format '{{.Id}}') = "$container_id" ]] || return 1
-    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
-    "${sandbox[@]}" git fetch -q origin || return 1
-    "${host[@]}" "$cli" stop || return 1
-    "${host[@]}" git fetch jailbox > "$log/stopped" 2>&1 || return 1
-    grep -Fq 'Sandbox stopped' "$log/stopped" || return 1
-    "${host[@]}" git remote rename obsolete replacement || return 1
-    # The first launch used a completely untracked setup directory. This
-    # launch stages a tracked host script whose contents differ from HEAD.
-    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
-    printf '#!/bin/sh\ntest "$PWD" = /home/jailbox/project || exit 1\nprintf changed-host-input > "$HOME/relay-marker"\n' > relay-tracked-setup/home.sh || return 1
-    "${hold[@]}" up > "$log/up-hold" 2>&1 || { cat "$log/up-hold" >&2; return 1; }
-    if "${sandbox[@]}" git config --local --get remote.obsolete.url; then return 1; fi
-    [[ $("${sandbox[@]}" git config --local --get remote.replacement.url) = 'ext::/usr/local/lib/jailbox/jailbox-container dev git replacement %S' ]] || return 1
-    [[ $("${sandbox[@]}" git config --local --get remote.personal.url) = /tmp/personal.git ]] || return 1
-    [[ $("${sandbox[@]}" git config --local --get branch.relay.remote) = origin ]] || return 1
-    [[ $("${sandbox[@]}" cat uncommitted) = kept ]] || return 1
-    "${sandbox[@]}" /bin/sh -c 'test ! -e relay-hidden-file &&
-        test ! -e relay-hidden-dir && test -f relay-hidden-absent' || return 1
-    if "${sandbox[@]}" mkdir relay-hidden-dir 2>/dev/null; then return 1; fi
-    # shellcheck disable=SC2016 # HOME is expanded inside the sandbox.
-    [[ $("${sandbox[@]}" /bin/sh -c 'cat "$HOME/relay-marker"') = changed-host-input ]] || return 1
-    if "${sandbox[@]}" /bin/sh -c 'printf x >> relay-tracked-setup/home.sh' 2>/dev/null; then return 1; fi
-    "${sandbox[@]}" grep -Fq committed-input relay-tracked-setup/home.sh || return 1
-    [[ -z $("${sandbox[@]}" git status --porcelain -- relay-tracked-setup/home.sh) ]] || return 1
-    "${host[@]}" git show HEAD:relay-tracked-setup/home.sh | grep -Fq committed-input || return 1
-    grep -Fq changed-host-input relay-tracked-setup/home.sh || return 1
-    if "${sandbox[@]}" test -e host-only; then return 1; fi
-    # Writable lanes leave tracked files protected while the private clone's
-    # Git metadata remains writable.
-    "${sandbox[@]}" /bin/sh -c 'printf lane-work > lane/work && git add lane/work && git commit -qm lane-work' || return 1
-    if "${sandbox[@]}" git push origin relay:refs/heads/held > "$log/hold" 2>&1; then return 1; fi
-    grep -Fq 'GIT_RELAY=hold refuses pushes' "$log/hold" || return 1
-    "${sandbox[@]}" git fetch -q origin || return 1
-    "${host[@]}" "$cli" stop || return 1
-    # General host forwarding is incompatible with the active relay.
-    printf '[hostname]\nallow\n' > relay-host-policy || return 1
-    chmod 644 relay-host-policy || return 1
-    for key in up up-maintain validate; do
-        if JAILBOX_CONFIG_HOST_COMMAND_POLICY=relay-host-policy "${hold[@]}" "$key" > "$log/mixed-$key" 2>&1; then return 1; fi
-        grep -Fq 'HOST_COMMAND_POLICY requires an inactive Git relay' "$log/mixed-$key" || return 1
-    done
-    local -a update=("${host[@]}" "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_GIT_RELAY=direct
-        JAILBOX_CONFIG_READONLY_PATHS_0=protected JAILBOX_CONFIG_READONLY_PATHS_1=protected-dir
-        JAILBOX_CONFIG_HIDDEN_PATHS_0=relay-hidden-file JAILBOX_CONFIG_HIDDEN_PATHS_1=relay-hidden-dir JAILBOX_CONFIG_HIDDEN_PATHS_2=relay-hidden-absent
-        JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_0=review-file JAILBOX_CONFIG_EPHEMERAL_HOME=true "$cli")
-    printf 'updated upstream\n' > protected || return 1
-    printf 'updated upstream directory\n' > protected-dir/file || return 1
-    "${host[@]}" git add protected protected-dir/file || return 1
-    "${host[@]}" git commit -qm 'upstream update' || return 1
-    "${host[@]}" git push origin main || return 1
-    "${update[@]}" up-maintain > "$log/maintenance" 2>&1 || { cat "$log/maintenance" >&2; return 1; }
-    grep -Fq 'maintenance mode lifts project read-only mount protection' "$log/maintenance" || return 1
-    "${sandbox[@]}" /bin/sh -c 'test ! -e relay-hidden-file &&
-        test ! -e relay-hidden-dir && mkdir relay-hidden-dir && rmdir relay-hidden-dir' || return 1
-    "${sandbox[@]}" git switch main || return 1
-    "${sandbox[@]}" git pull --ff-only origin main || return 1
-    "${sandbox[@]}" grep -Fxq 'updated upstream' protected || return 1
-    "${sandbox[@]}" git checkout HEAD~1 -- protected protected-dir || return 1
-    "${sandbox[@]}" git reset --hard HEAD || return 1
-    "${sandbox[@]}" git switch -c maintenance-rebase HEAD~1 || return 1
-    "${sandbox[@]}" /bin/sh -c 'printf rebase > lane/rebase-file && git add lane/rebase-file && git commit -qm rebase' || return 1
-    "${sandbox[@]}" git rebase main || return 1
-    "${sandbox[@]}" git switch -c maintenance-merge main~1 || return 1
-    "${sandbox[@]}" /bin/sh -c 'printf merge > lane/merge-file && git add lane/merge-file && git commit -qm merge' || return 1
-    "${sandbox[@]}" git merge --no-edit main || return 1
-    "${sandbox[@]}" git switch main || return 1
-    "${sandbox[@]}" git switch -c maintenance-review || return 1
-    "${sandbox[@]}" /bin/sh -c 'printf maintenance-review > review-file && git add review-file && git commit -qm review' || return 1
-    if "${sandbox[@]}" git push origin maintenance-review > "$log/maintenance-review-push" 2>&1; then return 1; fi
-    grep -Fq 'review-required path' "$log/maintenance-review-push" || return 1
-    "${sandbox[@]}" git switch main || return 1
-    "${sandbox[@]}" git switch -c maintenance-protected || return 1
-    "${sandbox[@]}" /bin/sh -c 'printf maintenance-edit > protected && git add protected && git commit -qm protected-edit' || return 1
-    if "${sandbox[@]}" git push origin maintenance-protected > "$log/maintenance-protected-push" 2>&1; then return 1; fi
-    grep -Fq 'read-only path' "$log/maintenance-protected-push" || return 1
-    "${host[@]}" git fetch origin || return 1
-    "${host[@]}" git fetch jailbox > "$log/maintenance-review-fetch" 2>&1 || return 1
-    grep -Fq 'requires review of "review-file"' "$log/maintenance-review-fetch" || return 1
-    "${host[@]}" git rev-parse --verify refs/remotes/jailbox/maintenance-review >/dev/null || return 1
-    if "${host[@]}" git rev-parse --verify refs/remotes/jailbox/maintenance-protected >/dev/null 2>&1; then return 1; fi
-    "${sandbox[@]}" git switch main || return 1
-    "${host[@]}" "$cli" stop || return 1
-    "${update[@]}" up > "$log/normal-after-maintenance" 2>&1 || { cat "$log/normal-after-maintenance" >&2; return 1; }
-    "${sandbox[@]}" grep -Fxq 'updated upstream' protected || return 1
-    "${sandbox[@]}" grep -Fxq 'updated upstream directory' protected-dir/file || return 1
-    if "${sandbox[@]}" /bin/sh -c 'printf x >> protected' 2>/dev/null; then return 1; fi
-    if "${sandbox[@]}" /bin/sh -c 'printf x >> protected-dir/file' 2>/dev/null; then return 1; fi
-    "${host[@]}" "$cli" stop || return 1
-    # --clean removes the review remote and the clone.
-    "${host[@]}" "$cli" --clean || return 1
-    if "${host[@]}" git remote | grep -Fxq jailbox; then return 1; fi
-    rm -rf .git protected protected-dir review-file host-only lane relay-setup relay-tracked-setup relay-hidden-file relay-hidden-dir relay-host-policy
 )
 
 # Use a host-owned bare fixture and a native Git client. The only host commands
@@ -967,7 +715,7 @@ assert_host_forwarding() (
     mkdir -p forward-sub || return 1
     mkdir -p forward-hidden-parent/hidden .git/info || return 1
     # This stage uses the host checkout. Keep the hidden fixture untracked
-    # even after the rename exercised below and the later relay fixture's add.
+    # even after the rename exercised below.
     printf '/forward-hidden-parent/hidden/\n/forward-moved-parent/hidden/\n' >> .git/info/exclude || return 1
     chmod 755 forward-hidden-parent forward-hidden-parent/hidden || return 1
     printf 'test argument\n' > forwarding-marker || return 1

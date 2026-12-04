@@ -1,0 +1,15 @@
+Port 2222
+ListenAddress 0.0.0.0
+HostKey /fixture/host-key
+AuthorizedKeysFile /fixture/authorized_keys
+StrictModes yes
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+UsePAM no
+AllowUsers git
+DisableForwarding yes
+PermitTTY no
+LogLevel VERBOSE

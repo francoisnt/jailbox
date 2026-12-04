@@ -1,0 +1,6 @@
+#!/bin/sh
+# A fixture-only switch for controlled server-side push rejection.
+if [ -e /srv/git/reject-push ]; then
+    printf 'fixture rejected this push\n' >&2
+    exit 1
+fi

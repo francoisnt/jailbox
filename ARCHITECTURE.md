@@ -14,7 +14,7 @@ live in [docs/](docs/development.md), and
 - [Complete launch walkthrough](#5-a-complete-launch-from-request-to-editor)
 - [Attachment, cleanup, and failure](#6-attachment-stopping-cleanup-and-failure)
 - [Containment](#7-how-containment-works)
-- [Testing strategy](#8-why-the-tests-have-five-gates)
+- [Testing strategy](#8-why-the-tests-have-six-gates)
 - [Installation and release](#9-installation-versioning-and-release)
 - [Glossary](#10-glossary)
 
@@ -518,7 +518,7 @@ not writes by the host. Consult the [threat model](docs/security.md) alongside
 these mechanisms; proxy filtering is HTTP(S) mediation, not arbitrary packet
 inspection or a promise to make allowed destinations harmless.
 
-## 8. Why the tests have five gates
+## 8. Why the tests have six gates
 
 Each gate supplies different evidence. A stub can prove command ordering but
 cannot prove that Podman really mounted a file read-only. A real container can
@@ -531,6 +531,7 @@ prove that mount while still missing an editor-specific startup failure.
 | `runtime` | Does the actual container enforce security and support headless use? | Real wrapper images, hardening and negative-image checks, headless CLI end-to-end tests |
 | `matrix` | What happens across partial, damaged, and interrupted lifecycle states? | Independently prepared Debian images, constructed inventories, injected failures and interruptions, observed survivors, explicit recovery |
 | `editor` | Can the supported editor actually attach and operate? | Real editor and Remote SSH, profiles, task/proof behavior, supported image combinations and network modes |
+| `relay` | Does the installed Git relay work without exposing host credentials? | Public CLI, disposable authenticated SSH and HTTPS Git servers, transfers, publication policies, review, interruption and cleanup |
 
 The editor gate focuses on editor integration: opening the project, applying
 isolated settings, bootstrapping through the configured proxy, and reopening
@@ -549,9 +550,10 @@ and shared-product tests for declarations, boundaries, dispatch, packaging,
 and installation. Ownership does not require separate user-facing test modes.
 
 `tests/run` validates prerequisites for all selected gates before running any.
-No argument runs all five in order, stopping on failure. Runtime and matrix are
-independent; editor prepares its own positive images. Pull requests and
-releases use all five. The daily check of the newest release runs only the
+No argument runs all six in order, stopping on failure. Runtime and matrix are
+independent; editor prepares its own positive images, and relay prepares its
+own development and server images. Pull requests and releases use all six.
+The daily check of the newest release runs only the
 editor gate. Python supports repository tooling and test fixtures.
 
 ### What makes a useful regression
@@ -642,7 +644,7 @@ diffs help select release bumps, but semantic changes also need review because
 an unchanged command name can acquire different behavior.
 
 The machine-boundary series ships as one release unit after its implementation
-and closing verification pass all five gates. Smaller implementation plans are
+and closing verification pass all six gates. Smaller implementation plans are
 reviewable work units, not independent releases. Release tooling and exact
 version policy are described in the [automation guide](docs/automation.md#versions-and-releases).
 
