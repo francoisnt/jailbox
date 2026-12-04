@@ -38,6 +38,11 @@ uploaded artifacts, not raw Actions job logs, and cannot recover expired or
 deleted artifacts. If the service fails, try authenticated GitHub access when
 available and state the remaining access limitation before asking for files.
 
+When asked to push and get CI green, keep watching the run after pushing.
+Watch individual jobs, not only the whole run: start investigating and
+fixing a failed job as soon as it fails, without waiting for the rest of the
+run to finish.
+
 ## Repository map
 
 - `src/jailbox`: host CLI entrypoint and command dispatch.
