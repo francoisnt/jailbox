@@ -318,7 +318,7 @@ Final acceptance requires:
   advertised combination. Cross-compilation and portable tests are not runtime
   evidence. Observe actual VMM/helper confinement and resource bounds on the
   host as well as testing attacks from the guest.
-- The complete portable, runtime, matrix, and both-editor gates running from
+- The complete portable, runtime, matrix, relay, and both-editor gates running from
   the VM development environment, with real sibling containers and unchanged
   assertion strength. Also verify actual host editor attachment, live file
   updates, and bootstrap on each supported host. Preserve local-mode coverage.
@@ -334,7 +334,7 @@ Final acceptance requires:
   and rejected incomplete or unauthenticated runtime/image downloads. Include
   permission cases under 0022 and 0002 on applicable Linux guest/host paths.
 - Native frontend tests on each supported host OS and VM integration belong
-  in the existing gate and release workflow, without a fifth user-facing test
+  in the existing gate and release workflow, without another user-facing test
   mode. `runtime` owns VM security/sharing checks, `matrix` owns VM lifecycle
   and interruption checks, and `editor` owns host editor attachment; native Go
   checks remain in `portable`. Keep core and frontend lifecycle suites distinct

@@ -375,7 +375,7 @@ do not depend on resolving this investigation.
 
 `11.1-go-frontend-plan.md` owns the active migration to a native Go `jailbox`
 frontend and standalone Bash `jailcore`, including source builds, packaging,
-and verification through the existing five gates. It retains host Podman and
+and verification through the existing six gates. It retains host Podman and
 the current container security model and can ship independently of VM work.
 
 ### VM execution (deferred)
@@ -491,20 +491,6 @@ editor/REH versions and the remaining image inputs fixed; verify fresh server
 bootstrap, remote attachment, native modules, and task execution, then compare
 image size. Its removal is not authorized by an assumption that it is unused;
 retain the dependency until the experiment establishes compatibility.
-
-### Editor validation on relevant pull requests
-
-Consider enabling the existing editor gate for pull requests that change editor
-integration or its shared dependencies, including SSH setup, wrapper
-construction, networking, and generated settings. Define and maintain the change
-selection rules so dependency changes cannot silently escape the gate. Retain
-the shared gate implementation and both editor variants; releases and canaries
-continue running all five gates regardless of changed paths.
-
-This improves detection before merge rather than adding missing release
-validation. Assess the added CI time before selecting the trigger policy, and
-verify both changes that should select the gate and unrelated changes that
-should not. Do not add another user-facing test mode.
 
 ### Podman support range and CI coverage
 
