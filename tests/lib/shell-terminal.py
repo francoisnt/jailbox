@@ -132,7 +132,13 @@ def observe(args):
         if tty.process.stdin:
             tty.process.stdin.close()
         else:
-            tty.send(PROBE)
+            try:
+                tty.send(PROBE)
+            except OSError as error:
+                # The fixture may have already exited and hung up the PTY.
+                # Its status and collected output still determine the result.
+                if error.errno != errno.EIO:
+                    raise
         status = tty.finish()
         diagnostic = Path(args.output + ".stderr").read_bytes()
         if b"read-only observer attempted mutation" in diagnostic:
