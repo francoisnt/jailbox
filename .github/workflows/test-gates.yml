@@ -270,6 +270,39 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  relay:
+    needs: go-version
+    name: relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.go-version.outputs.version }}
+          cache-dependency-path: src/go.sum
+
+      - name: Set up host
+        run: bash tests/ci/capture-step.sh relay setup-host bash tests/ci/setup-linux.sh
+
+      - name: Run relay gate
+        run: bash tests/run relay
+
+      - name: Upload relay logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relay-logs
+          path: |
+            testlog/*/relay/
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Each shard runs a fixed share of the full matrix; together they run it all.
   matrix:
     needs: go-version

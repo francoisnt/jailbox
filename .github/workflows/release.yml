@@ -4,7 +4,7 @@ name: Release
 # (workflow_dispatch) or by scripts/release.sh pushing an ephemeral
 # release-request tag — plain git, no gh dependency. The version is selected
 # in CI with the same policy as scripts/release.sh. Dependency pins must be
-# current. Each release runs all five gates on the commit being packaged.
+# current. Each release runs all six gates on the commit being packaged.
 # GitHub creates the version tag when the completed draft is published.
 on:
   workflow_dispatch:
