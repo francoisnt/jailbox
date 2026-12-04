@@ -197,19 +197,27 @@ printf 'PASS: path precedence, duplicate identity, alternating overlays and fail
 # create relay state before refusing it. Plain mounts keep the old policy.
 mkdir -p "$PROJECT_DIR/.git"
 : > "$PROJECT_DIR/.git/config"
-for category in READONLY_PATHS HIDDEN_PATHS; do
-    for protected in .git .git/config; do
-        if (
-            GIT_RELAY_ACTIVE=true GIT_RELAY_DIR="$fixture/relay"
-            apply_config_defaults
-            set_config_array "$category" "$protected"
-            finalize_project_path_policy
-        ) > "$fixture/diagnostic" 2>&1; then
-            fail "relay accepted $category $protected"
-        fi
-        grep -Fq 'Git relay needs writable clone .git/config' "$fixture/diagnostic"
-        [[ ! -e "$fixture/relay" ]] || fail 'protected configuration reached relay preparation'
-    done
+for protected in .git .git/config; do
+    if (
+        GIT_RELAY_ACTIVE=true GIT_RELAY_DIR="$fixture/relay"
+        apply_config_defaults
+        READONLY_PATHS=("$protected")
+        finalize_project_path_policy
+    ) > "$fixture/diagnostic" 2>&1; then
+        fail "relay accepted read-only $protected"
+    fi
+    grep -Fq 'Git relay needs writable clone .git/config' "$fixture/diagnostic"
+    [[ ! -e "$fixture/relay" ]] || fail 'protected configuration reached relay preparation'
+    (
+        GIT_RELAY_ACTIVE=true
+        apply_config_defaults
+        HIDDEN_PATHS=("$protected")
+        # Hidden tracking validation is a separate launch-input check; the
+        # hidden publication declaration itself must not mask clone metadata.
+        finalize_project_path_policy
+        [[ -z "${EFFECTIVE_HIDDEN_PATHS[*]-}" ]]
+        grep -Fxq "hidden"$'\t'"$protected" <<< "$RELAY_POLICY_RECORDS"
+    )
 done
 
 (

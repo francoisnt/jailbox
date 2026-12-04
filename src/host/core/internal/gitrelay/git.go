@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// The local inspection and preparation operations do not use the caller's
-// Git context, user configuration, credentials or remote transports.
+// The default local inspection and preparation operations do not use the
+// caller's Git context, user configuration, credentials or remote transports.
+// Hidden-path inspection selectively restores the effective ignore sources.
 func gitCommand(ctx context.Context, git, directory, protocols string, args ...string) *relayCommand {
 	cmd := newRelayCommand(ctx, git, args...)
 	cmd.Dir = directory

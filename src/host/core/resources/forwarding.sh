@@ -39,6 +39,9 @@ capture_forwarding_policy() {
     FORWARD_POLICY_DIGEST=''
     FORWARD_RECOVERY=false
     FORWARD_RECOVERY_TYPES=''
+    if [[ "${GIT_RELAY_ACTIVE:-false}" = true && -n "${HOST_COMMAND_POLICY:-}" ]]; then
+        die 'HOST_COMMAND_POLICY requires an inactive Git relay; remove the policy or set GIT_RELAY=off'
+    fi
     forwarding_enabled || return 0
     # Unlike the core program's own check, this one also runs when an existing
     # sandbox is reused.

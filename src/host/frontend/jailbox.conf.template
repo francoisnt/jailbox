@@ -20,6 +20,7 @@ HOME_SETUP_SCRIPT=
 SETUP_INPUT_SCRIPT=
 
 # Optional project-relative policy for commands run on the host.
+# Requires an inactive Git relay (GIT_RELAY=off in Git projects).
 HOST_COMMAND_POLICY=
 
 # Sandbox Git works in its own clone of this checkout. hold: fetch host
@@ -53,8 +54,9 @@ PROTECTION_ANCHORS=
 # Non-empty makes the project read-only except for these paths.
 WRITABLE_PATHS=
 
-# Hide file or directory contents inside the running sandbox.
-# This does not exclude them from image builds.
+# Reserve private host paths. In Git projects, these must be ignored and untracked.
+# With the relay, they may be absent; without it they must exist and are masked.
+# This does not exclude them from image builds or remove them from Git history.
 HIDDEN_PATHS=
 
 # Empty permits unrestricted networking.

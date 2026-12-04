@@ -117,8 +117,8 @@ details and security implications.
 
 Edit `jailbox.conf` to match your project. Choose the paths you need.
 With the Git relay, protection can reserve a path that does not exist yet.
-Without the relay, declared paths must exist; hidden paths must exist on the
-host in either case:
+Without the relay, declared paths must exist. In Git projects, hidden paths
+must be ignored and untracked in the index and current commit in either mode:
 
 ```conf
 # Protect selected files from modification.
@@ -130,7 +130,7 @@ REVIEW_REQUIRED_PATHS=.github/workflows
 # Or restrict writes to selected directories; the rest becomes read-only.
 WRITABLE_PATHS=src,build
 
-# Hide existing files or directories inside the running container.
+# Reserve private host files or directories (masked without the Git relay).
 HIDDEN_PATHS=secrets
 
 # Allow outbound HTTP(S) only to these domains (plus editor bootstrap hosts).
@@ -140,12 +140,14 @@ EGRESS_ALLOW=registry.npmjs.org,github.com
 Add the domains your agent and tools require. Hiding files at runtime does not
 exclude them from image builds: keep secrets outside the build context or use
 container ignore files. The sandbox clone includes the host repository's
-available Git history, so hiding tracked files does not protect committed secrets.
+available Git history; hidden-path checks do not remove previously committed
+secrets.
 
 See the [configuration reference](docs/development.md#file-configuration-jailboxconf)
-for defaults and examples, and the [security guide](docs/security.md) for path
-precedence and network limits. After changing policy, stop the sandbox and
-launch again.
+for defaults and examples, the [path-policy reference](docs/path-policy.md) for
+precedence and recovery after a hidden-path refusal, and the
+[security guide](docs/security.md) for network limits. After changing policy,
+stop the sandbox and launch again.
 
 ## Everyday use
 
@@ -192,8 +194,8 @@ host services listening on bridge-accessible addresses can remain reachable
 even with filtering enabled. Containers rely on the Linux kernel and container
 runtime for isolation. Persistent home contents remain sandbox-controlled.
 An optional `SETUP_INPUT_SCRIPT` runs on the host with your permissions.
-If you enable `HOST_COMMAND_POLICY`, sandbox programs can invoke the host
-commands you approve. Those commands run with your host permissions and can
+With the relay inactive, `HOST_COMMAND_POLICY` lets sandbox programs invoke
+the host commands you approve. Those commands run with your host permissions and can
 reach files and networks the sandbox cannot. Review both the launch
 configuration and the selected policy before enabling forwarding.
 

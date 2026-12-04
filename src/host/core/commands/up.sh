@@ -49,6 +49,7 @@ bring_up_sandbox() {
         printf "Warning: maintenance mode lifts project read-only mount protection.\n" >&2
     fi
     validate_configured_readonly_paths || return 1
+    validate_hidden_git_paths || return 1
     # Stored home policy outranks digest incompatibility: stop cannot repair
     # a persistent-to-ephemeral change or corrupt retention metadata.
     require_compatible_home || return 1

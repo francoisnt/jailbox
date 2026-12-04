@@ -51,6 +51,14 @@ git_checkout_marker_exists() {
     done
 }
 
+# Hidden launch inputs are checked in both Git modes, including reuse.
+# Non-Git projects require no Git executable or inspection. Filesystem and
+# overlap rules are checked by project-policy finalization before mutation.
+validate_hidden_git_paths() {
+    [[ -n "${HIDDEN_PATHS[*]-}" ]] || return 0
+    core_tool git-hidden "$PROJECT_DIR" "${GIT_RELAY_GIT:-}" "${HIDDEN_PATHS[@]}"
+}
+
 # Publication always uses the normal policy, even in maintenance.
 git_relay_policy_records() {
     assert_project_path_policy_ready || return 1
@@ -72,7 +80,7 @@ prepare_git_relay() {
     if [[ ! -e "$GIT_RELAY_DIR/clone" && ! -L "$GIT_RELAY_DIR/clone" ]]; then
         record_launch_host_path_attempt "$GIT_RELAY_DIR/clone"
     fi
-    core_tool git-clone "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" || return 1
+    core_tool git-clone "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" "${HIDDEN_PATHS[@]}" || return 1
     clone_mount_records prepare >/dev/null || return 1
     records=$(git_relay_policy_records) || return 1
     # A retained clone can acquire its first review remote on this launch.

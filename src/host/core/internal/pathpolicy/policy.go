@@ -4,6 +4,10 @@ package pathpolicy
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 // PathPolicy describes ordinary project policy independently of runtime mounts.
@@ -36,11 +40,33 @@ func atOrBelow(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
 }
 
-// Classifier prepares an immutable rule list for repeated path checks.
+// CanonicalPath compares valid UTF-8 components by canonical caseless
+// matching. Invalid components retain their original bytes. The normalizer
+// can insert a combining grapheme joiner (CGJ) in long non-starter runs;
+// conservatively reject any resulting CGJ rather than use an ambiguous key.
+func CanonicalPath(path string) (string, bool) {
+	parts := strings.Split(path, "/")
+	fold := cases.Fold()
+	for i, part := range parts {
+		if utf8.ValidString(part) {
+			decomposed := norm.NFD.String(part)
+			key := norm.NFD.String(fold.String(decomposed))
+			if strings.ContainsRune(decomposed, '\u034f') || strings.ContainsRune(key, '\u034f') {
+				return "", false
+			}
+			parts[i] = key
+		}
+	}
+	return strings.Join(parts, "/"), true
+}
+
+// Classifier prepares immutable literal and normalized rule lists.
 type Classifier struct {
 	rootWritable bool
 	rules        []Rule
 	anchors      []string
+	normalized   *Classifier
+	unverifiable bool
 }
 
 func (policy Classifier) rootClass() PathClass {
@@ -59,7 +85,26 @@ func (policy PathPolicy) Classifier() Classifier {
 			rules = append(rules, Rule{PathClass(class), path})
 		}
 	}
-	return Classifier{policy.RootWritable, rules, slices.Clone(policy.Anchors)}
+	literal := Classifier{rootWritable: policy.RootWritable, rules: rules, anchors: slices.Clone(policy.Anchors)}
+	normalized := Classifier{rootWritable: policy.RootWritable, rules: slices.Clone(rules), anchors: slices.Clone(policy.Anchors)}
+	for i := range normalized.rules {
+		key, ok := CanonicalPath(normalized.rules[i].Path)
+		if !ok {
+			literal.unverifiable = true
+			return literal
+		}
+		normalized.rules[i].Path = key
+	}
+	for i := range normalized.anchors {
+		key, ok := CanonicalPath(normalized.anchors[i])
+		if !ok {
+			literal.unverifiable = true
+			return literal
+		}
+		normalized.anchors[i] = key
+	}
+	literal.normalized = &normalized
+	return literal
 }
 
 // classAt resolves explicit rules by specificity, with hidden paths always
@@ -91,6 +136,18 @@ func (policy Classifier) classAt(path string) PathClass {
 // Classify also covers removal/replacement of an ancestor of a protected
 // pathname, irrespective of whether that pathname currently exists.
 func (policy Classifier) Classify(path string) PathClass {
+	key, ok := CanonicalPath(path)
+	if policy.unverifiable || !ok {
+		return Hidden
+	}
+	class := policy.classifyLiteral(path)
+	if policy.normalized != nil {
+		class = max(class, policy.normalized.classifyLiteral(key))
+	}
+	return class
+}
+
+func (policy Classifier) classifyLiteral(path string) PathClass {
 	class := policy.classAt(path)
 	for _, rule := range policy.rules {
 		if atOrBelow(rule.Path, path) {

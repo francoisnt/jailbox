@@ -105,6 +105,10 @@ baselines for this expanded workload. Portable hidden-path and attachment checks
 cover policy/refusal and batched inspection; runtime fixtures build selected
 Containerfiles before masking and assert hidden contents, denied deletion and
 replacement, writable siblings, readable aliases, and unchanged host contents.
+These native-mask fixtures use the relay-off policy. Relay fixtures use ignored
+host-only names, test initial clone separation and ordinary filesystem access
+in normal and maintenance modes, and check publication refusals and forwarding
+mode restrictions.
 
 ## Manual Git relay verification
 

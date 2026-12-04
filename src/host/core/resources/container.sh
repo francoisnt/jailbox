@@ -86,7 +86,7 @@ finalize_project_path_policy() {
         case "$kind" in
             root) [[ -z "$published_root" && ( "$path" = true || "$path" = false ) ]] || die 'invalid resolved path policy root'
                 published_root=$path; publication+=("$kind"$'\t'"$path") ;;
-            ro|rw|review|hidden) publication+=("$kind"$'\t'"$path") ;;
+            ro|rw|review|anchor|hidden) publication+=("$kind"$'\t'"$path") ;;
             mount-root) [[ -z "$resolved_root" && ( "$path" = true || "$path" = false ) ]] || die 'invalid resolved path policy mount root'; resolved_root=$path ;;
             mount-ro) readonly+=("$path") ;;
             mount-rw) writable+=("$path") ;;

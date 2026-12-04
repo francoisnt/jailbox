@@ -93,7 +93,7 @@ func assertPublicationRoundTrip(t *testing.T, input, output string, relay bool) 
 
 // Check the exact mount boundaries for a chain of nested paths, using the
 // expected effective classes from the precedence grid, not the resolver.
-func assertGridMounts(t *testing.T, input string, root bool, effective ...Rule) {
+func assertGridMounts(t *testing.T, input string, root bool, effective, ordinary []Rule) {
 	t.Helper()
 	for column, mode := range []struct {
 		relay bool
@@ -103,7 +103,7 @@ func assertGridMounts(t *testing.T, input string, root bool, effective ...Rule) 
 			Writable: {"rw", "rw", "rw"},
 			Review:   {"ro", "rw", "rw"},
 			ReadOnly: {"ro", "ro", "rw"},
-			Hidden:   {"hidden", "hidden", "hidden"},
+			Hidden:   {"hidden", "", ""},
 		}
 		rootRW := root || mode.name == "maintenance"
 		want := []string{fmt.Sprintf("mount-root\t%t", rootRW)}
@@ -113,7 +113,11 @@ func assertGridMounts(t *testing.T, input string, root bool, effective ...Rule) 
 		} else if mode.relay {
 			want = append(want, "mount-rw\t.git")
 		}
-		for _, rule := range effective {
+		boundaries := effective
+		if mode.relay {
+			boundaries = ordinary
+		}
+		for _, rule := range boundaries {
 			outcome := access[rule.Class][column]
 			if outcome != inherited {
 				want = append(want, "mount-"+outcome+"\t"+rule.Path)
@@ -162,10 +166,27 @@ func TestReviewPolicyGrid(t *testing.T) {
 				// Nested hidden declarations are rejected by the configuration layer.
 				if parent != Hidden || child != Hidden {
 					input := fmt.Sprintf("root\t%t\n%s\ta\n%s\ta/b\n", root, names[parent], names[child])
-					assertGridMounts(t, input, root, Rule{parent, "a"}, Rule{want, "a/b"})
+					ordinary := []Rule{}
+					if parent != Hidden {
+						ordinary = append(ordinary, Rule{parent, "a"})
+					}
+					if child != Hidden {
+						ordinary = append(ordinary, Rule{child, "a/b"})
+					}
+					assertGridMounts(t, input, root, []Rule{{parent, "a"}, {want, "a/b"}}, ordinary)
 				}
 				input := fmt.Sprintf("root\t%t\n%s\ta\n%s\ta\n", root, names[parent], names[child])
-				assertGridMounts(t, input, root, Rule{max(parent, child), "a"})
+				var ordinary []Rule
+				if parent != Hidden || child != Hidden {
+					class := parent
+					if parent == Hidden {
+						class = child
+					} else if child != Hidden {
+						class = max(parent, child)
+					}
+					ordinary = []Rule{{class, "a"}}
+				}
+				assertGridMounts(t, input, root, []Rule{{max(parent, child), "a"}}, ordinary)
 			}
 		}
 	}
@@ -176,7 +197,8 @@ func TestReviewPolicyGrid(t *testing.T) {
 		if root {
 			parent = Review
 		}
-		assertGridMounts(t, input, root, Rule{parent, "a"}, Rule{Review, "a/b"}, Rule{ReadOnly, "a/b/c"})
+		rules := []Rule{{parent, "a"}, {Review, "a/b"}, {ReadOnly, "a/b/c"}}
+		assertGridMounts(t, input, root, rules, rules)
 		if got := policy.Classifier().classAt("a/b/file"); got != Review {
 			t.Fatalf("writable exception removed anchor: %v", got)
 		}
@@ -208,7 +230,7 @@ func TestModeOutputs(t *testing.T) {
 		if !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), tc.not) {
 			t.Fatalf("%+v: %q", tc, out.String())
 		}
-		if !strings.Contains(out.String(), "review\tsrc/setup\n") || !strings.Contains(out.String(), "mount-hidden\tsrc/secret\n") {
+		if !strings.Contains(out.String(), "anchor\tsrc/setup\n") || strings.Contains(out.String(), "mount-hidden\tsrc/secret\n") == tc.relay {
 			t.Fatalf("missing publication or mask rule: %q", out.String())
 		}
 	}
@@ -235,7 +257,7 @@ func TestDocumentedPathOutcomes(t *testing.T) {
 	}
 	doc := string(raw)
 	labels := map[PathClass]string{Writable: "Writable", ReadOnly: "Read-only", Review: "Review required", Hidden: "Hidden"}
-	mountLabels := map[PathClass]string{Writable: "Read-write", ReadOnly: "Read-only", Hidden: "Masked"}
+	mountLabels := map[PathClass]string{Writable: "Read-write", ReadOnly: "Read-only", Hidden: "Masked", omitMountDeclaration: "Ordinary policy"}
 	classes := []PathClass{Writable, ReadOnly, Review, Hidden}
 	_, nested, ok := strings.Cut(doc, "### Nested declarations")
 	if !ok {
@@ -301,6 +323,80 @@ func TestDocumentedPathOutcomes(t *testing.T) {
 		row := fmt.Sprintf("| %s | %s | Refused | %s |", labels[class], push, fetch)
 		if !strings.Contains(doc, row+"\n") {
 			t.Fatalf("missing documented publication row: %s", row)
+		}
+	}
+}
+
+func TestCanonicalPublication(t *testing.T) {
+	policy := PathPolicy{RootWritable: false, Writable: []string{"Open"}, Hidden: []string{"Open/Straße"}, ReadOnly: []string{"Open/Café"}, Review: []string{"Open/Review"}}
+	for _, tc := range []struct {
+		path string
+		want PathClass
+	}{
+		{"Open/STRASSE/file", Hidden}, {"Open/CAFE\u0301", ReadOnly}, {"Open/REVIEW", Review},
+		{"Open/plain", Writable}, {"OPEN/plain", ReadOnly}, {"Open", Hidden},
+	} {
+		if got := policy.Classifier().Classify(tc.path); got != tc.want {
+			t.Errorf("%q: got %v want %v", tc.path, got, tc.want)
+		}
+	}
+	policy = PathPolicy{RootWritable: true, Hidden: []string{"a/\xff"}}
+	if got := policy.Classifier().Classify("A/\xff"); got != Hidden {
+		t.Fatal("valid component was not folded")
+	}
+	if got := policy.Classifier().Classify("a/\xfe"); got != Writable {
+		t.Fatal("invalid byte sequences conflated")
+	}
+}
+
+func TestUnverifiableCanonicalPublication(t *testing.T) {
+	// These names are canonically equivalent, but need to reorder the
+	// lower-class dot below across more than 30 consecutive non-starters.
+	acute := strings.Repeat("\u0301", 30)
+	first, second := "a"+acute+"\u0323", "a\u0323"+acute
+	if _, ok := CanonicalPath("a" + acute); !ok {
+		t.Fatal("stream-safe sequence rejected")
+	}
+	for _, path := range []string{first, second, "a\u034f"} {
+		if _, ok := CanonicalPath(path); ok {
+			t.Fatalf("ambiguous normalized name accepted: %q", path)
+		}
+		if got := (PathPolicy{RootWritable: true}).Classifier().Classify(path); got != Hidden {
+			t.Fatalf("unverifiable candidate did not refuse: %v", got)
+		}
+	}
+	for _, policy := range []PathPolicy{
+		{RootWritable: true, ReadOnly: []string{"parent/" + first}},
+		{RootWritable: true, Anchors: []string{"parent/" + second}},
+	} {
+		classifier := policy.Classifier()
+		for _, path := range []string{"parent/" + first, "parent/" + second, "parent", "ordinary"} {
+			if got := classifier.Classify(path); got != Hidden {
+				t.Fatalf("unverifiable declaration did not refuse %q: %v", path, got)
+			}
+		}
+	}
+}
+
+func TestNormalizedPublicationRecordsKeepLiteralDeclarations(t *testing.T) {
+	input := "root\tfalse\nrw\tdir\nro\tDIR/private\n"
+	for _, mode := range []string{"normal", "maintenance"} {
+		var out strings.Builder
+		if err := WriteResolvedPolicy(strings.NewReader(input), &out, true, mode); err != nil {
+			t.Fatal(err)
+		}
+		var publication strings.Builder
+		for _, line := range strings.Split(out.String(), "\n") {
+			if line != "" && !strings.HasPrefix(line, "mount-") {
+				fmt.Fprintln(&publication, line)
+			}
+		}
+		resolved, err := ReadPolicy(strings.NewReader(publication.String()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resolved.Classifier().Classify("dir/private/file"); got != ReadOnly {
+			t.Fatalf("%s: publication lost normalized restriction: %v", mode, got)
 		}
 	}
 }

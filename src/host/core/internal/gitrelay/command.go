@@ -28,7 +28,7 @@ func StateHome() (string, error) {
 	return filepath.Join(home, ".local", "state"), nil
 }
 
-// hostGit finds host Git for operations that run outside a launch.
+// hostGit finds host Git when no launch-selected executable is supplied.
 func hostGit() string {
 	git, err := exec.LookPath("git")
 	if err != nil {
@@ -46,16 +46,16 @@ func Run(operation string, args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	count := map[string]int{
-		"git-mounts": 5, "git-detect": 2, "git-clone": 3, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
+		"git-mounts": 5, "git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
 		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0,
 	}
 	want, ok := count[operation]
-	if !ok || len(args) < want || (operation != "git-prepare" && len(args) != want) {
+	if !ok || len(args) < want || (operation != "git-prepare" && operation != "git-clone" && operation != "git-hidden" && len(args) != want) {
 		return errors.New("invalid Git relay operation or arguments")
 	}
 	switch operation {
 	case "git-mounts":
-		// Clone directories and mask points keep the caller's umask.
+		// Clone directories keep the caller's umask.
 		// The privately owned mount receipt is explicitly written as 0600.
 		unix.Umask(originalUmask)
 		return ResolveCloneMounts(args[0], args[1], args[2], args[3], args[4], os.Stdin, os.Stdout, os.Stderr)
@@ -66,8 +66,10 @@ func Run(operation string, args []string) error {
 		}
 		_, err = fmt.Println(result)
 		return err
+	case "git-hidden":
+		return ValidateHiddenPaths(ctx, args[1], args[0], "", args[2:])
 	case "git-clone":
-		return PrepareSandboxClone(ctx, args[0], args[1], args[2], os.Stderr)
+		return PrepareSandboxClone(ctx, args[0], args[1], args[2], os.Stderr, args[3:]...)
 	case "git-prepare":
 		// relay-dir git project project-id mode project-config container
 		// ssh-config server-dir core [allow...]; path policy on stdin.

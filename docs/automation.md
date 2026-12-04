@@ -112,8 +112,9 @@ and persistent retention otherwise. Set it to `false` to keep an existing
 persistent home when selecting a setup script. See the
 [script contract and examples](development.md#reproducible-home-setup).
 
-Set `JAILBOX_CONFIG_HOST_COMMAND_POLICY` to enable host forwarding for
-machine launches. Use the same project-relative path on `up` and attachment
+An active Git relay and a nonempty host command policy are incompatible.
+With the relay inactive, set `JAILBOX_CONFIG_HOST_COMMAND_POLICY` to enable
+host forwarding for machine launches. Use the same project-relative path on `up` and attachment
 commands. Core applies automatic protection and includes its exact contents in
 the configuration digest. Run `stop` before launching with changed contents
 or after a forwarding failure. `status`, `stop`, and `--clean`
@@ -481,10 +482,11 @@ contents never change it; the configured values and the Containerfile's path
 do. `jailbox.conf` formatting — quoting, spacing, comments, an explicitly
 spelled default — does not change it either, because the digest is taken over
 effective values. A path is not formatting: it reaches the digest when it is
-listed in `READONLY_PATHS`, `WRITABLE_PATHS`, `REVIEW_REQUIRED_PATHS`, `PROTECTION_ANCHORS`, or `HIDDEN_PATHS`, so the same content mounted
-from a different project path is a different sandbox. Reordering `EGRESS_ALLOW`
-is stable because that allowlist is a set. All three path arrays are serialized in
-declared order, so reordering any of them changes the digest.
+listed in `READONLY_PATHS`, `WRITABLE_PATHS`, `REVIEW_REQUIRED_PATHS`,
+`PROTECTION_ANCHORS`, or `HIDDEN_PATHS`, even if it does not become a mount.
+Reordering `EGRESS_ALLOW` is stable because that allowlist is a set. The path
+arrays are serialized in declared order, so reordering any of them changes
+the digest.
 
 **Version binding is deliberately conservative.** It stops a new release from
 resuming containers whose immutable Podman settings were created under older

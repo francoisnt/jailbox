@@ -34,6 +34,22 @@ func supportedGitVersion(output string) bool {
 
 const offSuggestion = "; set GIT_RELAY=off to use the project mount without a relay"
 
+// checkoutMarkerRoot locates the nearest checkout marker without invoking Git.
+func checkoutMarkerRoot(project string) (string, error) {
+	for root := project; ; root = filepath.Dir(root) {
+		_, err := os.Lstat(filepath.Join(root, ".git"))
+		if err == nil {
+			return root, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		if root == filepath.Dir(root) {
+			return "", nil
+		}
+	}
+}
+
 // DetectCheckout distinguishes a non-Git project from an unusable checkout.
 // A .git file also identifies a linked worktree. Only host-selected paths are
 // accepted: the sandbox supplies neither the executable nor the checkout.
@@ -45,17 +61,12 @@ func DetectCheckout(ctx context.Context, git, project string) (*Checkout, error)
 	if err != nil {
 		return nil, fmt.Errorf("cannot resolve project path: %w", err)
 	}
-	for ancestor := root; ; ancestor = filepath.Dir(ancestor) {
-		_, err := os.Lstat(filepath.Join(ancestor, ".git"))
-		if err == nil {
-			break
-		}
-		if !os.IsNotExist(err) {
-			return nil, errors.New("could not inspect project Git checkout" + offSuggestion)
-		}
-		if ancestor == filepath.Dir(ancestor) {
-			return nil, nil
-		}
+	marker, err := checkoutMarkerRoot(root)
+	if err != nil {
+		return nil, errors.New("could not inspect project Git checkout" + offSuggestion)
+	}
+	if marker == "" {
+		return nil, nil
 	}
 	if !filepath.IsAbs(git) {
 		return nil, errors.New("Git relay requires host Git 2.34 or newer" + offSuggestion)

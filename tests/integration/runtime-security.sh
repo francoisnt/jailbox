@@ -368,7 +368,10 @@ assert_writable_lanes() (
     apply_config_defaults
     initialize_dev_image_state
     built_image=$PROJECT_DEV_IMAGE
-    mkdir -p "$project/lane/hidden/child" || return 1
+    mkdir -p "$project/lane/hidden/child" "$project/.git/info" || return 1
+    # These paths exercise relay-off masks, and must remain ignored in
+    # the fixture repository even when testing the mount planner directly.
+    printf '/lane/Containerfile\n/lane/hidden/\n/lane/protected/generated/restricted/output/hidden/\n' >> "$project/.git/info/exclude" || return 1
     chmod 755 "$project/lane/hidden" "$project/lane/hidden/child" || return 1
     printf secret > "$project/lane/hidden/.secret" || return 1
     printf 'FROM %s\n' "$image" > "$project/lane/Containerfile" || return 1

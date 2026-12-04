@@ -53,6 +53,10 @@ type PublicationOutcome struct {
 	ReviewFetch       FetchOutcome
 }
 
+// A hidden declaration is omitted from clone mounts rather than mapped to
+// writable: other declarations and the root policy still decide access.
+const omitMountDeclaration PathClass = -1
+
 var pathOutcomes = map[PathClass]struct {
 	mount       [3]PathClass // no relay, relay normal, relay maintenance
 	publication PublicationOutcome
@@ -60,7 +64,7 @@ var pathOutcomes = map[PathClass]struct {
 	Writable: {mount: [3]PathClass{Writable, Writable, Writable}, publication: PublicationOutcome{true, FetchAccepted}},
 	Review:   {mount: [3]PathClass{ReadOnly, Writable, Writable}, publication: PublicationOutcome{false, FetchReviewRequired}},
 	ReadOnly: {mount: [3]PathClass{ReadOnly, ReadOnly, Writable}, publication: PublicationOutcome{false, FetchExcluded}},
-	Hidden:   {mount: [3]PathClass{Hidden, Hidden, Hidden}, publication: PublicationOutcome{false, FetchExcluded}},
+	Hidden:   {mount: [3]PathClass{Hidden, omitMountDeclaration, omitMountDeclaration}, publication: PublicationOutcome{false, FetchExcluded}},
 }
 
 // Publication returns the declared outcome; unknown classes deny both paths
@@ -79,6 +83,7 @@ type Resolved struct {
 	PublicationRootWritable bool
 	MountRootWritable       bool
 	Publication             []Rule
+	PublicationAnchors      []string
 	Mounts                  []Rule
 }
 
@@ -110,14 +115,24 @@ func Resolve(policy PathPolicy, relay bool, mode string) (Resolved, error) {
 	}
 	mount := func(class PathClass) PathClass { return pathOutcomes[class].mount[column] }
 	classifier := policy.Classifier()
-	if relay && mount(classifier.classAt(".git/config")) != Writable {
+	// Hidden declarations affect publication, but not clone filesystem access.
+	// Resolve the ordinary mount policy again without those declarations.
+	mountClassifier := classifier
+	if pathOutcomes[Hidden].mount[column] == omitMountDeclaration {
+		policy.Hidden = nil
+		mountClassifier = policy.Classifier()
+	}
+	if relay && mount(mountClassifier.classAt(".git/config")) != Writable {
 		return result, fmt.Errorf("Git relay needs writable clone .git/config; remove its explicit protection or set GIT_RELAY=off")
 	}
 	return Resolved{
 		PublicationRootWritable: policy.RootWritable,
-		MountRootWritable:       mount(classifier.rootClass()) == Writable,
-		Publication:             classifier.effectiveRules(func(class PathClass) PathClass { return class }),
-		Mounts:                  classifier.effectiveRules(mount),
+		MountRootWritable:       mount(mountClassifier.rootClass()) == Writable,
+		// Do not collapse literal rules: declarations redundant by literal
+		// spelling may matter when publication also compares normalized names.
+		Publication:        classifier.rules,
+		PublicationAnchors: classifier.anchors,
+		Mounts:             mountClassifier.effectiveRules(mount),
 	}, nil
 }
 
@@ -135,6 +150,11 @@ func WriteResolvedPolicy(input io.Reader, output io.Writer, relay bool, mode str
 	}
 	for _, rule := range resolved.Publication {
 		if _, err := fmt.Fprintf(output, "%s\t%s\n", ruleNames[rule.Class], rule.Path); err != nil {
+			return err
+		}
+	}
+	for _, anchor := range resolved.PublicationAnchors {
+		if _, err := fmt.Fprintf(output, "anchor\t%s\n", anchor); err != nil {
 			return err
 		}
 	}

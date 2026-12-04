@@ -160,10 +160,14 @@ verify_editor_git_relay() (
     mkdir "$log" || return 1
     export GIT_CONFIG_GLOBAL="$log/gitconfig" GIT_CONFIG_NOSYSTEM=1
     printf '[user]\n\tname = Editor Fixture\n\temail = fixture@example.invalid\n' > "$GIT_CONFIG_GLOBAL" || return 1
-    printf 'GIT_RELAY=direct\n' >> jailbox.conf || return 1
+    # The earlier direct-mount editor task used host command forwarding.
+    # That policy is incompatible with the relay used for this workflow.
+    sed '/^HOST_COMMAND_POLICY=/d' jailbox.conf > "$log/relay.conf" || return 1
+    printf 'GIT_RELAY=direct\n' >> "$log/relay.conf" || return 1
+    cat "$log/relay.conf" > jailbox.conf || return 1
     printf 'direct\n' > .jailbox-editor-git-mode || return 1
     git init -q -b main || return 1
-    git add README.txt jailbox.conf setup-home.sh editor-host-policy .vscode/tasks.json \
+    git add README.txt jailbox.conf setup-home.sh .vscode/tasks.json \
         .vscode/jailbox-validate.sh .jailbox-editor-run-id .jailbox-editor-git-mode || return 1
     git commit -qm editor-fixture || return 1
     tip=$(git rev-parse HEAD) || return 1

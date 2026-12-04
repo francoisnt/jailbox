@@ -52,7 +52,7 @@ func (state StateLayout) ClonePath() string {
 // PrepareClone either creates the initial sandbox clone or preserves an
 // existing one without running Git in it. The created result belongs to the
 // caller's launch rollback inventory, not to the cache recovery machinery.
-func (state StateLayout) PrepareClone(ctx context.Context, git string, checkout Checkout, remotes []string) (bool, error) {
+func (state StateLayout) PrepareClone(ctx context.Context, git string, checkout Checkout, remotes []string, hidden ...string) (bool, error) {
 	path := state.ClonePath()
 	if path == "" {
 		return false, errors.New("Git relay state is not initialized")
@@ -66,6 +66,11 @@ func (state StateLayout) PrepareClone(ctx context.Context, git string, checkout 
 	}
 	if !os.IsNotExist(err) {
 		return false, errors.New("could not inspect sandbox clone state")
+	}
+	// Only a new clone needs the hidden-path check bound to its exact
+	// selected commit. Launch preflight checks the current host separately.
+	if err := ValidateHiddenPaths(ctx, git, checkout.Root, checkout.Commit, hidden); err != nil {
+		return false, err
 	}
 	if err := CreateClone(ctx, git, checkout, path, remotes); err != nil {
 		return false, err

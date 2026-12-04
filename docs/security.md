@@ -38,21 +38,18 @@ unrestricted by default; choose additional restrictions to match your work.
 - Launch and attachment refuse projects that equal or contain the host home
   directory or jailbox runtime-state directory. Normal projects beneath the
   home directory remain supported.
-- Project access follows the [path-policy rules](path-policy.md). Read-only
-  mounts prevent accidental edits in a relay clone; the relay enforces
-  publication restrictions independently. Review-required paths are writable
-  where their policy permits, but the sandbox cannot publish changes to
-  them through the relay. Host review fetches report those changes.
+- Project access and publication follow the authoritative
+  [path-policy reference](path-policy.md). Read-only mounts prevent accidental
+  edits in a relay clone; the relay checks committed changes independently
+  of runtime mounts.
 - Launch configuration and selected inputs always come from the trusted host
   checkout, not writable clone files. The selected home setup script runs
-  from a separate read-only runtime location. Automatic protection cannot
-  grant write permissions or be removed by a writable declaration.
+  from a separate read-only runtime location.
 - Maintenance mode requires an active relay and a separate temporary home.
-  It lifts ordinary project mounts but not hidden masks, publication
-  controls, network restrictions, or container hardening. Without a relay,
-  review-required paths are read-only and maintenance is unavailable.
-- Hidden masks take precedence over other mount rules. Unsupported masking
-  fails creation without retrying with weaker protection. Project mounts
+  It lifts ordinary project mounts but not publication controls, network
+  restrictions, or container hardening.
+- Without the relay, unsupported masking fails creation without retrying
+  with weaker protection. Project mounts
   use private propagation.
 - Native masking hides original contents and prevents their modification through
   the masked path. Filenames can remain visible. Reads or directory listings may
@@ -64,9 +61,15 @@ unrestricted by default; choose additional restrictions to match your work.
   `DEV_BUILD_CONTEXT` during image builds. Keep secrets outside the build context
   or exclude them with container ignore files. jailbox does not edit ignore files
   or remove secrets from images, caches, Git history, logs, or existing copies.
-- With the Git relay enabled, the sandbox works in its own clone, so it cannot
-  write the host `.git`. Path policy applies to the clone; a hidden tracked
-  file remains readable through Git history. See [Git relay](#git-relay).
+- With the Git relay enabled, untracked host files are not copied into the clone.
+  Hidden paths reserve publication names, not runtime masks. Both Git modes
+  refuse launch or validation when hidden paths are not ignored and untracked;
+  see the [path-policy reference](path-policy.md#requirements-for-every-configured-path).
+  This does not remove previously tracked content from history, remotes,
+  retained clones or other copies. Hidden-path validation uses read-only Git
+  queries without running configured programs. Without the relay, those
+  checks do not establish repository integrity: the sandbox can alter Git
+  metadata.
 - Changing path policy requires explicit stop and relaunch. Configuration
   digests include the original declared order and repetitions, even when
   effective mounts and publication rules are unchanged. Machine callers
@@ -156,7 +159,9 @@ tools belong to the sandbox home and follow its retention policy.
 
 ## Host command forwarding
 
-Forwarding is off until you set `HOST_COMMAND_POLICY` in the launch
+Forwarding is available only with the Git relay inactive. Launch and validation
+refuse a nonempty policy with an active relay. General forwarding is off until
+you set `HOST_COMMAND_POLICY` in the launch
 configuration. Review both that configuration and the selected policy file
 before launch, especially if an earlier sandbox could write either file.
 Core keeps a private snapshot on the host and applies automatic review
@@ -214,8 +219,8 @@ or change the host repository's refs, objects or files.
   the sandbox's HTTP(S) filtering policy.
 - Sandbox requests select only a fetch or push and a remote the host repository
   defines. They cannot choose host commands, arguments, repositories, hooks or
-  configuration, and are never retried in the sandbox. Custom
-  `HOST_COMMAND_POLICY` cannot alter the relay.
+  configuration, and are never retried in the sandbox. The relay refuses custom
+  `HOST_COMMAND_POLICY` altogether.
 - A stopped relay-only container may resume only after retiring its previous
   forwarding service and draining its transfers. Retired workers cannot start
   new transfers, and interrupted transfers are never replayed. Automatic

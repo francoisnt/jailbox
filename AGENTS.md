@@ -137,6 +137,10 @@ remain relative to the executable. Keep both layouts covered by tests.
 
 ## Shell compatibility and style
 
+- Minimize new host Bash logic while the host migrates to Go. Put new logic
+  in Go where an existing component fits, and keep Bash changes to thin
+  wiring. Do not migrate unrelated existing Bash as part of a focused
+  change. Shell tests may continue to exercise the wiring; keep them lean.
 - Use Bash for `src/jailbox`, `src/host/`, `scripts/`, and tests. Preserve
   `set -euo pipefail` in executable Bash scripts.
 - Host modules and the portable gate require Bash 4.4 or newer. The `src/jailbox`
@@ -254,7 +258,13 @@ documented security-model change:
   validation are permitted but must not run configured programs.
 - Protected project paths are validated before launch. Ordinary read-only
   mounts prevent accidental edits with the relay; maintenance lifts these
-  mounts only while preserving relay publication policy. Review-required
+  mounts only while preserving relay publication policy. Hidden declarations
+  reserve publication names with the relay, and mask existing paths only
+  without it. Git launch and validation require hidden paths to be ignored
+  and untracked in the host index and current committed tree. Relay path
+  publication applies the stricter literal and canonical caseless Unicode
+  outcome; normalized matching must never expand writable lanes. General host
+  command forwarding requires an inactive relay. Review-required
   changes cannot be published by the sandbox through the relay. Automatic
   review protection cannot be removed by writable declarations and never
   grants write access. Trusted launch inputs come from the host checkout.

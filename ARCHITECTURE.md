@@ -41,8 +41,8 @@ including for editor SSH libraries that ignore client `SetEnv` directives.
 Core passes the live proxy address through the container environment and
 validates it on reuse; startup validates the address before creating SSH options.
 
-Core also owns optional host command forwarding. It snapshots the selected
-policy before publishing wrappers and runs a separate SSH connection with a
+Core also owns optional host command forwarding when the relay is inactive.
+It snapshots the selected policy before publishing wrappers and runs a separate SSH connection with a
 reverse Unix socket. A wrapper sends its arguments and working directory
 through that socket. The host checks the snapshot, resolves section settings
 and constructs the approved argument array with literal insertions, pins the
@@ -61,9 +61,11 @@ repositories, using host credentials without sending them into the sandbox.
 The host fetches checked branches for human review through a separate
 read-only review remote.
 The default hold mode refuses upstream pushes; direct mode permits publication.
-The relay uses the forwarding connection independently of optional host command
-policy. See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox)
-and the [relay trust boundary](docs/security.md#git-relay).
+The relay uses the private forwarding connection, without general host command
+requests. Hidden declarations are publication rules, not mount masks, in a
+clone. Host Git checks hidden paths against effective ignore rules, the index
+and selected commit before launch, including reuse.
+See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) and the [relay trust boundary](docs/security.md#git-relay).
 
 Runtime sources and the Go module live under `src/`. The core program handles
 host forwarding, Git relay and the host review remote, and encodes SSH command

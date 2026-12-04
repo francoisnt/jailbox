@@ -175,8 +175,8 @@ still come from the host project, committed or not. Host commits made later
 reach the sandbox only through a host remote. The clone survives `stop` and
 `up`, including uncommitted work. `jailbox --clean` deletes it, with any
 uncommitted work and unpublished commits in it. With writable lanes, the
-clone's private Git metadata remains writable so commits still work; explicit
-read-only or hidden paths under `.git` retain their protection.
+clone's private Git metadata remains writable so commits still work.
+Ordinary mount restrictions under `.git` still apply.
 
 If the container was stopped outside jailbox, `jailbox up` can resume it
 when forwarding serves only the Git relay. Jailbox retires the old service,
@@ -208,6 +208,8 @@ the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
 
 Pushes refuse branch deletion, forced updates of the remote's default branch,
 and tags, unless `GIT_RELAY_ALLOW` lists `delete`, `force-default` or `tags`.
+Hidden paths must be ignored and untracked on the host in both Git modes.
+See the [path-policy reference](path-policy.md) for requirements and recovery.
 The relay refuses pushes introducing commits that change read-only, hidden
 or review-required paths. Host review fetches also exclude read-only and
 hidden changes, but accept and report review-required changes. The check is
@@ -239,8 +241,8 @@ relative to one parent even if it takes the upstream version unchanged.
 If an upstream update needs to replace a read-only mount, stop the normal
 sandbox and run `jailbox maintain`. The editor opens the writable clone with
 a temporary home, so pull, rebase, merge, checkout and conflict resolution can
-run normally (hidden masks still apply). Relay publication rules do not
-change. Stop maintenance and launch normally to restore read-only mounts
+run normally (hidden paths have no masks in the clone). Relay publication
+rules do not change. Stop maintenance and launch normally to restore read-only mounts
 and the persistent home.
 
 Fetching never changes your local branches or working tree. Branches that change
@@ -263,13 +265,14 @@ a program, such as `ext::` or `<helper>::`.
 
 Hooks run in the sandbox as in any clone: hooks installed by project tooling
 or the home setup script apply there, hooks only in the host `.git/hooks` do
-not. The relay does not sign commits. Forwarded host commands still run in
-the host checkout and do not see the sandbox's unpublished work.
+not. The relay does not sign commits. General host command forwarding is
+unavailable with the relay.
 
 ### Forward selected host commands
 
-Set `HOST_COMMAND_POLICY=jailbox.host-policy` in `jailbox.conf`. Make each
-approved executable available on the host's `PATH`. This policy permits
+Host command forwarding requires an inactive Git relay. Set
+`GIT_RELAY=off` for Git projects and `HOST_COMMAND_POLICY=jailbox.host-policy`
+in `jailbox.conf`. Make each approved executable available on the host's `PATH`. This policy permits
 `notify-send "Build finished"` inside the sandbox.
 
 ```text
@@ -476,7 +479,7 @@ external config directly rather than a symlinked spelling.
 | `EPHEMERAL_HOME` | `true` with setup, otherwise `false` | Exact lowercase `true` or `false`. `true` deletes the home on stop. Empty or other values are invalid. |
 | `HOME_SETUP_SCRIPT` | — | Executable project-relative script run in a newly created sandbox home |
 | `SETUP_INPUT_SCRIPT` | — | Executable project-relative host script whose stdout supplies setup input |
-| `HOST_COMMAND_POLICY` | — | Project-relative file granting selected host command invocations |
+| `HOST_COMMAND_POLICY` | — | Project-relative file granting selected host command invocations; only with inactive relay |
 | `GIT_RELAY` | `hold` | `hold`, `direct` or `off`; how sandbox Git reaches host remotes. See [Git in the sandbox](#use-git-in-the-sandbox) |
 | `GIT_RELAY_ALLOW` | — | Comma-separated pushes `direct` allows: `delete`, `force-default`, `tags` |
 | `GIT_RELAY_PROJECT_CONFIG` | `false` | Exact lowercase `true` applies the host repository's own Git connection settings to relayed transfers |
@@ -486,7 +489,7 @@ external config directly rather than a symlinked spelling.
 | `REVIEW_REQUIRED_PATHS` | — | Paths editable in the relay clone but requiring host publication |
 | `PROTECTION_ANCHORS` | — | Additional automatic review protection without granting write access |
 | `WRITABLE_PATHS` | — | Comma-separated project paths allowed to remain writable; non-empty makes the project base read-only |
-| `HIDDEN_PATHS` | — | Comma-separated existing project files/directories whose contents are hidden at runtime |
+| `HIDDEN_PATHS` | — | Comma-separated private host paths; ignored and untracked in Git projects, masked without relay |
 
 Resource-limit values are passed to Podman verbatim; Podman validates them
 when the development container starts, so an unsupported value fails at

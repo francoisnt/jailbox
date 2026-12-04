@@ -141,7 +141,7 @@ check_configured_project_path() {
         2)
             if [[ "${GIT_RELAY_ACTIVE:-false}" = true && "$key" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
                 case "${PROJECT_PATH_POLICY_KINDS[$key]-}" in
-                    ro|rw|review|anchor)
+                    ro|rw|review|anchor|hidden)
                         printf '%s\n' "$path"; return 0 ;;
                 esac
             fi

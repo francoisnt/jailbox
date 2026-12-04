@@ -103,7 +103,7 @@ func Detect(ctx context.Context, project, git string) (string, error) {
 
 // PrepareSandboxClone creates the clone on first launch and leaves an
 // existing clone untouched.
-func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, diagnostics io.Writer) error {
+func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, diagnostics io.Writer, hidden ...string) error {
 	state, checkout, err := openLaunch(ctx, relayDir, git, project)
 	if err != nil {
 		return err
@@ -112,7 +112,7 @@ func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, dia
 	if err != nil {
 		return err
 	}
-	created, err := state.PrepareClone(ctx, git, *checkout, remoteNames(remotes))
+	created, err := state.PrepareClone(ctx, git, *checkout, remoteNames(remotes), hidden...)
 	if err != nil {
 		return err
 	}

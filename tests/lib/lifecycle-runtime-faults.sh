@@ -505,8 +505,8 @@ assert_maintenance_ready() {
     require_present volume "$PREFIX-maintenance-home"
     [[ -f "$STATE/maintenance-home-setup-complete" ]] || matrix_die 'maintenance setup record missing'
     [[ $(podman exec "$PREFIX" cat /home/jailbox/setup-marker) = maintenance ]] || matrix_die 'maintenance setup mode missing'
-    podman exec -w /home/jailbox/project "$PREFIX" sh -c 'test -z "$(ls -A maintenance-hidden)" && touch maintenance-probe && rm maintenance-probe' ||
-        matrix_die 'maintenance did not preserve masking and lift ordinary project mounts'
+    podman exec -w /home/jailbox/project "$PREFIX" sh -c 'test ! -e maintenance-hidden && mkdir maintenance-hidden && rmdir maintenance-hidden && touch maintenance-probe && rm maintenance-probe' ||
+        matrix_die 'maintenance did not preserve clone separation and lift ordinary project mounts'
     assert_maintenance_normal_home "${1:-present}"
     observe_connection allow "$LOG/$CASE_KEY/maintenance-connection-${2:-launch}" maintenance
 }

@@ -51,7 +51,7 @@ resolve_clone_mounts save
 assert_project_mount_inventory_ready
 [[ "${EFFECTIVE_READONLY_PATHS[*]}" = 'open/clone-only-ro open/protected' ]]
 [[ "${EFFECTIVE_WRITABLE_PATHS[*]}" = '.git clone-only-review open open/protected/edit open/protected/lane' ]]
-grep -Fxq $'review\topen/host-only.conf' <<< "$normal_policy"
+grep -Fxq $'anchor\topen/host-only.conf' <<< "$normal_policy"
 grep -Fxq $'ro\topen/neither' <<< "$normal_policy"
 grep -Fxq $'review\treview-missing' <<< "$normal_policy"
 validate_ssh_file "$SSH_GENERATION_DIR/project-mounts" 600 file
@@ -177,7 +177,8 @@ for reviewed in false true; do
             expected_policy+=$'\nreview\tselected.conf'
         fi
         [[ $(printf '%s\n' "${PROJECT_MOUNTS[@]}") = "$(printf '%s\n' "${expected_mounts[@]}")" ]]
-        [[ "$RELAY_POLICY_RECORDS" = "$expected_policy" ]]
+        expected_policy+=$'\nanchor\tjailbox.conf\nanchor\tselected.conf'
+        [[ $(LC_ALL=C sort <<< "$RELAY_POLICY_RECORDS") = "$(LC_ALL=C sort <<< "$expected_policy")" ]]
     )
 done
 printf 'PASS: file-driven config anchors inherit read-only root or allow reviewed edits\n'

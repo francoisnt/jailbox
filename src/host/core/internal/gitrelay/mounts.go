@@ -20,7 +20,6 @@ type cloneMountPlan struct {
 	rootWritable bool
 	readonly     []string
 	writable     []string
-	hidden       []string
 	explicit     []string
 	lanes        []string
 }
@@ -128,7 +127,7 @@ func inspectMountPath(root *os.Root, path string) (mountKind, error) {
 	return mountMissing, errors.New("invalid mount path")
 }
 
-func ensureMountPoint(root *os.Root, path string, wanted mountKind) error {
+func ensureMountDirectory(root *os.Root, path string) error {
 	parts := strings.Split(path, "/")
 	for i := range parts {
 		name := strings.Join(parts[:i+1], "/")
@@ -136,28 +135,14 @@ func ensureMountPoint(root *os.Root, path string, wanted mountKind) error {
 		if err != nil {
 			return err
 		}
-		expected := mountDirectory
-		if i == len(parts)-1 {
-			expected = wanted
-		}
-		switch {
-		case kind == expected:
-		case kind != mountMissing:
-			return errors.New("mount point has a different file type")
-		case expected == mountDirectory:
+		switch kind {
+		case mountDirectory:
+		case mountMissing:
 			if err := root.Mkdir(name, 0777); err != nil {
 				return err
 			}
-		case expected == mountFile:
-			f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
-			if err != nil {
-				return err
-			}
-			if err := f.Close(); err != nil {
-				return err
-			}
 		default:
-			return errors.New("invalid mount point type")
+			return errors.New("mount directory has a different file type")
 		}
 	}
 	return nil
@@ -228,19 +213,9 @@ func (plan cloneMountPlan) prepare(host, clone *os.Root, diagnostics io.Writer) 
 			return plan, fmt.Errorf("unsafe host writable lane %q: a parent is not a directory; correct the host path before retrying", path)
 		}
 		if hostKind == mountDirectory {
-			if err := ensureMountPoint(clone, path, hostKind); err != nil {
+			if err := ensureMountDirectory(clone, path); err != nil {
 				return plan, fmt.Errorf("could not prepare writable lane %q: %w; %s", path, err, ordinaryMountRecovery)
 			}
-		}
-	}
-	// Hidden mask points retain their existing preparation until plan 10.5.
-	for _, path := range plan.hidden {
-		kind, err := inspectMountPath(host, path)
-		if err != nil || kind.absent() {
-			return plan, fmt.Errorf("missing or unsafe hidden host path %q; correct the host path before retrying", path)
-		}
-		if err := ensureMountPoint(clone, path, kind); err != nil {
-			return plan, fmt.Errorf("could not prepare hidden path %q: %w; %s", path, err, cloneRecovery)
 		}
 	}
 	return plan.filter(clone)
@@ -279,7 +254,7 @@ func (plan cloneMountPlan) restore(generation string) (cloneMountPlan, error) {
 }
 
 func (plan cloneMountPlan) validateRecorded(clone *os.Root) error {
-	for _, paths := range [][]string{plan.readonly, plan.writable, plan.hidden} {
+	for _, paths := range [][]string{plan.readonly, plan.writable} {
 		for _, path := range paths {
 			if kind, err := inspectMountPath(clone, path); err != nil || kind.absent() {
 				return fmt.Errorf("unsafe or missing recorded sandbox clone mount source %q; stop and relaunch", path)
@@ -308,13 +283,11 @@ func ResolveCloneMounts(action, project, clonePath, generation, mode string, inp
 			plan.readonly = append(plan.readonly, rule.Path)
 		case pathpolicy.Writable:
 			plan.writable = append(plan.writable, rule.Path)
-		case pathpolicy.Hidden:
-			plan.hidden = append(plan.hidden, rule.Path)
 		default:
 			return errors.New("invalid clone mount class")
 		}
 	}
-	for _, paths := range [][]string{plan.readonly, plan.writable, plan.hidden, plan.explicit, plan.lanes} {
+	for _, paths := range [][]string{plan.readonly, plan.writable, plan.explicit, plan.lanes} {
 		for _, path := range paths {
 			if !pathpolicy.ValidMountPath(path) {
 				return errors.New("invalid clone mount pathname")
@@ -349,7 +322,6 @@ func ResolveCloneMounts(action, project, clonePath, generation, mode string, inp
 			if err != nil {
 				return err
 			}
-			// Masks are still actual runtime path restrictions in 10.4.
 			if err := plan.validateRecorded(clone); err != nil {
 				return err
 			}

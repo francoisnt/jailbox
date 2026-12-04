@@ -23,7 +23,7 @@ func TestCloneMountPreparationAndReceipt(t *testing.T) {
 		}
 	}
 	records := "root\tfalse\nrw\twork\nro\twork/present\nro\twork/host-only\nro\twork/missing\nrw\tlane\n" +
-		"hidden\thidden\nreview\treview-dir\nanchor\texplicit-anchor\nautomatic-anchor\tautomatic-input\n"
+		"hidden\thidden\nhidden\treserved\nreview\treview-dir\nanchor\texplicit-anchor\nautomatic-anchor\tautomatic-input\n"
 	run := func(action, input string) (string, string, error) {
 		t.Helper()
 		var out, diagnostics bytes.Buffer
@@ -31,7 +31,7 @@ func TestCloneMountPreparationAndReceipt(t *testing.T) {
 		return out.String(), diagnostics.String(), err
 	}
 	want := "root\tfalse\nro\twork/present\nrw\t.git\nrw\tlane\nrw\twork\n"
-	if out, diag, err := run("prepare", records); err != nil || out != want || !strings.Contains(diag, "'work/missing' is absent from both checkouts") || !strings.Contains(diag, "'explicit-anchor' is absent from both checkouts") || strings.Contains(diag, "automatic-input") {
+	if out, diag, err := run("prepare", records); err != nil || out != want || !strings.Contains(diag, "'work/missing' is absent from both checkouts") || !strings.Contains(diag, "'explicit-anchor' is absent from both checkouts") || !strings.Contains(diag, "'reserved' is absent from both checkouts") || strings.Contains(diag, "automatic-input") {
 		t.Fatalf("prepare: %q %q %v", out, diag, err)
 	}
 	for _, path := range []string{"work/host-only", "work/missing", "review-dir", "automatic-input", "explicit-anchor"} {
@@ -42,9 +42,8 @@ func TestCloneMountPreparationAndReceipt(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(clone, "lane")); err != nil || !info.IsDir() {
 		t.Fatal("known writable directory was not prepared")
 	}
-	if data, err := os.ReadFile(filepath.Join(clone, "hidden")); err != nil || len(data) != 0 {
-		t.Fatal("hidden mask point did not preserve host contents")
-	}
+	expectMissing(t, filepath.Join(clone, "hidden"))
+	expectMissing(t, filepath.Join(clone, "reserved"))
 	if out, _, err := run("save", records); err != nil || out != want {
 		t.Fatalf("save: %q %v", out, err)
 	}
@@ -112,17 +111,19 @@ func TestCloneMountsSkipAbsentDescendants(t *testing.T) {
 		}
 	}
 
-	// A required mask cannot be silently omitted, and a recorded source
-	// cannot be skipped when restarting an existing container.
+	// Hidden publication names need no clone source. Recorded ordinary
+	// mount sources cannot be skipped when restarting.
 	var out, diagnostics bytes.Buffer
 	input := "root\ttrue\nhidden\tconfig/settings\n"
 	err := ResolveCloneMounts("prepare", host, clone, generation, "normal", strings.NewReader(input), &out, &diagnostics)
-	if err == nil || !strings.Contains(err.Error(), "unpublished work") || out.Len() != 0 {
-		t.Fatalf("hidden mask accepted or recovery advice absent: %q %v", out.String(), err)
+	if err != nil || out.String() != "root\ttrue\n" {
+		t.Fatalf("hidden publication name required a mount: %q %v", out.String(), err)
 	}
-	if err := ResolveCloneMounts("save", host, clone, generation, "normal", strings.NewReader(input), &out, &diagnostics); err == nil || out.Len() != 0 {
-		t.Fatal("missing hidden mask point accepted at save")
+	out.Reset()
+	if err := ResolveCloneMounts("save", host, clone, generation, "normal", strings.NewReader(input), &out, &diagnostics); err != nil || out.String() != "root\ttrue\n" {
+		t.Fatal("hidden path unexpectedly required at save")
 	}
+	out.Reset()
 	recorded := "root\ttrue\nro\tconfig/settings\n"
 	if err := os.WriteFile(filepath.Join(generation, "project-mounts"), []byte(recorded), 0600); err != nil {
 		t.Fatal(err)

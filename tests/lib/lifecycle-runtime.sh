@@ -54,6 +54,8 @@ lifecycle_setup() {
     ledger_record network "$EXTRA"
     ACTIVE_PID=""
     git -C "$PROJECT" init -q
+    mkdir -p "$PROJECT/.git/info"
+    printf 'writable-lane/hidden/\nwritable-file\nmaintenance-hidden/\n' >> "$PROJECT/.git/info/exclude"
     # shellcheck disable=SC2016 # Positional arguments belong to the child shell.
     test_log_capture "$LOG/init" bash -c 'cd "$1" && "$2" init' _ "$PROJECT" "$LIFECYCLE_CLI"
     chmod 755 "$PROJECT"
