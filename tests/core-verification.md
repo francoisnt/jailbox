@@ -143,8 +143,9 @@ both editors, and portable retains the detailed Go transport and policy tests.
 
 Real Git providers, macOS desktop credential helpers and visual editor
 verification remain outside this gate. The manual record below is separate
-evidence, not a substitute for a passing CI gate. Image preparation and case
-timings from the first complete CI run will inform the relay job timeout.
+evidence, not a substitute for a passing CI gate. The first complete CI run,
+on 2026-12-04, took 26.5 minutes: 25 seconds of image preparation and 25.5
+minutes of cases. The relay job timeout of 45 minutes allows for slower runners.
 
 ## Manual Git relay verification
 
