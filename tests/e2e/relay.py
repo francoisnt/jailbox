@@ -50,7 +50,7 @@ def smoke(fixture):
     fixture.store.unlink()
     rejected = fixture.git("ls-remote", "https-fixture", cwd=project, timeout=15, check=False)
     if rejected.returncode == 0 or not any(message in rejected.stderr for message in
-                                           ("could not read Username", "Authentication failed")):
+                                           ("could not read Username", "unable to get password", "Authentication failed")):
         raise FixtureError("HTTPS remote did not refuse absent helper credential")
     same_host(host, host_snapshot(fixture, project))
     if upstream_refs() != remote:

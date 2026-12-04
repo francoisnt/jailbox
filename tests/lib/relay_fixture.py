@@ -230,7 +230,6 @@ class RelayFixture:
         self.git_config("user.name", "Relay fixture")
         self.git_config("user.email", "relay-fixture@example.invalid")
         self.git_config("core.excludesFile", os.devnull)
-        self.git_config("credential.interactive", "false")
         self.git_config("http.sslVerify", "true")
 
     def run(self, *args, cwd=None, env=None, timeout=120, check=True, umask=-1, binary=False,

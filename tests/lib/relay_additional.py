@@ -56,7 +56,7 @@ def check_auth_refusal(case, name, repo):
     result = case.refuse_sandbox(("git", "fetch", name), f"could not fetch from host remote {name}")
     output = (result.stdout + result.stderr).lower()
     for forbidden in (repo.url.lower(), "127.0.0.1:", "permission denied", "authentication failed",
-                      "could not read username", "terminal prompts", "password:", "password for",
+                      "could not read username", "unable to get password", "terminal prompts", "password:", "password for",
                       "username for", "enter passphrase", "host key verification failed"):
         require(forbidden not in output, "relay exposed private authentication diagnostics or prompted")
 
