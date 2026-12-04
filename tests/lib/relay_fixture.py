@@ -80,8 +80,8 @@ def isolated_environment(original, root):
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_SYSTEM": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
-        "GIT_ASKPASS": "/bin/false",
-        "SSH_ASKPASS": "/bin/false",
+        # No askpass programs: a prompt from jailbox's own transfers must
+        # surface as a terminal-prompt failure, not be hidden by /bin/false.
         "SSH_ASKPASS_REQUIRE": "never",
         "GIT_CEILING_DIRECTORIES": str(root),
         "GIT_TEMPLATE_DIR": str(root / "git-template"),
@@ -635,7 +635,8 @@ class RelayFixture:
                 if self.exists(kind, name):
                     if kind == "container":
                         try:
-                            self.podman("rm", "-f", name)
+                            # Logs are already collected; skip the stop grace period.
+                            self.podman("rm", "-f", "--time", "0", name)
                         except Exception:
                             server_logs(name)
                             raise

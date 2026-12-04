@@ -64,7 +64,7 @@ class FixtureTests(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": "/runner/gitconfig", "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "secret-helper",
             "GIT_SSH_COMMAND": "bad-ssh", "GIT_SSL_NO_VERIFY": "true",
-            "SSH_AUTH_SOCK": "/runner/agent", "SSH_ASKPASS": "bad-askpass",
+            "SSH_AUTH_SOCK": "/runner/agent", "SSH_ASKPASS": "bad-askpass", "GIT_ASKPASS": "bad-askpass",
             "JAILBOX_CONFIG_GIT_RELAY": "off", "JAILBOX_INSTALL_DIR": "/runner/install",
             "HTTPS_PROXY": "http://runner-proxy", "NETRC": "/runner/netrc",
             "REGISTRY_AUTH_FILE": "/runner/auth.json", "CONTAINER_HOST": "ssh://remote",
@@ -87,7 +87,7 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(podman[key], inherited[key])
         for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_SSH_COMMAND",
                     "GIT_SSL_NO_VERIFY", "JAILBOX_CONFIG_GIT_RELAY", "HTTPS_PROXY", "NETRC",
-                    "REGISTRY_AUTH_FILE", "CONTAINER_HOST", "GITHUB_TOKEN"):
+                    "REGISTRY_AUTH_FILE", "CONTAINER_HOST", "GITHUB_TOKEN", "GIT_ASKPASS", "SSH_ASKPASS"):
             self.assertNotIn(key, env)
             self.assertNotIn(key, podman)
         for key in ("GIT_CONFIG_GLOBAL", "SSH_AUTH_SOCK", "JAILBOX_INSTALL_DIR", "SSH_ASKPASS"):
@@ -139,7 +139,7 @@ class FixtureTests(unittest.TestCase):
 
             def podman(*args, **kwargs):
                 commands.append(args)
-                if args == ("rm", "-f", "server"):
+                if args == ("rm", "-f", "--time", "0", "server"):
                     existing.remove("server")
                 if args == ("network", "rm", "net"):
                     self.assertNotIn("server", existing)
@@ -151,7 +151,7 @@ class FixtureTests(unittest.TestCase):
             fixture.log = Mock()
             self.assertFalse(fixture.cleanup(failed=True))
             self.assertEqual(commands, [("logs", "server"), ("jailbox", "--clean"),
-                                        ("rm", "-f", "server"), ("network", "rm", "net")])
+                                        ("rm", "-f", "--time", "0", "server"), ("network", "rm", "net")])
             self.assertEqual(existing, {"net", "unrelated"})
             self.assertTrue(fixture.ledger.exists())
             self.assertTrue(fixture.root.exists())
