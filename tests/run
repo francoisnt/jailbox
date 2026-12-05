@@ -4,7 +4,7 @@
 # Usage: tests/run [dev [SUITE ...]|GATE ...]
 #
 #   dev       Fast development checks, plus explicitly named portable suites
-#   lint      Full ShellCheck, Go formatting and vet
+#   lint      Full ShellCheck, Ruff, Go formatting and vet
 #   portable  Product/harness tests and distribution/install lifecycle
 #   runtime   Checkout installation, container security and headless CLI tests
 #   matrix    Full lifecycle state and interruption matrix
@@ -131,6 +131,7 @@ require_gate_prerequisites() {
     command -v go >/dev/null 2>&1 || die "go is required for test gates (see src/go.mod for the Go series)"
     if gate_selected lint; then
         command -v shellcheck >/dev/null 2>&1 || die "shellcheck is required for the lint gate"
+        command -v ruff >/dev/null 2>&1 || die "ruff is required for the lint gate"
     fi
     # ShellCheck tooling suites exercise the real ShellCheck executable.
     if gate_selected portable; then
@@ -139,6 +140,7 @@ require_gate_prerequisites() {
     if gate_selected dev; then
         command -v shellcheck >/dev/null 2>&1 || die "shellcheck is required for development checks"
         command -v git >/dev/null 2>&1 || die "git is required for worktree ShellCheck"
+        command -v ruff >/dev/null 2>&1 || die "ruff is required for development checks"
     fi
     if gate_selected runtime; then
         command -v podman >/dev/null 2>&1 || die "podman is required for the runtime gate"
@@ -184,6 +186,12 @@ require_gate_prerequisites() {
     fi
 }
 
+# Ruff reads ruff.toml and prints repository-relative paths.
+check_python() (
+    cd "$JAILBOX_DIR" || return 1
+    ruff check --no-cache .
+)
+
 check_generated_files() {
     bash "$JAILBOX_DIR/scripts/gen-tested-matrix.sh" --check || return $?
     bash "$JAILBOX_DIR/scripts/gen-public-api.sh" --check
@@ -226,12 +234,14 @@ run_gate() {
             run_suite "windows-shared-build" compile_windows_shared
             run_suite "syntax" bash "$SCRIPT_DIR/portable/syntax.sh"
             run_suite "shellcheck-worktree" bash "$JAILBOX_DIR/scripts/lint.sh" --worktree
+            run_suite "ruff" check_python
             run_suite "generated-files" check_generated_files
             run_portable_tests
             ;;
         lint)
             run_suite "go-check" bash "$JAILBOX_DIR/scripts/check-go.sh"
             run_suite "shellcheck" bash "$JAILBOX_DIR/scripts/lint.sh"
+            run_suite "ruff" check_python
             ;;
         portable)
             run_suite "go-test" run_go_tests
@@ -285,12 +295,12 @@ Runtime and matrix are independent gates; matrix prepares its own required image
 Development checks:
   dev [SUITE ...]  Go builds for all supported targets, Windows shared-package build,
                   Go formatting, native and cross-platform vet, native tests,
-                  syntax, worktree ShellCheck,
+                  syntax, worktree ShellCheck, Ruff,
                   generated files, fast and named suites
                   Partial coverage; omits full ShellCheck and distribution
 
 Test gates:
-  lint      Full ShellCheck, gofmt, and go vet
+  lint      Full ShellCheck, Ruff, gofmt, and go vet
   portable  All product/harness tests, release tarball, and install lifecycle
   runtime   Checkout installation, wrapper/container security and headless CLI tests
   matrix    Full lifecycle state and interruption matrix with required image preparation

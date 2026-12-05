@@ -143,6 +143,9 @@ for suite in scripts/lint scripts/check-go scripts/gen-tested-matrix scripts/gen
         "$suite" "$suite" > "$tmp/tree/$suite.sh"
 done
 cp "$tmp/bin/podman" "$tmp/bin/shellcheck"
+# shellcheck disable=SC2016 # The fixture expands its own environment.
+printf '#!/bin/bash\nprintf "ruff|%%s\\n" "$*" >> "$SUITE_TRACE"\n' > "$tmp/bin/ruff"
+chmod 755 "$tmp/bin/ruff"
 cp "$tmp/bin/podman" "$tmp/bin/code"
 
 # CI retries gate failures, including the image build exercised by the gate.
@@ -172,6 +175,7 @@ PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code bash "$tmp/tree/tests
 cat > "$tmp/expected" <<'EXPECTED'
 scripts/check-go|
 scripts/lint|
+ruff|check --no-cache .
 scripts/build-programs|--local
 go|test -mod=readonly -count=1 ./...
 go|build -mod=readonly ./internal/...
@@ -258,15 +262,15 @@ for suite in fast slow new harness-fast harness-slow; do
 done
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev defaults, discovery, or phase ownership'
 grep -Fq 'Development checks passed — partial coverage' "$tmp/output"
-[[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 11 ]] || fail 'wrong dev result labels'
+[[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 12 ]] || fail 'wrong dev result labels'
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev slow slow.sh fast harness-slow > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'explicit additions were omitted or duplicated'
-[[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 13 ]] || fail 'wrong explicit-suite result labels'
+[[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 14 ]] || fail 'wrong explicit-suite result labels'
 : > "$SUITE_TRACE"
 if PATH="$tmp/bin:$PATH" FIXTURE_HOST_OS=Darwin FIXTURE_CROSS_VET_STATUS=42 bash "$tmp/tree/tests/run" dev > "$tmp/output" 2>&1; then
     fail 'dev accepted a failed cross-platform Go vet'

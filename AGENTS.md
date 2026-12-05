@@ -314,8 +314,11 @@ present portable tests, Linux results, or Intel results as Apple Silicon runtime
 verification. Record actual checks and platform/tool versions before claiming
 manual Mac coverage; distinguish a smoke check from a full gate.
 
-- `lint`: full ShellCheck, Go formatting, and `go vet`. CI runs it once on
-  Linux. Requires ShellCheck and Go from the series in `src/go.mod`.
+- `lint`: full ShellCheck, Ruff, Go formatting, and `go vet`. CI runs it once
+  on Linux. Requires ShellCheck, Ruff, and Go from the series in `src/go.mod`.
+  Ruff checks every Python file with the bug-finding rules in `ruff.toml`.
+  Its version is pinned in the root `Containerfile` and the CI lint job; keep
+  them equal.
 - `portable`: generated-file checks, every suite in `tests/unit/`,
   `tests/harness/parallel/`, and `tests/harness/exclusive/`,
   syntax checks, Go tests, cross-platform builds, release packaging, and the
@@ -365,8 +368,8 @@ instead of their blanket local portable requirement, unless the user explicitly
 requests the full portable gate.
 The dev gate includes Go formatting, vet for Linux and macOS, all native Go unit
 tests, builds for all supported core and container targets, Windows shared-package
-compilation, and ShellCheck of staged, unstaged, and untracked shell files using their current
-worktree contents. Full ShellCheck and portable coverage
+compilation, ShellCheck of staged, unstaged, and untracked shell files using their current
+worktree contents, and Ruff on every Python file. Full ShellCheck and portable coverage
 belong to CI; do not run full portable routinely after each local change.
 `tests/run dev attachment exec` adds named product or harness suites to the fast defaults;
 this is partial coverage, not an acceptance gate. Full portable still

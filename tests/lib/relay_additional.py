@@ -6,7 +6,7 @@ import shlex
 import sys
 
 from relay_fixture import ROOT, write_file
-from relay_retained import REF_FORMAT, RelayCase, host_snapshot, refused, require, same_host
+from relay_retained import REF_FORMAT, RelayCase, refused, require, same_host
 
 
 def tip(fixture, repo, ref):

@@ -526,7 +526,7 @@ prove that mount while still missing an editor-specific startup failure.
 
 | Gate | Main question | Approach and scope |
 |---|---|---|
-| `lint` | Does the source pass static checks? | Full ShellCheck, Go formatting, and `go vet` |
+| `lint` | Does the source pass static checks? | Full ShellCheck, Ruff, Go formatting, and `go vet` |
 | `portable` | Do local contracts, failure handling, and the distributed installation work? | Go tests, generated-file checks, product and harness suites, syntax, cross-platform builds, and install/update/uninstall |
 | `runtime` | Does the actual container enforce security and support headless use? | Real wrapper images, hardening and negative-image checks, headless CLI end-to-end tests |
 | `matrix` | What happens across partial, damaged, and interrupted lifecycle states? | Independently prepared Debian images, constructed inventories, injected failures and interruptions, observed survivors, explicit recovery |

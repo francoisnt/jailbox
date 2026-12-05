@@ -1,0 +1,7 @@
+# Ruff lints every Python file in the lint and dev gates. Only rules that find
+# real bugs are enabled: Pyflakes (undefined names, unused imports and
+# variables) and syntax errors. Formatting and style are not checked.
+extend-include = ["tests/fixtures/release/codex"]
+
+[lint]
+select = ["F", "E9"]

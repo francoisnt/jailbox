@@ -141,7 +141,7 @@ a release.
 Use `tests/run dev` during editing: Go formatting, vet for Linux and macOS,
 native Go unit tests, builds for all supported core and container targets,
 Windows shared-package compilation,
-syntax, worktree ShellCheck, generated-file checks, and the fast product and
+syntax, worktree ShellCheck, Ruff, generated-file checks, and the fast product and
 harness suites. Add affected suites explicitly, for example
 `tests/run dev attachment exec` (names may include `.sh`). The extra suites run
 once alongside the defaults, under the same resource limits and scheduling
@@ -254,7 +254,10 @@ the ShellCheck executable, platform, and contents and names of files under
 `src/`, `scripts/`, and `tests/`, plus the declared root version source. A hit
 records reuse in the run's `cache.log`; a miss performs the full analysis.
 Custom flags, ShellCheck configuration, and external source paths bypass reuse.
-Remove `testlog/shellcheck-cache` to force a fresh check. ShellCheck is static
+Remove `testlog/shellcheck-cache` to force a fresh check. Ruff is fast enough
+to check every Python file on each run without a cache, in both lint and dev;
+`ruff.toml` enables only bug-finding rules (Pyflakes and syntax errors), not
+formatting or style. ShellCheck and Ruff are static
 analysis, so CI runs the lint gate once on Linux rather than in every portable
 environment, and keeps the success record between runs. Mocked runner tests load the real
 runner at execution time but leave its static analysis to its own lint entry;
@@ -318,7 +321,7 @@ their errexit behavior. Cancellation joins workers before the coordinator releas
 
 ```bash
 tests/run            # Every gate in order
-tests/run lint       # Full ShellCheck static analysis
+tests/run lint       # Full ShellCheck, Ruff, gofmt and go vet
 tests/run portable   # Product/harness tests, packaging, installer lifecycle
 tests/run runtime    # Checkout installation, container security and headless CLI behavior (Podman)
 tests/run matrix     # Full lifecycle state and interruption matrix (Linux + Podman)

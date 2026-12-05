@@ -28,7 +28,7 @@ for selected in dev "${ALL_GATES[@]}"; do
         grep -Fq "Error: $missing is required for test gates" "$tmp/err" || fail "$selected missed early $missing preflight"
     done
 done
-for missing in shellcheck git; do
+for missing in shellcheck git ruff; do
     if (
         die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
         gate_selected() { [[ "$1" = dev ]]; }
@@ -51,6 +51,17 @@ if (
     require_gate_prerequisites
 ) > "$tmp/out" 2> "$tmp/err"; then fail 'lint accepted missing shellcheck'; fi
 grep -Fxq 'Error: shellcheck is required for the lint gate' "$tmp/err"
+# The lint gate refuses to start without Ruff.
+if (
+    die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+    gate_selected() { [[ "$1" = lint ]]; }
+    command() {
+        [[ "$*" != '-v ruff' ]] || return 1
+        builtin command "$@"
+    }
+    require_gate_prerequisites
+) > "$tmp/out" 2> "$tmp/err"; then fail 'lint accepted missing ruff'; fi
+grep -Fxq 'Error: ruff is required for the lint gate' "$tmp/err"
 printf 'PASS: development checks and all gates check Python and Go before gate-specific prerequisites\n'
 
 # Model a host with only the relay prerequisites, independent of the tools on
