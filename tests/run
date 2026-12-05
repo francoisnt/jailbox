@@ -189,7 +189,8 @@ require_gate_prerequisites() {
 # Ruff reads ruff.toml and prints repository-relative paths.
 check_python() (
     cd "$JAILBOX_DIR" || return 1
-    ruff check --no-cache .
+    ruff check --no-cache . || return 1
+    ruff format --no-cache --check .
 )
 
 check_generated_files() {

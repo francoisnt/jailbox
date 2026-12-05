@@ -176,6 +176,7 @@ cat > "$tmp/expected" <<'EXPECTED'
 scripts/check-go|
 scripts/lint|
 ruff|check --no-cache .
+ruff|format --no-cache --check .
 scripts/build-programs|--local
 go|test -mod=readonly -count=1 ./...
 go|build -mod=readonly ./internal/...
@@ -262,13 +263,13 @@ for suite in fast slow new harness-fast harness-slow; do
 done
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev defaults, discovery, or phase ownership'
 grep -Fq 'Development checks passed — partial coverage' "$tmp/output"
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 12 ]] || fail 'wrong dev result labels'
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev slow slow.sh fast harness-slow > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'explicit additions were omitted or duplicated'
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 14 ]] || fail 'wrong explicit-suite result labels'
 : > "$SUITE_TRACE"

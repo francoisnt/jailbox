@@ -316,7 +316,8 @@ manual Mac coverage; distinguish a smoke check from a full gate.
 
 - `lint`: full ShellCheck, Ruff, Go formatting, and `go vet`. CI runs it once
   on Linux. Requires ShellCheck, Ruff, and Go from the series in `src/go.mod`.
-  Ruff checks every Python file with the bug-finding rules in `ruff.toml`.
+  Ruff checks every Python file with the bug-finding rules in `ruff.toml`
+  and requires Ruff formatting; run `ruff format` before committing Python.
   Its version is pinned in the root `Containerfile` and the CI lint job; keep
   them equal.
 - `portable`: generated-file checks, every suite in `tests/unit/`,
@@ -369,7 +370,7 @@ requests the full portable gate.
 The dev gate includes Go formatting, vet for Linux and macOS, all native Go unit
 tests, builds for all supported core and container targets, Windows shared-package
 compilation, ShellCheck of staged, unstaged, and untracked shell files using their current
-worktree contents, and Ruff on every Python file. Full ShellCheck and portable coverage
+worktree contents, and Ruff checks and formatting of every Python file. Full ShellCheck and portable coverage
 belong to CI; do not run full portable routinely after each local change.
 `tests/run dev attachment exec` adds named product or harness suites to the fast defaults;
 this is partial coverage, not an acceptance gate. Full portable still
@@ -485,7 +486,7 @@ it happens.
   plans solely to remove that reuse.
 - Archived plans record completed implementation work. Do not edit them to
   reflect later decisions or handoff changes; record those changes in active
-  plans. When transferring a handoff from an archived plan, document its
+  plans. Ruff may reformat Python code examples in them. When transferring a handoff from an archived plan, document its
   original assignment and new ownership in the active transferring and
   receiving plans.
 - When editing plans, minimize the diff without sacrificing correctness,

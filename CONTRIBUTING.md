@@ -256,8 +256,9 @@ records reuse in the run's `cache.log`; a miss performs the full analysis.
 Custom flags, ShellCheck configuration, and external source paths bypass reuse.
 Remove `testlog/shellcheck-cache` to force a fresh check. Ruff is fast enough
 to check every Python file on each run without a cache, in both lint and dev;
-`ruff.toml` enables only bug-finding rules (Pyflakes and syntax errors), not
-formatting or style. ShellCheck and Ruff are static
+`ruff.toml` enables only bug-finding rules (Pyflakes and syntax errors), and
+both also require Ruff's formatting with 100-character lines. Run
+`ruff format` to fix formatting. ShellCheck and Ruff are static
 analysis, so CI runs the lint gate once on Linux rather than in every portable
 environment, and keeps the success record between runs. Mocked runner tests load the real
 runner at execution time but leave its static analysis to its own lint entry;
