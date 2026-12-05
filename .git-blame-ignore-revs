@@ -1,0 +1,5 @@
+# Commits that only reformat code; git blame skips them.
+# Locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format Python files with Ruff
+70ebab4429eed9352695c6f7c1250b447f2aaeb4
