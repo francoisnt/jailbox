@@ -8,6 +8,9 @@ COPY --from=docker.io/koalaman/shellcheck:v0.11.0 /bin/shellcheck /usr/local/bin
 # updates this line together with src/go.mod.
 COPY --from=docker.io/library/golang:1.27-trixie /usr/local/go /usr/local/go
 
+# Ruff: lints every Python file (the lint gate and the dev gate).
+COPY --from=ghcr.io/astral-sh/ruff:0.17.6 /ruff /usr/local/bin/ruff
+
 # jailbox sessions arrive over SSH, which does not pass image ENV settings on.
 # Link Go into the default PATH and set its defaults in Go's own config file:
 # use only the installed toolchain and build static programs without a C
