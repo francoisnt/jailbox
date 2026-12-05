@@ -50,8 +50,8 @@ configure. A VM boundary and container restrictions provide different protection
 | No host engine socket exposed | ✅ enforced | ⚙️ configuration | ⚙️ configuration | N/A laptop | N/A laptop | ⚙️ template | ✅ private engine |
 | SSH agent forwarding disabled | ✅ | ❌ automatic | ❌ automatic | ? | ? | ⚙️ | ❌ automatic |
 | No automatic host Git credential-helper sharing | ✅ | ❌ | ❌ | N/A laptop⁵ | N/A laptop⁵ | ⚙️ | ? |
-| Working project writable | ✅ except anchors | ✅ usual setup | ✅ usual setup | ✅ remote copy | ✅ remote copy | ⚙️ | ✅ direct mode |
-| Selected build/config files automatically read-only | ✅⁶ | ? | ? | ? | ? | ⚙️ | ❌ direct mode |
+| Working project writable | ✅ by default⁶ | ✅ usual setup | ✅ usual setup | ✅ remote copy | ✅ remote copy | ⚙️ | ✅ direct mode |
+| Selected build/config files automatically read-only | ◐ without relay⁶ | ? | ? | ? | ? | ⚙️ | ❌ direct mode |
 | Refuses reuse when requested policy changes | ✅ | ? | ? | ? | ? | ? | ? |
 | Verifies runtime protections before attachment | ✅ | ? | ? | ? | ? | ? | ? |
 
@@ -60,8 +60,11 @@ configure. A VM boundary and container restrictions provide different protection
 5. Remote services can supply credentials of their own. Codespaces automatically
    provides a scoped GitHub token and can inject authorized secrets; Ona provides
    source-control and secret integrations. N/A does not mean credential-free.
-6. Core protects the selected in-project build file. File-driven launches also
-   protect their configuration anchors. Other files require explicit policy.
+6. Without the Git relay, jailbox protects selected build and configuration
+   files with read-only mounts. With the relay, otherwise writable copies in
+   the clone require host review before publication; this protection does not
+   grant write access. Launch inputs still come from the host checkout. See
+   [automatic path rules](path-policy.md#automatic-path-rules).
 
 jailbox's editor launch, `exec`, `shell`, and connection metadata share the same
 core attachment checks. These are point-in-time checks: changing configuration
@@ -69,22 +72,24 @@ does not revoke existing sessions. See [attachment behavior](automation.md#conne
 
 ## Project-file controls
 
-“Hidden” means original contents are inaccessible through the selected runtime
-path. It does not mean excluded from image builds or removed from Git history.
+With the Git relay, hidden paths reserve private host names against publication;
+ignored, untracked host contents are not copied into the clone. Without the
+relay, jailbox masks existing hidden paths at runtime. Neither mode excludes
+contents from image builds or removes them from Git history.
 
 | Criterion | jailbox | Dev Containers | DevPod | Codespaces | Ona | Coder | Docker Sandboxes |
 |---|---|---|---|---|---|---|---|
 | Selected read-only paths | ✅ setting | ⚙️ mounts | ⚙️ mounts | ? | ? | ⚙️ template | ✅ workspace mount |
 | Read-only project with writable exceptions | ✅ setting | ⚙️ nested mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? nested paths |
-| Hide selected project contents | ✅ setting | ⚙️ overlay mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? |
-| Unified read-only / writable / hidden policy | ✅ | ❌ mount recipe | ? | ? | ? | ⚙️ custom template | ? |
+| Hide selected project contents | ◐ clone separation or masks | ⚙️ overlay mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? |
+| Unified read-only / writable / hidden policy | ✅ mode-dependent | ❌ mount recipe | ? | ? | ? | ⚙️ custom template | ? |
 | Edit host working tree directly | ✅ non-Git or relay off | ✅ local mounts | ⚙️ provider | ❌ remote checkout | ❌ cloud checkout | ⚙️ deployment | ✅ direct mode |
 | Separate clone with explicit import of edits | ✅ default for Git projects | ⚙️ manual workflow | ? | ⚙️ Git workflow | ⚙️ Git workflow | ⚙️ template | ✅ clone mode |
 
 Mount recipes are building blocks, not verified equivalents to jailbox's path
 validation and precedence rules. Docker's filesystem governance controls which
 workspace mounts are allowed; it does not document an equivalent to masking
-selected children inside a mounted project. See [jailbox's path limitations](security.md#important-realities).
+selected children inside a mounted project. See [jailbox's path policy](path-policy.md).
 
 Jailbox's default Git workflow leaves the original host working tree separate
 from agent edits. Developers fetch sandbox commits through a read-only review
