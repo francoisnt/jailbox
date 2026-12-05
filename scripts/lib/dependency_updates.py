@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rules for dependency updates: the pinned keys, their formats, and which updates are pending."""
+
 import argparse
 import json
 from pathlib import Path
@@ -19,8 +20,11 @@ DEPENDENCIES = [
     ("go", ["GO_SERIES"]),
 ]
 EDITOR_VERSION = r"[0-9]+(\.[0-9]+){1,3}"
-IMAGE_VERSIONS = {"alpine": r"[1-9][0-9]*\.(0|[1-9][0-9]*)", "debian": r"[1-9][0-9]*",
-                  "fedora": r"[1-9][0-9]*"}
+IMAGE_VERSIONS = {
+    "alpine": r"[1-9][0-9]*\.(0|[1-9][0-9]*)",
+    "debian": r"[1-9][0-9]*",
+    "fedora": r"[1-9][0-9]*",
+}
 FORMATS = {
     "CODE_VERSION": EDITOR_VERSION,
     "REMOTE_SSH_VERSION": EDITOR_VERSION,
@@ -28,7 +32,10 @@ FORMATS = {
     "CODIUM_VERSION": EDITOR_VERSION,
     "CODIUM_COMMIT": r"[0-9a-f]{40}",
     "GO_SERIES": r"1\.(0|[1-9][0-9]*)",
-    **{f"BASE_IMAGE_{image.upper()}": f"{image}:{pattern}" for image, pattern in IMAGE_VERSIONS.items()},
+    **{
+        f"BASE_IMAGE_{image.upper()}": f"{image}:{pattern}"
+        for image, pattern in IMAGE_VERSIONS.items()
+    },
 }
 KEY_ORDER = [key for _, keys in DEPENDENCIES for key in keys]
 EDITOR_KEYS = ["CODE_VERSION", "CODIUM_VERSION", "REMOTE_SSH_VERSION", "OPEN_REMOTE_SSH_VERSION"]
@@ -95,7 +102,9 @@ def pending_updates(newest, pins):
         key = keys[0]
         if key not in newest:
             raise ValueError(f"no newest version for {key}")
-        if not re.fullmatch(FORMATS[key], newest[key]) or not re.fullmatch(FORMATS[key], pins.get(key, "")):
+        if not re.fullmatch(FORMATS[key], newest[key]) or not re.fullmatch(
+            FORMATS[key], pins.get(key, "")
+        ):
             raise ValueError(f"invalid newest or pinned value for {key}")
         if newer(key, newest[key], pins[key]):
             result.append(f"{key}={newest[key]}")
@@ -123,8 +132,11 @@ def command_codium_pin(args):
 def command_codium_commit(args):
     # Read just the editor metadata. Never extract an upstream archive to disk.
     with tarfile.open(args.archive, "r:gz") as archive:
-        products = [member for member in archive if member.isfile()
-                    and member.name.removeprefix("./") == "resources/app/product.json"]
+        products = [
+            member
+            for member in archive
+            if member.isfile() and member.name.removeprefix("./") == "resources/app/product.json"
+        ]
         if len(products) != 1:
             raise ValueError("the VSCodium archive has no single product.json")
         with archive.extractfile(products[0]) as stream:

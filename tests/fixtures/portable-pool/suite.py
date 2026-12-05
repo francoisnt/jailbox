@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Controlled suites for the portable scheduler's isolation and cancellation tests."""
+
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,9 @@ import subprocess
 import sys
 import time
 
-assert os.environ.get("JAILBOX_TEST_PROGRESS_TERMINAL") == "false", "captured suite inherited terminal cadence"
+assert os.environ.get("JAILBOX_TEST_PROGRESS_TERMINAL") == "false", (
+    "captured suite inherited terminal cadence"
+)
 root = Path(os.environ["PORTABLE_FIXTURE"])
 name = Path(sys.argv[1]).stem
 mode = os.environ.get("PORTABLE_FIXTURE_MODE", "pass")
@@ -22,8 +25,11 @@ signal.signal(signal.SIGTERM, interrupted)
 (root / f"{name}.start").write_text(json.dumps([time.monotonic(), os.getpid()]))
 child = None
 try:
-    if (mode == "cancel" or (mode == "parallel-cancel" and name == "d")
-            or (mode == "harness-cancel" and name == "c-exclusive")):
+    if (
+        mode == "cancel"
+        or (mode == "parallel-cancel" and name == "d")
+        or (mode == "harness-cancel" and name == "c-exclusive")
+    ):
         child = subprocess.Popen(["sleep", "30"])
         (root / f"{name}.child").write_text(str(child.pid))
         child.wait()

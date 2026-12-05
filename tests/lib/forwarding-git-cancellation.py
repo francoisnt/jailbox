@@ -14,10 +14,17 @@ from process_identity import identities_gone, running_identity
 def check(config, container, pid_file):
     pid_file.unlink(missing_ok=True)
     with subprocess.Popen(
-        ["ssh", "-T", "-F", config, container,
-         "cd /home/jailbox/project/forward-git-client && "
-         "exec git-transfer-fixture git-upload-pack"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        [
+            "ssh",
+            "-T",
+            "-F",
+            config,
+            container,
+            "cd /home/jailbox/project/forward-git-client && "
+            "exec git-transfer-fixture git-upload-pack",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
     ) as client:
         try:
             # Leave stdin open: upload-pack advertises its refs and waits for
@@ -44,6 +51,7 @@ def check(config, container, pid_file):
         if time.monotonic() >= deadline:
             raise RuntimeError("host Git transfer survived client interruption")
         time.sleep(0.05)
+
 
 if __name__ == "__main__":
     check(sys.argv[1], sys.argv[2], Path(sys.argv[3]))

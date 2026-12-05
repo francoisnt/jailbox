@@ -24,6 +24,7 @@ with patch.object(Path, "read_text", side_effect=PermissionError):
     else:
         raise AssertionError("an observation failure was mistaken for process exit")
 
+
 def proc_stat(state, start):
     return "123 (fixture comm)) " + " ".join([state, *(["0"] * 18), start])
 
@@ -35,6 +36,10 @@ with patch.object(Path, "read_text", return_value=proc_stat("S", "100")):
 with patch.object(Path, "read_text", return_value=proc_stat("Z", "100")):
     assert identities_gone([(123, "100")]), "an exited zombie was mistaken for a surviving transfer"
 with patch.object(Path, "read_text", side_effect=[proc_stat("Z", "100"), proc_stat("S", "200")]):
-    assert not identities_gone([(123, "100"), (456, "200")]), "one exited process hid a surviving receive-pack"
+    assert not identities_gone([(123, "100"), (456, "200")]), (
+        "one exited process hid a surviving receive-pack"
+    )
 
-print("PASS: runtime and relay cancellation distinguish process exit, PID reuse and surviving transfers")
+print(
+    "PASS: runtime and relay cancellation distinguish process exit, PID reuse and surviving transfers"
+)

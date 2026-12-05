@@ -1,4 +1,5 @@
 """Observe a fixture process without mistaking PID reuse for survival."""
+
 from pathlib import Path
 
 

@@ -41,9 +41,13 @@ class Terminal:
 
         try:
             self.process = subprocess.Popen(
-                command, cwd=cwd, stdin=subprocess.PIPE if stdin_pipe else self.slave,
+                command,
+                cwd=cwd,
+                stdin=subprocess.PIPE if stdin_pipe else self.slave,
                 stdout=subprocess.PIPE if stdout_pipe else self.slave,
-                stderr=self.error, preexec_fn=child_terminal, pass_fds=(self.slave,),
+                stderr=self.error,
+                preexec_fn=child_terminal,
+                pass_fds=(self.slave,),
                 env=dict(os.environ if env is None else env, TERM="xterm"),
             )
         except BaseException:
@@ -159,7 +163,14 @@ def exercise(args):
         if expected not in tty.data:
             raise AssertionError("login profile did not receive initial cwd/proxy")
         if args.proxy:
-            for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"):
+            for name in (
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "NO_PROXY",
+                "no_proxy",
+            ):
                 value = "localhost,127.0.0.1" if name.lower() == "no_proxy" else args.proxy
                 expected = f"__environment__{name}={value}__".encode()
                 if expected not in tty.data:
@@ -178,7 +189,7 @@ def exercise(args):
         tty.resize(43, 113)
         tty.request(b"stty size", b"43 113")
         tty.request(
-            b"bash -c 'trap \"exit 73\" INT; printf \"__foreground_ready__\\n\"; "
+            b'bash -c \'trap "exit 73" INT; printf "__foreground_ready__\\n"; '
             b"while :; do sleep 1; done'; printf '__interrupt_status_%s__\\n' \"$?\"",
             b"__foreground_ready__",
         )
@@ -191,7 +202,11 @@ def exercise(args):
             tty.until(b"__profile_complete__")
             tty.send(f"unset HISTFILE; exit {status}\n".encode())
             tty.finish(status, restored=True)
-    for name, action in (("direct-int", signal.SIGINT), ("direct-term", signal.SIGTERM), ("disconnect", None)):
+    for name, action in (
+        ("direct-int", signal.SIGINT),
+        ("direct-term", signal.SIGTERM),
+        ("disconnect", None),
+    ):
         with Terminal(args.command, args.cwd, args.output + "." + name) as tty:
             tty.until(b"__profile_complete__")
             # Confirm the client is in terminal mode before interrupting it.
@@ -218,8 +233,11 @@ def main():
     parser.add_argument("--stdin-pipe", action="store_true")
     parser.add_argument("--stdout-pipe", action="store_true")
     parser.add_argument("--exercise", action="store_true")
-    parser.add_argument("--startup-only", action="store_true",
-                        help="check login environment and customization without repeating terminal mechanics")
+    parser.add_argument(
+        "--startup-only",
+        action="store_true",
+        help="check login environment and customization without repeating terminal mechanics",
+    )
     parser.add_argument("--proxy", default="")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()

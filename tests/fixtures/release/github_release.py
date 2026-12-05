@@ -1,4 +1,5 @@
 """In-memory GitHub release API with an injectable asset-upload failure."""
+
 from pathlib import Path
 import subprocess
 from urllib.parse import parse_qs, urlsplit
@@ -31,12 +32,16 @@ class GitHubRelease:
             assert not self.tags
             release_id = self.next_id
             self.next_id += 1
-            draft = {"id": release_id, **payload, "assets": {},
-                     "upload_url": f"https://uploads.github.com/{path}/{release_id}/assets{{?name,label}}"}
+            draft = {
+                "id": release_id,
+                **payload,
+                "assets": {},
+                "upload_url": f"https://uploads.github.com/{path}/{release_id}/assets{{?name,label}}",
+            }
             self.releases[release_id] = draft
             return draft
 
-        release_id = int(path[len(release_path) + 1:].split("/")[0])
+        release_id = int(path[len(release_path) + 1 :].split("/")[0])
         draft = self.releases[release_id]
         assert draft["draft"] and not self.tags
         if path.endswith("/assets"):
@@ -44,9 +49,13 @@ class GitHubRelease:
                 return [list(draft["assets"].values())]
             if self.fail_upload and draft["assets"]:
                 raise subprocess.CalledProcessError(1, ["gh", "api", endpoint])
-            name, = parse_qs(urlsplit(endpoint).query)["name"]
+            (name,) = parse_qs(urlsplit(endpoint).query)["name"]
             asset = Path(args[args.index("--input") + 1])
-            draft["assets"][name] = {"name": name, "state": "uploaded", "size": asset.stat().st_size}
+            draft["assets"][name] = {
+                "name": name,
+                "state": "uploaded",
+                "size": asset.stat().st_size,
+            }
             return draft["assets"][name]
         if args == ("--method", "DELETE"):
             del self.releases[release_id]

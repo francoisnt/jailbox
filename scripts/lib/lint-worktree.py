@@ -16,7 +16,9 @@ def changed_paths():
         ["diff", "--cached", "--name-only", "-z", "--no-renames"],
         ["ls-files", "--others", "--exclude-standard", "-z"],
     ):
-        paths.update(os.fsdecode(p) for p in subprocess.check_output(["git", *args]).split(b"\0") if p)
+        paths.update(
+            os.fsdecode(p) for p in subprocess.check_output(["git", *args]).split(b"\0") if p
+        )
     return sorted(paths)
 
 
@@ -25,8 +27,11 @@ def options(name):
     if path.suffix == ".env":
         return None
     host = name == "src/public-api.sh" or (name.startswith("src/host/") and name.endswith(".sh"))
-    bash = (host or name in ("src/jailbox", "src/install.sh", "tests/run")
-            or (name.startswith(("scripts/", "tests/")) and name.endswith(".sh")))
+    bash = (
+        host
+        or name in ("src/jailbox", "src/install.sh", "tests/run")
+        or (name.startswith(("scripts/", "tests/")) and name.endswith(".sh"))
+    )
     container = name.startswith("src/container/")
     if not (bash or container) or not path.exists():
         return None
@@ -61,7 +66,7 @@ def main():
         return 0
     for flags, names in groups.items():
         for start in range(0, len(names), 8):
-            batch = names[start:start + 8]
+            batch = names[start : start + 8]
             print("Worktree ShellCheck: " + ", ".join(batch), flush=True)
             result = subprocess.run(["shellcheck", *flags, *sys.argv[1:], "--", *batch])
             if result.returncode:

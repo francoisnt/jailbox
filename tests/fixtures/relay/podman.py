@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Use the runner's Podman storage without exposing its HOME to Git or jailbox."""
+
 import json
 import os
 import sys

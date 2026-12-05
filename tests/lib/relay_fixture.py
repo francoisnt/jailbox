@@ -59,38 +59,50 @@ def write_file(path, text, mode=0o600):
 
 def isolated_environment(original, root):
     """Allow only execution/logging inputs; never inherit authentication or policy."""
-    env = {key: original[key] for key in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
-                                      "USER", "LOGNAME", "GITHUB_ACTIONS") if key in original}
+    env = {
+        key: original[key]
+        for key in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "USER", "LOGNAME", "GITHUB_ACTIONS")
+        if key in original
+    }
     # Nested wrapper preparation must log in the enclosing gate's run.
-    for key in ("JAILBOX_TEST_RUN_DIR", "JAILBOX_TEST_RUN_REPOSITORY", "JAILBOX_TEST_GATE",
-                "JAILBOX_TEST_LOG_ROOT", "JAILBOX_TEST_LOG_ACTIVE", "JAILBOX_TEST_LOG_SCRIPT",
-                "JAILBOX_TEST_PROGRESS_TERMINAL", "JAILBOX_TEST_JOB_LIMIT"):
+    for key in (
+        "JAILBOX_TEST_RUN_DIR",
+        "JAILBOX_TEST_RUN_REPOSITORY",
+        "JAILBOX_TEST_GATE",
+        "JAILBOX_TEST_LOG_ROOT",
+        "JAILBOX_TEST_LOG_ACTIVE",
+        "JAILBOX_TEST_LOG_SCRIPT",
+        "JAILBOX_TEST_PROGRESS_TERMINAL",
+        "JAILBOX_TEST_JOB_LIMIT",
+    ):
         if key in original:
             env[key] = original[key]
-    env.update({
-        "HOME": str(root / "home"),
-        "XDG_CONFIG_HOME": str(root / "config"),
-        "XDG_DATA_HOME": str(root / "data"),
-        "XDG_CACHE_HOME": str(root / "cache"),
-        "XDG_STATE_HOME": str(root / "state"),
-        "XDG_RUNTIME_DIR": str(root / "runtime"),
-        "TMPDIR": str(root / "tmp"),
-        "PATH": str(root / "bin") + os.pathsep + original.get("PATH", os.defpath),
-        "GIT_CONFIG_GLOBAL": str(root / "gitconfig"),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_SYSTEM": os.devnull,
-        "GIT_TERMINAL_PROMPT": "0",
-        # No askpass programs: a prompt from jailbox's own transfers must
-        # surface as a terminal-prompt failure, not be hidden by /bin/false.
-        "SSH_ASKPASS_REQUIRE": "never",
-        "GIT_CEILING_DIRECTORIES": str(root),
-        "GIT_TEMPLATE_DIR": str(root / "git-template"),
-        "LC_ALL": "C",
-        "JAILBOX_INSTALL_DIR": str(root / "install/jailbox"),
-        "JAILBOX_BIN_DIR": str(root / "bin"),
-        "SSH_AUTH_SOCK": str(root / "agent" / "socket"),
-        "JAILBOX_TEST_GATE": "relay",
-    })
+    env.update(
+        {
+            "HOME": str(root / "home"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_DATA_HOME": str(root / "data"),
+            "XDG_CACHE_HOME": str(root / "cache"),
+            "XDG_STATE_HOME": str(root / "state"),
+            "XDG_RUNTIME_DIR": str(root / "runtime"),
+            "TMPDIR": str(root / "tmp"),
+            "PATH": str(root / "bin") + os.pathsep + original.get("PATH", os.defpath),
+            "GIT_CONFIG_GLOBAL": str(root / "gitconfig"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            # No askpass programs: a prompt from jailbox's own transfers must
+            # surface as a terminal-prompt failure, not be hidden by /bin/false.
+            "SSH_ASKPASS_REQUIRE": "never",
+            "GIT_CEILING_DIRECTORIES": str(root),
+            "GIT_TEMPLATE_DIR": str(root / "git-template"),
+            "LC_ALL": "C",
+            "JAILBOX_INSTALL_DIR": str(root / "install/jailbox"),
+            "JAILBOX_BIN_DIR": str(root / "bin"),
+            "SSH_AUTH_SOCK": str(root / "agent" / "socket"),
+            "JAILBOX_TEST_GATE": "relay",
+        }
+    )
     return env
 
 
@@ -99,11 +111,27 @@ def podman_environment(original):
     # values. Restore them *only* in the Podman child, not in host Git, SSH or
     # jailbox. Remote Podman endpoints are deliberately not inherited: this
     # gate needs actual loopback ports and local bind mounts.
-    exact = {"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
-             "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME",
-             "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
-             "CONTAINERS_CONF", "CONTAINERS_CONF_OVERRIDE", "CONTAINERS_STORAGE_CONF",
-             "CONTAINERS_REGISTRIES_CONF", "CONTAINERS_REGISTRIES_CONF_DIR"}
+    exact = {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "CONTAINERS_CONF",
+        "CONTAINERS_CONF_OVERRIDE",
+        "CONTAINERS_STORAGE_CONF",
+        "CONTAINERS_REGISTRIES_CONF",
+        "CONTAINERS_REGISTRIES_CONF_DIR",
+    }
     return {key: value for key, value in original.items() if key in exact}
 
 
@@ -131,29 +159,45 @@ class RelayFixture:
         self.ssh_url = None
         self.https_url = None
         self.password = secrets.token_hex(24)
-        self.secrets.extend([self.password, base64.b64encode(f"fixture:{self.password}".encode()).decode()])
+        self.secrets.extend(
+            [self.password, base64.b64encode(f"fixture:{self.password}".encode()).decode()]
+        )
         self.store = self.root / "credentials"
         self.ssh_dir = self.root / "ssh-server"
         self.tls_dir = self.root / "https-server"
 
     def remember_private_key(self, path):
         # Compare actual disposable key material, without ever printing it.
-        self.secrets.extend(line for line in path.read_text().splitlines()
-                            if len(line) > 20 and not line.startswith("-----"))
+        self.secrets.extend(
+            line
+            for line in path.read_text().splitlines()
+            if len(line) > 20 and not line.startswith("-----")
+        )
 
     def auth_markers(self):
-        return [*self.secrets, self.env["SSH_AUTH_SOCK"], str(self.store),
-                str(self.root / "ca.crt"), str(self.root / "home/.ssh/config"),
-                str(self.root / "client-key"), str(self.ssh_dir / "host-key"),
-                str(self.tls_dir / "server.key"), str(self.root / "conditional-credentials"),
-                str(self.root / "gitconfig"), str(self.root / "conditional.gitconfig"),
-                str(self.root / "home/.ssh/known_hosts"), str(self.root / "ca.key"),
-                str(self.ssh_dir / "authorized_keys")]
+        return [
+            *self.secrets,
+            self.env["SSH_AUTH_SOCK"],
+            str(self.store),
+            str(self.root / "ca.crt"),
+            str(self.root / "home/.ssh/config"),
+            str(self.root / "client-key"),
+            str(self.ssh_dir / "host-key"),
+            str(self.tls_dir / "server.key"),
+            str(self.root / "conditional-credentials"),
+            str(self.root / "gitconfig"),
+            str(self.root / "conditional.gitconfig"),
+            str(self.root / "home/.ssh/known_hosts"),
+            str(self.root / "ca.key"),
+            str(self.ssh_dir / "authorized_keys"),
+        ]
 
     def check_auth_output(self, output):
         data = output if isinstance(output, bytes) else output.encode(errors="replace")
         if any(marker.encode() in data for marker in self.auth_markers() if marker):
-            raise FixtureError("fixture authentication material appeared in product output (details withheld)")
+            raise FixtureError(
+                "fixture authentication material appeared in product output (details withheld)"
+            )
 
     def check_product_logs(self):
         state = self.root / "state" / "jailbox" / "projects"
@@ -172,8 +216,12 @@ class RelayFixture:
     def log(self, text):
         # Never publish authentication material, including unexpected PEM
         # output. Commands receive secrets by files, not argument or URL.
-        text = re.sub(r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?(?:-----END [^-\n]*PRIVATE KEY-----|\Z)",
-                      "[private key redacted]", str(text), flags=re.DOTALL)
+        text = re.sub(
+            r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?(?:-----END [^-\n]*PRIVATE KEY-----|\Z)",
+            "[private key redacted]",
+            str(text),
+            flags=re.DOTALL,
+        )
         for secret in self.auth_markers():
             text = text.replace(secret, "[credential redacted]")
         text = text.replace(str(ROOT) + "/", "").replace(str(ROOT), ".")
@@ -208,8 +256,19 @@ class RelayFixture:
         self.root.mkdir(mode=0o700)
         self.root_created = True
         self.root.chmod(0o700)
-        for name in ("home", "config", "data", "cache", "state", "runtime", "tmp", "bin",
-                     "git-template", "agent", "port-claims"):
+        for name in (
+            "home",
+            "config",
+            "data",
+            "cache",
+            "state",
+            "runtime",
+            "tmp",
+            "bin",
+            "git-template",
+            "agent",
+            "port-claims",
+        ):
             directory(self.root / name)
         directory(self.root / "home/.ssh")
         write_file(self.root / "gitconfig", "")
@@ -222,26 +281,51 @@ class RelayFixture:
         shutil.copyfile(FIXTURES / "podman.py", shim)
         shim.chmod(0o700)
         podman_env = podman_environment(self.original)
-        podman_env["REGISTRY_AUTH_FILE"] = str(write_file(self.root / "registry-auth.json", '{"auths":{}}\n'))
-        write_file(shim.with_name("podman-settings.json"), json.dumps({
-            "executable": str(Path(executable).resolve()),
-            "environment": podman_env,
-        }))
+        podman_env["REGISTRY_AUTH_FILE"] = str(
+            write_file(self.root / "registry-auth.json", '{"auths":{}}\n')
+        )
+        write_file(
+            shim.with_name("podman-settings.json"),
+            json.dumps(
+                {
+                    "executable": str(Path(executable).resolve()),
+                    "environment": podman_env,
+                }
+            ),
+        )
         self.git_config("user.name", "Relay fixture")
         self.git_config("user.email", "relay-fixture@example.invalid")
         self.git_config("core.excludesFile", os.devnull)
         self.git_config("http.sslVerify", "true")
 
-    def run(self, *args, cwd=None, env=None, timeout=120, check=True, umask=-1, binary=False,
-            input_text=None, audit=False):
+    def run(
+        self,
+        *args,
+        cwd=None,
+        env=None,
+        timeout=120,
+        check=True,
+        umask=-1,
+        binary=False,
+        input_text=None,
+        audit=False,
+    ):
         self.check_interruption()
         argv = [str(arg) for arg in args]
         self.log(f"$ {shlex.join(argv)} (cwd: {cwd or self.root})")
         start = time.monotonic()
-        process = subprocess.Popen(argv, cwd=cwd or self.root, env=self.env if env is None else env,
-                                   stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=not binary, errors=None if binary else "replace",
-                                   start_new_session=True, umask=umask)
+        process = subprocess.Popen(
+            argv,
+            cwd=cwd or self.root,
+            env=self.env if env is None else env,
+            stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=not binary,
+            errors=None if binary else "replace",
+            start_new_session=True,
+            umask=umask,
+        )
         deadline = start + timeout
         try:
             while True:
@@ -252,7 +336,9 @@ class RelayFixture:
                 try:
                     # communicate retains partially sent input on timeout.
                     pending, input_text = input_text, None
-                    stdout, stderr = process.communicate(input=pending, timeout=min(0.25, remaining))
+                    stdout, stderr = process.communicate(
+                        input=pending, timeout=min(0.25, remaining)
+                    )
                     break
                 except subprocess.TimeoutExpired:
                     continue
@@ -282,7 +368,10 @@ class RelayFixture:
                         stdout = error.output or b""
                         stderr = error.stderr or b""
                         if not binary:
-                            stdout, stderr = stdout.decode(errors="replace"), stderr.decode(errors="replace")
+                            stdout, stderr = (
+                                stdout.decode(errors="replace"),
+                                stderr.decode(errors="replace"),
+                            )
                 if audit:
                     self.check_auth_output(stdout)
                     self.check_auth_output(stderr)
@@ -335,17 +424,34 @@ class RelayFixture:
         resources.append((kind, name))
 
     def prepare(self):
-        self.run("bash", ROOT / "tests/integration/wrapper-images.sh", "--prepare-only", "debian",
-                 cwd=ROOT, timeout=3600)
+        self.run(
+            "bash",
+            ROOT / "tests/integration/wrapper-images.sh",
+            "--prepare-only",
+            "debian",
+            cwd=ROOT,
+            timeout=3600,
+        )
         # versions.env is the canonical, data-only pin file.
-        match = re.search(r'^BASE_IMAGE_DEBIAN="([^"\n]+)"\s*(?:#.*)?$',
-                          (ROOT / "versions.env").read_text(), re.MULTILINE)
+        match = re.search(
+            r'^BASE_IMAGE_DEBIAN="([^"\n]+)"\s*(?:#.*)?$',
+            (ROOT / "versions.env").read_text(),
+            re.MULTILINE,
+        )
         if not match:
             raise FixtureError("missing Debian image pin")
         for transport, image in IMAGES.items():
-            self.podman("build", "--build-arg", f"BASE_IMAGE_DEBIAN={match[1]}",
-                        "-t", image, "-f", FIXTURES / f"{transport}.Containerfile", FIXTURES,
-                        timeout=1800)
+            self.podman(
+                "build",
+                "--build-arg",
+                f"BASE_IMAGE_DEBIAN={match[1]}",
+                "-t",
+                image,
+                "-f",
+                FIXTURES / f"{transport}.Containerfile",
+                FIXTURES,
+                timeout=1800,
+            )
 
     def start_agent(self):
         sock = self.env["SSH_AUTH_SOCK"]
@@ -355,13 +461,21 @@ class RelayFixture:
         # shell output and no reliance on a PID inherited from the caller.
         agent_log = write_file(self.root / "agent.log", "")
         with agent_log.open("a") as output:
-            self.agent = subprocess.Popen(["ssh-agent", "-D", "-a", sock], env=self.env,
-                                         stdin=subprocess.DEVNULL, stdout=output,
-                                         stderr=output, start_new_session=True, umask=0o077)
+            self.agent = subprocess.Popen(
+                ["ssh-agent", "-D", "-a", sock],
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+                start_new_session=True,
+                umask=0o077,
+            )
         # Record the PID and Linux process start time together for manual
         # recovery; a reused PID alone never establishes ownership.
         try:
-            start_time = Path(f"/proc/{self.agent.pid}/stat").read_text().rsplit(") ", 1)[1].split()[19]
+            start_time = (
+                Path(f"/proc/{self.agent.pid}/stat").read_text().rsplit(") ", 1)[1].split()[19]
+            )
             boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
             self.record("agent-process", f"{self.agent.pid} {start_time} {boot}")
         except (OSError, IndexError):
@@ -381,7 +495,9 @@ class RelayFixture:
         public = private.with_suffix(".pub")
         public.unlink(missing_ok=True)
         try:
-            self.run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "relay-fixture", "-f", private)
+            self.run(
+                "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "relay-fixture", "-f", private
+            )
             private.chmod(0o600)
             self.remember_private_key(private)
             public.chmod(0o600)
@@ -397,9 +513,20 @@ class RelayFixture:
         self.podman("network", "create", "--opt", "isolate=true", network)
         self.reserve("container", name, self.resources)
         self.server_names.append(name)
-        self.podman("run", "--detach", "--name", name, "--network", network,
-                    "--publish", f"127.0.0.1::{port}", "--volume", f"{config}:/fixture:ro,Z",
-                    "--pull=never", IMAGES[transport])
+        self.podman(
+            "run",
+            "--detach",
+            "--name",
+            name,
+            "--network",
+            network,
+            "--publish",
+            f"127.0.0.1::{port}",
+            "--volume",
+            f"{config}:/fixture:ro,Z",
+            "--pull=never",
+            IMAGES[transport],
+        )
         address = self.podman("port", name, f"{port}/tcp").stdout.strip()
         match = re.fullmatch(r"127\.0\.0\.1:([0-9]+)", address)
         if not match or not 0 < int(match[1]) < 65536:
@@ -420,7 +547,9 @@ class RelayFixture:
             except OSError as error:
                 last_error = str(error)
             if time.monotonic() >= deadline:
-                raise FixtureError(f"{transport} server did not become ready on its published port: {last_error}")
+                raise FixtureError(
+                    f"{transport} server did not become ready on its published port: {last_error}"
+                )
             time.sleep(0.1)
         return host_port
 
@@ -435,21 +564,24 @@ class RelayFixture:
         port = self.start_server("ssh", self.ssh_dir, 2222)
         known_hosts = self.root / "home/.ssh/known_hosts"
         write_file(known_hosts, f"[127.0.0.1]:{port} " + host_key.with_suffix(".pub").read_text())
-        config = write_file(self.root / "home/.ssh/config", f"""Host *
+        config = write_file(
+            self.root / "home/.ssh/config",
+            f"""Host *
     BatchMode yes
     ConnectTimeout 5
     StrictHostKeyChecking yes
     UserKnownHostsFile {known_hosts}
     GlobalKnownHostsFile /dev/null
     IdentitiesOnly yes
-    IdentityFile {self.root / 'client-key.pub'}
-    IdentityAgent {self.env['SSH_AUTH_SOCK']}
+    IdentityFile {self.root / "client-key.pub"}
+    IdentityAgent {self.env["SSH_AUTH_SOCK"]}
     PreferredAuthentications publickey
     PasswordAuthentication no
     KbdInteractiveAuthentication no
     UpdateHostKeys no
     ForwardAgent no
-""")
+""",
+        )
         self.git_config("core.sshCommand", shlex.join(["ssh", "-F", str(config)]))
         self.ssh_url = f"ssh://git@127.0.0.1:{port}/srv/git/upstream.git"
 
@@ -460,28 +592,78 @@ class RelayFixture:
         key = self.tls_dir / "server.key"
         csr = self.root / "server.csr"
         cert = self.tls_dir / "server.crt"
-        extension = write_file(self.root / "server.ext", "subjectAltName=IP:127.0.0.1\n"
-                               "basicConstraints=critical,CA:FALSE\n"
-                               "keyUsage=critical,digitalSignature,keyEncipherment\n"
-                               "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\n"
-                               "authorityKeyIdentifier=keyid,issuer\n")
+        extension = write_file(
+            self.root / "server.ext",
+            "subjectAltName=IP:127.0.0.1\n"
+            "basicConstraints=critical,CA:FALSE\n"
+            "keyUsage=critical,digitalSignature,keyEncipherment\n"
+            "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\n"
+            "authorityKeyIdentifier=keyid,issuer\n",
+        )
         try:
-            self.run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                     "-subj", "/CN=Jailbox relay test CA", "-addext", "basicConstraints=critical,CA:TRUE",
-                     "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-addext", "subjectKeyIdentifier=hash",
-                     "-keyout", ca_key, "-out", ca)
+            self.run(
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "2",
+                "-subj",
+                "/CN=Jailbox relay test CA",
+                "-addext",
+                "basicConstraints=critical,CA:TRUE",
+                "-addext",
+                "keyUsage=critical,keyCertSign,cRLSign",
+                "-addext",
+                "subjectKeyIdentifier=hash",
+                "-keyout",
+                ca_key,
+                "-out",
+                ca,
+            )
             self.remember_private_key(ca_key)
-            self.run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1",
-                     "-keyout", key, "-out", csr)
-            self.run("openssl", "x509", "-req", "-days", "2", "-in", csr, "-CA", ca, "-CAkey", ca_key,
-                     "-CAcreateserial", "-extfile", extension, "-out", cert)
+            self.run(
+                "openssl",
+                "req",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-subj",
+                "/CN=127.0.0.1",
+                "-keyout",
+                key,
+                "-out",
+                csr,
+            )
+            self.run(
+                "openssl",
+                "x509",
+                "-req",
+                "-days",
+                "2",
+                "-in",
+                csr,
+                "-CA",
+                ca,
+                "-CAkey",
+                ca_key,
+                "-CAcreateserial",
+                "-extfile",
+                extension,
+                "-out",
+                cert,
+            )
         finally:
             ca_key.unlink(missing_ok=True)
         key.chmod(0o600)
         self.remember_private_key(key)
         cert.chmod(0o644)
         ca.chmod(0o600)
-        self.run("openssl", "verify", "-x509_strict", "-verify_ip", "127.0.0.1", "-CAfile", ca, cert)
+        self.run(
+            "openssl", "verify", "-x509_strict", "-verify_ip", "127.0.0.1", "-CAfile", ca, cert
+        )
         # Apache's htpasswd SHA format is sufficient for this short-lived,
         # randomly generated fixture credential; no plaintext enters the server.
         digest = base64.b64encode(hashlib.sha1(self.password.encode()).digest()).decode()
@@ -498,7 +680,9 @@ class RelayFixture:
 
     def install(self):
         self.run("bash", ROOT / "src/install.sh", cwd=ROOT, timeout=300, audit=self.audit_auth)
-        version = self.run(self.root / "bin/jailbox", "--version", audit=self.audit_auth).stdout.strip()
+        version = self.run(
+            self.root / "bin/jailbox", "--version", audit=self.audit_auth
+        ).stdout.strip()
         if version != "jailbox dev" or not (self.root / "bin/git-remote-jailbox").is_symlink():
             raise FixtureError("checkout installation did not install the dev programs")
 
@@ -506,9 +690,16 @@ class RelayFixture:
         # The product derives its SSH port from the project path. Reuse the
         # headless fixture allocator so a later case cannot borrow a port
         # needed by another fixture or an unrelated listener.
-        result = self.run("bash", "-c", 'source "$1" && source "$2" && test_fixture_project "$3" "$4" test_fixture_port_available',
-                          "relay-port", ROOT / "src/host/core/project/hash.sh", ROOT / "tests/lib/fixture-ports.sh",
-                          self.root / name, self.root / "port-claims")
+        result = self.run(
+            "bash",
+            "-c",
+            'source "$1" && source "$2" && test_fixture_project "$3" "$4" test_fixture_port_available',
+            "relay-port",
+            ROOT / "src/host/core/project/hash.sh",
+            ROOT / "tests/lib/fixture-ports.sh",
+            self.root / name,
+            self.root / "port-claims",
+        )
         project = Path(result.stdout.strip())
         if project.parent != self.root or not project.is_dir():
             raise FixtureError("fixture port allocator did not return an owned project")
@@ -526,11 +717,25 @@ class RelayFixture:
         endpoint = self.ssh_url if transport == "ssh" else self.https_url
         if not endpoint:
             raise FixtureError(f"{transport} fixture server has not started")
-        repo = ServerRepository(transport, f"/srv/git/{name}.git", endpoint.rsplit("/", 1)[0] + f"/{name}.git")
+        repo = ServerRepository(
+            transport, f"/srv/git/{name}.git", endpoint.rsplit("/", 1)[0] + f"/{name}.git"
+        )
         user = "git" if transport == "ssh" else "www-data"
-        self.podman("exec", "--user", user, "--env", "GIT_CONFIG_GLOBAL=/dev/null", "--env", "GIT_CONFIG_NOSYSTEM=1",
-                    self.server_name(transport), "sh", "-c",
-                    'umask 077; test ! -e "$1" && git init --bare --initial-branch=main "$1"', "fixture", repo.path)
+        self.podman(
+            "exec",
+            "--user",
+            user,
+            "--env",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "--env",
+            "GIT_CONFIG_NOSYSTEM=1",
+            self.server_name(transport),
+            "sh",
+            "-c",
+            'umask 077; test ! -e "$1" && git init --bare --initial-branch=main "$1"',
+            "fixture",
+            repo.path,
+        )
         if transport == "https":
             self.server_git(repo, "config", "http.receivepack", "true")
         # All fixture repositories use the server's switchable refusal hook.
@@ -542,16 +747,32 @@ class RelayFixture:
 
     def server_git(self, repo, *args, **kwargs):
         user = "git" if repo.transport == "ssh" else "www-data"
-        return self.podman("exec", "--user", user, "--env", "GIT_CONFIG_GLOBAL=/dev/null", "--env", "GIT_CONFIG_NOSYSTEM=1",
-                           self.server_name(repo.transport),
-                           "git", "--git-dir", repo.path, *args, **kwargs)
+        return self.podman(
+            "exec",
+            "--user",
+            user,
+            "--env",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "--env",
+            "GIT_CONFIG_NOSYSTEM=1",
+            self.server_name(repo.transport),
+            "git",
+            "--git-dir",
+            repo.path,
+            *args,
+            **kwargs,
+        )
 
     def project_config(self, **overrides):
         # The project-config cases use HTTPS-only remotes. If one later uses
         # SSH, verify the fixture's core.sshCommand is replayed: OpenSSH's
         # default home comes from the passwd database, not the disposable HOME.
-        values = {"DEV_IMAGE": DEV_IMAGE, "GIT_RELAY": "direct", "EPHEMERAL_HOME": "true",
-                  "PROTECTION_ANCHORS": ""}
+        values = {
+            "DEV_IMAGE": DEV_IMAGE,
+            "GIT_RELAY": "direct",
+            "EPHEMERAL_HOME": "true",
+            "PROTECTION_ANCHORS": "",
+        }
         values.update(overrides)
         return dict(self.env, **{f"JAILBOX_CONFIG_{key}": value for key, value in values.items()})
 
@@ -561,10 +782,21 @@ class RelayFixture:
         # name before recording ownership or attempting the first public up.
         planned = self.root / "planned-resources"
         write_file(planned, "")
-        self.run("bash", "-c", 'source "$1" || exit 1; LEDGER_FILE=$2; ledger_record_project_resources "$3"',
-                 "relay-ledger", ROOT / "tests/lib/resource-ledger.sh", planned, project)
+        self.run(
+            "bash",
+            "-c",
+            'source "$1" || exit 1; LEDGER_FILE=$2; ledger_record_project_resources "$3"',
+            "relay-ledger",
+            ROOT / "tests/lib/resource-ledger.sh",
+            planned,
+            project,
+        )
         resources = [tuple(line.split()) for line in planned.read_text().splitlines()]
-        if not resources or any(len(entry) != 2 for entry in resources) or resources[0][0] != "container":
+        if (
+            not resources
+            or any(len(entry) != 2 for entry in resources)
+            or resources[0][0] != "container"
+        ):
             raise FixtureError("could not determine project resource names")
         for kind, name in resources:
             if self.exists(kind, name):
@@ -580,8 +812,14 @@ class RelayFixture:
         # leak must fail the test, but never prevent the cleanup owner running.
         if self.audit_auth and not self.cleaning and args[0] in ("stop", "--clean"):
             self.check_product_logs()
-        result = self.run(self.root / "bin/jailbox", *args, cwd=project,
-                          env=env or self.project_config(), audit=self.audit_auth, **kwargs)
+        result = self.run(
+            self.root / "bin/jailbox",
+            *args,
+            cwd=project,
+            env=env or self.project_config(),
+            audit=self.audit_auth,
+            **kwargs,
+        )
         return result
 
     def case(self, name, function):
@@ -618,11 +856,16 @@ class RelayFixture:
         # Public cleanup first, while the isolated installation, Git config,
         # relay credentials and server dependencies are still present.
         for project, resources in reversed(self.projects):
-            attempt(f"project {project.name}", lambda project=project: self.jailbox(project, "--clean", timeout=120))
+            attempt(
+                f"project {project.name}",
+                lambda project=project: self.jailbox(project, "--clean", timeout=120),
+            )
             for kind, name in resources:
+
                 def verify(kind=kind, name=name):
                     if self.exists(kind, name):
                         raise FixtureError(f"project resource remains: {kind} {name}")
+
                 attempt(f"project resource {name}", verify)
         if errors and not failed:
             for name in self.server_names:
@@ -630,6 +873,7 @@ class RelayFixture:
         # Our fixture containers are removed before their networks. Do not
         # force-remove networks: an unexpected attachment is a cleanup failure.
         for kind, name in reversed(self.resources):
+
             def remove(kind=kind, name=name):
                 if self.exists(kind, name):
                     if kind == "container":
@@ -643,8 +887,10 @@ class RelayFixture:
                         self.podman("network", "rm", name, timeout=30)
                 if self.exists(kind, name):
                     raise FixtureError(f"fixture resource remains: {kind} {name}")
+
             attempt(f"{kind} {name}", remove)
         if self.agent is not None:
+
             def stop_agent():
                 if self.agent.poll() is None:
                     self.agent.terminate()
@@ -653,6 +899,7 @@ class RelayFixture:
                     except subprocess.TimeoutExpired:
                         self.agent.kill()
                         self.agent.wait(timeout=5)
+
             attempt("SSH agent", stop_agent)
         # Authentication material is never needed for exact-resource cleanup.
         # Remove the plaintext store even if a fixture directory must survive.

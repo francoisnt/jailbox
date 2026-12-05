@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the independent relay image preparation or end-to-end fixture suite."""
+
 import argparse
 import os
 from pathlib import Path
@@ -7,11 +8,25 @@ import signal
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from relay_fixture import FixtureError, Interrupted, RelayFixture, ServerRepository, SIGNALS, write_file
+from relay_fixture import (
+    FixtureError,
+    Interrupted,
+    RelayFixture,
+    ServerRepository,
+    SIGNALS,
+    write_file,
+)
 from relay_retained import REF_FORMAT, exercise_retained, host_snapshot, same_host
 from relay_cancellation import exercise_cancellation
-from relay_additional import (exercise_transports, exercise_project_config, exercise_push_rules,
-                              exercise_remotes, exercise_review, exercise_collision, exercise_uninstall)
+from relay_additional import (
+    exercise_transports,
+    exercise_project_config,
+    exercise_push_rules,
+    exercise_remotes,
+    exercise_review,
+    exercise_collision,
+    exercise_uninstall,
+)
 
 
 def smoke(fixture):
@@ -24,11 +39,16 @@ def smoke(fixture):
     fixture.git("remote", "add", "https-fixture", fixture.https_url, cwd=project)
     fixture.git("push", "-u", "origin", "main", cwd=project, timeout=30)
     fixture.git("push", "https-fixture", "main", cwd=project, timeout=30)
-    repositories = (ServerRepository("ssh", "/srv/git/upstream.git", fixture.ssh_url),
-                    ServerRepository("https", "/srv/git/upstream.git", fixture.https_url))
+    repositories = (
+        ServerRepository("ssh", "/srv/git/upstream.git", fixture.ssh_url),
+        ServerRepository("https", "/srv/git/upstream.git", fixture.https_url),
+    )
 
     def upstream_refs():
-        return tuple(fixture.server_git(repo, "for-each-ref", f"--format={REF_FORMAT}").stdout for repo in repositories)
+        return tuple(
+            fixture.server_git(repo, "for-each-ref", f"--format={REF_FORMAT}").stdout
+            for repo in repositories
+        )
 
     def assert_remote(remote):
         result = fixture.git("ls-remote", remote, "refs/heads/main", cwd=project, timeout=15)
@@ -49,8 +69,14 @@ def smoke(fixture):
     assert_remote("origin")
     fixture.store.unlink()
     rejected = fixture.git("ls-remote", "https-fixture", cwd=project, timeout=15, check=False)
-    if rejected.returncode == 0 or not any(message in rejected.stderr for message in
-                                           ("could not read Username", "unable to get password", "Authentication failed")):
+    if rejected.returncode == 0 or not any(
+        message in rejected.stderr
+        for message in (
+            "could not read Username",
+            "unable to get password",
+            "Authentication failed",
+        )
+    ):
         raise FixtureError("HTTPS remote did not refuse absent helper credential")
     same_host(host, host_snapshot(fixture, project))
     if upstream_refs() != remote:
@@ -75,12 +101,22 @@ def run_fixture(fixture, prepare_only):
             fixture.case("authenticated host and sandbox transports", lambda: smoke(fixture))
             fixture.case("retained runtime relay contract", lambda: exercise_retained(fixture))
             fixture.case("relay transfer interruption", lambda: exercise_cancellation(fixture))
-            fixture.case("conditional HTTPS credentials and hook ownership", lambda: exercise_project_config(fixture))
+            fixture.case(
+                "conditional HTTPS credentials and hook ownership",
+                lambda: exercise_project_config(fixture),
+            )
             fixture.case("history rewriting and push opt-ins", lambda: exercise_push_rules(fixture))
-            remotes = fixture.case("remote refresh and retained clone", lambda: exercise_remotes(fixture))
-            review = fixture.case("host review, pruning and linked worktree", lambda: exercise_review(fixture))
+            remotes = fixture.case(
+                "remote refresh and retained clone", lambda: exercise_remotes(fixture)
+            )
+            review = fixture.case(
+                "host review, pruning and linked worktree", lambda: exercise_review(fixture)
+            )
             fixture.case("user-owned review remote collision", lambda: exercise_collision(fixture))
-            fixture.case("uninstall decline and confirmation", lambda: exercise_uninstall(fixture, (remotes, review)))
+            fixture.case(
+                "uninstall decline and confirmation",
+                lambda: exercise_uninstall(fixture, (remotes, review)),
+            )
         fixture.check_interruption()
     except Exception as error:
         status = error.status if isinstance(error, Interrupted) else 1

@@ -50,9 +50,12 @@ class DraftProgressTests(unittest.TestCase):
         process = Mock(args=["codex"])
         process.poll.return_value = None
         stderr = io.StringIO()
-        with patch.object(stderr, "isatty", return_value=True), patch.object(notes.sys, "stderr", stderr), \
-                patch.object(notes.time, "monotonic", side_effect=[10, 10, 13, 69.5, 70]), \
-                patch.object(notes.selectors, "DefaultSelector") as factory:
+        with (
+            patch.object(stderr, "isatty", return_value=True),
+            patch.object(notes.sys, "stderr", stderr),
+            patch.object(notes.time, "monotonic", side_effect=[10, 10, 13, 69.5, 70]),
+            patch.object(notes.selectors, "DefaultSelector") as factory,
+        ):
             selector = factory.return_value.__enter__.return_value
             selector.select.return_value = []
             with self.assertRaises(subprocess.TimeoutExpired):
@@ -68,20 +71,37 @@ class DraftProgressTests(unittest.TestCase):
         process.poll.side_effect = [None, None, None, 0, 0, 0]
         stdout_event = [(SimpleNamespace(fileobj=process.stdout, fd=3), 1)]
         stderr_event = [(SimpleNamespace(fileobj=process.stderr, fd=4), 1)]
-        output = [b'{"type":"item.started","item":{"id":"x","type":"command_execution",',
-                  b'"command":"git status"}}\n', b"Final diagnostic", b""]
+        output = [
+            b'{"type":"item.started","item":{"id":"x","type":"command_execution",',
+            b'"command":"git status"}}\n',
+            b"Final diagnostic",
+            b"",
+        ]
         stderr = io.StringIO()
-        with patch.object(stderr, "isatty", return_value=True), patch.object(notes.sys, "stderr", stderr), \
-                patch.dict(os.environ, TERM="xterm", clear=True), \
-                patch.object(notes.time, "monotonic", side_effect=[10, 10, 11, 12, 12.1, 12.2, 12.3]), \
-                patch.object(notes.selectors, "DefaultSelector") as factory, \
-                patch.object(notes.os, "read", side_effect=output):
+        with (
+            patch.object(stderr, "isatty", return_value=True),
+            patch.object(notes.sys, "stderr", stderr),
+            patch.dict(os.environ, TERM="xterm", clear=True),
+            patch.object(notes.time, "monotonic", side_effect=[10, 10, 11, 12, 12.1, 12.2, 12.3]),
+            patch.object(notes.selectors, "DefaultSelector") as factory,
+            patch.object(notes.os, "read", side_effect=output),
+        ):
             selector = factory.return_value.__enter__.return_value
-            selector.select.side_effect = [stdout_event, stdout_event, [], stderr_event, stderr_event, []]
+            selector.select.side_effect = [
+                stdout_event,
+                stdout_event,
+                [],
+                stderr_event,
+                stderr_event,
+                [],
+            ]
             notes.wait_for_draft(process)
         displayed = stderr.getvalue()
-        self.assertIn("\r\x1b[K\x1b[1;36m[CODEX TOOL]\x1b[0m git status\n"
-                      "\rTime budget [--------------------]  2s / 60s", displayed)
+        self.assertIn(
+            "\r\x1b[K\x1b[1;36m[CODEX TOOL]\x1b[0m git status\n"
+            "\rTime budget [--------------------]  2s / 60s",
+            displayed,
+        )
         self.assertTrue(displayed.endswith("\r\x1b[KFinal diagnostic\n"))
 
 
@@ -92,16 +112,35 @@ class ReleaseNotesTests(unittest.TestCase):
         self.work = Path(temp.name)
         self.repo = self.work / "checkout"
         self.repo.mkdir()
-        self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                        GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
-                        GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
-        for name in ("GITHUB_OUTPUT", "RELEASE_HIGHLIGHTS", "FIRST_MAJOR", "BUMP", "RELEASE_BRANCH"):
+        self.env = dict(
+            os.environ,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_AUTHOR_NAME="Fixture",
+            GIT_AUTHOR_EMAIL="fixture@example.invalid",
+            GIT_COMMITTER_NAME="Fixture",
+            GIT_COMMITTER_EMAIL="fixture@example.invalid",
+        )
+        for name in (
+            "GITHUB_OUTPUT",
+            "RELEASE_HIGHLIGHTS",
+            "FIRST_MAJOR",
+            "BUMP",
+            "RELEASE_BRANCH",
+        ):
             self.env.pop(name, None)
         self.git("init", "-q", "--initial-branch=master")
-        for name in ("scripts/release.sh", "scripts/select-release-request.sh", "scripts/public-api-diff.sh",
-                     "scripts/record-compatibility.sh", "scripts/lib/compatibility-history.sh",
-                     "scripts/lib/compatibility_history.py", "scripts/lib/dependency_updates.py",
-                     "scripts/lib/public-api-values.awk", "scripts/lib/release_notes.py"):
+        for name in (
+            "scripts/release.sh",
+            "scripts/select-release-request.sh",
+            "scripts/public-api-diff.sh",
+            "scripts/record-compatibility.sh",
+            "scripts/lib/compatibility-history.sh",
+            "scripts/lib/compatibility_history.py",
+            "scripts/lib/dependency_updates.py",
+            "scripts/lib/public-api-values.awk",
+            "scripts/lib/release_notes.py",
+        ):
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, path)
@@ -116,16 +155,26 @@ class ReleaseNotesTests(unittest.TestCase):
         self.git("tag", "v0.9.0")
         self.bin = self.work / "bin"
         self.bin.mkdir()
-        self.env.update(PATH=str(self.bin) + os.pathsep + self.env["PATH"],
-                        CODEX_MARKDOWN=str(self.work / "draft.md"), CODEX_CALLS=str(self.work / "calls"))
+        self.env.update(
+            PATH=str(self.bin) + os.pathsep + self.env["PATH"],
+            CODEX_MARKDOWN=str(self.work / "draft.md"),
+            CODEX_CALLS=str(self.work / "calls"),
+        )
         shutil.copyfile(ROOT / "tests/fixtures/release/codex", self.bin / "codex")
         (self.bin / "codex").chmod(0o755)
         (self.work / "draft.md").write_bytes(HIGHLIGHTS)
 
     def run_cmd(self, *command, check=True, input_text=None, **env):
         stdin = {"stdin": subprocess.DEVNULL} if input_text is None else {"input": input_text}
-        return subprocess.run(command, cwd=self.repo, env={**self.env, **env},
-                              capture_output=True, text=True, check=check, **stdin)
+        return subprocess.run(
+            command,
+            cwd=self.repo,
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+            check=check,
+            **stdin,
+        )
 
     def git(self, *args):
         return self.run_cmd("git", *args).stdout.strip()
@@ -151,8 +200,17 @@ class ReleaseNotesTests(unittest.TestCase):
         return remote
 
     def render(self, target, *args, **env):
-        return self.run_cmd("python3", "scripts/lib/release_notes.py", "render", "v2.0.0",
-                            "v1.2.3", self.base, target, *args, **env).stdout
+        return self.run_cmd(
+            "python3",
+            "scripts/lib/release_notes.py",
+            "render",
+            "v2.0.0",
+            "v1.2.3",
+            self.base,
+            target,
+            *args,
+            **env,
+        ).stdout
 
     def test_exact_range_interface_dependencies_and_observations(self):
         pins = dict(BASE_PINS, BASE_IMAGE_DEBIAN="debian:13", BASE_IMAGE_FEDORA="fedora:45")
@@ -178,9 +236,15 @@ class ReleaseNotesTests(unittest.TestCase):
         target = self.git("rev-parse", "HEAD")
         self.put("README.md", "# Uncommitted text\n")
         self.put("versions.env", 'BASE_IMAGE_DEBIAN="debian:99"\n')
-        draft = self.run_cmd("python3", "scripts/lib/release_notes.py", "draft", self.base, target,
-                             CODEX_EXPECT_INTERFACE_CHANGE="- Added `REPLACEMENT`",
-                             CODEX_EXPECT_DEPENDENCY_CHANGE="`debian:12` → `debian:13`")
+        draft = self.run_cmd(
+            "python3",
+            "scripts/lib/release_notes.py",
+            "draft",
+            self.base,
+            target,
+            CODEX_EXPECT_INTERFACE_CHANGE="- Added `REPLACEMENT`",
+            CODEX_EXPECT_DEPENDENCY_CHANGE="`debian:12` → `debian:13`",
+        )
         self.assertEqual(base64.b64decode(draft.stdout), HIGHLIGHTS)
         rendered = self.render(target, "--verified", **OBSERVED)
         self.assertEqual(rendered, self.render(target, "--verified", **OBSERVED))
@@ -198,15 +262,27 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("fedora:", deps)
         self.assertNotIn("1.145.0", deps)
         row = release_row("v2.0.0", target, pins, OBSERVED)
-        for key in ("run_url", "tested_at", "CODE_VERSION", "REMOTE_SSH_VERSION", "CODIUM_VERSION", "CODIUM_COMMIT",
-                    "OPEN_REMOTE_SSH_VERSION", "BASE_IMAGE_FEDORA", "RUNTIME_BASH_VERSION", "RUNTIME_PODMAN_VERSION"):
+        for key in (
+            "run_url",
+            "tested_at",
+            "CODE_VERSION",
+            "REMOTE_SSH_VERSION",
+            "CODIUM_VERSION",
+            "CODIUM_COMMIT",
+            "OPEN_REMOTE_SSH_VERSION",
+            "BASE_IMAGE_FEDORA",
+            "RUNTIME_BASH_VERSION",
+            "RUNTIME_PODMAN_VERSION",
+        ):
             self.assertIn(row[key], verified)
         self.assertIn("Linux runtime", verified)
         self.assertIn("macOS (Intel, Apple Silicon)", verified)
         self.assertIn(f"/compare/v1.2.3...{target}", rendered)
 
     def test_pin_addition_removal_and_initial_notes(self):
-        self.write_pins({key: value for key, value in BASE_PINS.items() if key != "BASE_IMAGE_ALPINE"})
+        self.write_pins(
+            {key: value for key, value in BASE_PINS.items() if key != "BASE_IMAGE_ALPINE"}
+        )
         target = self.commit("Remove proxy pin")
         self.assertIn("removed `alpine:3.24`", self.render(target))
         self.git("tag", "-f", "v1.2.3", target)
@@ -215,7 +291,9 @@ class ReleaseNotesTests(unittest.TestCase):
         target = self.commit("Add proxy pin")
         self.assertIn("added `alpine:3.24`", self.render(target))
         self.git("tag", "-d", "v1.2.3", "v0.9.0")
-        preview = self.run_cmd("bash", "scripts/release.sh", "--dry-run", "--yes", CODEX_TEST_MODE="fail").stdout
+        preview = self.run_cmd(
+            "bash", "scripts/release.sh", "--dry-run", "--yes", CODEX_TEST_MODE="fail"
+        ).stdout
         self.assertIn("Selected version: v0.1.0", preview)
         self.assertIn("Initial public release", preview)
         self.assertIn("First shipped file", preview)
@@ -230,7 +308,9 @@ class ReleaseNotesTests(unittest.TestCase):
         plan_text = "The installer should show which release it installed."
         self.put("plans/archive/fixture.md", f"# Fixture plan\n\n{plan_text}\n")
         target = self.commit("Shipped update", "-m", summary)
-        self.env.update(CODEX_EXPECT_SUMMARY=summary, CODEX_EXPECT_PLAN=plan_text, CODEX_REPO=str(self.repo))
+        self.env.update(
+            CODEX_EXPECT_SUMMARY=summary, CODEX_EXPECT_PLAN=plan_text, CODEX_REPO=str(self.repo)
+        )
         remote = self.remote()
         # Fetching tags may also update remote-tracking refs (including origin/HEAD).
         before = self.git("show-ref", "--heads", "--tags")
@@ -239,21 +319,34 @@ class ReleaseNotesTests(unittest.TestCase):
         forwarded_bin = self.work / "forwarded-bin"
         forwarded_bin.mkdir()
         git_wrapper = forwarded_bin / "git"
-        git_wrapper.write_text('#!/bin/bash\n'
-                               '[[ "$(pwd -P)" == "$RELEASE_GIT_TEST_ROOT" && ${1:-} != -C ]] || exit 1\n'
-                               'exec "$RELEASE_GIT_TEST_REAL" "$@"\n')
+        git_wrapper.write_text(
+            "#!/bin/bash\n"
+            '[[ "$(pwd -P)" == "$RELEASE_GIT_TEST_ROOT" && ${1:-} != -C ]] || exit 1\n'
+            'exec "$RELEASE_GIT_TEST_REAL" "$@"\n'
+        )
         git_wrapper.chmod(0o755)
-        forwarded = dict(PATH=str(forwarded_bin) + os.pathsep + self.env["PATH"],
-                         RELEASE_GIT_TEST_REAL=shutil.which("git"), RELEASE_GIT_TEST_ROOT=str(self.repo.resolve()))
-        preview = self.run_cmd("bash", "-c", "cd src && bash ../scripts/release.sh --dry-run",
-                               input_text="minor\n", GIT_TRACE=str(trace), **forwarded)
+        forwarded = dict(
+            PATH=str(forwarded_bin) + os.pathsep + self.env["PATH"],
+            RELEASE_GIT_TEST_REAL=shutil.which("git"),
+            RELEASE_GIT_TEST_ROOT=str(self.repo.resolve()),
+        )
+        preview = self.run_cmd(
+            "bash",
+            "-c",
+            "cd src && bash ../scripts/release.sh --dry-run",
+            input_text="minor\n",
+            GIT_TRACE=str(trace),
+            **forwarded,
+        )
         self.assertIn("request a higher bump", preview.stdout)
         self.assertIn("Dry run: no release dispatched.", preview.stdout)
         self.assertIn(HIGHLIGHTS.decode(), preview.stdout)
         self.assertEqual((self.work / "calls").read_text(), "draft\n")
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("show-ref", "--heads", "--tags"), before)
-        self.assertEqual(self.git("ls-remote", "--refs", "origin", "refs/tags/release-request-*"), "")
+        self.assertEqual(
+            self.git("ls-remote", "--refs", "origin", "refs/tags/release-request-*"), ""
+        )
         self.assertNotIn("git mktag", trace.read_text())
         self.assertNotIn("git push", trace.read_text())
 
@@ -262,22 +355,36 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("Requested minimum bump minor", result.stdout)
         self.assertIn(result.stdout.split("Pushed ", 1)[0], preview.stdout)
         self.assertEqual((self.work / "calls").read_text(), "draft\ndraft\n")
-        (_, ref), = (line.split("\t") for line in self.git("ls-remote", "--refs", "origin",
-                                                         "refs/tags/release-request-*").splitlines())
+        ((_, ref),) = (
+            line.split("\t")
+            for line in self.git(
+                "ls-remote", "--refs", "origin", "refs/tags/release-request-*"
+            ).splitlines()
+        )
         tag = ref.removeprefix("refs/tags/")
         self.git("fetch", "--tags", "origin")
-        selected = self.run_cmd("bash", "scripts/select-release-request.sh", REQUEST_TAG=tag, **WORKFLOW_ENV)
-        outputs = dict(line.split("=", 1) for line in (self.repo / "outputs").read_text().splitlines())
+        selected = self.run_cmd(
+            "bash", "scripts/select-release-request.sh", REQUEST_TAG=tag, **WORKFLOW_ENV
+        )
+        outputs = dict(
+            line.split("=", 1) for line in (self.repo / "outputs").read_text().splitlines()
+        )
         self.assertEqual(outputs["version"], "v1.3.0")
         self.assertIn("Requested minimum bump minor", selected.stderr)
         self.assertEqual(outputs["previous_commit"], self.base)
         self.assertEqual(outputs["previous_tag"], "v1.2.3")
         self.assertEqual(outputs["commit"], target)
         self.assertEqual(base64.b64decode(outputs["highlights"]), HIGHLIGHTS)
-        self.assertIn(HIGHLIGHTS.decode(), self.render(target, RELEASE_HIGHLIGHTS=outputs["highlights"]))
+        self.assertIn(
+            HIGHLIGHTS.decode(), self.render(target, RELEASE_HIGHLIGHTS=outputs["highlights"])
+        )
 
-        direct = self.run_cmd("bash", "scripts/select-release-request.sh",
-                              RELEASE_EVENT="workflow_dispatch", GITHUB_OUTPUT="direct")
+        direct = self.run_cmd(
+            "bash",
+            "scripts/select-release-request.sh",
+            RELEASE_EVENT="workflow_dispatch",
+            GITHUB_OUTPUT="direct",
+        )
         self.assertIn("Public API items were unchanged", direct.stderr)
         self.assertIn("highlights=\n", (self.repo / "direct").read_text())
         self.assertIn("Shipped update", self.render(target))
@@ -285,19 +392,33 @@ class ReleaseNotesTests(unittest.TestCase):
 
         # The unchanged request no longer matches after another version ships.
         self.git("tag", "v1.2.4", self.base)
-        mismatch = self.run_cmd("bash", "scripts/select-release-request.sh", REQUEST_TAG=tag,
-                                **dict(WORKFLOW_ENV, GITHUB_OUTPUT="mismatch"))
+        mismatch = self.run_cmd(
+            "bash",
+            "scripts/select-release-request.sh",
+            REQUEST_TAG=tag,
+            **dict(WORKFLOW_ENV, GITHUB_OUTPUT="mismatch"),
+        )
         self.assertIn("invalid for this release", mismatch.stderr)
         self.assertIn("highlights=\n", (self.repo / "mismatch").read_text())
         self.git("tag", "-d", "v1.2.4")
         # Same commit and range, but a replacement object at the triggering ref.
         self.git("tag", "-fa", tag, "-m", "Replacement annotation", target)
         self.git("push", "--force", "origin", ref)
-        replaced = self.run_cmd("bash", "scripts/select-release-request.sh", REQUEST_TAG=tag,
-                                **dict(WORKFLOW_ENV, GITHUB_OUTPUT="replaced"))
+        replaced = self.run_cmd(
+            "bash",
+            "scripts/select-release-request.sh",
+            REQUEST_TAG=tag,
+            **dict(WORKFLOW_ENV, GITHUB_OUTPUT="replaced"),
+        )
         self.assertIn("invalid for this release", replaced.stderr)
         self.assertIn("highlights=\n", (self.repo / "replaced").read_text())
-        self.run_cmd("bash", "scripts/select-release-request.sh", "--cleanup", REQUEST_TAG=tag, RELEASE_EVENT="push")
+        self.run_cmd(
+            "bash",
+            "scripts/select-release-request.sh",
+            "--cleanup",
+            REQUEST_TAG=tag,
+            RELEASE_EVENT="push",
+        )
         self.assertTrue(self.git("--git-dir", str(remote), "rev-parse", "--verify", ref))
 
     def test_offline_and_invalid_codex_drafts(self):
@@ -306,7 +427,10 @@ class ReleaseNotesTests(unittest.TestCase):
         self.git("remote", "add", "origin", str(self.work / "missing.git"))
         preview = self.run_cmd("bash", "scripts/release.sh", "--dry-run", "--yes")
         self.assertIn("using local tags only", preview.stderr)
-        self.assertIn(f"Drafting release highlights with Codex ({notes.CODEX_TIMEOUT}-second limit).", preview.stderr)
+        self.assertIn(
+            f"Drafting release highlights with Codex ({notes.CODEX_TIMEOUT}-second limit).",
+            preview.stderr,
+        )
         self.assertNotIn("Time budget [", preview.stderr)
         self.assertIn("Selected version: v1.2.4", preview.stdout)
         self.assertEqual(preview.stdout.count(HIGHLIGHTS.decode()), 1)
@@ -316,15 +440,27 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("\x1b[", preview.stderr)
         self.assertNotIn("Tool result omitted from terminal", preview.stderr)
         self.assertNotIn("Upgrade with **this command**", preview.stderr)
-        fallback = self.run_cmd("bash", "scripts/release.sh", "--dry-run", "--yes", CODEX_TEST_MODE="fail")
+        fallback = self.run_cmd(
+            "bash", "scripts/release.sh", "--dry-run", "--yes", CODEX_TEST_MODE="fail"
+        )
         self.assertIn("Git fallback", fallback.stdout)
         self.assertIn("using Git highlights", fallback.stderr)
         self.assertEqual(fallback.stderr.count("Fixture connection lost"), 1)
-        with patch.object(notes, "ROOT", self.repo), patch.dict(os.environ, self.env), patch.object(
-                notes, "CODEX_TIMEOUT", 0.2):
-            for mode, text in (("timeout", HIGHLIGHTS), ("fail", HIGHLIGHTS), ("output", b"   \n"),
-                               ("output", b"x" * (notes.MAX_HIGHLIGHT_BYTES + 1))):
-                with self.subTest(mode=mode, size=len(text)), patch.dict(os.environ, CODEX_TEST_MODE=mode):
+        with (
+            patch.object(notes, "ROOT", self.repo),
+            patch.dict(os.environ, self.env),
+            patch.object(notes, "CODEX_TIMEOUT", 0.2),
+        ):
+            for mode, text in (
+                ("timeout", HIGHLIGHTS),
+                ("fail", HIGHLIGHTS),
+                ("output", b"   \n"),
+                ("output", b"x" * (notes.MAX_HIGHLIGHT_BYTES + 1)),
+            ):
+                with (
+                    self.subTest(mode=mode, size=len(text)),
+                    patch.dict(os.environ, CODEX_TEST_MODE=mode),
+                ):
                     (self.work / "draft.md").write_bytes(text)
                     self.assertEqual(notes.draft_highlights(self.base, target), "")
         self.assertIn("Git fallback", self.render(target, RELEASE_HIGHLIGHTS="invalid base64"))
@@ -334,9 +470,16 @@ class ReleaseNotesTests(unittest.TestCase):
         pids = self.work / "codex-pids"
         env = dict(self.env, CODEX_TEST_MODE="timeout", CODEX_FIXTURE_PIDS=str(pids))
         child_stopped = False
-        with subprocess.Popen(["bash", "scripts/release.sh", "--yes"], cwd=self.repo,
-                              env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+        with subprocess.Popen(
+            ["bash", "scripts/release.sh", "--yes"],
+            cwd=self.repo,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as process:
             try:
                 deadline = time.monotonic() + 10
                 while not (self.work / "calls").exists():
@@ -355,7 +498,9 @@ class ReleaseNotesTests(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.killpg(codex_pid, 0)
                 child_stopped = True
-                self.assertEqual(self.git("ls-remote", "--refs", "origin", "refs/tags/release-request-*"), "")
+                self.assertEqual(
+                    self.git("ls-remote", "--refs", "origin", "refs/tags/release-request-*"), ""
+                )
             finally:
                 if not child_stopped and pids.exists():
                     _, codex_pid = map(int, pids.read_text().split())
@@ -371,8 +516,11 @@ class ReleaseNotesTests(unittest.TestCase):
         version = "v2.0.0"
         dist = self.work / "dist"
         dist.mkdir()
-        filenames = [f"jailbox-{tag}-{target}.tar.gz"
-                     for target in publication.PLATFORMS for tag in (version, "latest")]
+        filenames = [
+            f"jailbox-{tag}-{target}.tar.gz"
+            for target in publication.PLATFORMS
+            for tag in (version, "latest")
+        ]
         filenames.append("install.sh")
         checksums = []
         for name in filenames:
@@ -404,11 +552,19 @@ class ReleaseNotesTests(unittest.TestCase):
             self.assertEqual(github.releases[2]["body"], second)
             self.assertNotIn(OBSERVED["TEST_RUN_URL"], github.releases[2]["body"])
 
-        failed = self.run_cmd("bash", "scripts/record-compatibility.sh", version, check=False,
-                              TESTED_COMMIT=self.base, **run)
+        failed = self.run_cmd(
+            "bash",
+            "scripts/record-compatibility.sh",
+            version,
+            check=False,
+            TESTED_COMMIT=self.base,
+            **run,
+        )
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("could not fetch the compatibility branch", failed.stderr)
-        self.assertEqual(self.git("--git-dir", str(remote), "rev-parse", f"refs/tags/{version}"), self.base)
+        self.assertEqual(
+            self.git("--git-dir", str(remote), "rev-parse", f"refs/tags/{version}"), self.base
+        )
         self.assertEqual(github.published, [2])
 
 

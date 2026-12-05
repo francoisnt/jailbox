@@ -1,4 +1,5 @@
 """Exercise bounded stage lifetime, assertion/crash results and cancellation."""
+
 import os
 import re
 import signal
@@ -23,11 +24,18 @@ def run_case(workers, cancel=None, ledger=False):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         stages = ["one", "two", "crash", "assertion"]
-        env = dict(os.environ, JAILBOX_TEST_PROGRESS_TERMINAL="true", STAGE_TEST_WORKERS=str(workers), STAGE_TEST_LEDGER=str(int(ledger)))
+        env = dict(
+            os.environ,
+            JAILBOX_TEST_PROGRESS_TERMINAL="true",
+            STAGE_TEST_WORKERS=str(workers),
+            STAGE_TEST_LEDGER=str(int(ledger)),
+        )
         with (root / "output").open("w") as output:
             process = subprocess.Popen(
                 ["bash", runner, directory, "fixture_stage", *stages],
-                env=env, stdout=output, stderr=subprocess.STDOUT,
+                env=env,
+                stdout=output,
+                stderr=subprocess.STDOUT,
             )
             try:
                 until(lambda: (root / "one.started").exists())
@@ -54,12 +62,18 @@ def run_case(workers, cancel=None, ledger=False):
                 for stage in ("one", "two") if cancel else stages:
                     lines = (root / f"{stage}.log").read_text().splitlines()
                     assert lines[-1].endswith("fixture cleanup finished"), lines
-                    assert all(re.match(r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] ", line) for line in lines)
+                    assert all(
+                        re.match(r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] ", line)
+                        for line in lines
+                    )
                     assert (root / f"{stage}.phases").read_text().startswith("fixture|")
                 assert not (root / "dependency-lost").exists()
                 if not cancel:
                     assert (root / "totals").read_text().strip() == "3 2"
-                    assert (root / "failed-stages").read_text().splitlines() == ["crash", "assertion"]
+                    assert (root / "failed-stages").read_text().splitlines() == [
+                        "crash",
+                        "assertion",
+                    ]
                     output.flush()
                     transcript = (root / "output").read_text()
                     assert "fixture/explicit/one" in transcript
@@ -90,12 +104,20 @@ for launch_failure in (False, True):
             (root / f"{stage}.release").touch()
         result = subprocess.run(
             ["bash", runner, directory, "fixture_stage", *stages],
-            env=dict(os.environ, STAGE_TEST_WORKERS="2", STAGE_TEST_LAUNCH_FAILURE=str(int(launch_failure))),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10,
+            env=dict(
+                os.environ,
+                STAGE_TEST_WORKERS="2",
+                STAGE_TEST_LAUNCH_FAILURE=str(int(launch_failure)),
+            ),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=10,
         )
         assert result.returncode != 0, result.stdout
         assert (root / "totals").read_text().strip() == ("0 5" if launch_failure else "4 4")
-        assert (root / "failed-stages").read_text().splitlines() == (stages if launch_failure else stages[1:])
+        assert (root / "failed-stages").read_text().splitlines() == (
+            stages if launch_failure else stages[1:]
+        )
         if not launch_failure:
             assert (root / "failed-exit.exit-status").read_text().strip() == "42"
             assert (root / "cleanup-failure.exit-status").read_text().strip() == "23"
@@ -112,7 +134,9 @@ for report_failure in (False, True):
         result = subprocess.run(
             ["bash", runner, directory, "fixture_stage", "one"],
             env=dict(os.environ, STAGE_TEST_WORKERS="1", GITHUB_ACTIONS="true"),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=10,
         )
         assert (result.returncode != 0) == report_failure, result.stdout
         assert (root / "totals").read_text().strip() == "1 0"
@@ -126,9 +150,15 @@ for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         root = Path(directory)
         result = subprocess.run(
             ["bash", runner, directory, "fixture_stage", "one"],
-            env=dict(os.environ, STAGE_TEST_WORKERS="1", STAGE_TEST_LEDGER="1",
-                     STAGE_TEST_REGISTRATION_SIGNAL=str(int(sig))),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10,
+            env=dict(
+                os.environ,
+                STAGE_TEST_WORKERS="1",
+                STAGE_TEST_LEDGER="1",
+                STAGE_TEST_REGISTRATION_SIGNAL=str(int(sig)),
+            ),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=10,
         )
         assert result.returncode == 128 + sig, result.stdout
         assert (root / "one.cleaned").exists()

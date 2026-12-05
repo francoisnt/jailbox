@@ -41,20 +41,31 @@ def active_transfer(fixture, marker, client, pump=None):
         if not marker.exists():
             return None
         fields = marker.read_text().split()
-        require(len(fields) == 2 and all(field.isdecimal() and int(field) > 1 for field in fields),
-                "invalid disposable receive hook process record")
+        require(
+            len(fields) == 2 and all(field.isdecimal() and int(field) > 1 for field in fields),
+            "invalid disposable receive hook process record",
+        )
         identities = [(int(pid), running_identity(int(pid))) for pid in fields]
-        require(len({pid for pid, _ in identities}) == 2 and all(start for _, start in identities),
-                "receive hook or its parent exited before interruption")
+        require(
+            len({pid for pid, _ in identities}) == 2 and all(start for _, start in identities),
+            "receive hook or its parent exited before interruption",
+        )
         fixture.log(f"Active destination process identities: {identities}")
         return identities
 
-    return wait_for(fixture, observed, "relay push did not reach the blocking receive hook", pump=pump)
+    return wait_for(
+        fixture, observed, "relay push did not reach the blocking receive hook", pump=pump
+    )
 
 
 def wait_for_host_exit(fixture, identities, pump=None):
-    wait_for(fixture, lambda: identities_gone(identities),
-             "host receive hook or receive-pack survived the interruption", timeout=10, pump=pump)
+    wait_for(
+        fixture,
+        lambda: identities_gone(identities),
+        "host receive hook or receive-pack survived the interruption",
+        timeout=10,
+        pump=pump,
+    )
     fixture.log("Host receive hook and receive-pack exited")
 
 
@@ -65,9 +76,16 @@ def terminal_cancel(fixture, project, env, marker):
     tty = Terminal(command, project, output, env=env)
     try:
         tty.send(b"unset HISTFILE; printf '__relay_%s__\\n' ready\n")
-        wait_for(fixture, lambda: b"__relay_ready__" in tty.data or tty.process.poll() is not None,
-                 "public shell did not become ready", pump=tty.pump)
-        require(b"__relay_ready__" in tty.data and tty.process.poll() is None, "public shell exited before readiness")
+        wait_for(
+            fixture,
+            lambda: b"__relay_ready__" in tty.data or tty.process.poll() is not None,
+            "public shell did not become ready",
+            pump=tty.pump,
+        )
+        require(
+            b"__relay_ready__" in tty.data and tty.process.poll() is None,
+            "public shell exited before readiness",
+        )
         fixture.log("PTY foreground: git push origin HEAD:refs/heads/cancelled")
         tty.send(b"git push origin HEAD:refs/heads/cancelled\n")
         identities = active_transfer(fixture, marker, tty.process, tty.pump)
@@ -78,13 +96,24 @@ def terminal_cancel(fixture, project, env, marker):
         # line. Ask for its status at the next prompt rather than chaining it
         # to the push; the marker cannot match an echoed format string.
         tty.send(b"printf '__relay_push_status_%s__\\n' \"$?\"\n")
-        match = wait_for(fixture, lambda: re.search(rb"__relay_push_status_([0-9]+)__", tty.data),
-                         "foreground push did not return to the shell", timeout=10, pump=tty.pump)
+        match = wait_for(
+            fixture,
+            lambda: re.search(rb"__relay_push_status_([0-9]+)__", tty.data),
+            "foreground push did not return to the shell",
+            timeout=10,
+            pump=tty.pump,
+        )
         status = int(match[1])
         fixture.log(f"Interrupted foreground push exit {status}")
         require(status != 0, "interrupted foreground push reported success")
         tty.send(b"exit 0\n")
-        wait_for(fixture, lambda: tty.process.poll() is not None, "public shell did not exit", timeout=10, pump=tty.pump)
+        wait_for(
+            fixture,
+            lambda: tty.process.poll() is not None,
+            "public shell did not exit",
+            timeout=10,
+            pump=tty.pump,
+        )
         tty.finish(0)
     finally:
         failed = sys.exc_info()[0] is not None
@@ -121,17 +150,42 @@ def end_client(client):
 
 
 def client_disconnect(fixture, project, env, marker):
-    command = [str(fixture.root / "bin/jailbox"), "exec", "git", "push",
-               "ext::/tmp/jailbox-relay-disconnect/client %S", "HEAD:refs/heads/disconnected"]
+    command = [
+        str(fixture.root / "bin/jailbox"),
+        "exec",
+        "git",
+        "push",
+        "ext::/tmp/jailbox-relay-disconnect/client %S",
+        "HEAD:refs/heads/disconnected",
+    ]
     fixture.log(f"$ {shlex.join(command)} (cwd: {project})")
     with tempfile.TemporaryFile(dir=fixture.root) as output:
-        client = subprocess.Popen(command, cwd=project, env=env, stdin=subprocess.DEVNULL,
-                                  stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        client = subprocess.Popen(
+            command,
+            cwd=project,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
         try:
             identities = active_transfer(fixture, marker, client)
-            fixture.jailbox(project, "exec", "sh", "-c", (FIXTURES / "disconnect-recorded.sh").read_text(),
-                            env=env, timeout=10)
-            wait_for(fixture, lambda: client.poll() is not None, "disconnected push did not exit", timeout=10)
+            fixture.jailbox(
+                project,
+                "exec",
+                "sh",
+                "-c",
+                (FIXTURES / "disconnect-recorded.sh").read_text(),
+                env=env,
+                timeout=10,
+            )
+            wait_for(
+                fixture,
+                lambda: client.poll() is not None,
+                "disconnected push did not exit",
+                timeout=10,
+            )
             require(client.returncode != 0, "disconnected push reported success")
             wait_for_host_exit(fixture, identities)
         finally:
@@ -169,7 +223,9 @@ def exercise_cancellation(fixture):
         return fixture.jailbox(project, "exec", *args, env=env, **kwargs)
 
     def refs():
-        return fixture.git("--git-dir", destination, "for-each-ref", f"--format={REF_FORMAT}").stdout
+        return fixture.git(
+            "--git-dir", destination, "for-each-ref", f"--format={REF_FORMAT}"
+        ).stdout
 
     def state():
         return sandbox("bash", "-euo", "pipefail", "-c", SNAPSHOT_SCRIPT).stdout
@@ -178,9 +234,15 @@ def exercise_cancellation(fixture):
     sandbox("git", "switch", "-c", "cancellation")
     sandbox("sh", "-c", "printf new > work && git add work && git commit -qm cancellation")
     tip = sandbox("git", "rev-parse", "HEAD").stdout.strip()
-    sandbox("sh", "-c", 'umask 077; mkdir /tmp/jailbox-relay-disconnect; '
-            'printf "%s" "$1" > /tmp/jailbox-relay-disconnect/client; '
-            'chmod 700 /tmp/jailbox-relay-disconnect/client', "fixture", (FIXTURES / "disconnect-client.sh").read_text())
+    sandbox(
+        "sh",
+        "-c",
+        "umask 077; mkdir /tmp/jailbox-relay-disconnect; "
+        'printf "%s" "$1" > /tmp/jailbox-relay-disconnect/client; '
+        "chmod 700 /tmp/jailbox-relay-disconnect/client",
+        "fixture",
+        (FIXTURES / "disconnect-client.sh").read_text(),
+    )
 
     def exercise(action, branch):
         host, remote, clone = host_snapshot(fixture, project), refs(), state()
@@ -203,12 +265,23 @@ def exercise_cancellation(fixture):
         # Prove the next transfer is a real publication, not merely a fetch
         # of the mirror's cached state, after each interruption independently.
         sandbox("git", "push", "origin", f"HEAD:refs/heads/{branch}")
-        require(fixture.git("--git-dir", destination, "rev-parse", f"refs/heads/{branch}").stdout.strip() == tip,
-                "relay did not publish after interruption")
+        require(
+            fixture.git(
+                "--git-dir", destination, "rev-parse", f"refs/heads/{branch}"
+            ).stdout.strip()
+            == tip,
+            "relay did not publish after interruption",
+        )
         sandbox("git", "fetch", "origin")
         same_host(host, host_snapshot(fixture, project))
 
-    fixture.case("foreground relay push cancellation through public shell", lambda: exercise(terminal_cancel, "recovered-terminal"))
-    fixture.case("relay client disconnect through public exec", lambda: exercise(client_disconnect, "recovered-client"))
+    fixture.case(
+        "foreground relay push cancellation through public shell",
+        lambda: exercise(terminal_cancel, "recovered-terminal"),
+    )
+    fixture.case(
+        "relay client disconnect through public exec",
+        lambda: exercise(client_disconnect, "recovered-client"),
+    )
     fixture.jailbox(project, "stop", env=env)
     fixture.jailbox(project, "--clean", env=env)

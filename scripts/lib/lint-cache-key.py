@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fingerprint the default repository lint inputs; uncertainty disables reuse."""
+
 import hashlib
 import os
 from pathlib import Path
@@ -18,10 +19,17 @@ def fingerprint():
     if os.environ.get("SHELLCHECK_OPTS") or os.environ.get("SHELLCHECK_LIB"):
         return None
     root = Path.cwd().resolve()
-    directories = (root, *root.parents, Path.home(),
-                   Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))))
-    if any((directory / name).exists() for directory in directories
-           for name in (".shellcheckrc", "shellcheckrc")):
+    directories = (
+        root,
+        *root.parents,
+        Path.home(),
+        Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))),
+    )
+    if any(
+        (directory / name).exists()
+        for directory in directories
+        for name in (".shellcheckrc", "shellcheckrc")
+    ):
         return None
     files = []
     for name in ("src", "scripts", "tests"):
@@ -54,7 +62,9 @@ def fingerprint():
         data = path.read_bytes()
         # Our source directives name files within these fingerprinted trees.
         # New external dependencies/search paths require an uncached check.
-        shell = path.suffix == ".sh" or data.startswith((b"#!/bin/bash", b"#!/bin/sh", b"#!/usr/bin/env bash", b"#!/usr/bin/env sh"))
+        shell = path.suffix == ".sh" or data.startswith(
+            (b"#!/bin/bash", b"#!/bin/sh", b"#!/usr/bin/env bash", b"#!/usr/bin/env sh")
+        )
         if shell and b"source-path=" in data:
             return None
         if shell and re.search(rb"(?:\bsource|(?:^|[;\s])\.)\s+['\"]?(?:/|\.\./)", data):
@@ -63,8 +73,14 @@ def fingerprint():
             if dependency == b"/dev/null":
                 continue
             source = Path(os.fsdecode(dependency))
-            if (not source.parts or source.is_absolute() or ".." in source.parts or
-                    not (source == Path("versions.env") or source.parts[0] in ("src", "scripts", "tests"))):
+            if (
+                not source.parts
+                or source.is_absolute()
+                or ".." in source.parts
+                or not (
+                    source == Path("versions.env") or source.parts[0] in ("src", "scripts", "tests")
+                )
+            ):
                 return None
         digest.update(hashlib.sha256(data).digest())
     return digest.hexdigest()

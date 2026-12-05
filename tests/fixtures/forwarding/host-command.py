@@ -76,10 +76,12 @@ elif mode == "status":
     sys.exit(int(sys.argv[2]))
 elif mode == "blocked-input":
     released = False
+
     def release(_signum, _frame):
         global released
         released = True
         os.write(1, b"released\n")
+
     signal.signal(signal.SIGINT, release)
     print("ready", flush=True)
     while not released:
@@ -90,9 +92,11 @@ elif mode == "survivor":
     subprocess.Popen((sys.executable, __file__, "survivor-child", str(os.getpid())))
     sys.exit(23)
 elif mode == "survivor-child":
+
     def stop(_signum, _frame):
         os.write(1, b"descendant received signal\n")
         sys.exit(0)
+
     signal.signal(signal.SIGTERM, stop)
     while os.getppid() == int(sys.argv[2]):
         time.sleep(0.01)

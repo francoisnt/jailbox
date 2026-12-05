@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Supervise one portable suite and clean up its process group on cancellation."""
+
 import os
 import signal
 import subprocess
@@ -12,7 +13,9 @@ from pathlib import Path
 
 
 interruption = 0
-log_root = os.fsencode(os.environ.get("JAILBOX_TEST_LOG_ROOT", str(Path(__file__).resolve().parents[2])))
+log_root = os.fsencode(
+    os.environ.get("JAILBOX_TEST_LOG_ROOT", str(Path(__file__).resolve().parents[2]))
+)
 root_reference = re.compile(re.escape(log_root) + rb"(?=$|[ \"':)\t])")
 trace_directory = os.environ.get("JAILBOX_TEST_SUPERVISOR_TRACE")
 
@@ -47,10 +50,18 @@ def main():
         signal.signal(sig, interrupted)
     # The coordinator may own a terminal, but this child's output is captured.
     # Nested tools must use log cadence rather than terminal redraw cadence.
-    environment = dict(os.environ, JAILBOX_TEST_PROGRESS_TERMINAL="false",
-                       JAILBOX_TEST_LOG_ROOT=os.fsdecode(log_root))
-    child = subprocess.Popen(sys.argv[1:], start_new_session=True, env=environment,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    environment = dict(
+        os.environ,
+        JAILBOX_TEST_PROGRESS_TERMINAL="false",
+        JAILBOX_TEST_LOG_ROOT=os.fsdecode(log_root),
+    )
+    child = subprocess.Popen(
+        sys.argv[1:],
+        start_new_session=True,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
     trace("started", pid=os.getpid(), ppid=os.getppid(), pgid=os.getpgrp(), child=child.pid)
     try:
         pending = b""
@@ -59,7 +70,7 @@ def main():
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout, selectors.EVENT_READ)
             while True:
-                events = selector.select(.1)
+                events = selector.select(0.1)
                 if not output_open and child.poll() is not None:
                     break
                 if interruption or child.poll() is not None:
@@ -73,7 +84,9 @@ def main():
                         except ProcessLookupError:
                             pass
                     if time.monotonic() - ended >= 5:
-                        trace("kill-deadline", child_status=child.returncode, output_open=output_open)
+                        trace(
+                            "kill-deadline", child_status=child.returncode, output_open=output_open
+                        )
                         try:
                             os.killpg(child.pid, signal.SIGKILL)
                         except ProcessLookupError:

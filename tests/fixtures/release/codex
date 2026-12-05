@@ -23,6 +23,8 @@ if "CODEX_EXPECT_SUMMARY" in os.environ:
     assert os.environ["CODEX_EXPECT_SUMMARY"] in prompt
     assert os.environ["CODEX_EXPECT_PLAN"] in prompt
     assert not Path.cwd().is_relative_to(Path(os.environ["CODEX_REPO"]))
+
+
 def emit(kind, **fields):
     print(json.dumps({"type": kind, **fields}), flush=True)
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Draft, carry, and render Markdown for an exact release range."""
+
 import argparse
 import base64
 import json
@@ -30,9 +31,19 @@ SHIPPED_PINS = {
 # The contents of src/ are packaged or compiled into the shipped programs.
 # Include build inputs outside src/ and paths used by older releases.
 SHIPPED_PATHS = (
-    "src", "README.md", "LICENSE", "docs",
-    "scripts/build-tarball.sh", "scripts/build-programs.sh", "scripts/go-series.sh", "scripts/go-version.sh",
-    "jailbox", "install.sh", "host", "container", "lib",
+    "src",
+    "README.md",
+    "LICENSE",
+    "docs",
+    "scripts/build-tarball.sh",
+    "scripts/build-programs.sh",
+    "scripts/go-series.sh",
+    "scripts/go-version.sh",
+    "jailbox",
+    "install.sh",
+    "host",
+    "container",
+    "lib",
     ":(exclude,glob)**/*_test.go",
 )
 PINNED_IMAGE_FILES = {
@@ -52,7 +63,9 @@ CI_BADGE = re.compile(
 
 def git(*args, quiet=False):
     return subprocess.check_output(
-        ["git", *args], cwd=ROOT, stderr=subprocess.DEVNULL if quiet else None,
+        ["git", *args],
+        cwd=ROOT,
+        stderr=subprocess.DEVNULL if quiet else None,
     )
 
 
@@ -84,26 +97,50 @@ def without_maintenance_output(path, contents, pins):
 
 def release_commits(previous, target):
     revision = f"{previous}..{target}" if previous else target
-    log = git("log", "--no-merges", "--no-show-signature", "-z", "--format=%H%x00%s%x00%b", revision, "--")
+    log = git(
+        "log", "--no-merges", "--no-show-signature", "-z", "--format=%H%x00%s%x00%b", revision, "--"
+    )
     if not log:
         return
     records = iter(log.removesuffix(b"\0").split(b"\0"))
     for raw_commit, subject, body in zip(records, records, records):
         commit = raw_commit.decode("ascii")
-        paths = git("diff-tree", "--root", "--no-commit-id", "-r", "--no-renames",
-                    "--name-only", "-z", commit, "--", *SHIPPED_PATHS)
+        paths = git(
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "-r",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            commit,
+            "--",
+            *SHIPPED_PATHS,
+        )
         for path in os.fsdecode(paths).split("\0"):
             if not path:
                 continue
-            if path in PINNED_IMAGE_FILES or path in ("README.md", "docs/development.md", "src/go.mod"):
-                parent = git("show", "-s", "--no-show-signature", "--format=%P", commit).decode("ascii").strip()
+            if path in PINNED_IMAGE_FILES or path in (
+                "README.md",
+                "docs/development.md",
+                "src/go.mod",
+            ):
+                parent = (
+                    git("show", "-s", "--no-show-signature", "--format=%P", commit)
+                    .decode("ascii")
+                    .strip()
+                )
                 old_pins, new_pins = pins_at(parent), pins_at(commit)
                 if path not in PINNED_IMAGE_FILES or old_pins != new_pins:
                     old = without_maintenance_output(path, file_at(parent, path), old_pins)
                     new = without_maintenance_output(path, file_at(commit, path), new_pins)
                     if old == new:
                         continue
-            yield commit, subject.decode("utf-8", errors="replace"), body.decode("utf-8", errors="replace")
+            yield (
+                commit,
+                subject.decode("utf-8", errors="replace"),
+                body.decode("utf-8", errors="replace"),
+            )
             break
 
 
@@ -196,8 +233,12 @@ def wait_for_draft(process):
                         elapsed = min(now - started, CODEX_TIMEOUT)
                         filled = int(width * elapsed / CODEX_TIMEOUT)
                         bar = "#" * filled + "-" * (width - filled)
-                        print(f"\rTime budget [{bar}] {int(elapsed):2d}s / {CODEX_TIMEOUT:g}s",
-                              end="", file=sys.stderr, flush=True)
+                        print(
+                            f"\rTime budget [{bar}] {int(elapsed):2d}s / {CODEX_TIMEOUT:g}s",
+                            end="",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                         showing_bar = True
                 if now >= deadline:
                     if finished:
@@ -234,8 +275,17 @@ def wait_for_draft(process):
 
 def archived_plan_context(previous, target):
     if previous:
-        plans = git("diff", "--no-renames", "--diff-filter=A", "--name-only", "-z",
-                    previous, target, "--", "plans/archive")
+        plans = git(
+            "diff",
+            "--no-renames",
+            "--diff-filter=A",
+            "--name-only",
+            "-z",
+            previous,
+            target,
+            "--",
+            "plans/archive",
+        )
     else:
         plans = git("ls-tree", "-r", "--name-only", "-z", target, "--", "plans/archive")
     excerpts = []
@@ -244,7 +294,7 @@ def archived_plan_context(previous, target):
         if not path or not remaining_chars:
             break
         text = git("show", f"{target}:{path}").decode("utf-8", errors="replace")
-        excerpt = text.strip()[:min(1_500, remaining_chars)]
+        excerpt = text.strip()[: min(1_500, remaining_chars)]
         remaining_chars -= len(excerpt)
         excerpts.append(f"{path}\n{excerpt}")
     return "\n\n".join(excerpts)
@@ -261,7 +311,7 @@ def draft_highlights(previous, target):
     summaries = []
     remaining_body_chars = 12_000
     for commit, subject, body in release_commits(previous, target):
-        summary = body.strip()[:min(1_500, remaining_body_chars)]
+        summary = body.strip()[: min(1_500, remaining_body_chars)]
         remaining_body_chars -= len(summary)
         entry = f"{commit} {subject}"
         if summary:
@@ -309,18 +359,42 @@ Newly archived plan excerpts:
 {archived_plan_context(previous, target)}
 """
     try:
-        with tempfile.TemporaryDirectory(prefix="jailbox-release-") as temporary, tempfile.TemporaryFile() as prompt_input:
+        with (
+            tempfile.TemporaryDirectory(prefix="jailbox-release-") as temporary,
+            tempfile.TemporaryFile() as prompt_input,
+        ):
             output = Path(temporary) / "highlights.md"
             prompt_input.write(prompt.encode("utf-8"))
             prompt_input.seek(0)
-            command = [os.path.abspath(codex), "-a", "never", "exec", "--sandbox", "read-only",
-                       "--json", "--ephemeral", "--skip-git-repo-check", "-c", 'model_reasoning_effort="low"',
-                       "--output-last-message", str(output), "-"]
-            print(f"Drafting release highlights with Codex ({CODEX_TIMEOUT}-second limit).",
-                  file=sys.stderr, flush=True)
-            with subprocess.Popen(command, cwd=temporary, stdin=prompt_input,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  start_new_session=True) as process:
+            command = [
+                os.path.abspath(codex),
+                "-a",
+                "never",
+                "exec",
+                "--sandbox",
+                "read-only",
+                "--json",
+                "--ephemeral",
+                "--skip-git-repo-check",
+                "-c",
+                'model_reasoning_effort="low"',
+                "--output-last-message",
+                str(output),
+                "-",
+            ]
+            print(
+                f"Drafting release highlights with Codex ({CODEX_TIMEOUT}-second limit).",
+                file=sys.stderr,
+                flush=True,
+            )
+            with subprocess.Popen(
+                command,
+                cwd=temporary,
+                stdin=prompt_input,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            ) as process:
                 try:
                     wait_for_draft(process)
                 except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError):
@@ -380,8 +454,10 @@ def interface_changes(previous, target):
         text=True,
     )
     labels = {"removed": "**Breaking** — removed", "added": "Added"}
-    return [f"- {labels[action]} `{name}`"
-            for action, name in (line.split("\t", 1) for line in comparison.splitlines()[1:])]
+    return [
+        f"- {labels[action]} `{name}`"
+        for action, name in (line.split("\t", 1) for line in comparison.splitlines()[1:])
+    ]
 
 
 def dependency_changes(previous, pins):
@@ -410,9 +486,12 @@ def verification(row):
         f"- VS Code `{row['CODE_VERSION']}` with `ms-vscode-remote.remote-ssh` `{row['REMOTE_SSH_VERSION']}`.",
         f"- VSCodium `{row['CODIUM_VERSION']}` with `jeanp413.open-remote-ssh` "
         f"`{row['OPEN_REMOTE_SSH_VERSION']}` and REH server commit `{row['CODIUM_COMMIT']}`.",
-        "- Container images — " + ", ".join(
-            f"`{row[key]}`" for key in ("BASE_IMAGE_DEBIAN", "BASE_IMAGE_ALPINE", "BASE_IMAGE_FEDORA")
-        ) + ".",
+        "- Container images — "
+        + ", ".join(
+            f"`{row[key]}`"
+            for key in ("BASE_IMAGE_DEBIAN", "BASE_IMAGE_ALPINE", "BASE_IMAGE_FEDORA")
+        )
+        + ".",
         "- Native install checks — Linux (amd64, arm64) and macOS (Intel, Apple Silicon).",
     ]
 
@@ -427,11 +506,15 @@ def render(version, previous_tag, previous, target, encoded, verified):
         except ValueError:
             warn("supplied release highlights are invalid")
     if not highlights:
-        highlights = "\n".join(f"- {markdown_text(subject)}" for _, subject, _ in release_commits(previous, target))
+        highlights = "\n".join(
+            f"- {markdown_text(subject)}" for _, subject, _ in release_commits(previous, target)
+        )
     readme = f"{REPOSITORY_URL}/blob/{target}/README.md"
     install = [f"- [Install]({readme}#2-install) or [upgrade]({readme}#update-or-uninstall)."]
     if previous_tag:
-        install.append(f"- [Full Git comparison]({REPOSITORY_URL}/compare/{previous_tag}...{target})")
+        install.append(
+            f"- [Full Git comparison]({REPOSITORY_URL}/compare/{previous_tag}...{target})"
+        )
     sections = [
         ("Highlights", highlights),
         ("Interface changes", "\n".join(interface_changes(previous, target))),
@@ -460,8 +543,10 @@ def main():
 
     if not SHA.fullmatch(args.target) or (args.previous and not SHA.fullmatch(args.previous)):
         parser.error("expected full Git commit IDs")
-    if args.command != "draft" and (bool(args.previous_tag) != bool(args.previous)
-                                    or (args.previous_tag and not TAG.fullmatch(args.previous_tag))):
+    if args.command != "draft" and (
+        bool(args.previous_tag) != bool(args.previous)
+        or (args.previous_tag and not TAG.fullmatch(args.previous_tag))
+    ):
         parser.error("expected a previous tag and commit, or neither")
 
     try:
@@ -472,8 +557,16 @@ def main():
         else:
             if not TAG.fullmatch(args.version):
                 parser.error("invalid release version")
-            sys.stdout.write(render(args.version, args.previous_tag, args.previous, args.target,
-                                    os.environ.get("RELEASE_HIGHLIGHTS", ""), args.verified))
+            sys.stdout.write(
+                render(
+                    args.version,
+                    args.previous_tag,
+                    args.previous,
+                    args.target,
+                    os.environ.get("RELEASE_HIGHLIGHTS", ""),
+                    args.verified,
+                )
+            )
     except KeyboardInterrupt:
         print("Release cancelled.", file=sys.stderr)
         raise SystemExit(130)

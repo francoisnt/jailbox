@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check failure and cancellation through the real matrix coordinator."""
+
 import os
 from pathlib import Path
 import signal
@@ -9,11 +10,21 @@ import time
 
 tree = Path(sys.argv[1])
 script = tree / "tests/integration/lifecycle-state.sh"
-env = dict(os.environ, PATH=f"{tree / 'bin'}:{os.environ['PATH']}",
-           JAILBOX_TEST_LEDGER_DIR=str(tree / "ledger"), JAILBOX_LIFECYCLE_JOBS="2",
-           JAILBOX_TEST_LOG_SCRIPT=str(script), JAILBOX_LIFECYCLE_TIMINGS="/dev/null")
-failed = subprocess.run(["bash", str(script)], env=dict(env, POOL_TEST_MODE="fail"),
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+env = dict(
+    os.environ,
+    PATH=f"{tree / 'bin'}:{os.environ['PATH']}",
+    JAILBOX_TEST_LEDGER_DIR=str(tree / "ledger"),
+    JAILBOX_LIFECYCLE_JOBS="2",
+    JAILBOX_TEST_LOG_SCRIPT=str(script),
+    JAILBOX_LIFECYCLE_TIMINGS="/dev/null",
+)
+failed = subprocess.run(
+    ["bash", str(script)],
+    env=dict(env, POOL_TEST_MODE="fail"),
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    timeout=20,
+)
 assert failed.returncode != 0, failed.stdout
 assert b"worker failure or incomplete coverage" in failed.stdout, failed.stdout
 assert b"exit 42" in failed.stdout, failed.stdout
@@ -22,8 +33,12 @@ assert (sorted((tree / "testlog").glob("*/matrix/lifecycle"))[-1] / "stop").exis
 assert not list((tree / "ledger").glob("*.ledger"))
 
 with (tree / "cancel-output").open("wb") as output:
-    coordinator = subprocess.Popen(["bash", str(script)], env=dict(env, POOL_TEST_MODE="wait"),
-                                   stdout=output, stderr=subprocess.STDOUT)
+    coordinator = subprocess.Popen(
+        ["bash", str(script)],
+        env=dict(env, POOL_TEST_MODE="wait"),
+        stdout=output,
+        stderr=subprocess.STDOUT,
+    )
     workers = []
     try:
         deadline = time.monotonic() + 15

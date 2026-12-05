@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rules for the compatibility history: its record format and the published-release editor check."""
+
 import argparse
 import csv
 import datetime as dt
@@ -15,9 +16,18 @@ import dependency_updates as updates
 
 RESULTS = {"pass", "fail", "error"}
 KINDS = {"release", "editor-check"}
-VERSIONS = ["CODE_VERSION", "CODIUM_VERSION", "CODIUM_COMMIT", "REMOTE_SSH_VERSION",
-            "OPEN_REMOTE_SSH_VERSION", "BASE_IMAGE_DEBIAN", "BASE_IMAGE_ALPINE",
-            "BASE_IMAGE_FEDORA", "RUNTIME_BASH_VERSION", "RUNTIME_PODMAN_VERSION"]
+VERSIONS = [
+    "CODE_VERSION",
+    "CODIUM_VERSION",
+    "CODIUM_COMMIT",
+    "REMOTE_SSH_VERSION",
+    "OPEN_REMOTE_SSH_VERSION",
+    "BASE_IMAGE_DEBIAN",
+    "BASE_IMAGE_ALPINE",
+    "BASE_IMAGE_FEDORA",
+    "RUNTIME_BASH_VERSION",
+    "RUNTIME_PODMAN_VERSION",
+]
 RELEASE_FIELDS = ["target", "kind", "commit", "tested_at", "result", *VERSIONS, "run_url"]
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SHA = updates.SHA
@@ -43,14 +53,22 @@ def release_target(releases):
 
 def release_check_done(releases, tag, editors):
     """A pass or fail for these editor versions ends editor tests."""
-    return any(row["target"] == tag and row["result"] in ("pass", "fail")
-               and all(row[key] == editors[key] for key in EDITOR_KEYS)
-               for row in releases)
+    return any(
+        row["target"] == tag
+        and row["result"] in ("pass", "fail")
+        and all(row[key] == editors[key] for key in EDITOR_KEYS)
+        for row in releases
+    )
 
 
 def unsupported_release_recorded(releases, tag):
-    return any(row["target"] == tag and row["kind"] == "editor-check"
-               and row["result"] == "fail" and not row["CODE_VERSION"] for row in releases)
+    return any(
+        row["target"] == tag
+        and row["kind"] == "editor-check"
+        and row["result"] == "fail"
+        and not row["CODE_VERSION"]
+        for row in releases
+    )
 
 
 def classify_check(outcomes):
@@ -151,21 +169,37 @@ def command_check_row(args):
     else:
         editors = os.environ["RELEASE_EDITORS"]
         result = classify_check(editor_outcomes(os.environ))
-        versions = tested_versions(updates.read_env(args.pins), updates.parse_update(editors, partial=True))
-    row = {"target": args.tag, "kind": "editor-check", "commit": args.commit,
-           "tested_at": now(), "result": result, **versions,
-           "RUNTIME_BASH_VERSION": "", "RUNTIME_PODMAN_VERSION": "", "run_url": os.environ["RUN_URL"]}
+        versions = tested_versions(
+            updates.read_env(args.pins), updates.parse_update(editors, partial=True)
+        )
+    row = {
+        "target": args.tag,
+        "kind": "editor-check",
+        "commit": args.commit,
+        "tested_at": now(),
+        "result": result,
+        **versions,
+        "RUNTIME_BASH_VERSION": "",
+        "RUNTIME_PODMAN_VERSION": "",
+        "run_url": os.environ["RUN_URL"],
+    }
     validate(row)
     print(json.dumps(row))
 
 
 def release_row(tag, commit, pins, env):
     """A published release's own row: its pins and the gates' runtime versions."""
-    row = {"target": tag, "kind": "release", "commit": commit,
-           "tested_at": env["TESTED_AT"], "result": "pass", **tested_versions(pins, {}),
-           "RUNTIME_BASH_VERSION": env["RUNTIME_BASH_VERSION"],
-           "RUNTIME_PODMAN_VERSION": env["RUNTIME_PODMAN_VERSION"],
-           "run_url": env["TEST_RUN_URL"]}
+    row = {
+        "target": tag,
+        "kind": "release",
+        "commit": commit,
+        "tested_at": env["TESTED_AT"],
+        "result": "pass",
+        **tested_versions(pins, {}),
+        "RUNTIME_BASH_VERSION": env["RUNTIME_BASH_VERSION"],
+        "RUNTIME_PODMAN_VERSION": env["RUNTIME_PODMAN_VERSION"],
+        "run_url": env["TEST_RUN_URL"],
+    }
     validate(row)
     return row
 
@@ -194,7 +228,11 @@ def command_release_editors(args):
     newest = updates.read_env(args.newest)
     editors = {key: newest[key] for key in EDITOR_KEYS}
     if not release_check_done(read_rows(args.history), args.tag, editors):
-        print(updates.format_update(updates.parse_update(updates.format_update(editors), partial=True)))
+        print(
+            updates.format_update(
+                updates.parse_update(updates.format_update(editors), partial=True)
+            )
+        )
 
 
 def main(argv=None):

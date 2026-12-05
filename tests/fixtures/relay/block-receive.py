@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hold a disposable receive-pack before it can update refs."""
+
 import os
 from pathlib import Path
 import time

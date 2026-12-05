@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise bounded parallelism, failure aggregation, and interruption cleanup."""
+
 import json
 import os
 from pathlib import Path
@@ -23,8 +24,13 @@ def records(directory, cases):
 
 
 with tempfile.TemporaryDirectory() as directory:
-    result = subprocess.run(runner, input=records(directory, [(str(i), 7 if i == 2 else 0) for i in range(5)]),
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+    result = subprocess.run(
+        runner,
+        input=records(directory, [(str(i), 7 if i == 2 else 0) for i in range(5)]),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=15,
+    )
     assert result.returncode == 1, result.stdout
     events = []
     for i in range(5):
@@ -38,12 +44,19 @@ with tempfile.TemporaryDirectory() as directory:
         peak = max(peak, count)
     assert peak == 2, peak
     assert b"status 7" in result.stdout, result.stdout
-    success = subprocess.run(runner, input=records(directory, [("success", 0)]),
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+    success = subprocess.run(
+        runner,
+        input=records(directory, [("success", 0)]),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=10,
+    )
     assert success.returncode == 0, success.stdout
 
 with tempfile.TemporaryDirectory() as directory:
-    process = subprocess.Popen(runner, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    process = subprocess.Popen(
+        runner, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
     child = None
     try:
         process.stdin.write(records(directory, [("slow", 0)]))
@@ -74,4 +87,6 @@ with tempfile.TemporaryDirectory() as directory:
             except ProcessLookupError:
                 pass
 
-print("PASS: process pool overlaps jobs, stays bounded, retains failures, and reaps interrupted children")
+print(
+    "PASS: process pool overlaps jobs, stays bounded, retains failures, and reaps interrupted children"
+)

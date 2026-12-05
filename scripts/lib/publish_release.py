@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prepare a GitHub draft and publish it by ID once its assets are complete."""
+
 import argparse
 import hashlib
 import json
@@ -17,8 +18,13 @@ def gh_api(endpoint, *args, payload=None):
     command = ["gh", "api", endpoint, *args]
     if payload is not None:
         command += ["--input", "-", "-H", "Content-Type: application/json"]
-    result = subprocess.run(command, input=json.dumps(payload) if payload is not None else "",
-                            stdout=subprocess.PIPE, text=True, check=True)
+    result = subprocess.run(
+        command,
+        input=json.dumps(payload) if payload is not None else "",
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
     return json.loads(result.stdout) if result.stdout else None
 
 
@@ -27,8 +33,11 @@ def list_entries(endpoint):
 
 
 def release_assets(version, directory):
-    names = {f"jailbox-{label}-{platform}.tar.gz"
-             for platform in PLATFORMS for label in (version, "latest")} | {"install.sh"}
+    names = {
+        f"jailbox-{label}-{platform}.tar.gz"
+        for platform in PLATFORMS
+        for label in (version, "latest")
+    } | {"install.sh"}
     checksums = directory / "SHA256SUMS"
     entries = checksums.read_text(encoding="ascii").splitlines()
     if len(entries) != len(names):
@@ -73,8 +82,15 @@ def publish(repo, version, commit, notes, assets):
     print(f"Prepared draft {draft_id} for {version} at {commit}", flush=True)
 
     for asset in assets:
-        gh_api(f"{upload}?name={asset.name}", "--method", "POST", "--input", str(asset),
-               "-H", "Content-Type: application/octet-stream")
+        gh_api(
+            f"{upload}?name={asset.name}",
+            "--method",
+            "POST",
+            "--input",
+            str(asset),
+            "-H",
+            "Content-Type: application/octet-stream",
+        )
     uploaded = list(list_entries(f"{release}/assets"))
     expected = {asset.name: ("uploaded", asset.stat().st_size) for asset in assets}
     observed = {item["name"]: (item["state"], item["size"]) for item in uploaded}
@@ -105,7 +121,9 @@ def main():
         if not notes.strip():
             raise ValueError("release notes are empty")
         assets = release_assets(args.version, args.dist)
-        publish(f"repos/{os.environ['GITHUB_REPOSITORY']}", args.version, args.commit, notes, assets)
+        publish(
+            f"repos/{os.environ['GITHUB_REPOSITORY']}", args.version, args.commit, notes, assets
+        )
     except (KeyError, OSError, subprocess.CalledProcessError, ValueError) as error:
         raise SystemExit(f"Error publishing release: {error}")
 

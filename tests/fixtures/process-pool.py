@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Short child processes for shared pool concurrency and cleanup tests."""
+
 import json
 import os
 from pathlib import Path
