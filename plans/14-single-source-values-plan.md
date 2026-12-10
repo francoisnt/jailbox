@@ -2,6 +2,8 @@
 
 ## Intent
 
+Parked: do not refine or implement until the 10.x series is implemented.
+
 Several values are written by hand in more than one place, so changing one
 copy can silently leave another stale. Give each value below one
 authoritative declaration that the other users read. Where a copy must remain

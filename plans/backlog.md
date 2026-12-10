@@ -32,17 +32,6 @@ not reuse old SSH credentials or bypass current policy and structure checks.
 Do not silently repair retention labels or infer that data may be discarded
 from corrupt metadata. Scope and command design remain future work.
 
-### Automatic relay reconnection
-
-The host keeps one SSH connection to the sandbox, which carries the Git
-relay and host command forwarding. When it stops responding for a few
-seconds, for example after a laptop sleep or a stalled Podman VM, the host
-service exits and returns only at the next `jailbox up`. Until then, pushes,
-review fetches and 10.7.2 commit checks fail. Reconnect automatically while
-the sandbox still runs, with a retry delay; a transfer cut off mid-way must
-fail cleanly and be retryable without partial publication. Cover drops
-during idle time and during relay transfers in the matrix.
-
 ### Named project instances
 
 Consider an explicit jailbox instance selector so one physical project can have
@@ -432,7 +421,10 @@ sandbox so developers can compare host, sandbox and upstream progress. A
 fetch-only `host` remote could also let the sandbox incorporate unpublished
 host commits without publishing them upstream first. Compare this with a
 status-only indicator, which would not expose additional host commit history.
-No design or implementation is agreed.
+Hidden-path validation covers only the host index and current committed
+tree, so serving more host branches could expose hidden files from their
+history. Keep this separate from the 10.7.2 `jailbox-check` remote, which fetches
+nothing. No design or implementation is agreed.
 
 ### Relayed Git submodules
 
@@ -517,13 +509,6 @@ Costs: clone loss when a volume is deleted or a VM is reset, lifecycle,
 recovery and `status` inventory changes, matrix coverage, and migration of
 released bind-mounted clones. Keep trusted inputs, host repositories and
 credentials outside the volume, and never run host Git in it.
-
-### Show protected files as read-only in the editor
-
-Enable VS Code's `files.readonlyFromPermissions` setting in jailbox's
-isolated editor settings so files made read-only by advisory protection open
-as read-only instead of failing on save. Verify it in VS Code and VSCodium
-over Remote SSH before relying on it. Settings only; no extension changes.
 
 ### Repository-owned editor configuration and extensions
 

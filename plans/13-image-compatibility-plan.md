@@ -2,6 +2,8 @@
 
 ## Intent
 
+Parked: do not refine or implement until the 10.x series is implemented.
+
 Status: draft. This document records what jailbox expects from a project's
 development image and is the umbrella for subplans that change or document
 those expectations. It does not authorize implementation. Subplans extend this
