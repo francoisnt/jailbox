@@ -32,6 +32,17 @@ not reuse old SSH credentials or bypass current policy and structure checks.
 Do not silently repair retention labels or infer that data may be discarded
 from corrupt metadata. Scope and command design remain future work.
 
+### Automatic relay reconnection
+
+The host keeps one SSH connection to the sandbox, which carries the Git
+relay and host command forwarding. When it stops responding for a few
+seconds, for example after a laptop sleep or a stalled Podman VM, the host
+service exits and returns only at the next `jailbox up`. Until then, pushes,
+review fetches and 10.7.2 commit checks fail. Reconnect automatically while
+the sandbox still runs, with a retry delay; a transfer cut off mid-way must
+fail cleanly and be retryable without partial publication. Cover drops
+during idle time and during relay transfers in the matrix.
+
 ### Named project instances
 
 Consider an explicit jailbox instance selector so one physical project can have
@@ -390,6 +401,16 @@ inputs, not proof of full platform support.
 
 ## Host command forwarding
 
+### Command forwarding to an isolated container
+
+Consider executing forwarded commands in a separate isolated container
+instead of directly on the host, where the command does not
+require host access. This could reduce host exposure while reusing the
+existing forwarding infrastructure. Assess which commands still need the
+host, how this fits relay-inactive projects, and how to keep forwarded
+execution separate from host approval. The design is deferred until there
+is a demonstrated need for it.
+
 ### Forwarded commit signing with host approval
 
 Consider letting sandbox Git sign commits and tags with the user's host key,
@@ -471,6 +492,38 @@ project that have no host equivalent, and whether policy matching sees the
 original or rewritten argument. Pursue only for a concrete need.
 
 ## Developer experience
+
+### Named-volume relay clone storage
+
+Consider storing each relay clone in a Podman named volume instead of a
+bind-mounted host directory, for faster file access and working change
+notifications on macOS. Start by measuring jailbox itself on macOS (Git
+status, branch switching, small-file work and editor file watching) and
+record the Podman machine VM type. Also measure the 10.7 permission passes,
+which walk the clone's files at launch and after Git operations and may be
+slow across macOS file sharing. Consider it together with
+`12-go-vm-frontend-plan.md`, which keeps volumes on a native Linux guest disk.
+
+Third-party evidence only: a [Podman benchmark](https://www.maborak.com/blog/docker-desktop-colima-podman-mac)
+on an M4 Max with Podman 6.1.4 (`applehv`, five rounds) reported medians of
+9.47 s vs 0.70 s for Git status on 34,289 files, 4.26 s vs 0.17 s for
+reading 20,000 small files and 11.53 s vs 1.22 s for extracting them (bind
+mount vs volume). [Podman issue #22343](https://github.com/podman-container-tools/podman/issues/22343)
+reports missing file notifications across macOS sharing with `applehv`;
+Podman documents `libkrun` as the macOS default since 6.0.0, which is
+unmeasured. Native Linux has no sharing boundary to avoid.
+
+Costs: clone loss when a volume is deleted or a VM is reset, lifecycle,
+recovery and `status` inventory changes, matrix coverage, and migration of
+released bind-mounted clones. Keep trusted inputs, host repositories and
+credentials outside the volume, and never run host Git in it.
+
+### Show protected files as read-only in the editor
+
+Enable VS Code's `files.readonlyFromPermissions` setting in jailbox's
+isolated editor settings so files made read-only by advisory protection open
+as read-only instead of failing on save. Verify it in VS Code and VSCodium
+over Remote SSH before relying on it. Settings only; no extension changes.
 
 ### Repository-owned editor configuration and extensions
 

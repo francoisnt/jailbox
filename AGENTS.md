@@ -467,12 +467,13 @@ it happens.
   choices for approval outside the plan; do not write an unapproved choice as
   settled intent or hide it in implementation guidance. Leave routine internal
   mechanisms to the implementer when they do not change the agreed contract.
-- Keep plans as short as possible, close to a concise summary when the task
-  allows it. State each requirement once. Add detail only when needed to define
-  behavior, constraints, acceptance criteria, or changes to existing code that
-  an implementer could otherwise miss. Avoid exhaustive edge-case lists,
-  repeated safeguards, and routine implementation steps. Required structure
-  does not require long sections.
+- Write the shortest plan that preserves the agreed intent, constraints,
+  acceptance criteria, migrations, rationale and material evidence. State each
+  requirement once; include only detail an implementer would otherwise miss.
+  Avoid exhaustive edge-case lists and routine implementation steps; required
+  structure need not be long. Summarize experiments by results and limits.
+  After each revision, remove repetition; simplifications should normally
+  shorten the plan, not accumulate explanations.
 - Record the rationale for every important design decision in a numbered
   "Design rationale" section at the end of the implementation detail part.
   Reference the relevant rationale number next to each decision. Explain why
@@ -519,6 +520,10 @@ it happens.
   the plan requires, not in how the requirement is met. This shapes plans you
   write or substantially revise; do not restructure an existing flat plan for
   its own sake.
+- Numbered investigation and prototype tasks may use a structure suited to
+  the investigation instead of the two-part layout and numbered "Design
+  rationale", provided they define their scope, success criteria and
+  deliverables. All other plan rules still apply.
 - Specify an internal detail only where it is load-bearing: an exact byte
   format or record schema another implementation must reproduce, a value
   grammar or validation rule carrying a security boundary, or an ordering
