@@ -81,4 +81,4 @@ def exercise_permissions_hooks(fixture):
     case.git("commit", "-q", "--allow-empty", "-m", "distinct parent")
     case.git("merge", "--no-edit", "hook-topic")
     assert_protected()
-    case.cli("stop")
+    case.cli("--clean")
