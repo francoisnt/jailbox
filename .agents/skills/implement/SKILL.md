@@ -56,6 +56,11 @@ Save `thread_id` from the first line of `events.jsonl` to `$d/thread`. For all
 later messages, keep the same conversation by replacing `codex exec` with
 `codex exec resume "$(cat $d/thread)"`. Do not use `--last`.
 
+Wait on the implementer process itself, never by polling its output for a
+marker: make that command the whole background task, so its exit is the
+notification. Run it under `setsid -w` so it survives a restart of your own
+session.
+
 The first message must contain:
 
 - the plan's path, and an instruction to read `AGENTS.md`, the umbrella plan
