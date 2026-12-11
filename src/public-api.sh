@@ -83,14 +83,12 @@ declare -A CLI_VALUE_NAMES=([--config]=PATH)
 # commands, project initialization, and installation management are not lifecycle commands.
 CLI_LIFECYCLE_COMMANDS=(
     up
-    up-maintain
     stop
     --clean
 )
 
 CLI_OTHER_COMMANDS=(
     --no-editor
-    maintain
     exec
     shell
     init
@@ -115,8 +113,6 @@ CLI_HELP=(
     "config-schema=Print machine configuration key names and types"
     "status=Print this project's resource inventory state"
     "up=Launch the sandbox using environment configuration"
-    "up-maintain=Launch maintenance mode using environment configuration"
-    "maintain=Open the editor in maintenance mode"
     "--no-editor=Launch from the config file without opening an editor"
     "stop=Stop and remove this project's jailbox containers, networks, and ephemeral home"
     "connection-info=Print validated NUL-delimited SSH connection metadata"

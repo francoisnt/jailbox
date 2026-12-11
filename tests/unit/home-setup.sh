@@ -23,7 +23,6 @@ write_scripts() {
 set -eu
 test "$#" = 0
 test "$PWD" = "$SETUP_TEST_PROJECT"
-test "$JAILBOX_MODE" = normal
 printf 'setup\n' >> "$SETUP_TEST_ROOT/calls"
 cat > "$SETUP_TEST_ROOT/received"
 SETUP
@@ -32,7 +31,6 @@ SETUP
 set -eu
 test "$#" = 0
 test "$PWD" = "$SETUP_TEST_PROJECT"
-test "$JAILBOX_MODE" = normal
 printf 'provider\n' >> "$SETUP_TEST_ROOT/calls"
 printf 'home-setup-test-payload\000\377\n\n'
 PROVIDER
@@ -59,7 +57,6 @@ assert_private_cleanup() {
 }
 
 write_scripts
-export JAILBOX_MODE=inherited-invalid
 export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=provider
 mkdir "$SETUP_TEST_PROJECT/scripts"
 ln -s . "$SETUP_TEST_PROJECT/linked"

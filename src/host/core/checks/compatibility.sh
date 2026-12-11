@@ -19,26 +19,25 @@ initialize_compatibility_observation() {
 }
 
 refresh_compatibility_observation() {
-    local response record target status value extra state gateway
+    local response record target status value extra state
     local -a volumes=() observation=()
     RESOURCE_SNAPSHOT=''
     RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
     RESOURCE_PROXY_GATEWAY=''
-    [[ ${1:-} = structure ]] || volumes=("$NORMAL_VOLUME_NAME" "$MAINTENANCE_VOLUME_NAME")
+    [[ ${1:-} = structure ]] || volumes=("$VOLUME_NAME")
     response=$(core_tool observe-project "$CONTAINER_NAME" "$PROXY_NAME" "$NETWORK_NAME" "${volumes[@]}") || return 1
     # The first line is the JSON snapshot. Split lines without globbing it.
     mapfile -t observation <<< "$response" || return 1
     [[ ${#observation[@]} -gt 1 && -n "${observation[0]}" ]] || die 'invalid project observation'
     for record in "${observation[@]:1}"; do
-        IFS=$'\t' read -r target status value extra state gateway <<< "$record" || return 1
+        IFS=$'\t' read -r target status value extra state <<< "$record" || return 1
         [[ "$target" =~ ^(container|network|volume):[a-z0-9-]+$ ]] || die 'invalid project observation'
         RESOURCE_STATUS[$target]=$status
         case "$target" in
             container:*)
-                RESOURCE_DETAIL[$target]=$value
-                RESOURCE_DIGEST[$target]=$extra
-                RESOURCE_STATE[$target]=$state
-                if [[ "$target" = "container:$PROXY_NAME" ]]; then RESOURCE_PROXY_GATEWAY=$gateway; fi
+                RESOURCE_DIGEST[$target]=$value
+                RESOURCE_STATE[$target]=$extra
+                if [[ "$target" = "container:$PROXY_NAME" ]]; then RESOURCE_PROXY_GATEWAY=$state; fi
                 ;;
             network:*) RESOURCE_DIGEST[$target]=$value; RESOURCE_DETAIL[$target]=$extra ;;
             volume:*) RESOURCE_DETAIL[$target]=$value; RESOURCE_STATE[$target]=$extra ;;
@@ -76,7 +75,7 @@ sandbox_stop_guidance() {
         1) ;;
         *) printf 'Could not inspect home retention; resolve the engine error before choosing recovery.\n' >&2; return 1 ;;
     esac
-    printf "Run 'jailbox stop' then '%s'. Stop removes containers, networks and SSH credentials; " "$(launch_command)"
+    printf "Run 'jailbox stop' then 'jailbox up'. Stop removes containers, networks and SSH credentials; "
     case "$policy" in
         true) printf 'it deletes the recorded ephemeral home.\n' ;;
         *) printf 'it preserves the persistent home.\n' ;;
@@ -138,13 +137,6 @@ inspect_sandbox_compatibility() {
         fi
     fi
     finalize_project_path_policy "$setup_mode" "${2:-}" || return 1
-    if [[ "$GIT_RELAY_ACTIVE" = true && "$OBSERVED_DEV_STATE" != absent ]]; then
-        local mount_action=restore
-        if [[ "$mode" = launch && "$OBSERVED_DEV_STATE" != running ]]; then
-            mount_action=resume
-        fi
-        resolve_clone_mounts "$mount_action" || { refuse_sandbox 'invalid clone mount inventory or source'; return 1; }
-    fi
     validate_sandbox_structure
 }
 
@@ -231,7 +223,7 @@ require_compatible_project_resources() {
     for reason in "${incompatible[@]}"; do
         summary="${summary:+$summary; }$reason"
     done
-    guidance="Run 'jailbox stop' and then '$(launch_command)' to recreate the containers and networks."
+    guidance="Run 'jailbox stop' and then 'jailbox up' to recreate the containers and networks."
     if [[ ${RESOURCE_STATUS[volume:$VOLUME_NAME]-} = present ]]; then
         policy=${RESOURCE_DETAIL[volume:$VOLUME_NAME]}
         case "$policy" in
@@ -286,5 +278,5 @@ refuse_local_validation() {
 
 refuse_downloader_sync() {
     if [ "$LAUNCH_CONVERGING" = true ]; then fail_sandbox_readiness "$@"; fi
-    die "$*; run '$(launch_command)' before attaching"
+    die "$*; run 'jailbox up' before attaching"
 }

@@ -207,10 +207,10 @@ Git transfers through the relay use host networking, outside `EGRESS_ALLOW`.
 `GIT_RELAY=direct` grants publication authority under your identity.
 The relay excludes changes to read-only and hidden paths from pushes and host
 review fetches. Review-required paths can be edited and committed in the
-clone, but only the host developer can publish those changes. Read-only
-mounts prevent accidental edits; stop the sandbox and use `jailbox maintain`
-to update protected files through Git with a temporary home. Relay publication
-restrictions still apply. Code the sandbox writes can still run in CI or on
+clone, and the host developer publishes those changes. Advisory file
+permissions help prevent accidental edits in the clone. The file owner can
+change them, and Git can replace protected files. The relay enforces
+publication independently. Code the sandbox writes can still run in CI or on
 your host after a merge.
 
 Read the [security guide](docs/security.md) for the full protections, path rules,

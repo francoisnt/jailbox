@@ -68,8 +68,8 @@ if [[ "$#" != 1 ]]; then
     exec "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$@"
 fi
 frame=$1
-if [[ "$frame" = "$(printf 'env\0JAILBOX_MODE=normal\0/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')" ]]; then
-    frame=$("$CONVERGENCE_CORE_PROGRAM" dev encode fixture env JAILBOX_MODE=normal "$CONVERGENCE_GENERATION/server/home-setup")
+if [[ "$frame" = "$(printf '/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')" ]]; then
+    frame=$("$CONVERGENCE_CORE_PROGRAM" dev encode fixture "$CONVERGENCE_GENERATION/server/home-setup")
 fi
 exec "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$frame"
 HELPER

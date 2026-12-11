@@ -34,7 +34,7 @@ observe() {
     [[ "$before" = "$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)" && ! -s "$CONVERGENCE_LOG" ]] || fail 'attachment mutated resources, images, home, or credentials'
     if [[ "$expected" = allow ]]; then
         [[ "$result" = 0 ]] || { cat "$FIXTURE/diagnostic"; fail 'healthy attachment failed'; }
-        printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0mode\tnormal\0' \
+        printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0' \
             "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" > "$FIXTURE/expected"
         cmp "$FIXTURE/expected" "$FIXTURE/records" || fail 'wrong connection bytes'
     else
@@ -82,7 +82,7 @@ before=$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C s
 if launch --config jailbox.conf connection-info > "$FIXTURE/records" 2> "$FIXTURE/diagnostic"; then fail 'connection-info accepted --config'; fi
 [[ ! -s "$FIXTURE/records" && ! -s "$CONVERGENCE_LOG" && "$before" = "$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)" ]] || fail '--config refusal published records or mutated state'
 grep -q -- '--config cannot be used with connection-info' "$FIXTURE/diagnostic" || fail 'missing --config rejection diagnostic'
-for property in UsernsMode ReadonlyRootfs EffectiveCaps SecurityOpt Privileged PortBindings Mounts .Config.Env; do
+for property in UsernsMode ReadonlyRootfs EffectiveCaps SecurityOpt Privileged PortBindings Mounts .Config.Env '.Destination "/run/jailbox"'; do
     CONVERGENCE_BAD_PROPERTY="$property" observe refuse 'jailbox stop'
 done
 for result in identity authorized-keys sockets hardening proxy-env direct-route mount:0; do
@@ -182,7 +182,7 @@ if grep -q 'jailbox stop\|jailbox --clean' "$FIXTURE/diagnostic"; then fail 'hos
 if (
     SCRIPT_DIR="$FIXTURE/missing-installation"
     LAUNCH_CONVERGING=false
-    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true # Isolate the missing-payload diagnostic.
+    PROJECT_PATH_POLICY_READY=true # Isolate the missing-payload diagnostic.
     EFFECTIVE_READONLY_PATHS=()
     EGRESS_ALLOW=()
     validate_development_session full

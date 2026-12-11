@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 // hostRemote is a remote of the host repository with its addresses as
@@ -171,50 +171,50 @@ func ParseAllow(members []string) (PushAllow, error) {
 // definitions. It never runs Git in the sandbox clone. No relay operation
 // can run from the sandbox during launch. Host review fetches may still
 // run against the stopped sandbox, so they share the review lock.
-func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings LaunchSettings, diagnostics io.Writer) error {
+func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings LaunchSettings, diagnostics io.Writer) (string, error) {
 	state, checkout, err := openLaunch(ctx, relayDir, git, project)
 	if err != nil {
-		return err
+		return "", err
 	}
 	transfers, err := state.quiesce(ctx, diagnostics)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer transfers.Close()
 	if settings.Mode != ModeDirect && settings.Mode != ModeHold {
-		return errors.New("invalid Git relay launch mode")
+		return "", errors.New("invalid Git relay launch mode")
 	}
 	remotes, err := hostRemotes(ctx, git, checkout.Root, diagnostics)
 	if err != nil {
-		return err
+		return "", err
 	}
 	lock, err := state.CacheLock(ctx, ServedCache, "", reviewLockNotice(diagnostics))
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer lock.Close()
 	if err := state.prepareMirrors(ctx, git, *checkout, remotes); err != nil {
-		return err
+		return "", err
 	}
 	for _, kind := range []CacheKind{IncomingCache, ServedCache} {
 		if err := state.ensureCache(ctx, git, *checkout, kind, ""); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := state.writeHooks(settings.Core); err != nil {
-		return err
+		return "", err
 	}
 	registration, err := state.registerReview(ctx, git, checkout.Root, settings.ProjectID, diagnostics)
 	if err != nil {
-		return err
+		return "", err
 	}
 	ssh, err := filepath.Abs(settings.SSHConfig)
 	if err != nil {
-		return err
+		return "", err
 	}
 	generation, err := sshGeneration(ssh)
 	if err != nil {
-		return errors.New("could not identify the launch's SSH generation")
+		return "", errors.New("could not identify the launch's SSH generation")
 	}
 	manifest := LaunchManifest{
 		Mode: settings.Mode, Allow: settings.Allow, ProjectConfig: settings.ProjectConfig,
@@ -226,9 +226,9 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 		Container: settings.Container, SSHConfig: []byte(ssh), SSHGeneration: generation,
 	}
 	if err := state.writeManifest(manifest); err != nil {
-		return err
+		return "", err
 	}
-	return writeSandboxRemoteNames(settings.ServerDir, remoteNames(remotes))
+	return checkout.Commit, writeSandboxRemoteNames(settings.ServerDir, remoteNames(remotes))
 }
 
 // ensureCache creates a missing relay cache and recreates a damaged one.

@@ -14,7 +14,7 @@ type Declarations struct {
 	ExplicitPaths []string
 }
 
-// ValidMountPath restricts configuration paths to the mount record grammar.
+// ValidMountPath restricts configured paths to the mount record grammar.
 // Git history classification separately supports arbitrary filename bytes.
 func ValidMountPath(path string) bool {
 	return ValidPath(path) && !strings.Contains(path, ":") &&
@@ -22,7 +22,7 @@ func ValidMountPath(path string) bool {
 }
 
 // ReadPolicy reads root, ro/rw, review, anchor and hidden records defining
-// ordinary policy, independent of maintenance mounts.
+// the project policy.
 func ReadPolicy(input io.Reader) (Declarations, error) {
 	var policy Declarations
 	scanner := bufio.NewScanner(input)

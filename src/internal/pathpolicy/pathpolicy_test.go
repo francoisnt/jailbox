@@ -91,44 +91,31 @@ func assertPublicationRoundTrip(t *testing.T, input, output string, relay bool) 
 	}
 }
 
-// Check the exact mount boundaries for a chain of nested paths, using the
-// expected effective classes from the precedence grid, not the resolver.
+// Verify relay-off mount boundaries, the single relay bind, and advisory
+// outcomes from the same grid of independently expected classes.
 func assertGridMounts(t *testing.T, input string, root bool, effective, ordinary []Rule) {
 	t.Helper()
-	for column, mode := range []struct {
-		relay bool
-		name  string
-	}{{false, "normal"}, {true, "normal"}, {true, "maintenance"}} {
-		access := map[PathClass][3]string{
-			Writable: {"rw", "rw", "rw"},
-			Review:   {"ro", "rw", "rw"},
-			ReadOnly: {"ro", "ro", "rw"},
-			Hidden:   {"hidden", "", ""},
+	access := map[PathClass]string{Writable: "rw", Review: "ro", ReadOnly: "ro", Hidden: "hidden"}
+	for _, relay := range []bool{false, true} {
+		want := []string{fmt.Sprintf("mount-root\t%t", root || relay)}
+		inherited := access[ReadOnly]
+		if root {
+			inherited = access[Writable]
 		}
-		rootRW := root || mode.name == "maintenance"
-		want := []string{fmt.Sprintf("mount-root\t%t", rootRW)}
-		inherited := "ro"
-		if rootRW {
-			inherited = "rw"
-		} else if mode.relay {
-			want = append(want, "mount-rw\t.git")
-		}
-		boundaries := effective
-		if mode.relay {
-			boundaries = ordinary
-		}
-		for _, rule := range boundaries {
-			outcome := access[rule.Class][column]
-			if outcome != inherited {
-				want = append(want, "mount-"+outcome+"\t"+rule.Path)
+		if !relay {
+			for _, rule := range effective {
+				outcome := access[rule.Class]
+				if outcome != inherited {
+					want = append(want, "mount-"+outcome+"\t"+rule.Path)
+				}
+				inherited = outcome
 			}
-			inherited = outcome
 		}
 		var out strings.Builder
-		if err := WriteResolvedPolicy(strings.NewReader(input), &out, mode.relay, mode.name); err != nil {
+		if err := WriteResolvedPolicy(strings.NewReader(input), &out, relay); err != nil {
 			t.Fatal(err)
 		}
-		assertPublicationRoundTrip(t, input, out.String(), mode.relay)
+		assertPublicationRoundTrip(t, input, out.String(), relay)
 		var got []string
 		for _, line := range strings.Split(out.String(), "\n") {
 			if strings.HasPrefix(line, "mount-") {
@@ -136,7 +123,29 @@ func assertGridMounts(t *testing.T, input string, root bool, effective, ordinary
 			}
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
-			t.Fatalf("policy %q relay=%t mode=%s: got mounts %q, want %q", input, mode.relay, mode.name, got, want)
+			t.Fatalf("policy %q relay=%t: got mounts %q, want %q", input, relay, got, want)
+		}
+	}
+	policy, err := ReadPolicy(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnly := policy.AdvisoryReadOnly()
+	if readOnly(".git/config") || readOnly("unrelated") == root {
+		t.Fatalf("incorrect advisory .git exemption or default: %q", input)
+	}
+	for _, rule := range effective {
+		class := Writable
+		if !root {
+			class = ReadOnly
+		}
+		for _, candidate := range ordinary {
+			if rule.Path == candidate.Path || strings.HasPrefix(rule.Path, candidate.Path+"/") {
+				class = candidate.Class
+			}
+		}
+		if got := readOnly(rule.Path + "/file"); got != (class == ReadOnly) {
+			t.Fatalf("advisory access under %q = %t, want %v for %q", rule.Path, got, class, input)
 		}
 	}
 }
@@ -211,53 +220,17 @@ func TestReviewPolicyGrid(t *testing.T) {
 	}
 }
 
-func TestModeOutputs(t *testing.T) {
-	input := "root\tfalse\nrw\tsrc\nro\tsrc/locked\nreview\tsrc/locked/edit\nanchor\tsrc/setup\nhidden\tsrc/secret\n"
-	for _, tc := range []struct {
-		relay     bool
-		mode      string
-		want, not string
-	}{
-		{false, "normal", "mount-ro\tsrc/setup", "mount-rw\tsrc/locked/edit"},
-		{true, "normal", "mount-rw\tsrc/locked/edit", "mount-ro\tsrc/setup"},
-		{true, "maintenance", "mount-root\ttrue", "mount-ro\t"},
-	} {
-		var out strings.Builder
-		if err := WriteResolvedPolicy(strings.NewReader(input), &out, tc.relay, tc.mode); err != nil {
-			t.Fatal(err)
-		}
-		assertPublicationRoundTrip(t, input, out.String(), tc.relay)
-		if !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), tc.not) {
-			t.Fatalf("%+v: %q", tc, out.String())
-		}
-		if !strings.Contains(out.String(), "anchor\tsrc/setup\n") || strings.Contains(out.String(), "mount-hidden\tsrc/secret\n") == tc.relay {
-			t.Fatalf("missing publication or mask rule: %q", out.String())
-		}
-	}
-	var out strings.Builder
-	if err := WriteResolvedPolicy(strings.NewReader(input), &out, false, "maintenance"); err == nil {
-		t.Fatal("maintenance without relay accepted")
-	}
-	out.Reset()
-	if err := WriteResolvedPolicy(strings.NewReader("root\ttrue\nro\t.git/config\n"), &out, true, "maintenance"); err != nil {
-		t.Fatalf("maintenance lifts read-only Git configuration: %v", err)
-	}
-	if !strings.Contains(out.String(), "ro\t.git/config\n") || strings.Contains(out.String(), "mount-ro\t.git/config") {
-		t.Fatal("maintenance changed ordinary publication policy")
-	}
-}
-
 // Documentation uses the same case grid as the resolver, including the
 // independently resolved mount and publication results. A changed declaration
 // cannot silently leave the user-facing table describing the old behavior.
 func TestDocumentedPathOutcomes(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../docs/path-policy.md")
+	raw, err := os.ReadFile("../../../docs/path-policy.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc := string(raw)
 	labels := map[PathClass]string{Writable: "Writable", ReadOnly: "Read-only", Review: "Review required", Hidden: "Hidden"}
-	mountLabels := map[PathClass]string{Writable: "Read-write", ReadOnly: "Read-only", Hidden: "Masked", omitMountDeclaration: "Ordinary policy"}
+	mountLabels := map[PathClass]string{Writable: "Read-write", ReadOnly: "Read-only", Hidden: "Masked"}
 	classes := []PathClass{Writable, ReadOnly, Review, Hidden}
 	_, nested, ok := strings.Cut(doc, "### Nested declarations")
 	if !ok {
@@ -303,10 +276,14 @@ func TestDocumentedPathOutcomes(t *testing.T) {
 	}
 
 	for _, class := range classes {
-		outcomes := pathOutcomes[class].mount
+		outcomes := pathOutcomes[class]
+		advisory := mountLabels[outcomes.advisory]
+		if class == Hidden {
+			advisory = "Ordinary policy"
+		}
 		for _, row := range []string{
-			fmt.Sprintf("| %s | %s | %s |", labels[class], mountLabels[outcomes[1]], mountLabels[outcomes[2]]),
-			fmt.Sprintf("| %s | %s |", labels[class], mountLabels[outcomes[0]]),
+			fmt.Sprintf("| %s | %s |", labels[class], advisory),
+			fmt.Sprintf("| %s | %s |", labels[class], mountLabels[outcomes.hostMount]),
 		} {
 			if !strings.Contains(doc, row+"\n") {
 				t.Fatalf("missing documented path-policy row: %s", row)
@@ -380,23 +357,25 @@ func TestUnverifiableCanonicalPublication(t *testing.T) {
 
 func TestNormalizedPublicationRecordsKeepLiteralDeclarations(t *testing.T) {
 	input := "root\tfalse\nrw\tdir\nro\tDIR/private\n"
-	for _, mode := range []string{"normal", "maintenance"} {
-		var out strings.Builder
-		if err := WriteResolvedPolicy(strings.NewReader(input), &out, true, mode); err != nil {
-			t.Fatal(err)
+	var out strings.Builder
+	if err := WriteResolvedPolicy(strings.NewReader(input), &out, true); err != nil {
+		t.Fatal(err)
+	}
+	assertPublicationRoundTrip(t, input, out.String(), true)
+	var publication strings.Builder
+	for _, line := range strings.Split(out.String(), "\n") {
+		if line != "" && !strings.HasPrefix(line, "mount-") {
+			fmt.Fprintln(&publication, line)
 		}
-		var publication strings.Builder
-		for _, line := range strings.Split(out.String(), "\n") {
-			if line != "" && !strings.HasPrefix(line, "mount-") {
-				fmt.Fprintln(&publication, line)
-			}
-		}
-		resolved, err := ReadPolicy(strings.NewReader(publication.String()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := resolved.Classifier().Classify("dir/private/file"); got != ReadOnly {
-			t.Fatalf("%s: publication lost normalized restriction: %v", mode, got)
-		}
+	}
+	resolved, err := ReadPolicy(strings.NewReader(publication.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolved.Classifier().Classify("dir/private/file"); got != ReadOnly {
+		t.Fatalf("publication lost normalized restriction: %v", got)
+	}
+	if resolved.AdvisoryReadOnly()("dir/private/file") {
+		t.Fatal("normalized restriction changed literal advisory access")
 	}
 }

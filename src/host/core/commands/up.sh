@@ -19,18 +19,12 @@ LAUNCH_SETUP_OUTPUT_FD=''
 LAUNCH_FORWARDING=false
 
 run_up() {
-    prepare_launch normal || return $?
-    bring_up_sandbox
-}
-
-run_up_maintain() {
-    prepare_launch maintenance || return $?
+    prepare_launch || return $?
     bring_up_sandbox
 }
 
 prepare_launch() {
     initialize_project_names || return 1
-    select_launch_mode "${1:-normal}" || return 1
     require_command podman || return 1
     load_environment_config || return 1
     host_preflight || return 1
@@ -44,10 +38,6 @@ bring_up_sandbox() {
     reset_launch_attempts
     initialize_runtime_ids || return 1
     detect_git_relay || return 1
-    if [[ "$LAUNCH_MODE" = maintenance ]]; then
-        [[ "$GIT_RELAY_ACTIVE" = true ]] || die "maintenance mode requires the Git relay"
-        printf "Warning: maintenance mode lifts project read-only mount protection.\n" >&2
-    fi
     validate_configured_readonly_paths || return 1
     validate_hidden_git_paths || return 1
     # Stored home policy outranks digest incompatibility: stop cannot repair
@@ -70,7 +60,7 @@ bring_up_sandbox() {
         describe_forwarding_policy || return 1
         if [[ -n "$HOME_SETUP_SCRIPT" ]] && ! observed_resource_present "volume:$VOLUME_NAME"; then
             setup_mode=initialize
-            setup_frame=$(encode_ssh_command 'jailbox up home setup' env "JAILBOX_MODE=$LAUNCH_MODE" /run/jailbox-sshd/home-setup) || return 1
+            setup_frame=$(encode_ssh_command 'jailbox up home setup' /run/jailbox-sshd/home-setup) || return 1
         fi
         build_or_select_dev_image || return 1
         validate_dev_image || return 1
@@ -110,6 +100,7 @@ bring_up_sandbox() {
         fi
         prepare_git_relay || return 1
         build_project_mounts "$setup_mode" || return 1
+        publish_runtime_path_policy || return 1
         if ! observed_resource_present "volume:$VOLUME_NAME"; then
             if [[ -n "$setup_frame" ]]; then
                 # A new SSH key is generated for this launch before the home
@@ -140,6 +131,9 @@ bring_up_sandbox() {
     validate_proxy_ready || return 1
     configure_downloader_proxy || return $?
     post_start_validation || return 1
+    if [[ "$session_mode" = full ]]; then
+        reconcile_clone_permissions
+    fi
     if [[ "$LAUNCH_FORWARDING" = true ]]; then
         if [[ "$FORWARD_RECOVERY" != true ]]; then
             sync_git_relay_config || return 1
@@ -148,6 +142,7 @@ bring_up_sandbox() {
     fi
     if [[ -n "$setup_generation" ]]; then
         run_home_setup "$setup_frame" "$setup_generation" || return $?
+        reconcile_clone_permissions
         if [[ "$LAUNCH_FORWARDING" = true ]]; then
             require_forwarding_health ||
                 fail_sandbox_readiness 'host forwarding is unavailable after home setup'
@@ -177,7 +172,7 @@ prepare_setup_provider() {
 exec_setup_provider() {
     exec </dev/null >&"$LAUNCH_SETUP_OUTPUT_FD" {LAUNCH_SETUP_INPUT_FD}<&- {LAUNCH_SETUP_OUTPUT_FD}>&- || return 1
     cd -- "$PROJECT_DIR" || return 1
-    exec env "JAILBOX_MODE=$LAUNCH_MODE" "$LAUNCH_SETUP_PROVIDER"
+    exec "$LAUNCH_SETUP_PROVIDER"
 }
 
 exec_sandbox_setup() {
@@ -220,8 +215,7 @@ interrupt_launch() {
 }
 
 run_home_setup() {
-    local frame=$1 generation=$2 record result=0 retention
-    retention=$(effective_home_retention) || return 1
+    local frame=$1 generation=$2 record result=0
     LAUNCH_SETUP_ACTIVE=true
     if [[ -n "$LAUNCH_SETUP_PROVIDER" ]]; then
         LAUNCH_SETUP_TEMP=$(umask 077; mktemp "$SSH_DIR/.setup-input.XXXXXXXX") || return 1
@@ -242,7 +236,7 @@ run_home_setup() {
         exec {LAUNCH_SETUP_INPUT_FD}< /dev/null || return 1
     fi
     # From here on the sandbox script may have written into the home.
-    [[ "$retention" = true ]] || LAUNCH_RETAIN_HOME=true
+    [[ "$EPHEMERAL_HOME" = true ]] || LAUNCH_RETAIN_HOME=true
     run_setup_job ssh exec_sandbox_setup "$frame" || result=$?
     exec {LAUNCH_SETUP_INPUT_FD}<&-
     LAUNCH_SETUP_INPUT_FD=''
@@ -254,7 +248,7 @@ run_home_setup() {
         rm -f -- "$LAUNCH_SETUP_PROVIDER" || return 1
         LAUNCH_SETUP_PROVIDER=''
     fi
-    record=$(home_setup_record_path "$LAUNCH_MODE") || return 1
+    record="$SSH_DIR/home-setup-complete"
     [[ ! -L "$record" && ! -d "$record" ]] || die 'unsafe home setup completion path'
     LAUNCH_SETUP_TEMP=$(umask 077; mktemp "$SSH_DIR/.home-setup-complete.XXXXXXXX") || return 1
     printf '%s\n' "$generation" > "$LAUNCH_SETUP_TEMP" || return 1
@@ -467,12 +461,6 @@ rollback_launch() {
             printf "Error: cleanup retained '%s'.\n" "$target" >&2
         fi
     done
-    if [[ "$home_removed" = true && "$LAUNCH_MODE" = maintenance ]]; then
-        remove_home_setup_record maintenance || {
-            failed=true
-            printf 'Error: rollback could not remove maintenance home setup record.\n' >&2
-        }
-    fi
     # 4. Remove disposable host artifacts in reverse order, retaining the
     # credentials/configuration each survivor needs. Leave unrelated files alone.
     for ((index=${#LAUNCH_ATTEMPTED_HOST_PATHS[@]}-1; index>=0; index--)); do
@@ -502,7 +490,7 @@ rollback_launch() {
     done
     if [[ "$LAUNCH_SETUP_ACTIVE" = true ]]; then
         if [[ "$home_removed" = false ]]; then
-            printf '%s\n' "$(home_setup_recovery "$(effective_home_retention)")" >&2
+            printf '%s\n' "$(home_setup_recovery "$EPHEMERAL_HOME")" >&2
         elif [[ "$failed" = true ]]; then
             printf "Run 'jailbox stop' to remove surviving sandbox resources, then relaunch.\n" >&2
         else

@@ -29,7 +29,7 @@ home_retention_policy() {
 }
 
 home_clean_guidance() {
-    printf "Run 'jailbox --clean' and then '%s'; --clean permanently deletes this project's home and runtime state." "$(launch_command)"
+    printf "Run 'jailbox --clean' and then 'jailbox up'; --clean permanently deletes this project's home and runtime state."
 }
 
 home_setup_recovery() {
@@ -40,27 +40,11 @@ home_setup_recovery() {
     fi
 }
 
-effective_home_retention() {
-    if [[ "${LAUNCH_MODE:-normal}" = maintenance ]]; then
-        printf "true\n"
-    else
-        printf "%s\n" "$EPHEMERAL_HOME"
-    fi
-}
-
-home_setup_record_path() {
-    case "$1" in
-        normal) printf '%s/home-setup-complete\n' "$SSH_DIR" ;;
-        maintenance) printf '%s/maintenance-home-setup-complete\n' "$SSH_DIR" ;;
-        *) die 'invalid sandbox mode' ;;
-    esac
-}
-
 require_completed_home_setup() {
     local policy=$1 generation=$2 record
     # A required generation stays pending until its exact receipt exists.
     [[ -n "$generation" && "$generation" != plain ]] || return 0
-    record=$(home_setup_record_path "$LAUNCH_MODE") || return 1
+    record="$SSH_DIR/home-setup-complete"
     validate_ssh_state_path || return 1
     if is_config_digest_value "$generation" &&
         validate_ssh_file "$SSH_DIR" 700 directory &&
@@ -74,8 +58,7 @@ require_completed_home_setup() {
 # Read-only launch/attachment policy check. Exits with recovery guidance for
 # incompatible or corrupt retention; stop uses the recorded policy separately.
 require_compatible_home() {
-    local policy generation retention
-    retention=$(effective_home_retention) || return 1
+    local policy generation
     case "${RESOURCE_STATUS[volume:$VOLUME_NAME]-}" in
         absent) return 0 ;;
         present) ;;
@@ -85,15 +68,12 @@ require_compatible_home() {
     generation=${RESOURCE_STATE[volume:$VOLUME_NAME]}
     [[ "$policy" != unreadable ]] ||
         die "could not inspect retention metadata for home '$VOLUME_NAME'; no resources were changed"
-    if [[ "${LAUNCH_MODE:-normal}" = maintenance && "$policy" != true ]]; then
-        die "maintenance home '$VOLUME_NAME' has invalid retention metadata; run 'jailbox stop' to remove it without deleting the persistent home"
-    fi
     case "$policy" in
         corrupt)
             die "home '$VOLUME_NAME' has corrupt retention metadata; refusing reuse. $(home_clean_guidance)"
             ;;
         false)
-            if [ "$retention" != false ]; then
+            if [ "$EPHEMERAL_HOME" != false ]; then
                 if [ "$EPHEMERAL_HOME_INFERRED" = true ]; then
                     die "home '$VOLUME_NAME' is persistent; setup defaults to an ephemeral home. Set EPHEMERAL_HOME=false (JAILBOX_CONFIG_EPHEMERAL_HOME=false for machine callers) to retain it. $(home_clean_guidance)"
                 fi
@@ -103,28 +83,25 @@ require_compatible_home() {
         true)
             case "${RESOURCE_STATUS[container:$CONTAINER_NAME]-}" in
                 present) ;;
-                absent) die "home '$VOLUME_NAME' is an orphaned ephemeral home; run 'jailbox stop' (deletes the recorded ephemeral home) and then '$(launch_command)'" ;;
+                absent) die "home '$VOLUME_NAME' is an orphaned ephemeral home; run 'jailbox stop' (deletes the recorded ephemeral home) and then 'jailbox up'" ;;
                 *) die "could not determine whether container '$CONTAINER_NAME' exists with Podman" ;;
             esac
-            [ "$retention" = true ] || \
-                die "home '$VOLUME_NAME' is ephemeral; run 'jailbox stop' (deletes the recorded ephemeral home) and then '$(launch_command)' to change to persistent"
+            [ "$EPHEMERAL_HOME" = true ] || \
+                die "home '$VOLUME_NAME' is ephemeral; run 'jailbox stop' (deletes the recorded ephemeral home) and then 'jailbox up' to change to persistent"
             ;;
     esac
     require_completed_home_setup "$policy" "$generation"
 }
 
 create_home_volume() {
-    local retention
-    retention=$(effective_home_retention) || return 1
     # In Podman's rootless parent namespace, 0:0 is the invoking host
     # user/group. The runtime maps those owners to its selected managed ID.
-    podman volume create --label "jailbox.ephemeral-home=$retention" \
+    podman volume create --label "jailbox.ephemeral-home=$EPHEMERAL_HOME" \
         --label "jailbox.home-generation=$1" --opt o=uid=0,gid=0 "$VOLUME_NAME"
 }
 
 remove_home_setup_record() {
-    local record
-    record=$(home_setup_record_path "$1") || return 1
+    local record="$SSH_DIR/home-setup-complete"
     if [[ -e "$record" || -L "$record" ]]; then
         validate_ssh_state_path || return 1
         rm -rf -- "$record" || return 1

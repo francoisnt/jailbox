@@ -299,7 +299,6 @@ ledger_record_project_resources() {
     ledger_record container "$prefix" || return 1
     ledger_record container "$prefix-proxy" || return 1
     ledger_record volume "$prefix-home" || return 1
-    ledger_record volume "$prefix-maintenance-home" || return 1
     ledger_record network "$prefix-net" || return 1
     ledger_record network "$prefix-net-internal" || return 1
     ledger_record network "$prefix-net-external" || return 1

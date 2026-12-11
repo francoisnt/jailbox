@@ -4,10 +4,12 @@
 GIT_RELAY_ACTIVE=false
 GIT_RELAY_DIR=''
 GIT_RELAY_GIT=''
+RELAY_LAUNCH_COMMIT=''
 
 initialize_git_relay_state() {
     GIT_RELAY_ACTIVE=false
     GIT_RELAY_GIT=''
+    RELAY_LAUNCH_COMMIT=''
     GIT_RELAY_DIR=''
     [[ -z "${SSH_DIR:-}" ]] || GIT_RELAY_DIR="$SSH_DIR/git-relay"
 }
@@ -59,19 +61,13 @@ validate_hidden_git_paths() {
     core_tool git-hidden "$PROJECT_DIR" "${GIT_RELAY_GIT:-}" "${HIDDEN_PATHS[@]}"
 }
 
-# Publication always uses the normal policy, even in maintenance.
-git_relay_policy_records() {
-    assert_project_path_policy_ready || return 1
-    printf '%s\n' "$RELAY_POLICY_RECORDS"
-}
-
 # Launch-only preparation, while no sandbox container exists. Launch rollback
 # owns a relay directory or clone this launch created; an existing clone is
 # preserved with its uncommitted work.
 prepare_git_relay() {
     [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
     assert_project_path_policy_ready || return 1
-    local records new_relay=false
+    local new_relay=false
     if [[ ! -e "$GIT_RELAY_DIR" && ! -L "$GIT_RELAY_DIR" ]]; then
         record_launch_host_path_attempt "$GIT_RELAY_DIR"
         mkdir -m 700 -- "$GIT_RELAY_DIR" || return 1
@@ -81,8 +77,6 @@ prepare_git_relay() {
         record_launch_host_path_attempt "$GIT_RELAY_DIR/clone"
     fi
     core_tool git-clone "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" "${HIDDEN_PATHS[@]}" || return 1
-    clone_mount_records prepare >/dev/null || return 1
-    records=$(git_relay_policy_records) || return 1
     # A retained clone can acquire its first review remote on this launch.
     # Record that attempt independently; the existing clone is not rollback
     # inventory. A new relay directory already owns its entire registration.
@@ -90,9 +84,9 @@ prepare_git_relay() {
         ! -L "$GIT_RELAY_DIR/review-registration" ]]; then
         record_launch_host_path_attempt "$GIT_RELAY_DIR/review-registration"
     fi
-    core_tool git-prepare "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" "$PROJECT_HASH" "$GIT_RELAY" \
+    RELAY_LAUNCH_COMMIT=$(core_tool git-prepare "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" "$PROJECT_HASH" "$GIT_RELAY" \
         "$GIT_RELAY_PROJECT_CONFIG" "$CONTAINER_NAME" "$SSH_CONFIG" "$SSHD_RUNTIME_DIR" \
-        "$SCRIPT_DIR/libexec/jailbox-core" "${GIT_RELAY_ALLOW[@]}" <<< "$records" || return 1
+        "$SCRIPT_DIR/libexec/jailbox-core" "${GIT_RELAY_ALLOW[@]}" <<< "$RELAY_POLICY_RECORDS") || return 1
     warn_git_remote_helper_path
 }
 
@@ -103,7 +97,7 @@ sync_git_relay_config() {
     local helper
     helper=$(container_helper_command) || return 1
     validation_ssh "$helper git-config" ||
-        die 'could not synchronize sandbox Git remotes; check the clone .git/config and its path protections'
+        die 'could not synchronize sandbox Git remotes; check the clone .git/config'
 }
 
 # Host Git finds the review remote's helper on its own PATH.
@@ -116,9 +110,15 @@ warn_git_remote_helper_path() {
     printf "Warning: git-remote-jailbox is not on PATH, so host Git cannot fetch the jailbox remote. Install jailbox with its installer, or add a directory containing a git-remote-jailbox link to %s to PATH.\n" "$expected" >&2
 }
 
-clone_mount_records() {
-    assert_project_path_policy_ready || return 1
-    core_tool git-mounts "$1" "$PROJECT_DIR" "$GIT_RELAY_DIR/clone" "$SSH_GENERATION_DIR" "$LAUNCH_MODE" <<< "$PROJECT_POLICY_DECLARATIONS"
+# New and resumed containers apply the rules in jailbox-start. Apply them
+# again on running reuse and if a home setup script may have changed files.
+reconcile_clone_permissions() {
+    [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
+    local helper
+    if helper=$(container_helper_command) && validation_ssh "$helper reconcile-permissions" </dev/null; then
+        return 0
+    fi
+    printf 'Warning: could not reconcile sandbox project file permissions.\n' >&2 || true
 }
 
 # All project mounts come from the same selected working tree.

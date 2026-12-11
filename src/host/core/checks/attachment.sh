@@ -43,25 +43,23 @@ validate_attachment() {
     initialize_compatibility_observation || return 1
     initialize_convergence_state || return 1
     initialize_runtime_ids || return 1
-    local mode
     refresh_compatibility_observation || return 1
     case "${RESOURCE_STATUS[container:$CONTAINER_NAME]-}" in
-        present) mode=$(inspect_launch_mode) || return 1; select_launch_mode "$mode" || return 1 ;;
-        absent) die "development sandbox is absent; run 'jailbox up' or 'jailbox up-maintain' before attaching" ;;
-        *) die "could not inspect existing sandbox mode" ;;
+        present) ;;
+        absent) die "development sandbox is absent; run 'jailbox up' before attaching" ;;
+        *) die "could not inspect existing sandbox" ;;
     esac
     validate_ssh_state_path || return 1
     detect_git_relay || return 1
-    [[ "$LAUNCH_MODE" != maintenance || "$GIT_RELAY_ACTIVE" = true ]] || die "maintenance mode requires the Git relay"
     validate_configured_readonly_paths || return 1
     require_compatible_home || return 1
     capture_forwarding_policy || return 1
     compute_config_digest attach || return 1
     require_compatible_project_resources attach || return 1
     inspect_sandbox_compatibility attach readonly-validated || return 1
-    [ "$OBSERVED_DEV_STATE" = running ] || die "development sandbox is $OBSERVED_DEV_STATE; run '$(launch_command)' before attaching"
+    [ "$OBSERVED_DEV_STATE" = running ] || die "development sandbox is $OBSERVED_DEV_STATE; run 'jailbox up' before attaching"
     if [ -n "${EGRESS_ALLOW[*]-}" ]; then
-        [ "$OBSERVED_PROXY_STATE" = running ] || die "proxy is $OBSERVED_PROXY_STATE; run '$(launch_command)' before attaching"
+        [ "$OBSERVED_PROXY_STATE" = running ] || die "proxy is $OBSERVED_PROXY_STATE; run 'jailbox up' before attaching"
     fi
     validate_forwarding_reuse defer-proof || return 1
     if [[ -n "${EGRESS_ALLOW[*]-}" ]]; then

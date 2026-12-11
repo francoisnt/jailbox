@@ -53,7 +53,6 @@ lifecycle_select_sample "$TEST_ROOT/sample"
 lifecycle_fixed_cases > "$TEST_ROOT/all-fixed"
 while IFS='|' read -r row _; do
     for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
-        [[ "$command" != up-maintain ]] || continue # Maintenance has its own trace.
         printf '%s.%s\n' "$row" "$command"
     done
 done < <(lifecycle_matrix_rows) > "$TEST_ROOT/benchmark-rows"
@@ -185,10 +184,12 @@ for scenario in up:false up:none stop:false stop:true; do
         sort "$TEST_ROOT/pieces" > "$TEST_ROOT/actual"
         cmp "$TEST_ROOT/expected-pieces" "$TEST_ROOT/actual"
         [[ -z $(uniq -d "$TEST_ROOT/actual") ]]
-        # Pieces differ by at most one step (three cases), and each takes a
-        # contiguous share: every step of a piece precedes the next piece's.
-        sizes=$(for ((piece=1; piece<=pieces; piece++)); do wc -l < "$TEST_ROOT/piece-$piece"; done | sort -n)
-        (( $(tail -1 <<< "$sizes") - $(head -1 <<< "$sizes") <= 3 ))
+        # Pieces differ by at most one step. Some steps define fewer fault
+        # variants than others, so count distinct steps.
+        sizes=$(for ((piece=1; piece<=pieces; piece++)); do
+            cut -d . -f4 "$TEST_ROOT/piece-$piece" | sort -u | wc -l
+        done | sort -n)
+        (( $(tail -1 <<< "$sizes") - $(head -1 <<< "$sizes") <= 1 ))
         for ((piece=2; piece<=pieces; piece++)); do
             previous=$(cut -d . -f4 "$TEST_ROOT/piece-$((piece - 1))" | sort -n | tail -1)
             next=$(cut -d . -f4 "$TEST_ROOT/piece-$piece" | sort -n | head -1)

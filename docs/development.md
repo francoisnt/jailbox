@@ -143,12 +143,7 @@ Sandbox tools may keep credentials in the home after setup. Review the
 Both script paths must stay within the project, with no symlink components
 or conflicting hidden paths. Jailbox stages the trusted host scripts outside
 the clone; the clone shows its own checked-out files. Use the project working
-directory, not the script's own filename, to find project dependencies. Both
-scripts receive `JAILBOX_MODE=normal` or `JAILBOX_MODE=maintenance`, replacing
-any inherited value. Maintenance creates a separate temporary home and runs
-the same setup pipeline; scripts can branch on the mode to skip installing
-AI tools. Tools built into the image remain available, so prefer installing
-AI tools through `HOME_SETUP_SCRIPT`.
+directory, not the script's own filename, to find project dependencies.
 
 If the provider fails before setup runs, jailbox rolls back the fresh home.
 After fixing the provider, relaunch. If the sandbox script may have written to
@@ -245,12 +240,11 @@ with ordinary host Git. Rebase or fast-forward in the sandbox and make merge
 commits on the host: a sandbox merge can introduce a protected-path change
 relative to one parent even if it takes the upstream version unchanged.
 
-If an upstream update needs to replace a read-only mount, stop the normal
-sandbox and run `jailbox maintain`. The editor opens the writable clone with
-a temporary home, so pull, rebase, merge, checkout and conflict resolution can
-run normally (hidden paths have no masks in the clone). Relay publication
-rules do not change. Stop maintenance and launch normally to restore read-only mounts
-and the persistent home.
+Git can update protected paths in the same sandbox. Jailbox restores
+advisory file permissions at launch and after common Git operations when
+the image has Git 2.54 or newer. VS Code and VSCodium show protected files
+as read-only in the isolated jailbox profile. See
+[local file permissions and the launch rules](path-policy.md#filesystem-access).
 
 Fetching never changes your local branches or working tree. Branches that change
 read-only or hidden paths are left out and reported; review-required paths
@@ -461,7 +455,7 @@ Configuration uses strict `KEY=value` lines (no shell syntax, values cannot
 contain whitespace or ASCII control characters):
 
 Use `jailbox --config PATH`, `jailbox --config PATH --no-editor`,
-`jailbox --config PATH maintain`, or `jailbox --config PATH validate` to select a
+or `jailbox --config PATH validate` to select a
 complete config file. The option must precede the command and is rejected for all other commands. The selected file
 replaces rather than merges with the project config. Relative settings still
 resolve from the project root. The default `jailbox.conf` is still required when

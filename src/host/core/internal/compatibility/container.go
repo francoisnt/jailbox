@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 var gateway = regexp.MustCompile(`^([0-9]{1,3}\.){3}[0-9]{1,3}$`)
@@ -301,7 +302,10 @@ func development(c *podman.Container, args []string) error {
 	if reason := authMounts(c, generation, runtime, url); reason != "" {
 		return sshRefusal(reason)
 	}
-	allowed := map[string]bool{remote: true, home: true, "/run/jailbox-sshd": true}
+	if err := checkMount(c, pathpolicy.RuntimeDirectory, "bind", generation+"/path-policy", false, ""); err != nil {
+		return err
+	}
+	allowed := map[string]bool{pathpolicy.RuntimeDirectory: true, remote: true, home: true, "/run/jailbox-sshd": true}
 	for index, path := range paths {
 		dst := remote + "/" + path
 		if err := checkMount(c, dst, "bind", source+"/"+path, index >= readonly, "rprivate"); err != nil {

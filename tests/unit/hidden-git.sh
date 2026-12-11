@@ -43,9 +43,7 @@ if launch validate > "$FIXTURE/output" 2>&1; then exit 1; fi
 grep -Fq 'not ignored by Git' "$FIXTURE/output"
 printf 'private\nabsent/\n' > "$project/.gitignore"
 # The clone's metadata needs ordinary writable access regardless of hiding.
-if JAILBOX_CONFIG_READONLY_PATHS_0=.git/config launch validate > "$FIXTURE/output" 2>&1; then exit 1; fi
-grep -Fq 'Git relay needs writable clone .git/config' "$FIXTURE/output"
-for command in up up-maintain validate; do
+for command in up validate; do
     if JAILBOX_CONFIG_HOST_COMMAND_POLICY=missing launch "$command" > "$FIXTURE/output" 2>&1; then exit 1; fi
     grep -Fq 'HOST_COMMAND_POLICY requires an inactive Git relay' "$FIXTURE/output"
 done

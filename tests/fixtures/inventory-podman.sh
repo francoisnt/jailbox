@@ -5,7 +5,7 @@ inventory_podman() {
     case "$1:$2:$3" in
         "container:exists:$TEST_PREFIX"|"container:exists:$TEST_PREFIX-proxy"|\
         "network:exists:$TEST_PREFIX-net"|"network:exists:$TEST_PREFIX-net-internal"|\
-        "network:exists:$TEST_PREFIX-net-external"|"volume:exists:$TEST_PREFIX-home"|"volume:exists:$TEST_PREFIX-maintenance-home")
+        "network:exists:$TEST_PREFIX-net-external"|"volume:exists:$TEST_PREFIX-home")
             if [[ "$TEST_FAULT" = "$3" ]]; then printf '%s' "$TEST_PARTIAL"; return 125; fi
             [[ " $TEST_PRESENT " = *" $3 "* ]] && return 0
             return 1

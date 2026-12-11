@@ -89,13 +89,13 @@ fi
 if (resolve_present_resources present 'unknown:a') > "$tmp/out" 2>&1; then
     fail 'invalid resource type accepted'
 fi
-# Inventory uses the two independently supplied home names, even in maintenance.
+# Status and recovery share the same project inventory.
 (
     CONTAINER_NAME=fixture PROXY_NAME=fixture-proxy NETWORK_NAME=fixture-net
-    VOLUME_NAME=fixture-maintenance-home NORMAL_VOLUME_NAME=fixture-home MAINTENANCE_VOLUME_NAME=fixture-maintenance-home
+    VOLUME_NAME=fixture-home
     resolve_present_resources() { shift; printf '%s\n' "$@"; }
     resolve_project_resources present > "$tmp/targets"
-    expected=(container:fixture container:fixture-proxy network:fixture-net network:fixture-net-internal network:fixture-net-external volume:fixture-home volume:fixture-maintenance-home)
+    expected=(container:fixture container:fixture-proxy network:fixture-net network:fixture-net-internal network:fixture-net-external volume:fixture-home)
     [[ $(cat "$tmp/targets") = "$(printf '%s\n' "${expected[@]}")" ]] || fail 'wrong project inventory or removal order'
     require_command() { :; }
     initialize_project_names() { :; }
@@ -106,19 +106,20 @@ fi
     [[ $(run_status) = absent ]]
     cmp -s "$tmp/targets" "$tmp/status-targets" || fail 'status and recovery inventories differ'
 )
-# Direct recovery must preserve a normal persistent home even if the
-# caller previously selected maintenance mode.
+# Direct recovery preserves the persistent home and setup record.
 (
-    VOLUME_NAME=fixture-maintenance-home NORMAL_VOLUME_NAME=fixture-home MAINTENANCE_VOLUME_NAME=fixture-maintenance-home
-    resolve_project_resources() { present=(volume:fixture-home volume:fixture-maintenance-home); }
+    VOLUME_NAME=fixture-home
+    resolve_project_resources() { present=(volume:fixture-home); }
     home_retention_policy() {
-        [[ "$1" = "$NORMAL_VOLUME_NAME" ]] || fail 'stop inspected the selected maintenance home'
+        [[ "$1" = "$VOLUME_NAME" ]] || fail 'stop inspected the wrong home'
         printf 'false\n'
     }
     retire_forwarding() { :; }
-    remove_project_resources() { [[ "$*" = volume:fixture-maintenance-home ]] || fail 'stop did not preserve persistent home'; }
-    remove_home_setup_record() { [[ "$1" = maintenance ]] || fail 'stop removed persistent setup record'; }
-    remove_ssh_generation() { :; }
+    remove_project_resources() { fail 'stop did not preserve persistent home'; }
+    remove_home_setup_record() { fail 'stop removed persistent setup record'; }
+    assert_ssh_state_initialized() { :; }
+    ssh_generation_present() { return 1; }
+    remove_ssh_generation() { fail 'stop removed an absent generation'; }
     stop_jailbox >/dev/null
 )
 printf 'PASS: inventory grouping preserves names, order, fresh reads and producer failures\n'

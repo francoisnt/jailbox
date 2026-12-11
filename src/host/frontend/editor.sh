@@ -118,8 +118,7 @@ cleanup_connection_output() {
 
 # The subshell owns staging and editor state without changing caller traps.
 launch_file_editor() (
-    local executable=$1 project=$2 selected=${3:-} connection_file="" mode=${4:-normal} command=up
-    [[ "$mode" != maintenance ]] || command=up-maintain
+    local executable=$1 project=$2 selected=${3:-} connection_file=""
     trap cleanup_connection_output EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -127,11 +126,10 @@ launch_file_editor() (
     load_file_policy "$project" "$selected" || return $?
     editor_preflight || return $?
     compose_machine_environment "${EDITOR_BOOTSTRAP_HOSTS[@]}" || return $?
-    run_core_command "$executable" "$command" || return $?
+    run_core_command "$executable" up || return $?
     connection_file=$(mktemp "${TMPDIR:-/tmp}/jailbox-connection.XXXXXX") || return 1
     run_core_command "$executable" connection-info > "$connection_file" || return $?
     parse_connection_records "$connection_file" || return $?
-    [[ "${EDITOR_CONNECTION[mode]}" = "$mode" ]] || { connection_error "sandbox is not in $mode mode"; return 1; }
     rm -f -- "$connection_file" || return 1
     connection_file=""
     warn_low_inotify_watch_limit

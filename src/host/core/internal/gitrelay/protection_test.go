@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 func TestPathPolicy(t *testing.T) {

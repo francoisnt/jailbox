@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -111,6 +112,13 @@ class RelayCase:
 
     def value(self, *args):
         return self.sandbox(*args).stdout.strip()
+
+    def git_series(self, image):
+        version = self.value("git", "--version")
+        self.fixture.log(f"{image} sandbox: {version}")
+        match = re.match(r"git version (\d+)\.(\d+)(?:\.|\s|$)", version)
+        require(match is not None, f"could not parse sandbox Git version {version!r}")
+        return tuple(map(int, match.groups()))
 
     def server_refs(self):
         return tuple(
@@ -285,6 +293,14 @@ class RetainedRelay(RelayCase):
             "origin is not relayed",
         )
         self.git("config", "--local", "--get", "remote.obsolete.url")
+        require(self.git_series("Debian") < (2, 54), "Debian fixture needs Git older than 2.54")
+        hooks = self.git(
+            "config", "--local", "--get-regexp", r"^hook[.]jailbox-path-permissions", check=False
+        )
+        require(
+            hooks.returncode == 1 and not (hooks.stdout or hooks.stderr),
+            "older Git should have no jailbox permission hook configured",
+        )
         self.git("remote", "add", "personal", "/tmp/personal.git")
         self.shell("test ! -e host-only && test ! -e relay-setup/home.sh")
         require(
@@ -299,7 +315,7 @@ class RetainedRelay(RelayCase):
             self.shell('cat "$HOME/relay-marker"').stdout == "host-input",
             "untracked host setup was not run",
         )
-        self.refuse_sandbox(("sh", "-c", "printf x >> protected"), "Read-only file system")
+        self.refuse_sandbox(("sh", "-c", "printf x >> protected"), "Permission denied")
         self.shell(
             "test ! -e relay-hidden-file && test ! -e relay-hidden-dir && test ! -e relay-hidden-absent"
         )
@@ -356,7 +372,7 @@ class RetainedRelay(RelayCase):
         )
 
         # Preserve the original read-only publication test independently of
-        # mount enforcement: the relay must also check the commit's contents.
+        # local permission enforcement: the relay must also check the commit's contents.
         blob = self.shell("printf 'changed\\n' | git hash-object -w --stdin").stdout.strip()
         self.git("update-index", "--cacheinfo", f"100644,{blob},protected")
         self.git("commit", "-qm", "protected change")
@@ -501,13 +517,13 @@ class RetainedRelay(RelayCase):
         self.shell(
             "test ! -e relay-hidden-file && test ! -e relay-hidden-dir && test -f relay-hidden-absent"
         )
-        self.refuse_sandbox(("mkdir", "relay-hidden-dir"), "Read-only file system")
+        self.shell("mkdir relay-hidden-dir && rmdir relay-hidden-dir")
         require(
             self.shell('cat "$HOME/relay-marker"').stdout == "changed-host-input",
             "changed tracked host setup did not run",
         )
         self.refuse_sandbox(
-            ("sh", "-c", "printf x >> relay-tracked-setup/home.sh"), "Read-only file system"
+            ("sh", "-c", "printf x >> relay-tracked-setup/home.sh"), "Permission denied"
         )
         require(
             self.sandbox("cat", "relay-tracked-setup/home.sh").stdout == HOME_MARKER_SCRIPT,
@@ -527,7 +543,7 @@ class RetainedRelay(RelayCase):
         )
         self.shell("test ! -e host-only")
         self.shell("printf lane-work > lane/work && git add lane/work && git commit -qm lane-work")
-        self.refuse_sandbox(("sh", "-c", "printf x >> unstaged.txt"), "Read-only file system")
+        self.refuse_sandbox(("sh", "-c", "printf x >> unstaged.txt"), "Permission denied")
         held = self.value("git", "rev-parse", "HEAD")
         self.refuse_sandbox(
             ("git", "push", "origin", "relay:refs/heads/held"),
@@ -538,7 +554,7 @@ class RetainedRelay(RelayCase):
 
         write_file(self.project / "relay-host-policy", "[hostname]\nallow\n", 0o644)
         self.env = dict(self.hold, JAILBOX_CONFIG_HOST_COMMAND_POLICY="relay-host-policy")
-        for command in ("up", "up-maintain", "validate"):
+        for command in ("up", "validate"):
             self.refuse_launch(command, "HOST_COMMAND_POLICY requires an inactive Git relay")
         self.env = dict(self.hold, JAILBOX_CONFIG_GIT_RELAY="direct")
         self.cli("up", timeout=600)
@@ -550,7 +566,7 @@ class RetainedRelay(RelayCase):
         same_host(host, self.host_state())
         self.cli("stop")
 
-    def maintenance(self):
+    def advisory_permissions(self):
         self.env = self.update
         write_file(self.project / "protected", "updated upstream\n", 0o644)
         write_file(self.project / "protected-dir/file", "updated upstream directory\n", 0o644)
@@ -568,11 +584,16 @@ class RetainedRelay(RelayCase):
             "upstream update lost staged fixture work",
         )
         self.host("push", "origin", "main")
-        result = self.cli("up-maintain", timeout=600)
+        self.cli("up", timeout=600)
+        rules = self.value("cat", "/run/jailbox/path-policy.txt")
+        require("Agents: Do not edit protected files" in rules, "agent instruction missing")
+        require("Git relay: direct" in rules, "relay mode missing from rules")
         require(
-            "maintenance mode lifts project read-only mount protection"
-            in result.stdout + result.stderr,
-            "maintenance notice missing",
+            f"Host commit: {self.host('rev-parse', 'HEAD').stdout.strip()}" in rules,
+            "recorded host commit missing from rules",
+        )
+        self.refuse_sandbox(
+            ("chmod", "u+w", "/run/jailbox/path-policy.txt"), "Read-only file system"
         )
         self.shell(
             "test ! -e relay-hidden-file && test ! -e relay-hidden-dir && mkdir relay-hidden-dir && rmdir relay-hidden-dir"
@@ -581,68 +602,78 @@ class RetainedRelay(RelayCase):
         self.git("pull", "--ff-only", "origin", "main")
         require(
             self.value("cat", "protected") == "updated upstream",
-            "maintenance pull did not update protected file",
+            "advisory pull did not update protected file",
         )
         require(
             self.value("cat", "protected-dir/file") == "updated upstream directory",
-            "maintenance pull did not update protected directory",
+            "advisory pull did not update protected directory",
         )
         self.git("checkout", "HEAD~1", "--", "protected", "protected-dir")
         require(
             self.value("cat", "protected") == "host policy",
-            "maintenance checkout did not restore previous protected file",
+            "advisory checkout did not restore previous protected file",
         )
         require(
             self.value("cat", "protected-dir/file") == "original",
-            "maintenance checkout did not restore previous protected directory",
+            "advisory checkout did not restore previous protected directory",
         )
         self.git("reset", "--hard", "HEAD")
-        self.git("switch", "-c", "maintenance-rebase", "HEAD~1")
+        self.shell("chmod u+w protected && printf stash-work > protected")
+        self.git("stash", "push", "--", "protected")
+        self.git("stash", "pop")
+        require(self.value("cat", "protected") == "stash-work", "stash lost protected work")
+        self.git("restore", "--", "protected")
+        self.git("switch", "-c", "advisory-rebase", "HEAD~1")
         self.shell(
             "printf rebase > lane/rebase-file && git add lane/rebase-file && git commit -qm rebase"
         )
         self.git("rebase", "main")
         self.git("merge-base", "--is-ancestor", "main", "HEAD")
-        require(
-            self.value("cat", "lane/rebase-file") == "rebase", "maintenance rebase lost lane work"
-        )
-        self.git("switch", "-c", "maintenance-merge", "main~1")
+        require(self.value("cat", "lane/rebase-file") == "rebase", "advisory rebase lost lane work")
+        self.git("switch", "-c", "advisory-merge", "main~1")
         self.shell(
             "printf merge > lane/merge-file && git add lane/merge-file && git commit -qm merge"
         )
         self.git("merge", "--no-edit", "main")
         self.git("merge-base", "--is-ancestor", "main", "HEAD")
-        require(self.value("cat", "lane/merge-file") == "merge", "maintenance merge lost lane work")
+        require(self.value("cat", "lane/merge-file") == "merge", "advisory merge lost lane work")
         self.git("switch", "main")
-        self.git("switch", "-c", "maintenance-review")
+        self.git("switch", "-c", "advisory-review")
         self.shell(
-            "printf maintenance-review > review-file && git add review-file && git commit -qm review"
+            "printf advisory-review > review-file && git add review-file && git commit -qm review"
         )
-        self.refuse_sandbox(("git", "push", "origin", "maintenance-review"), "review-required path")
+        self.refuse_sandbox(("git", "push", "origin", "advisory-review"), "review-required path")
         review_tip = self.value("git", "rev-parse", "HEAD")
         self.git("switch", "main")
-        self.git("switch", "-c", "maintenance-protected")
+        self.git("switch", "-c", "advisory-protected")
         self.shell(
-            "printf maintenance-edit > protected && git add protected && git commit -qm protected-edit"
+            "chmod u+w protected && printf advisory-edit > protected && git add protected && git commit -qm protected-edit"
         )
-        self.refuse_sandbox(("git", "push", "origin", "maintenance-protected"), "read-only path")
+        self.refuse_sandbox(
+            ("git", "push", "origin", "advisory-protected"), "/run/jailbox/path-policy.txt"
+        )
         self.host("fetch", "origin")
         diagnostic = self.review_fetch()
         require(
             'requires review of "review-file"' in diagnostic,
-            "maintenance review diagnostic missing",
+            "advisory review diagnostic missing",
         )
         require(
-            'not serving branch "maintenance-protected"' in diagnostic
+            'not serving branch "advisory-protected"' in diagnostic
             and 'read-only path "protected"' in diagnostic,
-            "maintenance protected branch was not reported",
+            "advisory protected branch was not reported",
         )
-        require(
-            self.review_tip("maintenance-review") == review_tip, "maintenance review tip differs"
-        )
-        self.absent_review("maintenance-protected")
+        require(self.review_tip("advisory-review") == review_tip, "advisory review tip differs")
+        self.absent_review("advisory-protected")
 
         self.git("switch", "main")
+        self.shell("chmod u+w protected && chmod u-w lane/work")
+        self.cli("up", timeout=600)
+        self.shell("test ! -w protected && test -w lane/work")
+        require(
+            self.value("cat", "/run/jailbox/path-policy.txt") == rules,
+            "running reuse rewrote the launch rules",
+        )
         self.cli("stop")
         self.cli("up", timeout=600)
         require(
@@ -653,8 +684,8 @@ class RetainedRelay(RelayCase):
             self.value("cat", "protected-dir/file") == "updated upstream directory",
             "normal relaunch lost updated protected directory",
         )
-        self.refuse_sandbox(("sh", "-c", "printf x >> protected"), "Read-only file system")
-        self.refuse_sandbox(("sh", "-c", "printf x >> protected-dir/file"), "Read-only file system")
+        self.refuse_sandbox(("sh", "-c", "printf x >> protected"), "Permission denied")
+        self.refuse_sandbox(("sh", "-c", "printf x >> protected-dir/file"), "Permission denied")
         self.cli("stop")
         self.assert_hidden_host()
 
@@ -717,7 +748,7 @@ def exercise_retained(fixture):
             "tracked launch inputs, remote refresh, writable lanes and hold",
             case.hold_and_trusted_setup,
         ),
-        ("maintenance Git operations and restored protection", case.maintenance),
+        ("advisory permissions, Git operations and retained work", case.advisory_permissions),
         ("clean removes review registration and project state", case.clean),
     ):
         fixture.case(name, action)

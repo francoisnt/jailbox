@@ -117,12 +117,13 @@ missing=""
 # that can remain after stop or an interrupted clean.
 PROJECT_DIR="$project"
 initialize_project_names
+expected=$(config_digest_inventory)
 while IFS= read -r target; do
     case "$recorded" in
         *"${target%%:*} ${target#*:}"*) ;;
         *) missing="${missing:+$missing, }$target" ;;
     esac
-done < <(config_digest_inventory; printf 'volume:%s\n' "$VOLUME_NAME" "$MAINTENANCE_VOLUME_NAME")
+done <<< "$expected"$'\n'"volume:$VOLUME_NAME"
 if [ -z "$missing" ]; then
     pass "the ledger covers every resource a launch of the fixture can create"
 else

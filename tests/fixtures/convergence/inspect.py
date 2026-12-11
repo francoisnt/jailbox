@@ -77,9 +77,6 @@ def container(name, path):
         ids["GidMap"] = ["0:0:65536"]
     current_labels = labels(args)
     current_labels["jailbox.config-digest"] = path.read_text().removesuffix("\n")
-    mode = os.environ.get("CONVERGENCE_MODE")
-    if mode:
-        current_labels["jailbox.launch-mode"] = mode
     return {
         "Name": name,
         "Id": Path(f"{path}.id").read_text().strip(),

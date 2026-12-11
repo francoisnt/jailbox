@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 
 	"golang.org/x/sys/unix"
 )
@@ -42,11 +42,11 @@ func hostGit() string {
 
 // Run dispatches the private Git relay operations of the jailbox-core program.
 func Run(operation string, args []string) error {
-	originalUmask := unix.Umask(0077)
+	unix.Umask(0077)
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	count := map[string]int{
-		"git-mounts": 5, "git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
+		"git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
 		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0,
 	}
 	want, ok := count[operation]
@@ -54,11 +54,6 @@ func Run(operation string, args []string) error {
 		return errors.New("invalid Git relay operation or arguments")
 	}
 	switch operation {
-	case "git-mounts":
-		// Clone directories keep the caller's umask.
-		// The privately owned mount receipt is explicitly written as 0600.
-		unix.Umask(originalUmask)
-		return ResolveCloneMounts(args[0], args[1], args[2], args[3], args[4], os.Stdin, os.Stdout, os.Stderr)
 	case "git-detect":
 		result, err := Detect(ctx, args[0], args[1])
 		if err != nil {
@@ -88,10 +83,15 @@ func Run(operation string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return PrepareLaunch(ctx, args[0], args[1], args[2], LaunchSettings{
+		commit, err := PrepareLaunch(ctx, args[0], args[1], args[2], LaunchSettings{
 			Mode: mode, ProjectConfig: args[5] == "true", Allow: allow, ProjectID: args[3],
 			Container: args[6], SSHConfig: args[7], ServerDir: args[8], Core: args[9], Policy: declarations.PathPolicy,
 		}, os.Stderr)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Println(commit)
+		return err
 	case "git-transfer":
 		// Only the forwarding worker holds the write end. Its death or
 		// disconnect cancels the operation even during forced retirement.

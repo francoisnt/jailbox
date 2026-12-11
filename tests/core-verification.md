@@ -109,7 +109,7 @@ Containerfiles before masking and assert hidden contents, denied deletion and
 replacement, writable siblings, readable aliases, and unchanged host contents.
 These native-mask fixtures use the relay-off policy. The relay gate uses ignored
 host-only names, tests initial clone separation and ordinary filesystem access
-in normal and maintenance modes, and checks publication refusals and forwarding
+with both relay modes, and checks publication refusals and forwarding
 mode restrictions.
 
 ## Git relay coverage
@@ -126,11 +126,11 @@ HTTPS Git servers with test credentials. Its cases cover:
   policy, and hold-to-direct publication.
 - Host review of live and stopped branches, pruning, read-only review remotes,
   linked worktrees, remote-name collisions and missing review helpers.
-- Clone separation, trusted launch inputs, read-only mounts, writable lanes
+- Clone separation, trusted launch inputs, advisory file permissions, writable lanes
   and Git metadata, hidden-path revalidation, and forwarding incompatibility.
-- Publication and review policy in normal and maintenance modes, including
+- Publication and review policy in direct and hold modes, including
   exact host-reviewed commits and refusal to publish them to another remote;
-  maintenance Git operations and restored mounts.
+  ordinary Git operations and restored file permissions.
 - Large-transfer integrity, terminal cancellation and relay-client
   disconnection, with independent host-process termination checks.
 - Remote synchronization, reuse, resume, stop/relaunch, retained clone work,

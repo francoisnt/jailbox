@@ -271,9 +271,10 @@ documented security-model change:
   can write. Without the relay, the sandbox can modify the host repository's
   Git metadata; narrowly scoped host Git inspections for hidden-path
   validation are permitted but must not run configured programs.
-- Protected project paths are validated before launch. Ordinary read-only
-  mounts prevent accidental edits with the relay; maintenance lifts these
-  mounts only while preserving relay publication policy. Hidden declarations
+- Protected project paths are validated before launch. With the relay, file
+  permissions in the writable clone are advisory and only the relay enforces
+  publication. Enforced read-only mounts remain in use without the relay.
+  Hidden declarations
   reserve publication names with the relay, and mask existing paths only
   without it. Git launch and validation require hidden paths to be ignored
   and untracked in the host index and current committed tree. Relay path

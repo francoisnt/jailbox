@@ -44,7 +44,7 @@ source "$ROOT/src/public-api.sh"
 source "$ROOT/src/host/api-support.sh"
 initialize_public_api_lookups
 for command in "${CLI_FLAGS_WITHOUT_VALUES[@]}"; do
-    case "$command" in --no-editor|maintain|validate) continue ;; esac
+    case "$command" in --no-editor|validate) continue ;; esac
     status=0
     cli --config selected.conf "$command" > "$tmp/out" 2> "$tmp/error" || status=$?
     [[ "$status" = 2 ]]

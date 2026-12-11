@@ -15,7 +15,7 @@
 # no immutable security-relevant creation settings; its containment comes from
 # container mount and runtime policy applied at every launch.
 
-CONFIG_DIGEST_STREAM_VERSION="jailbox-config-digest-v1"
+CONFIG_DIGEST_STREAM_VERSION="jailbox-config-digest-v2"
 CONFIG_DIGEST_LABEL="jailbox.config-digest"
 
 # Array keys whose members are a set: reordering or repeating them expresses
@@ -170,7 +170,6 @@ config_digest_stream() {
     # Whether the relay applies decides the project mount, independently of
     # the configured mode: the host project can become a Git checkout.
     printf 'git-relay\t%s\n' "${GIT_RELAY_ACTIVE:-false}"
-    printf 'launch-mode\t%s\n' "${LAUNCH_MODE:-normal}"
     config_digest_containerfile_record "$mode"
 }
 

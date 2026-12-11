@@ -32,6 +32,7 @@ render_editor_settings() {
     # Cat is intentionally a checked producer, as in the existing writer.
     cat <<EOF_SETTINGS
 {
+  "files.readonlyFromPermissions": true,
   "remote.SSH.enableAgentForwarding": false,
   "remote.autoForwardPorts": false,
   "remote.SSH.configFile": $config_json$proxy_line

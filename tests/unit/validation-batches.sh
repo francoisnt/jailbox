@@ -18,7 +18,7 @@ payload_path=$PATH
 export PATH="$tmp/transport:$PATH"
 
 REMOTE_PATH='/project with spaces'
-PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
+PROJECT_PATH_POLICY_READY=true
 GIT_RELAY_ACTIVE=false
 EFFECTIVE_READONLY_PATHS=('policy with spaces' $'literal\\path\nnext')
 EGRESS_ALLOW=()

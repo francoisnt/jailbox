@@ -76,7 +76,7 @@ func (policy Classifier) rootClass() PathClass {
 	return ReadOnly
 }
 
-func (policy PathPolicy) Classifier() Classifier {
+func (policy PathPolicy) literalClassifier() Classifier {
 	rules := make([]Rule, 0, len(policy.Writable)+len(policy.Review)+len(policy.ReadOnly)+len(policy.Hidden))
 	for class, paths := range [...][]string{
 		Writable: policy.Writable, Review: policy.Review, ReadOnly: policy.ReadOnly, Hidden: policy.Hidden,
@@ -85,8 +85,12 @@ func (policy PathPolicy) Classifier() Classifier {
 			rules = append(rules, Rule{PathClass(class), path})
 		}
 	}
-	literal := Classifier{rootWritable: policy.RootWritable, rules: rules, anchors: slices.Clone(policy.Anchors)}
-	normalized := Classifier{rootWritable: policy.RootWritable, rules: slices.Clone(rules), anchors: slices.Clone(policy.Anchors)}
+	return Classifier{rootWritable: policy.RootWritable, rules: rules, anchors: slices.Clone(policy.Anchors)}
+}
+
+func (policy PathPolicy) Classifier() Classifier {
+	literal := policy.literalClassifier()
+	normalized := Classifier{rootWritable: policy.RootWritable, rules: slices.Clone(literal.rules), anchors: slices.Clone(policy.Anchors)}
 	for i := range normalized.rules {
 		key, ok := CanonicalPath(normalized.rules[i].Path)
 		if !ok {

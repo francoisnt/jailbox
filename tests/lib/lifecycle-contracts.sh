@@ -10,10 +10,10 @@ initialize_public_api_lookups
 # Launch uses each row's success/refusal expectation. Standalone stop and clean
 # cases must succeed, with their distinct retention and removal guarantees.
 declare -A LIFECYCLE_COMMAND_CONTRACTS=(
-    [up]=launch [up-maintain]=launch [stop]=stop [--clean]=clean
+    [up]=launch [stop]=stop [--clean]=clean
 )
 declare -A LIFECYCLE_FAULT_SCENARIOS=(
-    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding git-relay-new git-relay-existing git-relay-repair git-relay-resume' [up-maintain]='maintenance' [stop]='false true' [--clean]='false true git-relay'
+    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding git-relay-new git-relay-existing git-relay-repair git-relay-resume' [stop]='false true' [--clean]='false true git-relay'
 )
 # Long sweeps run as several jobs, possibly on different machines. Each piece
 # records its own trace and takes one contiguous share of the selected steps;
@@ -32,7 +32,7 @@ declare -A LIFECYCLE_FAULT_COVERED_BY=(
     [up:new-ephemeral]=up:none [stop:true]=stop:false
     [--clean:true]=--clean:false [--clean:false]=stop:false
     [up:resume]=- [up:plain-network]=- [up:home-setup]=- [up:host-forwarding]=-
-    [up-maintain:maintenance]=- [up:git-relay-new]=- [up:git-relay-existing]=- [up:git-relay-repair]=- [up:git-relay-resume]=- [--clean:git-relay]=-
+    [up:git-relay-new]=- [up:git-relay-existing]=- [up:git-relay-repair]=- [up:git-relay-resume]=- [--clean:git-relay]=-
 )
 
 validate_lifecycle_contracts() {
@@ -90,11 +90,6 @@ lifecycle_fault_piece_count() {
 lifecycle_fault_event_applies() {
     local command="$1" policy="$2" event="$3"
     case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}:$policy" in
-        launch:maintenance)
-            [[ "$event" = podman\ volume\ create\ * || "$event" = podman\ run\ *\ --cidfile\ * ||
-               "$event" = jailbox-core\ dev\ git-mounts\ prepare\ * || "$event" = jailbox-core\ dev\ git-mounts\ save\ * ||
-               "$event" = cp\ *home-setup || "$event" = ssh\ *jailbox-container*exec* || "$event" = mv\ *maintenance-home-setup-complete* ]]
-            ;;
         launch:git-relay-resume)
             [[ "$event" = jailbox-core\ dev\ retire\ * || "$event" = jailbox-core\ dev\ drain\ * ||
                 "$event" = jailbox-core\ dev\ republish\ * || "$event" = podman\ start\ * ||
@@ -105,7 +100,7 @@ lifecycle_fault_event_applies() {
         launch:host-forwarding) [[ "$event" = jailbox-core\ dev\ * ]] ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
             [[ "$event" = jailbox-core\ dev\ git-clone\ * || "$event" = jailbox-core\ dev\ git-prepare\ * ||
-                "$event" = jailbox-core\ dev\ git-mounts\ prepare\ * || "$event" = jailbox-core\ dev\ git-mounts\ save\ * ||
+                "$event" = jailbox-core\ dev\ path-policy-file\ * ||
                 "$event" = git\ *\ clone\ * || "$event" = git\ remote\ add\ jailbox\ jailbox::* || ( "$event" = mkdir\ * && "$event" = */git-relay ) ||
                 "$event" = podman\ run\ *\ --cidfile\ * || "$event" = ssh\ *'jailbox-container\ dev\ git-config' ]]
             ;;
@@ -140,17 +135,6 @@ lifecycle_fault_requirements() {
     [[ "$command" =~ ^-{0,2}[A-Za-z][A-Za-z0-9-]*$ ]] || return 1
     contract=${LIFECYCLE_COMMAND_CONTRACTS[$command]-}
     case "$contract:$policy" in
-        launch:maintenance)
-            requirements=(
-                'maintenance-home|1|^podman volume create .*maintenance-home$'
-                'mount-preparation|1|^jailbox-core dev git-mounts prepare '
-                'mount-receipt|1|^jailbox-core dev git-mounts save '
-                'development-container|1|^podman run .* --cidfile '
-                'staged-script|1|^cp .* /.*home-setup$'
-                'setup-execution|1|^ssh .*jailbox-container.*exec'
-                'maintenance-receipt|1|^mv .* /.*maintenance-home-setup-complete$'
-            )
-            ;;
         launch:git-relay-resume)
             requirements=(
                 'retirement|1|^jailbox-core dev retire '
@@ -178,8 +162,7 @@ lifecycle_fault_requirements() {
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
             requirements=(
                 'clone-preparation|1|^jailbox-core dev git-clone '
-                'mount-preparation|1|^jailbox-core dev git-mounts prepare '
-                'mount-receipt|1|^jailbox-core dev git-mounts save '
+                'rules-publication|1|^jailbox-core dev path-policy-file '
                 'relay-cache-and-registration|1|^jailbox-core dev git-prepare '
                 'post-registration-launch|1|^podman run .* --cidfile '
                 'sandbox-local-remote-configuration|1|^ssh .*jailbox-container\\ dev\\ git-config$'
@@ -233,6 +216,7 @@ lifecycle_fault_requirements() {
                 'ssh-authorization|1|^cp .*/server/authorized_keys$'
                 'ssh-private-permissions|1|^chmod 600 .*/server/authorized_keys$'
                 'ssh-public-permissions|1|^chmod 644 .*/server/ssh_host_ed25519_key[.]pub$'
+                'rules-publication|1|^jailbox-core dev path-policy-file '
                 'ssh-publication|1|^mv .*/[.]ssh-generation[.].* /.*ssh-generation$'
                 'ssh-staging-cleanup|1|^rm .*/[.]ssh-generation[.][^ /]+$'
                 'launch-write-probes|1|^ssh .*jailbox-container.*readiness.*launch$'
@@ -282,9 +266,6 @@ lifecycle_fault_requirements() {
 # cleanup also covers missing and unusual path types and a directory mode.
 lifecycle_row_case_applies() {
     local row="${1%.*}" command="${1##*.}"
-    # Ordinary rows use a shared checkout. Maintenance has a separate
-    # relay-backed trace with persistent-home and cleanup assertions.
-    [[ "$command" != up-maintain ]] || return 1
     case "$row" in
         ssh-missing|ssh-symlink|ssh-directory|ssh-fifo|ssh-parent-mode) return 0 ;;
         ssh-*)

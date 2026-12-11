@@ -82,7 +82,7 @@ if command -v sha256sum >/dev/null; then hash_tool=sha256sum; else hash_tool=sha
 ln -s "$(command -v "$hash_tool")" "$tmp/bin/$hash_tool"
 
 resources=("$TEST_PREFIX" "$TEST_PREFIX-proxy" "$TEST_PREFIX-net" \
-    "$TEST_PREFIX-net-internal" "$TEST_PREFIX-net-external" "$TEST_PREFIX-home" "$TEST_PREFIX-maintenance-home")
+    "$TEST_PREFIX-net-internal" "$TEST_PREFIX-net-external" "$TEST_PREFIX-home")
 # Exhaust every combination at the production status handler with an in-process
 # engine double. CLI cases below retain real dispatch, identity and tool lookup.
 (
@@ -98,8 +98,7 @@ resources=("$TEST_PREFIX" "$TEST_PREFIX-proxy" "$TEST_PREFIX-net" \
     require_command() { command -v "$1" >/dev/null; }
     initialize_project_names() {
         CONTAINER_NAME=$TEST_PREFIX PROXY_NAME=$TEST_PREFIX-proxy
-        NETWORK_NAME=$TEST_PREFIX-net VOLUME_NAME=$TEST_PREFIX-home NORMAL_VOLUME_NAME=$TEST_PREFIX-home
-        MAINTENANCE_VOLUME_NAME=$TEST_PREFIX-maintenance-home
+        NETWORK_NAME=$TEST_PREFIX-net VOLUME_NAME=$TEST_PREFIX-home
     }
     podman() { inventory_podman "$@"; }
     for ((mask=0; mask<(1 << ${#resources[@]}); mask++)); do

@@ -90,6 +90,25 @@ function runTask(task) {
     });
 }
 
+async function validateEditorPermissions(root) {
+    const open = async (name) => {
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(root, name)));
+        return vscode.window.showTextDocument(document);
+    };
+    const readonly = await open('editor-protected.txt');
+    const before = readonly.document.getText();
+    await readonly.edit(edit => edit.insert(new vscode.Position(0, 0), 'unexpected edit'));
+    if (readonly.document.getText() !== before || readonly.document.isDirty) {
+        throw new Error('protected file accepted an editor edit');
+    }
+    const writable = await open('editor-work.txt');
+    await writable.edit(edit => edit.insert(new vscode.Position(0, 0), 'editable '));
+    if (!writable.document.isDirty || !writable.document.getText().startsWith('editable ')) {
+        throw new Error('ordinary file did not accept an editor edit');
+    }
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+}
+
 // Exercise the editor's actual built-in Git extension, rather than a shell
 // task that happens to invoke Git. Only the dedicated relay fixture opts in.
 async function validateGit(root, runId) {
@@ -130,6 +149,7 @@ async function validateGit(root, runId) {
             fs.writeFileSync(file, 'editor Git fixture\n');
             await repo.add([file]);
             await repo.commit('Editor Git fixture');
+            await validateEditorPermissions(root);
             await repo.push('origin', 'editor-work', true);
             await repo.fetch('fork');
             await repo.status();
@@ -183,6 +203,7 @@ async function activate() {
     // Read effective settings through the real editor configuration API.
     const sshSettings = vscode.workspace.getConfiguration('remote.SSH');
     const settings = {
+        'files.readonlyFromPermissions': vscode.workspace.getConfiguration('files').get('readonlyFromPermissions'),
         'remote.SSH.configFile': sshSettings.get('configFile'),
         'remote.SSH.enableAgentForwarding': sshSettings.get('enableAgentForwarding'),
         'remote.autoForwardPorts': vscode.workspace.getConfiguration('remote').get('autoForwardPorts')

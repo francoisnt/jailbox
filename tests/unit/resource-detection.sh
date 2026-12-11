@@ -74,7 +74,7 @@ reject home_retention_policy
 reply=false producer_status=125
 reject home_retention_policy
 (
-    VOLUME_NAME=fixture-maintenance-home
+    VOLUME_NAME=fixture-other-home
     # shellcheck disable=SC2329 # Invoked indirectly through expect.
     podman() {
         [[ "$1:$2:$3" = volume:inspect:fixture-home ]] || fail 'explicit home lookup inspected the selected home'
@@ -83,7 +83,7 @@ reject home_retention_policy
     expect false home_retention_policy fixture-home
 )
 (
-    LAUNCH_MODE=maintenance VOLUME_NAME=fixture-maintenance-home
+    VOLUME_NAME=fixture-home
     RESOURCE_STATUS[volume:$VOLUME_NAME]=present
     RESOURCE_DETAIL[volume:$VOLUME_NAME]=true
     RESOURCE_STATE[volume:$VOLUME_NAME]=plain
@@ -94,7 +94,7 @@ reject home_retention_policy
     if grep -q orphaned "$tmp/err"; then fail 'failed container inspection was treated as absence'; fi
     RESOURCE_STATUS[container:$CONTAINER_NAME]=absent
     reject require_compatible_home
-    grep -Fq "and then 'jailbox up-maintain'" "$tmp/err" || fail 'orphaned maintenance home gave normal launch guidance'
+    grep -Fq "and then 'jailbox up'" "$tmp/err" || fail 'orphaned home omitted launch guidance'
 )
 # Negative control: a detector returning the wrong known state must fail the
 # independently specified expectation, not redefine the expected result.

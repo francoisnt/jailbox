@@ -39,15 +39,14 @@ unrestricted by default; choose additional restrictions to match your work.
   directory or jailbox runtime-state directory. Normal projects beneath the
   home directory remain supported.
 - Project access and publication follow the authoritative
-  [path-policy reference](path-policy.md). Read-only mounts prevent accidental
-  edits in a relay clone; the relay checks committed changes independently
-  of runtime mounts.
+  [path-policy reference](path-policy.md). With the relay, the whole clone is
+  mounted writable. Advisory permissions help prevent accidental edits.
+  File owners and some tools can override them, and Git can replace files.
+  The relay alone enforces publication. Without the relay, project mounts
+  enforce read-only rules.
 - Launch configuration and selected inputs always come from the trusted host
   checkout, not writable clone files. The selected home setup script runs
   from a separate read-only runtime location.
-- Maintenance mode requires an active relay and a separate temporary home.
-  It lifts ordinary project mounts but not publication controls, network
-  restrictions, or container hardening.
 - Without the relay, unsupported masking fails creation without retrying
   with weaker protection. Project mounts
   use private propagation.

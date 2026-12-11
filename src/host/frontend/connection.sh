@@ -10,7 +10,6 @@ validate_connection_value() {
     local name=$1 value=$2 octet LC_ALL=C
     [[ ! "$value" =~ [$'\x01'-$'\x1f'$'\x7f'] ]] || return 1
     case "$name" in
-        mode) [[ "$value" = normal || "$value" = maintenance ]] ;;
         ssh_config|remote_path) [[ "$value" == /* && "$value" != / ]] ;;
         ssh_host) [[ "$value" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ;;
         project_id) [[ "$value" =~ ^[0-9a-f]{12}$ ]] ;;
@@ -32,7 +31,7 @@ validate_connection_value() {
 # Read NUL framing directly, publishing only a complete validated result.
 parse_connection_records() {
     local file=$1 record name value index=0 LC_ALL=C
-    local -a required=(ssh_config ssh_host remote_path project_id proxy_url mode)
+    local -a required=(ssh_config ssh_host remote_path project_id proxy_url)
     local -A seen=() parsed=()
     EDITOR_CONNECTION=()
     while :; do

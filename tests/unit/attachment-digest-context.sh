@@ -45,13 +45,9 @@ printf 'PASS: attachment digest context exposes declared names in order, never v
 # fails under conditional invocation. No caller continuation may report success.
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-for mode in normal maintenance; do
-    expected_command='jailbox up'
-    [[ "$mode" != maintenance ]] || expected_command='jailbox up-maintain'
     for context_status in 0 1; do
         status=0
         (
-            LAUNCH_MODE=$mode
             CONFIG_DIGEST=$(printf '%064d' 1)
             CONFIG_DIGEST_LABEL_ARGS=(--label fixture)
             VOLUME_NAME=fixture-home
@@ -64,8 +60,7 @@ for mode in normal maintenance; do
         ) > "$tmp/out" 2> "$tmp/err" || status=$?
         [[ "$status" = 1 && ! -s "$tmp/out" ]] || fail 'context helper changed refusal status or allowed continuation'
         IFS= read -r first < "$tmp/err"
-        [[ "$first" = 'Error: refusing to reuse project resources'* && "$first" = *"Run 'jailbox stop' and then '$expected_command'"* ]] || fail 'required refusal and mode-specific recovery did not come first'
+        [[ "$first" = 'Error: refusing to reuse project resources'* && "$first" = *"Run 'jailbox stop' and then 'jailbox up'"* ]] || fail 'required refusal and recovery did not come first'
         [[ $(tail -n 1 "$tmp/err") = 'advisory context' ]] || fail 'context was not attempted after the refusal'
-    done
 done
 printf 'PASS: digest refusal precedes advisory context and survives its failure\n'

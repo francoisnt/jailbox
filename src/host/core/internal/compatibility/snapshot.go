@@ -55,16 +55,9 @@ func facts(out io.Writer, state snapshot, external string) error {
 		if err != nil {
 			result = "failed"
 		} else if ctr != nil {
-			mode, hash, lifecycle := "invalid", "unreadable", "unreadable"
+			hash, lifecycle := "unreadable", "unreadable"
 			if ctr.Config != nil && ctr.Config.Labels.Set {
-				labels := ctr.Config.Labels.Value
-				switch labels["jailbox.launch-mode"] {
-				case "", "normal":
-					mode = "normal"
-				case "maintenance":
-					mode = "maintenance"
-				}
-				hash = digestLabel(labels)
+				hash = digestLabel(ctr.Config.Labels.Value)
 			}
 			if ctr.State != nil && ctr.State.Status != "" && !strings.ContainsAny(ctr.State.Status, "\n\r\t\x00") {
 				lifecycle = ctr.State.Status
@@ -75,7 +68,7 @@ func facts(out io.Writer, state snapshot, external string) error {
 					address = endpoint.Gateway
 				}
 			}
-			result = strings.Join([]string{"present", mode, hash, lifecycle, address}, "\t")
+			result = strings.Join([]string{"present", hash, lifecycle, address}, "\t")
 		}
 		if _, err := fmt.Fprintf(out, "container:%s\t%s\n", name, result); err != nil {
 			return err
@@ -267,7 +260,7 @@ func networkMembers(ctx context.Context, engine podman.Engine, names []string) (
 
 func Run(ctx context.Context, operation string, args []string, in io.Reader, out io.Writer) error {
 	if operation == "observe-project" {
-		if len(args) != 3 && len(args) != 5 {
+		if len(args) != 3 && len(args) != 4 {
 			return errors.New("invalid project observation arguments")
 		}
 		networks := []string{args[2], args[2] + "-internal", args[2] + "-external"}

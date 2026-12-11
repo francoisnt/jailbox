@@ -228,6 +228,15 @@ install_runtime_tree /tmp/jailbox-container/runtime/lib /usr/local/lib 0644
 install_runtime_tree /tmp/jailbox-container/program /usr/local/lib/jailbox 0755
 /usr/local/lib/jailbox/jailbox-container "${1:?missing jailbox version}" version
 
+# Keep the image's Git for relay setup and permission reconciliation.
+image_git=$(command -v git) || exit 1
+case "$image_git" in
+    /*) ;;
+    *) echo 'Error: cannot locate the image Git executable' >&2; exit 1 ;;
+esac
+printf '%s\n' "$image_git" > /usr/local/lib/jailbox/image-git-path
+chmod 0644 /usr/local/lib/jailbox/image-git-path
+
 # Reapply the prefix after the distribution's login profile sets its PATH.
 profile=/etc/profile.d/jailbox-forward-path.sh
 if [ -L "$profile" ] || [ -d "$profile" ]; then

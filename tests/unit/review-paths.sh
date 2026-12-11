@@ -1,6 +1,5 @@
 #!/bin/bash
-# Trusted declarations and actual clone mount sources are validated separately;
-# publication is independent of clone file types.
+# Relay publication declarations are independent of clone paths and types.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=tests/lib/core.sh
@@ -27,112 +26,37 @@ set_config_array REVIEW_REQUIRED_PATHS open/protected/edit clone-only-review rev
 set_config_array PROTECTION_ANCHORS open/host-only.conf
 initialize_dev_image_state
 finalize_project_path_policy
-normal_policy=$RELAY_POLICY_RECORDS
-DEV_IMAGE=fixture
-normal_digest=$(config_digest_value launch)
-reject_unready_inventory() {
-    [[ "$PROJECT_PATH_POLICY_READY" = true && "$PROJECT_MOUNT_INVENTORY_READY" = false ]]
-    [[ -z "${EFFECTIVE_READONLY_PATHS[*]-}" && -z "${EFFECTIVE_WRITABLE_PATHS[*]-}" ]]
-    local consumer
-    for consumer in validate_development_mounts validate_running_development; do
-        if "$consumer" > "$fixture/output" 2> "$fixture/diagnostic"; then return 1; fi
-        grep -Fq 'project mount inventory has not been established' "$fixture/diagnostic" || return 1
-    done
-}
-reject_unready_inventory
-clone_mount_records prepare > /dev/null 2> "$fixture/warnings"
-reject_unready_inventory
-grep -Fq "'open/neither' is absent from both checkouts" "$fixture/warnings"
-[[ -d "$clone/open/protected/lane" ]]
-for path in open/host-only.conf open/host-only-ro open/neither open/protected/unknown review-missing; do
-    [[ ! -e "$clone/$path" ]]
-done
-resolve_clone_mounts save
-assert_project_mount_inventory_ready
-[[ "${EFFECTIVE_READONLY_PATHS[*]}" = 'open/clone-only-ro open/protected' ]]
-[[ "${EFFECTIVE_WRITABLE_PATHS[*]}" = '.git clone-only-review open open/protected/edit open/protected/lane' ]]
-grep -Fxq $'anchor\topen/host-only.conf' <<< "$normal_policy"
-grep -Fxq $'ro\topen/neither' <<< "$normal_policy"
-grep -Fxq $'review\treview-missing' <<< "$normal_policy"
-validate_ssh_file "$SSH_GENERATION_DIR/project-mounts" 600 file
-# A missing source is still protected by name, but attachment uses the mount
-# inventory made at the original launch.
-: > "$clone/open/neither"
-finalize_project_path_policy
-reject_unready_inventory
-resolve_clone_mounts restore
-assert_project_mount_inventory_ready
-[[ "${EFFECTIVE_READONLY_PATHS[*]}" = 'open/clone-only-ro open/protected' ]]
-LAUNCH_MODE=maintenance
-finalize_project_path_policy
-reject_unready_inventory
-resolve_clone_mounts save
-assert_project_mount_inventory_ready
-[[ "$PROJECT_ROOT_WRITABLE" = true && -z "${EFFECTIVE_READONLY_PATHS[*]-}" && -z "${EFFECTIVE_WRITABLE_PATHS[*]-}" ]]
-[[ "$RELAY_POLICY_RECORDS" = "$normal_policy" ]]
-[[ $(config_digest_value launch) != "$normal_digest" ]]
-LAUNCH_MODE=normal
+[[ "$PROJECT_ROOT_WRITABLE" = true && -z "${EFFECTIVE_READONLY_PATHS[*]-}${EFFECTIVE_WRITABLE_PATHS[*]-}" ]]
+grep -Fxq $'anchor\topen/host-only.conf' <<< "$RELAY_POLICY_RECORDS"
+grep -Fxq $'ro\topen/neither' <<< "$RELAY_POLICY_RECORDS"
+grep -Fxq $'review\treview-missing' <<< "$RELAY_POLICY_RECORDS"
+[[ ! -e "$clone/open/protected/lane" ]]
 if (GIT_RELAY_ACTIVE=false; finalize_project_path_policy) > "$fixture/error" 2>&1; then
     printf 'FAIL: missing explicit host path accepted without relay\n' >&2
     exit 1
 fi
 grep -q 'path does not exist' "$fixture/error"
-printf 'PASS: review mounts, absent paths, launch inventory, and mode-independent publication\n'
+printf 'PASS: single clone mount and publication declarations for absent paths\n'
 
-# The Bash bridge must not publish partial helper output on failure.
+# The policy file and diagnostics use the trusted declarations and recorded
+# launch metadata even when the clone contains a different file.
 (
-    assert_project_mount_inventory_ready
-    # shellcheck disable=SC2329 # Inject a failed private helper.
-    core_tool() { printf 'root\ttrue\nro\tpartial\n'; return 42; }
-    if resolve_clone_mounts save; then
-        printf 'FAIL: failed mount helper accepted\n' >&2
+    CONFIG_DIGEST=$(printf '%064d' 1)
+    CONFIG_DIGEST_LABEL_ARGS=(--label fixture)
+    GIT_RELAY=hold RELAY_LAUNCH_COMMIT=$(printf '%040d' 2)
+    publish_runtime_path_policy 2> "$fixture/warnings"
+    rulefile="$SSH_GENERATION_DIR/path-policy/path-policy.txt"
+    validate_ssh_file "$rulefile" 444 file
+    grep -Fxq "Configuration digest: $CONFIG_DIGEST" "$rulefile"
+    grep -Fxq "Host commit: $RELAY_LAUNCH_COMMIT" "$rulefile"
+    grep -Fxq $'ro\topen/neither' "$rulefile"
+    grep -Fq '"open/neither" is absent from both checkouts' "$fixture/warnings"
+    if publish_runtime_path_policy >/dev/null 2>&1; then
+        printf 'FAIL: overwrote the rules of a published launch\n' >&2
         exit 1
     fi
-    reject_unready_inventory
 )
-printf 'PASS: mount bridge invalidates the inventory on helper failure\n'
-
-for bad_mount_records in $'root\tfalse' $'ro\tpath' $'root\ttrue\nroot\ttrue' \
-    $'root\ttrue\nunknown\tpath' $'root\ttrue\nro\t'; do
-    (
-        assert_project_mount_inventory_ready
-        # shellcheck disable=SC2329 # Inject malformed successful helper output.
-        core_tool() { printf '%s\n' "$bad_mount_records"; }
-        if resolve_clone_mounts save > "$fixture/output" 2> "$fixture/error"; then
-            printf 'FAIL: malformed clone mount inventory accepted\n' >&2
-            exit 1
-        fi
-        grep -Fxq 'Error: invalid clone mount inventory returned by jailbox-core' "$fixture/error"
-        [[ ! -s "$fixture/output" ]]
-        reject_unready_inventory
-    )
-done
-printf 'PASS: malformed clone mount inventories provide a diagnostic and remain unready\n'
-
-# A missing host setup filename is relevant only to a shared-project bind,
-# never to an established clone mount. Check the validation payload boundary.
-(
-    apply_config_defaults
-    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
-    PROJECT_ROOT_WRITABLE=true
-    EFFECTIVE_READONLY_PATHS=(setup)
-    EFFECTIVE_WRITABLE_PATHS=() EFFECTIVE_HIDDEN_PATHS=()
-    HOME_SETUP_SCRIPT=setup
-    core_tool() {
-        [[ "$1" = readiness && "$4" = session ]] || return 99
-        printf '%s\n' "${@:7}" > "$fixture/session"
-        printf 'ok\n'
-    }
-    for relay in true false; do
-        GIT_RELAY_ACTIVE=$relay
-        local_required=2
-        [[ "$relay" != false ]] || local_required=1
-        validate_development_session full
-        printf -v expected '%s\n' full "$REMOTE_PATH" '' true 0 0 "$local_required" / "$REMOTE_PATH/setup"
-        [[ $(cat "$fixture/session")$'\n' = "$expected" ]]
-    done
-)
-printf 'PASS: setup mount readiness follows the selected working tree\n'
+printf 'PASS: launch rule file, metadata, and absent path warning\n'
 
 # Exercise file-policy composition and the real core mount builder together.
 # Anchors outside the writable lane inherit the read-only root, unless the
@@ -163,20 +87,15 @@ for reviewed in false true; do
         initialize_dev_image_state
         PROJECT_ROOT_WRITABLE=true
         build_project_mounts
-        [[ "$PROJECT_ROOT_WRITABLE" = false ]]
-        expected_mounts=(-v "$clone/.git:$REMOTE_PATH/.git:Z,rw,rprivate")
+        [[ "$PROJECT_ROOT_WRITABLE" = true && -z "${PROJECT_MOUNTS[*]-}" ]]
         expected_policy=$'root\tfalse\nrw\t.git'
         if [[ "$reviewed" = true ]]; then
-            expected_mounts+=(-v "$clone/jailbox.conf:$REMOTE_PATH/jailbox.conf:Z,rw,rprivate")
             expected_policy+=$'\nreview\tjailbox.conf'
         fi
-        expected_mounts+=(-v "$clone/open:$REMOTE_PATH/open:Z,rw,rprivate")
         expected_policy+=$'\nrw\topen'
         if [[ "$reviewed" = true ]]; then
-            expected_mounts+=(-v "$clone/selected.conf:$REMOTE_PATH/selected.conf:Z,rw,rprivate")
             expected_policy+=$'\nreview\tselected.conf'
         fi
-        [[ $(printf '%s\n' "${PROJECT_MOUNTS[@]}") = "$(printf '%s\n' "${expected_mounts[@]}")" ]]
         expected_policy+=$'\nanchor\tjailbox.conf\nanchor\tselected.conf'
         [[ $(LC_ALL=C sort <<< "$RELAY_POLICY_RECORDS") = "$(LC_ALL=C sort <<< "$expected_policy")" ]]
     )

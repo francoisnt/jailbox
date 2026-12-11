@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 type pushCommand struct {
@@ -232,7 +232,7 @@ func protectionReason(violations []Violation) string {
 	if len(violations) > len(reasons) {
 		reasons = append(reasons, fmt.Sprintf("and %d more protected changes", len(violations)-len(reasons)))
 	}
-	return strings.Join(reasons, "; ")
+	return strings.Join(reasons, "; ") + ". See " + pathpolicy.RulesFile + " in the sandbox"
 }
 
 // destinationTips lists the commits the mirror's refs point at, peeling tags.

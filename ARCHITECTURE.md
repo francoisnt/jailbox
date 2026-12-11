@@ -171,13 +171,13 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Project bind mount | Exposes the sandbox clone at `/home/jailbox/project`, or the host project when relay is inactive | Writes affect the mounted working tree |
 | Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
 | Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories; retain last checked review branches after `stop` |
-| Protected path overlays | Enforce ordinary filesystem access rules independently of relay publication | Applied over the project mount on each container creation |
+| Project path rules | Enforced mounts on the host project or advisory file permissions in the relay clone | The launch rules are mounted read-only at `/run/jailbox/path-policy.txt` until the container is removed |
 | Host runtime state | Holds SSH credentials/configuration and other project state outside the checkout | SSH generation follows the container; full cleanup removes project state |
 | Derived images | Cache built development, wrapper, and proxy images | Retained by `stop`; exact derived names removed by `--clean` |
 
 With the relay, launch inputs still come from the original host project.
-Other project-path mounts use the sandbox clone. The clone contains only
-committed host work at creation; subsequent host commits reach it through Git
+The sandbox works in one writable clone mount with advisory file permissions.
+The clone contains only committed host work at creation; subsequent host commits reach it through Git
 remotes. Host review import is explicit, not a live working-tree sync.
 
 The project ID is the first 12 lowercase hexadecimal characters of a SHA-256
@@ -219,7 +219,7 @@ In the frontend, the human workflow is:
    not runtime version limits.
 4. Compose machine policy from the file: add required editor download hosts
    only when filtering is enabled, and add the default and selected in-project
-   configuration paths to read-only protection. Remove repeated identical
+   configuration paths as automatic protection anchors. Remove repeated identical
    entries while retaining first occurrences.
 5. Remove inherited `JAILBOX_CONFIG_*` variables from the child environment,
    insert the composed policy, and preserve unrelated environment entries.
@@ -670,7 +670,7 @@ version policy are described in the [automation guide](docs/automation.md#versio
 | Term | Meaning here |
 |---|---|
 | Allowlist | Domain names the HTTP(S) proxy permits when filtering is enabled |
-| Anchor | A consumed project input added to read-only protection so sandbox code cannot rewrite it |
+| Anchor | A path that requires host review for publication when otherwise writable. Without the relay, anchors are mounted read-only. |
 | Attachment | Connecting to an existing validated running sandbox without lifecycle repair |
 | Bootstrap hosts | Editor download destinations added by the frontend to an enabled allowlist |
 | Canonical path | The resolved physical path used for identity or trusted input selection |

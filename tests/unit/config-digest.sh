@@ -124,7 +124,7 @@ VECTOR_ENV=(
 # record ends with a newline; an empty scalar keeps its separator so the empty
 # value stays an explicit field.
 expected_stream=$(printf '%s\n' \
-    'jailbox-config-digest-v1' \
+    'jailbox-config-digest-v2' \
     $'jailbox-version\t1.2.3' \
     $'scalar\tDEV_IMAGE\texample.invalid/dev:tag' \
     $'scalar\tDEV_CONTAINERFILE\t' \
@@ -151,7 +151,6 @@ expected_stream=$(printf '%s\n' \
     $'array\tHIDDEN_PATHS\t0' \
     $'array\tGIT_RELAY_ALLOW\t0' \
     $'git-relay\tfalse' \
-    $'launch-mode\tnormal' \
     $'containerfile\tnone')
 
 assert_eq "canonical stream is byte-exact" \
@@ -160,7 +159,7 @@ assert_eq "canonical stream is byte-exact" \
 # Golden digest for the stream above. Regenerate it deliberately whenever the
 # digest inputs or encoding change; a change here is an ordinary within-release
 # digest change, not a compatibility break, because the exact version is hashed.
-GOLDEN_DIGEST="bb064c947343ae56ab64108e5feb0c0c54ff57d64fa51668f03212260c6a3fbf"
+GOLDEN_DIGEST="ff76e139e627cb73b5b7dc901e3695633ae20dd953261b12ac184667b31756fb"
 assert_eq "golden digest vector" \
     "$GOLDEN_DIGEST" "$(digest_of "$VECTOR_DIR" launch "${VECTOR_ENV[@]}")"
 
@@ -542,10 +541,9 @@ run_compatibility_gate() {
         CONTAINER_NAME="jailbox-gate"
         PROXY_NAME="jailbox-gate-proxy"
         NETWORK_NAME="jailbox-gate-net"
+        VOLUME_NAME="jailbox-gate-home"
         CONFIG_DIGEST="$GATE_DIGEST"
         CONFIG_DIGEST_LABEL_ARGS=(--label "$CONFIG_DIGEST_LABEL=$CONFIG_DIGEST")
-        NORMAL_VOLUME_NAME=jailbox-gate-home
-        MAINTENANCE_VOLUME_NAME=jailbox-gate-maintenance-home
         refresh_compatibility_observation
         require_compatible_project_resources
     ) 2>&1

@@ -193,39 +193,25 @@ printf '16 15 0:1 /secret /project/a/b/c/d/hidden/child ro - ext4 /dev/root rw\n
     fail 'mask checker accepted descendant overlay'
 printf 'PASS: path precedence, duplicate identity, alternating overlays and failed policy publication\n'
 
-# A relay cannot synchronize a protected Git configuration, and must not
-# create relay state before refusing it. Plain mounts keep the old policy.
+
+# Clone metadata is exempt from local permissions without weakening the
+# publication declaration. Relay-off mounts still protect the same name.
 mkdir -p "$PROJECT_DIR/.git"
 : > "$PROJECT_DIR/.git/config"
 for protected in .git .git/config; do
-    if (
-        GIT_RELAY_ACTIVE=true GIT_RELAY_DIR="$fixture/relay"
+    (
         apply_config_defaults
         READONLY_PATHS=("$protected")
-        finalize_project_path_policy
-    ) > "$fixture/diagnostic" 2>&1; then
-        fail "relay accepted read-only $protected"
-    fi
-    grep -Fq 'Git relay needs writable clone .git/config' "$fixture/diagnostic"
-    [[ ! -e "$fixture/relay" ]] || fail 'protected configuration reached relay preparation'
-    (
+        SELECTED_DEV_CONTAINERFILE_INPUT=""
         GIT_RELAY_ACTIVE=true
-        apply_config_defaults
-        HIDDEN_PATHS=("$protected")
-        # Hidden tracking validation is a separate launch-input check; the
-        # hidden publication declaration itself must not mask clone metadata.
         finalize_project_path_policy
-        [[ -z "${EFFECTIVE_HIDDEN_PATHS[*]-}" ]]
-        grep -Fxq "hidden"$'\t'"$protected" <<< "$RELAY_POLICY_RECORDS"
+        [[ "$PROJECT_ROOT_WRITABLE" = true && -z "${EFFECTIVE_READONLY_PATHS[*]-}" ]]
+        grep -Fxq "ro"$'\t'"$protected" <<< "$RELAY_POLICY_RECORDS"
+        GIT_RELAY_ACTIVE=false
+        finalize_project_path_policy
+        [[ "${EFFECTIVE_READONLY_PATHS[*]}" = "$protected" ]]
     )
 done
-
-(
-    GIT_RELAY_ACTIVE=false EFFECTIVE_READONLY_PATHS=(.git/config)
-    prepare_git_relay
-    sync_git_relay_config
-)
-printf 'PASS: relay refuses explicit Git config protection without changing plain-mount policy\n'
 
 # New public arrays require an explicit path-policy decision, just as they
 # require a digest and frontend composition decision.

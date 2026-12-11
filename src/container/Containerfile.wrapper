@@ -14,6 +14,7 @@ RUN : "$JAILBOX_INSTALL_CACHE_BUST" && sh /tmp/jailbox-container/setup.sh "$JAIL
 
 # The prefix is under the immutable SSH bind. Disabled sessions have no
 # directory there, including for programs started directly with podman exec.
+ENV JAILBOX_RUNTIME_VERSION=$JAILBOX_VERSION
 ENV PATH="/run/jailbox-sshd/host-commands:${PATH}"
 USER jailbox
 EXPOSE 2222

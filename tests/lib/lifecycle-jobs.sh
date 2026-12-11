@@ -74,7 +74,6 @@ lifecycle_select_sample() {
         ((count < limit)) || break
         printf '%s|%s|%s|%s\n' "$job" "$kind" "$key" "$rest" >> "$run/sample-catalog" || return 1
         for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
-            [[ "$command" != up-maintain ]] || continue # Historical normal-mode benchmark.
             ((count < limit)) || break
             printf '%s.%s\n' "$key" "$command" >> "$run/expected-fixed" || return 1
             count=$((count + 1))
@@ -182,7 +181,6 @@ lifecycle_fixed_cases() {
     for policy in false true; do
         for missing in false true; do printf 'failed-resume.%s.missing-proxy-%s\n' "$policy" "$missing"; done
         for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
-            [[ "$command" != up-maintain ]] || continue
             printf 'home-inspection.%s.%s\n' "$policy" "$command"
         done
     done

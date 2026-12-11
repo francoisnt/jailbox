@@ -81,7 +81,7 @@ with_valid_launch_state() {
     REMOTE_PATH="/home/jailbox/project"
     CONFIG_DIGEST="$TEST_CONFIG_DIGEST"
     CONFIG_DIGEST_LABEL_ARGS=(--label "$CONFIG_DIGEST_LABEL=$TEST_CONFIG_DIGEST")
-    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
+    PROJECT_PATH_POLICY_READY=true
     mkdir -p "$SSHD_RUNTIME_DIR" "$PROJECT_DIR"
     : > "$SSHD_RUNTIME_DIR/authorized_keys"
 }
@@ -103,8 +103,8 @@ test_container_launch_preconditions() {
     else
         fail "complete container launch state accepted"
     fi
-    PROJECT_MOUNT_INVENTORY_READY=false
-    assert_launch_state_rejects "missing mount inventory rejected" "project mount inventory has not been established"
+    PROJECT_PATH_POLICY_READY=false
+    assert_launch_state_rejects "missing path policy rejected" "project path policy has not been finalized"
     with_valid_launch_state
     EFFECTIVE_READONLY_PATHS=(fixture)
     assert_launch_state_rejects "missing assembled mounts rejected" "assembled project mount arguments"
@@ -176,6 +176,7 @@ test_resource_limit_flags() {
     assert_argv_line "default memory flag byte-identical" "$argv_file" "--memory=4g"
     assert_argv_line "default cpu flag byte-identical" "$argv_file" "--cpus=2"
     assert_argv_line "default pids flag byte-identical" "$argv_file" "--pids-limit=256"
+    assert_argv_line "path policy mount is read-only" "$argv_file" "$SSH_GENERATION_DIR/path-policy:/run/jailbox:ro,Z"
     assert_argv_line "authentication mount is read-only" "$argv_file" "$SSHD_RUNTIME_DIR:/run/jailbox-sshd:ro,Z"
     assert_argv_line "daemon state uses managed-user tmpfs" "$argv_file" \
         "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true"
@@ -248,7 +249,7 @@ test_resource_limit_flags() {
 }
 
 test_initialize_container_runtime_state_clears_outputs() {
-    PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
+    PROJECT_PATH_POLICY_READY=true
     READONLY_PATHS=(stale)
     EFFECTIVE_READONLY_PATHS=(stale)
     PROJECT_MOUNTS=(stale)
@@ -260,7 +261,6 @@ test_initialize_container_runtime_state_clears_outputs() {
 
     initialize_container_runtime_state
     [[ "$PROJECT_PATH_POLICY_READY" = false ]] || fail 'policy readiness was not cleared'
-    [[ "$PROJECT_MOUNT_INVENTORY_READY" = false ]] || fail 'mount inventory readiness was not cleared'
     [[ -z ${HIDDEN_MASK_OPTIONS[*]-} ]] || fail 'hidden mask state was not cleared'
 
     if [[ "${READONLY_PATHS[*]}" = stale && "${#EFFECTIVE_READONLY_PATHS[@]}" -eq 0 && \

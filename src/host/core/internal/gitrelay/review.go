@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 const checkedMarker = "jailbox-checked"

@@ -7,18 +7,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/francoisnt/jailbox/container/internal/imagegit"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
 const managedKey = "jailbox.relayremote"
 
-// Run uses the package-installed Git, never a host-command forwarding wrapper.
+// Run uses the image Git. Relay sessions never have host-command wrappers.
 func Run() error {
 	data, err := os.ReadFile(filepath.Join("/run/jailbox-sshd", forwardproto.RelayRemotesFile))
 	if err != nil {
@@ -32,7 +33,11 @@ func Run() error {
 	for _, name := range encoded {
 		names = append(names, string(name))
 	}
-	return syncConfig("/usr/bin/git", forwardproto.Project, names)
+	git, err := imagegit.Path()
+	if err != nil {
+		return err
+	}
+	return syncConfig(git, forwardproto.Project, names, os.Stderr)
 }
 
 func validName(name string) bool {
@@ -47,7 +52,7 @@ func relayURL(name string) string {
 // Stage edits with native Git, then publish the complete config at once.
 // Launch runs this before forwarding, home setup or editors start, so a
 // failed edit cannot leave half a remote list in a retained clone.
-func syncConfig(git, project string, names []string) (err error) {
+func syncConfig(git, project string, names []string, diagnostics io.Writer) (err error) {
 	dir := filepath.Join(project, ".git")
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return errors.New("sandbox clone needs a real .git directory")
@@ -88,12 +93,7 @@ func syncConfig(git, project string, names []string) (err error) {
 		return err
 	}
 	run := func(args ...string) ([]byte, error) {
-		cmd := exec.Command(git, append([]string{"config", "--file", staged, "--no-includes"}, args...)...)
-		for _, entry := range os.Environ() {
-			if !strings.HasPrefix(entry, "GIT_") {
-				cmd.Env = append(cmd.Env, entry)
-			}
-		}
+		cmd := imagegit.Command(git, append([]string{"config", "--file", staged, "--no-includes"}, args...)...)
 		return cmd.Output()
 	}
 	edit := func(args ...string) error {
@@ -108,7 +108,8 @@ func syncConfig(git, project string, names []string) (err error) {
 	}
 	sections := make(map[string]bool)
 	hasMarker := false
-	for _, key := range strings.Split(string(keys), "\x00") {
+	localKeys := strings.Split(string(keys), "\x00")
+	for _, key := range localKeys {
 		if key == managedKey {
 			hasMarker = true
 		}
@@ -157,6 +158,9 @@ func syncConfig(git, project string, names []string) (err error) {
 		}
 	}
 	if err := edit("--replace-all", "protocol.ext.allow", "always"); err != nil {
+		return err
+	}
+	if err := syncPermissionsHook(git, project, names, localKeys, run, edit, diagnostics); err != nil {
 		return err
 	}
 	if err := os.Chmod(staged, info.Mode().Perm()); err != nil {

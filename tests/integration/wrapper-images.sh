@@ -290,9 +290,13 @@ run_case() {
     # .git/hooks get read-only overlays below; Dockerfile and .github/workflows
     # are deliberately listed as protected but left writable.
     project_dir=$(mktemp -d)
+    git -c init.templateDir= init -q "$project_dir" || return 1
     mkdir -p "$project_dir/.git/hooks" "$project_dir/.github/workflows"
     printf 'FROM scratch\n' > "$project_dir/Containerfile"
     printf 'FROM scratch\n' > "$project_dir/Dockerfile"
+
+    printf 'root\ttrue\n' | "$JAILBOX_DIR/src/libexec/jailbox-core" dev path-policy-file "$ssh_dir/rules" off "$(printf '%064d' 0)" '' \
+        "$project_dir" "$project_dir" || return 1
 
     # Mirror production: immutable authentication and separate writable daemon state.
     if ! podman run -d \
@@ -307,6 +311,7 @@ run_case() {
         -p "127.0.0.1:${port}:2222" \
         -v "${home_dir}:/home/jailbox:Z" \
         -v "${sshd_runtime_dir}:/run/jailbox-sshd:ro,Z" \
+        -v "${ssh_dir}/rules:/run/jailbox:ro,Z" \
         -v "${project_dir}:/home/jailbox/project:Z" \
         -v "${project_dir}/Containerfile:/home/jailbox/project/Containerfile:Z,ro" \
         -v "${project_dir}/.git/hooks:/home/jailbox/project/.git/hooks:Z,ro" \
@@ -345,6 +350,12 @@ run_case() {
     assert_ssh "$ssh_dir/config" 'mapped user can create project files' 'touch /home/jailbox/project/owner-check'
     assert_eq 'new project files belong to host user' "$(id -u):$(id -g)" "$(stat -c '%u:%g' "$project_dir/owner-check")"
     assert_runtime_dir_valid "$ssh_dir/config" "authentication mount is read-only, private, and owned by runtime UID"
+    # shellcheck disable=SC2016 # The SSH shell expands the remote variable.
+    assert_ssh "$ssh_dir/config" 'relay-off exposes immutable path rules without advisory hooks' \
+        'grep -Fxq "Git relay: off" /run/jailbox/path-policy.txt &&
+        ! chmod u+w /run/jailbox/path-policy.txt 2>/dev/null &&
+        keys=$(git -C /home/jailbox/project config --local --name-only --list) &&
+        ! printf "%s\n" "$keys" | grep -q "^hook[.]jailbox-path-permissions"'
     assert_ssh "$ssh_dir/config" "home dir exists"  "test -d /home/jailbox"
     assert_rootfs_read_only "$ssh_dir/config" "rootfs is read-only"
     assert_host_container_sockets_absent "$ssh_dir/config"

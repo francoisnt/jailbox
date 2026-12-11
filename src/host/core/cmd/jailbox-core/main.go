@@ -13,10 +13,11 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/forwarding"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	hostpathpolicy "github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 	readinessprotocol "github.com/francoisnt/jailbox/internal/readiness"
 )
 
@@ -64,10 +65,16 @@ func main() {
 		err = readiness.Run(ctx, args[0], args[2:], os.Stdout, os.Stderr)
 		cancel()
 	case "path-policy":
-		if len(args) != 4 || (args[2] != "true" && args[2] != "false") {
+		if len(args) != 3 || (args[2] != "true" && args[2] != "false") {
 			err = errors.New("invalid path policy arguments")
 		} else {
-			err = pathpolicy.WriteResolvedPolicy(os.Stdin, os.Stdout, args[2] == "true", args[3])
+			err = pathpolicy.WriteResolvedPolicy(os.Stdin, os.Stdout, args[2] == "true")
+		}
+	case "path-policy-file":
+		if len(args) != 8 {
+			err = errors.New("invalid path-policy-file arguments")
+		} else {
+			err = hostpathpolicy.PublishFile(os.Stdin, os.Stderr, args[2], args[3], args[4], args[5], args[6], args[7])
 		}
 	case "encode":
 		if len(args) < 3 {

@@ -148,9 +148,7 @@ verify_editor_workflows() {
     pass 'prelisted bootstrap hosts and anchors permit editor/headless/config switches'
 }
 
-# One real relay workflow per editor job, using the already bootstrapped Debian
-# home and installed proof extension. Keep ordinary editor convergence tests
-# independent of the relay's explicit stop/up boundary.
+# Use the bootstrapped Debian home and its already installed proof extension.
 verify_editor_git_relay() (
     local project=$1 ctr=$2 run_id=$3 log="$LOG_DIR/debian.git-relay" key tip clone ssh_config
     cleanup_editor_workspace "$project" "$ctr" || return 1
@@ -163,11 +161,13 @@ verify_editor_git_relay() (
     # The earlier direct-mount editor task used host command forwarding.
     # That policy is incompatible with the relay used for this workflow.
     sed '/^HOST_COMMAND_POLICY=/d' jailbox.conf > "$log/relay.conf" || return 1
-    printf 'GIT_RELAY=direct\n' >> "$log/relay.conf" || return 1
+    printf 'GIT_RELAY=direct\nREADONLY_PATHS=editor-protected.txt\n' >> "$log/relay.conf" || return 1
     cat "$log/relay.conf" > jailbox.conf || return 1
     printf 'direct\n' > .jailbox-editor-git-mode || return 1
+    printf 'protected file\n' > editor-protected.txt || return 1
+    chmod 644 editor-protected.txt || return 1
     git init -q -b main || return 1
-    git add README.txt jailbox.conf setup-home.sh .vscode/tasks.json \
+    git add README.txt jailbox.conf setup-home.sh editor-protected.txt .vscode/tasks.json \
         .vscode/jailbox-validate.sh .jailbox-editor-run-id .jailbox-editor-git-mode || return 1
     git commit -qm editor-fixture || return 1
     tip=$(git rev-parse HEAD) || return 1

@@ -55,7 +55,7 @@ lifecycle_setup() {
     ACTIVE_PID=""
     git -C "$PROJECT" init -q
     mkdir -p "$PROJECT/.git/info"
-    printf 'writable-lane/hidden/\nwritable-file\nmaintenance-hidden/\n' >> "$PROJECT/.git/info/exclude"
+    printf 'writable-lane/hidden/\nwritable-file\n' >> "$PROJECT/.git/info/exclude"
     # shellcheck disable=SC2016 # Positional arguments belong to the child shell.
     test_log_capture "$LOG/init" bash -c 'cd "$1" && "$2" init' _ "$PROJECT" "$LIFECYCLE_CLI"
     chmod 755 "$PROJECT"
@@ -284,7 +284,7 @@ verify_exec_proxy_environment() {
 }
 # Expected values come from fixture identity and direct network evidence.
 observe_connection() {
-    local expected="$1" output="$2" result=0 subnet proxy="" mode=${3:-${MATRIX_EXPECT_MODE:-normal}}
+    local expected="$1" output="$2" result=0 subnet proxy=""
     LIFECYCLE_READONLY=true cli connection-info > "$output.stdout" 2> "$output.stderr" || result=$?
     if grep -q 'read-only observer attempted mutation' "$output.stderr"; then matrix_die 'attachment attempted mutation'; fi
     if [[ "$expected" = refuse ]]; then
@@ -298,8 +298,8 @@ observe_connection() {
             matrix_die 'could not inspect fixture subnet'
         proxy="http://${subnet%.0/24}.2:8888"
     fi
-    printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0mode\t%s\0' \
-        "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" "$mode" > "$output.expected"
+    printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0' \
+        "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" > "$output.expected"
     cmp -s "$output.expected" "$output.stdout" || matrix_die 'invalid connection records'
 }
 

@@ -429,6 +429,7 @@ class RelayFixture:
             ROOT / "tests/integration/wrapper-images.sh",
             "--prepare-only",
             "debian",
+            "fedora",
             cwd=ROOT,
             timeout=3600,
         )

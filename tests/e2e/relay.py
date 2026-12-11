@@ -18,6 +18,7 @@ from relay_fixture import (
 )
 from relay_retained import REF_FORMAT, exercise_retained, host_snapshot, same_host
 from relay_cancellation import exercise_cancellation
+from relay_permissions import exercise_permissions_hooks
 from relay_additional import (
     exercise_transports,
     exercise_project_config,
@@ -100,6 +101,9 @@ def run_fixture(fixture, prepare_only):
             fixture.audit_auth = True
             fixture.case("authenticated host and sandbox transports", lambda: smoke(fixture))
             fixture.case("retained runtime relay contract", lambda: exercise_retained(fixture))
+            fixture.case(
+                "configured Git permission hooks", lambda: exercise_permissions_hooks(fixture)
+            )
             fixture.case("relay transfer interruption", lambda: exercise_cancellation(fixture))
             fixture.case(
                 "conditional HTTPS credentials and hook ownership",

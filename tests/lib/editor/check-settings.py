@@ -7,6 +7,7 @@ import sys
 path, ssh_config, proxy_url = sys.argv[1:]
 expected = {
     "remote.SSH.configFile": ssh_config,
+    "files.readonlyFromPermissions": True,
     "remote.SSH.enableAgentForwarding": False,
     "remote.autoForwardPorts": False,
 }

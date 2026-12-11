@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/container/internal/forwardclient"
+	"github.com/francoisnt/jailbox/container/internal/projectpermissions"
 	"github.com/francoisnt/jailbox/container/internal/readiness"
 	"github.com/francoisnt/jailbox/container/internal/relayconfig"
 	"github.com/francoisnt/jailbox/internal/argv"
@@ -57,6 +58,10 @@ exec -- "$@"`
 		}
 	case "git":
 		os.Exit(forwardclient.Relay(args[2:]))
+	case "reconcile-permissions":
+		if err := projectpermissions.Run(os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "Warning: could not reconcile sandbox project file permissions:", err)
+		}
 	case "git-config":
 		if len(args) != 2 {
 			os.Exit(2)

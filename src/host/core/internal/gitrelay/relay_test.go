@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 type relayFixture struct {
@@ -88,7 +88,7 @@ func (r relayFixture) relaunch(mode Mode, projectConfig bool, allow PushAllow) {
 	settings := LaunchSettings{Mode: mode, ProjectConfig: projectConfig, Allow: allow, ProjectID: relayTestProjectID,
 		Container: "fixture", SSHConfig: r.sshConfig, ServerDir: r.server, Core: self,
 		Policy: pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"protected"}}}
-	if err := PrepareLaunch(context.Background(), r.state.root, r.git, r.project, settings, io.Discard); err != nil {
+	if _, err := PrepareLaunch(context.Background(), r.state.root, r.git, r.project, settings, io.Discard); err != nil {
 		r.t.Fatal(err)
 	}
 	m, err := r.state.readManifest()
@@ -239,6 +239,7 @@ func TestRelayDirectTransfers(t *testing.T) {
 	protectedTree := r.sandbox(clone, "rev-parse", "HEAD^{tree}")
 	output, err := r.try(clone, "push", "origin", "feature")
 	r.expectRefused(output, err, `read-only path "protected"`)
+	r.expectRefused(output, err, pathpolicy.RulesFile)
 	r.sandbox(clone, "reset", "-q", "--hard", feature)
 	sneaky := r.sandbox(clone, "commit-tree", "-p", feature, "-m", "no files edited", protectedTree)
 	output, err = r.try(clone, "push", "origin", sneaky+":refs/heads/feature")
@@ -608,7 +609,7 @@ func TestLaunchSerializesWithHostReview(t *testing.T) {
 	settings := LaunchSettings{Mode: ModeHold, ProjectID: relayTestProjectID,
 		Container: "fixture", SSHConfig: r.sshConfig, ServerDir: r.server, Core: self,
 		Policy: pathpolicy.PathPolicy{RootWritable: true}}
-	if err := PrepareLaunch(ctx, r.state.root, r.git, r.project, settings, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := PrepareLaunch(ctx, r.state.root, r.git, r.project, settings, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("launch did not wait for review operation: %v", err)
 	}
 	m, err := r.state.readManifest()

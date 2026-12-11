@@ -7,29 +7,6 @@ fault_baseline() {
     local command="$1" policy="$2" contract
     contract=${LIFECYCLE_COMMAND_CONTRACTS[$command]-}
     case "$contract:$policy" in
-        launch:maintenance)
-            construct absent egress none false
-            prepare_relay_fault_fixture
-            export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=setup-input.sh
-            export JAILBOX_CONFIG_READONLY_PATHS_0=relay-baseline JAILBOX_CONFIG_WRITABLE_PATHS_0=maintenance-work
-            export JAILBOX_CONFIG_HIDDEN_PATHS_0=maintenance-hidden
-            mkdir -p "$PROJECT/maintenance-work" "$PROJECT/maintenance-hidden"
-            chmod 755 "$PROJECT/maintenance-work" "$PROJECT/maintenance-hidden"
-            printf private > "$PROJECT/maintenance-hidden/secret"
-            chmod 644 "$PROJECT/maintenance-hidden/secret"
-            # shellcheck disable=SC2016 # Expanded by the sandbox setup script.
-            printf '%s\n' '#!/bin/sh' 'test "$PWD" = /home/jailbox/project || exit 1' 'test "$(cat)" = "$JAILBOX_MODE" || exit 1' 'printf "%s" "$JAILBOX_MODE" >> "$HOME/setup-marker"' > "$PROJECT/setup-home.sh"
-            # shellcheck disable=SC2016 # Expanded by the host provider.
-            printf '%s\n' '#!/bin/sh' 'printf "%s" "$JAILBOX_MODE"' > "$PROJECT/setup-input.sh"
-            chmod 755 "$PROJECT/setup-home.sh" "$PROJECT/setup-input.sh"
-            expect_success up
-            seed_home
-            cp "$STATE/home-setup-complete" "$LOG/$CASE_KEY/normal-home-receipt"
-            expect_success stop
-            export MATRIX_EXPECT_MODE=maintenance
-            export LIFECYCLE_SETUP_FRAME
-            LIFECYCLE_SETUP_FRAME=$(printf 'env\0JAILBOX_MODE=maintenance\0/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')
-            ;;
         launch:git-relay-resume)
             construct absent egress none false
             prepare_relay_fault_fixture
@@ -37,6 +14,7 @@ fault_baseline() {
             assert_relay_ready
             seed_home
             printf retained > "$STATE/git-relay/clone/unpublished-marker"
+            chmod u+w "$STATE/git-relay/clone/relay-baseline"
             podman stop "$PREFIX" >/dev/null
             ;;
         launch:resume)
@@ -83,7 +61,7 @@ fault_baseline() {
         launch:home-setup)
             construct absent plain none true
             export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh LIFECYCLE_SETUP_FRAME
-            LIFECYCLE_SETUP_FRAME=$(printf 'env\0JAILBOX_MODE=normal\0/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')
+            LIFECYCLE_SETUP_FRAME=$(printf '/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')
             # shellcheck disable=SC2016 # The setup script uses its remote home.
             printf '%s\n' '#!/bin/sh' 'printf initialized > "$HOME/setup-marker"' > "$PROJECT/setup-home.sh"
             chmod 755 "$PROJECT/setup-home.sh"
@@ -127,7 +105,7 @@ fault_inventory() {
         case "$kind" in
             container) names=("$PREFIX" "$PREFIX-proxy") ;;
             network) names=("$NETWORK" "$NETWORK-internal" "$NETWORK-external") ;;
-            volume) names=("$HOME_VOLUME" "$PREFIX-maintenance-home") ;;
+            volume) names=("$HOME_VOLUME") ;;
         esac
         for name in "${names[@]}"; do
             if exists "$kind" "$name"; then present=true; fi
@@ -209,7 +187,6 @@ run_mutation_faults() {
     : > "$LIFECYCLE_EVENTS"
     expect_success "$command"
     if [[ "$policy" = home-setup ]]; then assert_setup_marker; fi
-    if [[ "$policy" = maintenance ]]; then assert_maintenance_ready; fi
     if [[ "$policy" = host-forwarding ]]; then assert_forwarding_ready; fi
     if [[ "$policy" = git-relay* ]]; then
         if [[ "$contract" = launch ]]; then
@@ -225,37 +202,6 @@ run_mutation_faults() {
     fi
     cp "$LIFECYCLE_EVENTS" "$trace"
     unset LIFECYCLE_EVENTS
-    if [[ "$policy" = maintenance ]]; then
-        # A second launch must reuse the temporary home; the normal command
-        # must not attach to it. Recovery ignores invalid configuration.
-        expect_success up-maintain
-        if lifecycle_capture cli up; then matrix_die 'normal launch reused maintenance'; fi
-        dev_id=$(podman container inspect "$PREFIX" --format '{{.Id}}')
-        cp "$STATE/maintenance-home-setup-complete" "$LOG/$CASE_KEY/maintenance-home-receipt"
-        podman stop "$PREFIX" >/dev/null
-        if lifecycle_capture cli connection-info; then matrix_die 'attachment accepted stopped maintenance container'; fi
-        grep -Fq "run 'jailbox up-maintain' before attaching" "$LOG/$CASE_KEY/command" ||
-            matrix_die 'stopped maintenance attachment did not recommend maintenance launch'
-        expect_success up-maintain
-        [[ $(podman container inspect "$PREFIX" --format '{{.Id}}') = "$dev_id" ]] ||
-            matrix_die 'maintenance resume replaced development container'
-        cmp -s "$LOG/$CASE_KEY/maintenance-home-receipt" "$STATE/maintenance-home-setup-complete" ||
-            matrix_die 'maintenance resume changed setup receipt'
-        assert_maintenance_ready present resumed
-        JAILBOX_CONFIG_DEV_IMAGE='' expect_success stop
-        assert_maintenance_removed
-        expect_success up-maintain
-        expect_success --clean
-        require_absent volume "$HOME_VOLUME"
-        require_absent volume "$PREFIX-maintenance-home"
-        [[ ! -e "$STATE" ]] || matrix_die 'clean retained maintenance records'
-        # Maintenance also works without ever initializing a normal home.
-        expect_success up-maintain
-        assert_maintenance_ready absent standalone
-        expect_success stop
-        assert_maintenance_removed absent
-        [[ $(fault_inventory) = absent ]] || matrix_die 'maintenance-only cleanup left resources'
-    fi
     if [[ "$policy" = host-forwarding ]]; then
         local log_before="$LOG/$CASE_KEY/policy-matches-before.csv"
         cp "$STATE/policy-matches.csv" "$log_before"
@@ -352,7 +298,6 @@ run_mutation_faults() {
                 [[ ! -e "$STATE/forwarding" ]] || matrix_die 'handled failure left forwarding state'
                 if compgen -G "$STATE/.ssh-generation.*" >/dev/null; then matrix_die 'handled failure left partial generation'; fi
                 if [[ "$home_preexisting" = false ]]; then require_absent volume "$HOME_VOLUME"; fi
-                if [[ "$policy" = maintenance ]]; then assert_maintenance_removed; fi
             fi
             recovery=stop
             retained=new
@@ -383,7 +328,6 @@ run_mutation_faults() {
             assert_relay_resume_state
         fi
         expect_success "$recovery"
-        if [[ "$policy" = maintenance ]]; then assert_maintenance_removed; fi
         if [[ "$policy" = git-relay-resume ]]; then
             assert_relay_resume_state
         fi
@@ -402,7 +346,6 @@ run_mutation_faults() {
             assert_cleanup "$command" "$policy"
             if [[ "$policy" = git-relay ]]; then assert_relay_absent; fi
         fi
-        export MATRIX_EXPECT_MODE=normal
         expect_success up
         assert_service
         if [[ "$policy" = home-setup ]]; then assert_setup_marker; fi
@@ -427,7 +370,7 @@ run_mutation_faults() {
 # Commit one stable fixture and give the relay a real, local bare destination.
 prepare_relay_fault_fixture() {
     export LIFECYCLE_RELAY_FIXTURE=true
-    export JAILBOX_CONFIG_GIT_RELAY=hold
+    export JAILBOX_CONFIG_GIT_RELAY=hold JAILBOX_CONFIG_READONLY_PATHS_0=relay-baseline
     if [[ ! -d "$FIXTURE/relay-upstream.git" ]]; then
         printf 'relay baseline\n' > "$PROJECT/relay-baseline"
         git -C "$PROJECT" add relay-baseline
@@ -476,6 +419,8 @@ assert_relay_ready() {
         matrix_die 'launch did not publish a complete Git relay'
     compgen -G "$STATE/git-relay/mirror-*" >/dev/null || matrix_die 'relay mirror missing'
     assert_relay_registration
+    podman exec -w /home/jailbox/project "$PREFIX" sh -c 'test ! -w relay-baseline && test -w .git/config && test -r /run/jailbox/path-policy.txt' ||
+        matrix_die 'relay file permissions or launch rules missing'
     local remote
     remote=$(ssh -F "$GENERATION/ssh_config" "$PREFIX" '/usr/bin/git -C /home/jailbox/project config --local --get remote.origin.url') ||
         matrix_die 'clone has no local relay remote configuration'
@@ -516,32 +461,6 @@ assert_forwarding_ready() {
     [[ "$result" = "$(hostname)" ]] || matrix_die 'forwarded hostname did not run on the host'
     [[ -f "$STATE/policy-matches.csv" ]] || matrix_die 'policy match log is absent'
     grep -Fq ',"""hostname""",matched' "$STATE/policy-matches.csv" || matrix_die 'forwarding did not log a match'
-}
-
-assert_maintenance_ready() {
-    require_present volume "$PREFIX-maintenance-home"
-    [[ -f "$STATE/maintenance-home-setup-complete" ]] || matrix_die 'maintenance setup record missing'
-    [[ $(podman exec "$PREFIX" cat /home/jailbox/setup-marker) = maintenance ]] || matrix_die 'maintenance setup mode missing'
-    podman exec -w /home/jailbox/project "$PREFIX" sh -c 'test ! -e maintenance-hidden && mkdir maintenance-hidden && rmdir maintenance-hidden && touch maintenance-probe && rm maintenance-probe' ||
-        matrix_die 'maintenance did not preserve clone separation and lift ordinary project mounts'
-    assert_maintenance_normal_home "${1:-present}"
-    observe_connection allow "$LOG/$CASE_KEY/maintenance-connection-${2:-launch}" maintenance
-}
-
-assert_maintenance_removed() {
-    require_absent volume "$PREFIX-maintenance-home"
-    [[ ! -e "$STATE/maintenance-home-setup-complete" ]] || matrix_die 'maintenance receipt survived stop'
-    assert_maintenance_normal_home "${1:-present}"
-}
-
-assert_maintenance_normal_home() {
-    if [[ "$1" = absent ]]; then
-        require_absent volume "$HOME_VOLUME"
-        [[ ! -e "$STATE/home-setup-complete" ]] || matrix_die 'maintenance created a normal home receipt'
-    else
-        cmp -s "$LOG/$CASE_KEY/normal-home-receipt" "$STATE/home-setup-complete" || matrix_die 'persistent receipt changed'
-        assert_marker keep
-    fi
 }
 
 assert_setup_marker() {
@@ -673,7 +592,6 @@ run_home_inspection_failure() {
     validate_lifecycle_contracts
     for policy in false true; do
         for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
-            [[ "$command" != up-maintain ]] || continue # Normal-mode fixture.
             contract=${LIFECYCLE_COMMAND_CONTRACTS[$command]}
             matrix_case_begin "home-inspection.$policy.$command"
             construct running egress "$policy" "$policy"
@@ -742,9 +660,6 @@ fault_attachment() {
         fi
     fi
     local setup_record="$STATE/home-setup-complete"
-    if [[ $(podman container inspect "$PREFIX" --format '{{index .Config.Labels "jailbox.launch-mode"}}') = maintenance ]]; then
-        setup_record="$STATE/maintenance-home-setup-complete"
-    fi
     if [[ -n ${JAILBOX_CONFIG_HOME_SETUP_SCRIPT:-} && ! -f "$setup_record" ]]; then
         printf 'refuse\n'; return
     fi

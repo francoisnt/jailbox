@@ -79,8 +79,8 @@ contents from image builds or removes them from Git history.
 
 | Criterion | jailbox | Dev Containers | DevPod | Codespaces | Ona | Coder | Docker Sandboxes |
 |---|---|---|---|---|---|---|---|
-| Selected read-only paths | ✅ setting | ⚙️ mounts | ⚙️ mounts | ? | ? | ⚙️ template | ✅ workspace mount |
-| Read-only project with writable exceptions | ✅ setting | ⚙️ nested mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? nested paths |
+| Selected read-only paths | ✅ mounts or relay advisory permissions | ⚙️ mounts | ⚙️ mounts | ? | ? | ⚙️ template | ✅ workspace mount |
+| Read-only project with writable exceptions | ✅ mounts or relay advisory permissions | ⚙️ nested mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? nested paths |
 | Hide selected project contents | ◐ clone separation or masks | ⚙️ overlay mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? |
 | Unified read-only / writable / hidden policy | ✅ mode-dependent | ❌ mount recipe | ? | ? | ? | ⚙️ custom template | ? |
 | Edit host working tree directly | ✅ non-Git or relay off | ✅ local mounts | ⚙️ provider | ❌ remote checkout | ❌ cloud checkout | ⚙️ deployment | ✅ direct mode |

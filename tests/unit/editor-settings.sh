@@ -50,6 +50,7 @@ test_egress_editor_settings_include_proxy() {
 
     write_editor_settings "$JAILBOX_EDITOR_USER_SETTINGS"
 
+    assert_contains "editor respects file permissions" "$settings" '"files.readonlyFromPermissions": true'
     assert_contains "egress settings include SSH config" "$settings" "\"remote.SSH.configFile\": \"$SSH_CONFIG\""
     assert_contains "egress settings include editor HTTP proxy" "$settings" "\"http.proxy\": \"${EDITOR_CONNECTION[proxy_url]}\""
     assert_not_contains "egress settings omit terminal proxy env" "$settings" "\"terminal.integrated.env.linux\""

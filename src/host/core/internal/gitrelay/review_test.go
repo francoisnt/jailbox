@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {

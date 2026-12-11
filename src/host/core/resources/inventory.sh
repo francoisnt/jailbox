@@ -87,13 +87,12 @@ resolve_present_resources() {
 project_resource_targets() {
     # shellcheck disable=SC2178 # Nameref receives an array name.
     local -n targets_ref="$1"
-    [[ -n "$NORMAL_VOLUME_NAME" && -n "$MAINTENANCE_VOLUME_NAME" ]] || die 'internal error: project home identities not initialized'
+    [[ -n "$VOLUME_NAME" ]] || die 'internal error: project home identities not initialized'
     # shellcheck disable=SC2034 # Published through the caller's nameref.
     targets_ref=(
         "container:$CONTAINER_NAME" "container:$PROXY_NAME"
         "network:$NETWORK_NAME" "network:${NETWORK_NAME}-internal"
-        "network:${NETWORK_NAME}-external" "volume:$NORMAL_VOLUME_NAME"
-        "volume:$MAINTENANCE_VOLUME_NAME"
+        "network:${NETWORK_NAME}-external" "volume:$VOLUME_NAME"
     )
 }
 

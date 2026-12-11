@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 func atOrBelow(path, root string) bool {

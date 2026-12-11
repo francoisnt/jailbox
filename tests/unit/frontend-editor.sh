@@ -31,8 +31,8 @@ unset XDG_STATE_HOME
 ssh_config='/host/a "quoted"\ssh config é 😀'
 remote_path='/remote/a "quoted"\project é 😀'
 write_records() {
-    printf 'ssh_config\t%s\0ssh_host\tjailbox-sample-012345abcdef\0remote_path\t%s\0project_id\t012345abcdef\0proxy_url\t%s\0mode\t%s\0' \
-        "$ssh_config" "$remote_path" "${1:-}" "${2:-normal}" > "$FAKE_RECORDS"
+    printf 'ssh_config\t%s\0ssh_host\tjailbox-sample-012345abcdef\0remote_path\t%s\0project_id\t012345abcdef\0proxy_url\t%s\0' \
+        "$ssh_config" "$remote_path" "${1:-}" > "$FAKE_RECORDS"
 }
 launch() {
     : > "$FAKE_TRACE"
@@ -222,26 +222,4 @@ launch || status=$?
 [[ $status == 44 ]]
 unset FAKE_EDITOR_STATUS
 
-# Maintenance uses the same frontend pipeline, but never attaches to a
-# normal-mode response. Conversely, the normal frontend rejects maintenance.
-printf 'EDITOR=code\n' > "$TMP/project/jailbox.conf"
-write_records '' maintenance
-: > "$FAKE_TRACE"
-PATH="$TMP/bin" launch_file_editor "$TMP/core" "$TMP/project" '' maintenance
-grep -Fxq core:up-maintain "$FAKE_TRACE"
-grep -Fxq launch:code "$FAKE_TRACE"
-assert_refused 'sandbox is not in normal mode'
-write_records '' normal
-: > "$FAKE_TRACE"
-if PATH="$TMP/bin" launch_file_editor "$TMP/core" "$TMP/project" '' maintenance > "$TMP/out" 2> "$TMP/err"; then
-    fail 'maintenance frontend attached to normal container'
-fi
-grep -Fq 'sandbox is not in maintenance mode' "$TMP/err"
-if grep -q '^launch:' "$FAKE_TRACE"; then fail 'editor opened in wrong mode'; fi
-: > "$FAKE_TRACE"
-if FAKE_UP_STATUS=42 PATH="$TMP/bin" launch_file_editor "$TMP/core" "$TMP/project" '' maintenance > "$TMP/out" 2> "$TMP/err"; then
-    fail 'failed maintenance launch opened editor'
-fi
-grep -Fxq core:up-maintain "$FAKE_TRACE"
-if grep -q '^core:connection-info' "$FAKE_TRACE"; then fail 'attachment attempted after failed launch'; fi
-printf 'PASS: editor preflight, policy, public child sequencing, profile, literal argv, maintenance mode, and failures\n'
+printf 'PASS: editor preflight, policy, public child sequencing, profile, literal argv and failures\n'

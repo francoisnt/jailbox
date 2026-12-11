@@ -24,7 +24,7 @@ exec_ssh_command() {
 }
 
 validate_development_session() {
-    assert_project_mount_inventory_ready || return 1
+    assert_project_path_policy_ready || return 1
     local mode="$1" path result proxy="" index project_rw=true kind required_readonly_count source
     local -a steps=()
     local -a paths=(/) writable=() hidden=() missing_setup_paths=()
@@ -42,8 +42,7 @@ validate_development_session() {
     done
     for path in "${EFFECTIVE_READONLY_PATHS[@]}"; do
         # Without the relay a host rename can move a live project bind.
-        # Relay mounts belong to the clone, not the staged host script.
-        if [[ "$mode" = full && "$GIT_RELAY_ACTIVE" = false &&
+        if [[ "$mode" = full &&
             ( "$path" = "${HOME_SETUP_SCRIPT:-}" || "$path" = "${SETUP_INPUT_SCRIPT:-}" ) &&
             ! -e "$PROJECT_DIR/$path" && ! -L "$PROJECT_DIR/$path" ]]; then
             missing_setup_paths+=("$REMOTE_PATH/$path")
@@ -123,7 +122,7 @@ assert_ssh_state_initialized() {
 }
 
 ssh_state_error() {
-    printf "Error: SSH generation %s; run 'jailbox stop' then '%s'.\n" "$*" "$(launch_command)" >&2
+    printf "Error: SSH generation %s; run 'jailbox stop' then 'jailbox up'.\n" "$*" >&2
     return 1
 }
 
@@ -131,7 +130,7 @@ ssh_state_error() {
 # component and the manual fix is the only recovery a caller can act on.
 ssh_state_path_error() {
     printf "Error: SSH state path '%s' %s; jailbox will not read or remove credentials through it.\n" "$1" "$2" >&2
-    printf "Replace that path with a real directory, or point XDG_STATE_HOME at one, then run '%s'.\n" "$(launch_command)" >&2
+    printf "Replace that path with a real directory, or point XDG_STATE_HOME at one, then run 'jailbox up'.\n" >&2
     return 1
 }
 
@@ -201,7 +200,7 @@ create_ssh_generation() (
     stage=$(mktemp -d "$SSH_DIR/.ssh-generation.XXXXXXXX") || exit 1
     cleanup_ssh_stage() {
         if ! rm -rf -- "$stage"; then
-            echo "Error: SSH preparation cleanup failed; run jailbox stop then $(launch_command)." >&2
+            echo "Error: SSH preparation cleanup failed; run jailbox stop then jailbox up." >&2
             exit 1
         fi
     }

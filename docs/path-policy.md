@@ -44,10 +44,8 @@ For example:
 
 Every declaration is validated against the trusted host checkout, including
 entries overridden by another rule. Existing host path components must not
-be symlinks, even when the final pathname is absent. In the relay clone,
-only paths used as mount sources require these
-filesystem checks. Publication rules remain effective by pathname,
-independent of the clone's file types.
+be symlinks, even when the final pathname is absent. Publication rules remain
+effective by pathname, independent of the clone's file types.
 
 Distinct hidden entries cannot contain one another. Hidden paths must not
 overlap selected setup scripts or the host command policy.
@@ -110,8 +108,8 @@ Declaration order does not matter; reversed pairs (—) have the same
 result as their displayed counterparts. An exact duplicate has the same
 effect as a single declaration.
 
-Hidden wins relay publication checks. For clone mounts, disregard hidden
-declarations and apply the other rules normally.
+Hidden wins relay publication checks. Local clone permissions use the
+ordinary rules with hidden declarations omitted.
 
 Replacing or removing an ancestor of a protected path also counts as a
 change to that protection.
@@ -128,78 +126,35 @@ reserve pathnames, including hidden names.
 
 ### Filesystem access
 
-| Effective path policy | Normal mode | Maintenance mode |
-|---|:---:|:---:|
-| Writable | Read-write | Read-write |
-| Read-only | Read-only | Read-write |
-| Review required | Read-write | Read-write |
-| Hidden | Ordinary policy | Ordinary policy |
+| Effective path policy | Local file permissions |
+|---|:---:|
+| Writable | Read-write |
+| Read-only | Read-only |
+| Review required | Read-write |
+| Hidden | Ordinary policy |
 
-Hidden names have no runtime masks in either relay mode, and do not grant
-write access. The sandbox can create its own files there if ordinary mounts
-permit it.
+Jailbox mounts the clone as one writable tree. At each launch, including
+reuse, jailbox resets the owner-write bit of regular worktree files in the
+clone's Git inventory to match the rules, preserving their other permission
+bits. Directories and private `.git` metadata keep their permissions. Files
+with unresolved Git conflicts stay writable so you can resolve them. Jailbox skips
+symbolic links, special files, and untracked files ignored by Git.
+Files inside nested repositories and submodules keep their permissions.
+Ignored untracked files receive local protection once added and
+reconciled. Publication checks still apply to their names.
 
-When read-only mounts prevent a Git update, stop the normal sandbox and run
-`jailbox maintain` on the host. This opens the clone and editor without
-read-only or writable-lane mount restrictions. Maintenance changes only
-project filesystem access and home setup:
+The permissions are advisory. Owners can change them, and tools that
+replace files can write a new file at a protected name. Git can switch
+branches, pull, merge, rebase, and resolve conflicts in the same sandbox.
+Install Git 2.54 or newer in the image to have jailbox reapply permissions
+after checkouts, switches, merges, rewrites, and commits. Jailbox adds
+these hooks to the clone's local Git configuration alongside existing
+hooks. The next launch reapplies the rules after other operations, such
+as reset, restore, or stash, and when older Git replaces protected files.
 
-- The clone is mounted writable as a whole.
-- A separate temporary home uses the ordinary `HOME_SETUP_SCRIPT` and
-  optional `SETUP_INPUT_SCRIPT` pipeline. Both scripts receive
-  `JAILBOX_MODE=maintenance` (normal launches supply
-  `JAILBOX_MODE=normal`), so they can select what to install or supply.
-  Scripts that do not check the mode run their usual setup in maintenance
-  too.
-
-Publication, network and container security policies remain unchanged.
-Stop maintenance to discard its temporary home and launch normally to
-restore protection. The persistent home is not changed.
-
-#### Paths that do not exist
-
-The host and clone may be on different revisions. A configured path can exist
-in either checkout, both or neither.
-
-| Host | Clone | Normal mount preparation |
-|---|---|---|
-| Exists | Exists | Use actual clone path and type |
-| Exists | Missing | Skip absent mount, except writable-directory rule below |
-| Missing | Exists | Use actual clone path and type |
-| Missing | Missing | Skip mount; warn for explicit declarations |
-
-| Effective path policy | If present in the clone | If absent from the clone |
-|---|---|---|
-| Writable directory | Writable | Create the empty directory if needed for the lane and the host path is a directory |
-| Writable file | Writable | No mount |
-| Read-only | Read-only | No mount |
-| Review required | Writable | No mount |
-| Hidden | Ordinary policy | No hidden placeholder |
-
-A missing writable directory is created only for an explicit
-`WRITABLE_PATHS` lane, when needed and its host directory type is known.
-If the path exists nowhere, jailbox does not guess its type. For example,
-with `READONLY_PATHS=src` and
-`WRITABLE_PATHS=src/generated`, jailbox creates an absent
-`src/generated` before mounting `src` read-only and its child writable.
-Otherwise the sandbox could not create the directory inside its read-only
-parent. Git does not track empty directories, so this exception introduces
-no placeholder files.
-
-Publication protection applies to the configured pathname whether or not it
-exists. If a path is absent, its parent determines whether the sandbox can
-create it. A newly created read-only path in a writable parent is protected
-against publication immediately, but becomes read-only only on the next
-container creation.
-
-If a regular file occupies a parent pathname, its descendants are absent:
-normal launch skips their individual mounts, including writable lanes that
-cannot be created without replacing the existing file. Publication rules
-still apply to those pathnames. Recorded sources of a restarting container
-must still pass their required filesystem checks.
-
-Any individual mount source used in the clone must be a regular file or
-directory with no unsafe symlink components.
+Configured paths can be absent from the host, the clone, or both.
+Jailbox applies the rules to files as they appear and never needs
+to create a directory to make a writable lane available.
 
 ### Publication
 
@@ -214,8 +169,7 @@ are two ways for those commits to leave the clone:
 The relay checks the changed paths in the commits before allowing either
 transfer. Review-required changes must be published by the developer from
 the host, while read-only and hidden changes are also excluded from host
-review fetches. The same publication policy applies in normal and
-maintenance mode. For publication and tracked-path checks, valid Unicode
+review fetches. For publication and tracked-path checks, valid Unicode
 path components also match by canonical normalization and full case folding,
 on every platform. The stricter of literal and normalized publication
 results applies; aliases never extend writable lanes. Non-UTF-8 components
@@ -249,7 +203,7 @@ General host command forwarding is unavailable with the relay.
 
 With `GIT_RELAY=off`, or when the project is outside Git, the sandbox works
 directly in the host project. There is no independent clone and no relay
-publication policy. Maintenance mode is unavailable.
+publication policy.
 
 Since the sandbox mounts the real host project, every explicit path must
 exist there before launch. There is no separate clone whose paths may be
@@ -286,6 +240,19 @@ services beyond the sandbox's filesystem and network restrictions.
 Jailbox refuses forwarding from hidden working directories, but this is
 not a restriction on all files an approved program can access.
 
+## Read the launch rules in the sandbox
+
+Open `/run/jailbox/path-policy.txt` for the effective rules, exceptions,
+protection anchors, publication outcomes, and configuration digest. It
+also shows the recorded host commit when the relay is active. This
+read-only file is fixed at launch. It can differ from the configuration
+in the clone and does not name the exact source file or its uncommitted
+contents. Protected-path relay refusals point to this file.
+
+Point project instructions such as `AGENTS.md` to this file and tell agents
+to ask the host developer when a protected file needs changing. Jailbox
+leaves your instruction files alone.
+
 ## Automatic path rules
 
 Jailbox automatically applies rules to the following project-local paths.
@@ -303,12 +270,10 @@ Hidden protection still takes precedence.
 | `HOME_SETUP_SCRIPT` | Review required | Read-only | — |
 | `SETUP_INPUT_SCRIPT` | Review required | Read-only | — |
 | `HOST_COMMAND_POLICY` | Not available | Read-only | Requires inactive relay |
-| `.git` | Writable | Ordinary policy | The relay grants the clone's private Git metadata a writable lane; explicit protection still applies, but `.git/config` must remain writable. The host's `.git` is not mounted. |
+| `.git` | Permissions left alone | Ordinary policy | The clone has its own Git metadata. Publication retains the default writable exception for this name, subject to explicit rules. |
 
 A dash means there is no additional exception beyond the automatic-protection
 rules above.
-
-The relay requires effective writable filesystem access to the clone's Git configuration.
 
 `PROTECTION_ANCHORS` is an optional array in `jailbox.conf` and the machine
 interface (`JAILBOX_CONFIG_PROTECTION_ANCHORS_n`). File-driven launches include the

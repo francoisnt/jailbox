@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 // Hidden inspection intentionally honors effective user ignore sources.

@@ -36,8 +36,7 @@ case "$name" in
         ;;
     jailbox-core)
         case "${2:-}" in
-            publish|start|retire|drain|republish|git-clone|git-prepare|git-clean) mutation=true ;;
-            git-mounts) [[ "${3:-}" != prepare && "${3:-}" != save ]] || mutation=true ;;
+            publish|start|retire|drain|republish|git-clone|git-prepare|git-clean|path-policy-file) mutation=true ;;
         esac
         ;;
     git)
