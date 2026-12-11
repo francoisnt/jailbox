@@ -438,6 +438,23 @@ prepare_relay_fault_fixture() {
     fi
 }
 
+run_reconnection() {
+    local mode=$1
+    matrix_case_begin "reconnect.$mode"
+    reset_fixture
+    if [[ "$mode" != forwarding ]]; then
+        prepare_relay_fault_fixture
+        if [[ "$mode" = direct ]]; then export JAILBOX_CONFIG_GIT_RELAY=direct; fi
+    fi
+    lifecycle_capture python3 -B "$ROOT/tests/lib/lifecycle_reconnection.py" \
+        "$mode" "$LOG/$CASE_KEY" "$LIFECYCLE_CLI" "$PROJECT" "$PREFIX" "$STATE" || {
+        cat "$LOG/$CASE_KEY/command" >&2
+        matrix_die 'reconnection scenario failed'
+    }
+    reset_fixture
+    matrix_case_pass
+}
+
 assert_relay_registration() {
     [[ $(git -C "$PROJECT" config --get remote.jailbox.url) = "jailbox::$HASH" &&
         -f "$STATE/git-relay/review-registration" ]] || matrix_die 'review registration was lost'

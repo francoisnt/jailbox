@@ -59,9 +59,9 @@ func run(operation string, args []string) (int, error) {
 	if len(relative) > forwardproto.DirectoryLimit {
 		return 1, errors.New("forwarded working directory is too long")
 	}
-	conn, err := net.Dial("unix", forwardproto.Socket)
+	conn, err := net.DialTimeout("unix", forwardproto.Socket, time.Second)
 	if err != nil {
-		return 1, errors.New("service unavailable. Run 'jailbox stop' then 'jailbox up'")
+		return 1, errors.New(forwardproto.Unavailable)
 	}
 	status, err := forward(conn, relative, frame)
 	var fallback *localFallback
@@ -148,9 +148,9 @@ func Relay(args []string) int {
 		_, err := fmt.Fprintf(os.Stdout, "%04x%s\n", len(line)+5, line)
 		return err
 	}
-	conn, err := net.Dial("unix", forwardproto.Socket)
+	conn, err := net.DialTimeout("unix", forwardproto.Socket, time.Second)
 	if err != nil {
-		refuse([]byte("service unavailable. Run 'jailbox stop' then 'jailbox up'"))
+		refuse([]byte(forwardproto.Unavailable))
 		return 128
 	}
 	request := func(send sender) error {
@@ -224,7 +224,11 @@ func forwardWith(conn net.Conn, request func(sender) error, onStart func(), refu
 		return status, err
 	}
 	if err != nil {
-		return 1, errors.New("host command forwarding connection interrupted. Command outcome is unknown.")
+		message := "host command forwarding connection interrupted. Command outcome is unknown."
+		if !started.Load() {
+			message += " Forwarding " + forwardproto.Unavailable
+		}
+		return 1, errors.New(message)
 	}
 	return status, nil
 }
@@ -282,6 +286,11 @@ func streamRequest(conn net.Conn, directory, frame string, stdin io.Reader, stdo
 }
 
 func streamFrames(conn net.Conn, request func() error, stdin io.Reader, stdout, stderr io.Writer, send sender, onStart func(), refuse func([]byte) error) (int, error) {
+	// A stale listener can accept a connection while its SSH channel is
+	// stalled. Bound the wait for admission without timing out running work.
+	if err := conn.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		return 1, err
+	}
 	if err := request(); err != nil {
 		if reason, ok := forwardproto.EarlyRefusal(conn); ok {
 			return 125, refuse(reason)
@@ -298,6 +307,9 @@ func streamFrames(conn net.Conn, request func() error, stdin io.Reader, stdout, 
 		}
 		switch {
 		case kind == 'S' && len(data) == 0 && !started:
+			if err := conn.SetDeadline(time.Time{}); err != nil {
+				return 1, err
+			}
 			started = true
 			onStart()
 			go forwardInput(conn, stdin, credit, send)

@@ -52,11 +52,20 @@ type Observation struct {
 // an error. Each row describes a successful inspection of that member. Trust
 // partial reports only when confirmed absence accounts for every omitted row.
 func Inspect(ctx context.Context, engine Engine, stderr io.Writer, kind string, names ...string) map[string]Observation {
+	return inspect(ctx, engine, stderr, kind, false, names...)
+}
+
+// InspectContainerID observes this instance even if its name was reused.
+func InspectContainerID(ctx context.Context, engine Engine, id string) (*Container, error) {
+	return Decode[Container](inspect(ctx, engine, io.Discard, "container", true, id)[id])
+}
+
+func inspect(ctx context.Context, engine Engine, stderr io.Writer, kind string, byID bool, names ...string) map[string]Observation {
 	result := make(map[string]Observation, len(names))
 	if len(names) == 0 {
 		return result
 	}
-	rows, runErr, parseErr := inspectRows(ctx, engine, kind, names)
+	rows, runErr, parseErr := inspectRows(ctx, engine, kind, byID, names)
 	if parseErr != nil {
 		WriteDiagnostics(stderr, runErr)
 		for _, name := range names {
@@ -115,7 +124,7 @@ func Inspect(ctx context.Context, engine Engine, stderr io.Writer, kind string, 
 	return result
 }
 
-func inspectRows(ctx context.Context, engine Engine, kind string, names []string) (map[string]json.RawMessage, error, error) {
+func inspectRows(ctx context.Context, engine Engine, kind string, byID bool, names []string) (map[string]json.RawMessage, error, error) {
 	data, runErr := engine.Output(ctx, append([]string{kind, "inspect"}, names...)...)
 	var values []json.RawMessage
 	if len(data) != 0 || runErr == nil {
@@ -129,12 +138,17 @@ func inspectRows(ctx context.Context, engine Engine, kind string, names []string
 	}
 	rows := make(map[string]json.RawMessage, len(values))
 	for _, raw := range values {
-		var row struct{ Name string }
-		if err := json.Unmarshal(raw, &row); err != nil || !requested[row.Name] {
+		var row struct{ Name, ID string }
+		err := json.Unmarshal(raw, &row)
+		key := row.Name
+		if byID {
+			key = row.ID
+		}
+		if err != nil || !requested[key] {
 			return nil, runErr, fmt.Errorf("unexpected or duplicate Podman %s inspection record", kind)
 		}
-		delete(requested, row.Name)
-		rows[row.Name] = raw
+		delete(requested, key)
+		rows[key] = raw
 	}
 	return rows, runErr, nil
 }

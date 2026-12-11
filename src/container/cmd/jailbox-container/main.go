@@ -11,6 +11,7 @@ import (
 	"github.com/francoisnt/jailbox/container/internal/relayconfig"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
 func main() {
@@ -46,6 +47,10 @@ exec -- "$@"`
 		fmt.Fprintln(os.Stderr, "Error: invalid jailbox exec frame")
 		os.Exit(2)
 	case "hold":
+		if _, err := io.WriteString(os.Stdout, forwardproto.TunnelReady); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
 		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)

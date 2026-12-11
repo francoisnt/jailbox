@@ -49,6 +49,8 @@ complete_job() {
                 removal) key='^failed-new-container-cleanup$' ;;
                 dependency) key='^failed-create\.' ;;
                 inspection) key='^home-inspection\.' ;;
+                reconnect) key="^reconnect\\.$2$" ;;
+                *) return 1 ;;
             esac
             lifecycle_fixed_cases | grep -E "$key"
             ;;

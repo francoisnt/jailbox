@@ -16,6 +16,8 @@ const (
 	RelayRemotesFile = "git-relay-remotes"
 	Chunk            = 65536
 	DirectoryLimit   = 4096
+	TunnelReady      = "ready\n"
+	Unavailable      = "service unavailable and may be reconnecting. If it does not recover, run 'jailbox stop' followed by 'jailbox up' on the host."
 )
 
 // D and A carry request metadata. C grants credit for one I chunk.

@@ -6,7 +6,7 @@ if [[ "$command" = '/usr/local/lib/jailbox/jailbox-container dev readiness '* ]]
 fi
 if [[ -n ${CONVERGENCE_FORWARD_ROOT:-} ]]; then
     case "$command" in
-        '/usr/local/lib/jailbox/jailbox-container dev hold') exec /bin/cat >/dev/null ;;
+        '/usr/local/lib/jailbox/jailbox-container dev hold') printf 'ready\n'; exec /bin/cat >/dev/null ;;
         '/usr/local/lib/jailbox/jailbox-container dev probe '*)
             exec python3 -I -B "$CONVERGENCE_FORWARD_ROOT/tests/fixtures/forwarding/probe.py" \
                 "${2%/ssh-generation/ssh_config}/forwarding" "${command##* }"

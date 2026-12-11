@@ -215,9 +215,15 @@ validate_forwarding_reuse() {
         FORWARD_RECOVERY=true
         return 0
     fi
-    if [[ "$OBSERVED_DEV_STATE" != running || "$probe" != 0 ]] || ! require_forwarding_health "${1:-}"; then
+    if [[ "$OBSERVED_DEV_STATE" != running || "$probe" != 0 ]]; then
         refuse_sandbox 'host forwarding is unavailable for the current container generation'
+    elif ! require_forwarding_health "${1:-}"; then
+        refuse_forwarding_attachment
     fi
+}
+
+refuse_forwarding_attachment() {
+    refuse_sandbox 'host forwarding is unavailable for the current container generation and may be reconnecting'
 }
 
 # Eligibility was established read-only before launch convergence. Retire

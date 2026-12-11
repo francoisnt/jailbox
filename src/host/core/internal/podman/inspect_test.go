@@ -42,6 +42,31 @@ func cliError(t *testing.T, status, diagnostic string) error {
 	return err
 }
 
+func TestInspectContainerID(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, data     string
+		inspect, probe error
+		present, fail  bool
+	}{
+		{"present", `[{"Name":"sandbox","Id":"` + id + `"}]`, nil, nil, true, false},
+		{"replacement", `[{"Name":"sandbox","Id":"different"}]`, nil, nil, false, true},
+		{"absent", `[]`, cliError(t, "125", "missing"), cliError(t, "1", "missing"), false, false},
+		{"failed", `[]`, cliError(t, "125", "failed"), cliError(t, "125", "failed"), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := engine{answers: map[string]reply{
+				"container inspect " + id: {tc.data, tc.inspect},
+				"container exists " + id:  {err: tc.probe},
+			}}
+			c, err := InspectContainerID(t.Context(), &e, id)
+			if (c != nil) != tc.present || (err != nil) != tc.fail {
+				t.Fatalf("unexpected observation: %+v, %v", c, err)
+			}
+		})
+	}
+}
+
 func TestMixedInspection(t *testing.T) {
 	absent := cliError(t, "1", "exists: absent\n")
 	partial := cliError(t, "125", "inspect: no such container\n")

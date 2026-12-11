@@ -65,7 +65,7 @@ validate_development_session() {
     if [[ ! -f "$payload" || ! -r "$payload" ]]; then
         if [[ -n ${steps[*]-} ]]; then
             result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" "${steps[@]}") || return 1
-            [[ "$result" = ok ]] || refuse_sandbox 'host forwarding is unavailable for the current container generation'
+            [[ "$result" = ok ]] || refuse_forwarding_attachment
         fi
         refuse_local_validation 'could not read local validation payload; repair the jailbox installation before retrying'
         return 1
@@ -76,7 +76,7 @@ validate_development_session() {
         "${writable[@]}" "${hidden[@]}" "${paths[@]}" "$@")
     result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" "${steps[@]}") || return 1
     case "$result" in
-        'proof '*) refuse_sandbox 'host forwarding is unavailable for the current container generation' ;;
+        'proof '*) refuse_forwarding_attachment ;;
         'session local') refuse_local_validation 'could not read local validation payload; repair the jailbox installation before retrying' ;;
         'session exit '*|'session transport '*)
             refuse_sandbox "SSH validation command failed (exit ${result##* }; transport or remote execution error)" ;;

@@ -135,15 +135,19 @@ func relayPush(ctx context.Context, commands []pushCommand, atomic bool) []strin
 	if err != nil || fetchURL != string(snapshot.FetchURL) || pushURL != string(snapshot.PushURL) || network != snapshot.Network {
 		return fail("the upstream Git configuration changed during this push; retry")
 	}
-	outcomes := up.publish(ctx, allowed, atomic, network, pushURL)
+	outcomes, started := up.publish(ctx, allowed, atomic, network, pushURL)
 	for i, command := range commands {
 		if command.reason != "" {
 			continue
 		}
 		outcome, ok := outcomes[command.Ref]
 		switch {
-		case !ok:
+		case !started:
 			results[i] = fmt.Sprintf("the push to host remote %s failed", remote)
+		case !ok:
+			// Git can exit normally with no porcelain output after the
+			// destination applies the update and loses its status reply.
+			results[i] = fmt.Sprintf("the push outcome for host remote %s is unknown", remote)
 		case outcome.ok:
 		case outcome.remoteRejected && network != "" && outcome.reason != "":
 			results[i] = outcome.reason
@@ -252,7 +256,7 @@ func destinationTips(ctx context.Context, git, repository string) ([]string, err
 var localRejections = []string{
 	"non-fast-forward", "fetch first", "stale info", "already exists",
 	"needs force", "remote ref updated since checkout", "atomic push failed",
-	"remote failed to report status", "no match",
+	"no match",
 }
 
 type pushOutcome struct {
@@ -264,10 +268,10 @@ type pushOutcome struct {
 // publish sends all allowed updates in one native push. Forced updates carry
 // a lease on the advertised value; atomicity is never downgraded. Results
 // come from the porcelain per-ref lines, never from Git's error output.
-func (u *upstream) publish(ctx context.Context, commands []pushCommand, atomic bool, network, pushURL string) map[string]pushOutcome {
+func (u *upstream) publish(ctx context.Context, commands []pushCommand, atomic bool, network, pushURL string) (map[string]pushOutcome, bool) {
 	target, config, err := u.target(ctx, pushURL)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	args := append(config, "push", "--porcelain", "--no-verify", "--no-recurse-submodules", "--no-mirror")
 	if atomic {
@@ -294,14 +298,18 @@ func (u *upstream) publish(ctx context.Context, commands []pushCommand, atomic b
 		}), "GIT_ALLOW_PROTOCOL="+network)
 	}
 	output, _ := cmd.Output()
-	return parsePorcelain(string(output))
+	return parsePorcelain(string(output)), cmd.Process != nil
 }
 
 // parsePorcelain reads "<flag>\t<from>:<to>\t<summary> (<reason>)" lines.
 // The "To <url>" line and anything else is ignored.
 func parsePorcelain(output string) map[string]pushOutcome {
 	outcomes := make(map[string]pushOutcome)
-	for _, line := range strings.Split(output, "\n") {
+	for record := range strings.Lines(output) {
+		line, complete := strings.CutSuffix(record, "\n")
+		if !complete {
+			break
+		}
 		fields := strings.SplitN(line, "\t", 3)
 		if len(fields) != 3 || len(fields[0]) != 1 {
 			continue
@@ -319,6 +327,9 @@ func parsePorcelain(output string) map[string]pushOutcome {
 		case " ", "+", "-", "*", "=":
 			outcomes[ref] = pushOutcome{ok: true}
 		case "!":
+			if strings.HasPrefix(summary, "[remote failure]") {
+				continue // no destination confirmation for this ref
+			}
 			outcome := pushOutcome{remoteRejected: strings.HasPrefix(summary, "[remote rejected]"), reason: reason}
 			if !outcome.remoteRejected && !slices.Contains(localRejections, reason) {
 				outcome.reason = "rejected"

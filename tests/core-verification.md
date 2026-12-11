@@ -37,6 +37,7 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Observer effectiveness and missing coverage | `lifecycle-observer.sh`, `lifecycle-recovery.sh`, `connection-observer.sh`, `exec-observer.sh`, `shell-observer.sh`, `lifecycle-matrix.sh`, `lifecycle-pool.sh`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
 | Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Portable declaration/dispatch/boundary/distribution suites, `core-layout.sh`, `bundle-install.sh` |
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
+| Forwarding reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.forwarding`, `reconnect.lifecycle` |
 
 ## Observation workloads
 
@@ -137,8 +138,10 @@ HTTPS Git servers with test credentials. Its cases cover:
 
 Cases check server refs, host repository state and sandbox results, including
 unchanged state after refusals. Runtime retains direct network denial, proxy
-enforcement and general host-forwarding cancellation. Matrix retains its
-relay lifecycle and interruption checks, editor covers relay behavior within
+enforcement and general host-forwarding cancellation. Matrix covers idle and
+active tunnel drops, unknown outcomes and explicit retries, attachment refusals
+while disconnected, bounded retry during outages, and service retirement when
+the original container stops or is replaced. Editor covers relay behavior within
 both editors, and portable retains the detailed Go transport and policy tests.
 
 Real Git providers, macOS desktop credential helpers and visual editor

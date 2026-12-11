@@ -12,10 +12,8 @@ import (
 	"testing"
 )
 
-// The test executable stands in for three host programs: Git runs it as the
-// native git-remote-jailbox helper, as the mirror's proc-receive hook, and,
-// through an ext:: address, as the sandbox side of the forwarding socket.
-// Each role runs the production implementation.
+// The test executable runs the production review helper, proc-receive hook,
+// and relay transfer. It also provides a destination that drops push status.
 func TestMain(m *testing.M) {
 	ctx := context.Background()
 	var err error
@@ -27,6 +25,8 @@ func TestMain(m *testing.M) {
 		}
 	case len(os.Args) == 3 && os.Args[2] == "git-proc-receive":
 		err = ProcReceive(ctx, os.Stdin, os.Stdout)
+	case filepath.Base(os.Args[0]) == "receive-without-report" && len(os.Args) == 2:
+		err = receiveWithoutReport(os.Getenv("RELAY_TEST_GIT"), os.Args[1])
 	case len(os.Args) == 4 && os.Args[1] == "relay-transfer":
 		// The transfer runs in the launch environment, not the sandbox Git's.
 		os.Setenv("GIT_CONFIG_GLOBAL", os.Getenv("RELAY_TEST_GLOBAL"))

@@ -222,46 +222,51 @@ func serve(generation, config, host string) error {
 		return err
 	}
 	defer requests.Close()
-	lifetimeRead, lifetimeWrite, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	defer lifetimeRead.Close()
-	defer lifetimeWrite.Close()
-	sshCommand := exec.Command(string(saved.SSH), "-F", config, "-T", "-o", "ExitOnForwardFailure=yes",
-		"-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=2",
-		"-o", "ControlMaster=no", "-o", "ForwardAgent=no",
-		"-R", forwardproto.Socket+":./"+requestSocket, host,
-		forwardproto.ContainerHelper+" "+buildversion.Version+" hold")
-	sshCommand.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	sshCommand.Stderr = os.Stderr
-	hold, err := sshCommand.StdinPipe()
-	if err != nil {
-		return err
-	}
-	defer hold.Close()
-	ssh, err := startChild(sshCommand)
-	if err != nil {
-		return err
+	tunnels := make(chan *child)
+	tunnelDone := make(chan error, 1)
+	go func() { tunnelDone <- maintainTunnel(ctx, saved, generation, config, host, tunnels, os.Stderr) }()
+
+	// A lost tunnel closes the lifetime pipe for its workers. A new tunnel
+	// gets a fresh pipe so old requests can only drain, never resume.
+	var sshDone <-chan struct{}
+	var lifetimeRead, lifetimeWrite *os.File
+	closeLifetime := func() {
+		if lifetimeWrite != nil {
+			lifetimeWrite.Close()
+			lifetimeRead.Close()
+			lifetimeWrite, lifetimeRead = nil, nil
+		}
 	}
 
 	workers := make(map[*child]bool)
 	controls := acceptConnections(ctx, control)
 	calls := acceptConnections(ctx, requests)
 	var retireReply *net.UnixConn
+	var tunnelErr error
 loop:
 	for {
 		select {
 		case <-ctx.Done():
 			break loop
-		case <-ssh.done:
+		case tunnelErr = <-tunnelDone:
+			tunnelDone = nil
 			break loop
+		case <-sshDone:
+			closeLifetime()
+			sshDone = nil
+		case next := <-tunnels:
+			closeLifetime()
+			lifetimeRead, lifetimeWrite, err = os.Pipe()
+			if err != nil {
+				break loop
+			}
+			sshDone = next.done
 		case event := <-controls:
 			if event.err != nil {
 				err = event.err
 				break loop
 			}
-			if handleControl(event.conn, ssh, generation) {
+			if handleControl(event.conn, sshDone, generation) {
 				retireReply = event.conn
 				break loop
 			}
@@ -281,7 +286,9 @@ loop:
 				}
 			}
 			refusal := "service busy or stopping"
-			if len(workers) < maxRequests {
+			if !tunnelAlive(sshDone) {
+				refusal = forwardproto.Unavailable
+			} else if len(workers) < maxRequests {
 				// A request that cannot start, for example when the host is out of
 				// file descriptors, is refused alone. The service keeps running.
 				worker, startErr := startRequest(event.conn, lifetimeRead, generation)
@@ -304,10 +311,12 @@ loop:
 	cancel()
 	control.Close()
 	requests.Close()
-	lifetimeWrite.Close()
-	hold.Close()
-	workers[ssh] = true
+	closeLifetime()
 	shutdownErr := stopChildren(workers)
+	if tunnelDone != nil {
+		tunnelErr = <-tunnelDone
+	}
+	shutdownErr = errors.Join(shutdownErr, tunnelErr)
 	if retireReply != nil {
 		defer retireReply.Close()
 		retireReply.SetWriteDeadline(time.Now().Add(time.Second))
@@ -327,7 +336,7 @@ loop:
 	return errors.Join(err, shutdownErr)
 }
 
-func handleControl(conn *net.UnixConn, ssh *child, generation string) bool {
+func handleControl(conn *net.UnixConn, sshDone <-chan struct{}, generation string) bool {
 	conn.SetDeadline(time.Now().Add(200 * time.Millisecond))
 	kind, _, err := forwardproto.Receive(conn, 0)
 	if err != nil {
@@ -337,13 +346,23 @@ func handleControl(conn *net.UnixConn, ssh *child, generation string) bool {
 	case 'S':
 		return true
 	case 'H':
-		select {
-		case <-ssh.done:
-		default:
+		if tunnelAlive(sshDone) {
 			forwardproto.Send(conn, 'H', []byte(generation))
 		}
 	}
 	return false
+}
+
+func tunnelAlive(done <-chan struct{}) bool {
+	if done == nil {
+		return false
+	}
+	select {
+	case <-done:
+		return false
+	default:
+		return true
+	}
 }
 
 func startRequest(conn *net.UnixConn, lifetime *os.File, generation string) (*child, error) {

@@ -192,7 +192,10 @@ tree. Another host process with write access can replace an executable at its
 retained path.
 
 The service uses a dedicated connection authenticated with the sandbox's
-pinned SSH host key. Stopping revokes the endpoint and terminates active
+pinned SSH host key. On disconnect it retries against the original container
+ID with the same credentials and policy. Automatic retries end when Podman
+confirms the container has stopped or is absent. Reconnection never starts a
+container. Stopping revokes the endpoint and terminates active
 foreground command groups while the service is alive. If the connection
 breaks, a command may have completed some or all of its effects. Jailbox
 reports interruption and never retries the command. Forwarded SIGINT, SIGTERM
@@ -223,9 +226,10 @@ or change the host repository's refs, objects or files.
   `HOST_COMMAND_POLICY` altogether.
 - A stopped relay-only container may resume only after retiring its previous
   forwarding service and draining its transfers. Retired workers cannot start
-  new transfers, and interrupted transfers are never replayed. Automatic
-  recovery does not apply to user-defined host commands or a running container
-  with unhealthy forwarding.
+  new transfers. A running relay uses the same reconnection and live readiness
+  checks as host command forwarding. Interrupted transfers are never replayed,
+  and a push without destination confirmation reports an unknown outcome for
+  the affected refs.
 - Upstream operations use your credentials, but never expose them or
   authentication sockets to the sandbox. Host Git output, which can contain the
   remote address and credentials embedded in it, never reaches the sandbox or

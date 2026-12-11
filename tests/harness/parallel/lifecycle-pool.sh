@@ -39,6 +39,13 @@ cut -d '|' -f1 "$TEST_ROOT/catalog" | LC_ALL=C sort > "$TEST_ROOT/job-ids"
 [[ -z $(uniq -d "$TEST_ROOT/job-ids") ]]
 pass
 
+TEST_CASE='each reconnection scenario is a required fixed job'
+for scenario in hold direct forwarding lifecycle; do
+    grep -Fxq "reconnect.$scenario|special|reconnect|$scenario" "$TEST_ROOT/catalog"
+    [[ $(lifecycle_case_job "reconnect.$scenario") = "reconnect.$scenario" ]]
+done
+pass
+
 TEST_CASE='sample membership is exactly the first 50 declared state/command cases'
 mkdir "$TEST_ROOT/sample"
 cp "$TEST_ROOT/catalog" "$TEST_ROOT/sample/catalog"

@@ -187,6 +187,8 @@ See [reproducible home setup and recovery](docs/development.md#reproducible-home
 jailbox uses a read-only container root, drops all Linux capabilities, disables
 privilege escalation, and mounts no Docker or Podman socket. SSH uses fresh
 client and server keys per container generation and strict host-key checking.
+The forwarding service reconnects to the same running container with those
+credentials and the original policy. Interrupted requests are never replayed.
 
 Code can still change writable project files and send data to reachable
 services. Network filtering is optional; allowed domains can receive data, and

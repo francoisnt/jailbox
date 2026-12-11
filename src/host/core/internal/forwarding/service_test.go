@@ -140,7 +140,7 @@ func newSocketFixtureWith(t *testing.T, copyProgram bool) socketFixture {
 		writeFixture(t, fixture.program, string(program), 0755)
 	}
 	writeFixture(t, filepath.Join(root, "bin", "ssh"), "#!/bin/sh\nprintf '%s\\n' \"$PPID\" \"$$\" > '"+fixture.pids+
-		"'\nexec /bin/cat >/dev/null\n", 0755)
+		"'\nprintf 'ready\\n'\nexec /bin/cat >/dev/null\n", 0755)
 	t.Setenv("PATH", filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FORWARDING_TEST_HOST", "launch-time-host")
 	policy := "[forwarded-command]\nlog all\nallow stream\nallow args '' {{.*}} {{.*}}\n" +

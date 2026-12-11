@@ -196,6 +196,7 @@ fi
 # Authentication material is prepared on the host once per container and mounted
 # read-only under /run/jailbox-sshd. keep-id preserves StrictModes ownership.
 # Mutable daemon state lives separately on the managed-user-owned /run tmpfs.
+# Reconnecting can replace a socket left behind by a lost SSH connection.
 cat > /etc/ssh/jailbox_sshd_config << EOF
 Port 2222
 PidFile /run/sshd.pid
@@ -214,6 +215,7 @@ PermitListen none
 AllowAgentForwarding no
 X11Forwarding no
 AllowStreamLocalForwarding yes
+StreamLocalBindUnlink yes
 PermitTunnel no
 GatewayPorts no
 AcceptEnv HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy

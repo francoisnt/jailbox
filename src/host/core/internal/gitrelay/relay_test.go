@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -442,7 +443,9 @@ func TestPorcelainOutcomes(t *testing.T) {
 		"!\t0123:refs/heads/b\t[rejected] (stale info)\n" +
 		"!\t0123:refs/heads/c\t[remote rejected] (protected branch hook declined)\n" +
 		"!\t0123:refs/heads/d\t[rejected] (unexpected text)\n" +
-		"-\t:refs/heads/e\t[deleted]\nDone\n")
+		"-\t:refs/heads/e\t[deleted]\n" +
+		"!\t0123:refs/heads/f\t[remote failure] (remote failed to report status)\n" +
+		"*\t0123:refs/heads/g\t[new branch]")
 	if !outcomes["refs/heads/a"].ok || !outcomes["refs/heads/e"].ok {
 		t.Error("accepted refs")
 	}
@@ -454,6 +457,71 @@ func TestPorcelainOutcomes(t *testing.T) {
 	}
 	if got := outcomes["refs/heads/d"]; got.reason != "rejected" {
 		t.Errorf("unrecognized local reason forwarded: %#v", got)
+	}
+	for _, ref := range []string{"refs/heads/f", "refs/heads/g"} {
+		if got, ok := outcomes[ref]; ok {
+			t.Errorf("unconfirmed outcome for %s: %#v", ref, got)
+		}
+	}
+}
+
+// The local destination advertises refs normally, receives the push and
+// changes its refs. Drop its reply before Git can print any push status.
+func receiveWithoutReport(git, destination string) error {
+	cmd := exec.Command(git, "receive-pack", destination)
+	cmd.Stdin = os.Stdin
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}()
+	reader := pktReader{output}
+	for {
+		line, flush, err := reader.read()
+		if err != nil {
+			return err
+		}
+		if flush {
+			if err := writeFlush(os.Stdout); err != nil {
+				return err
+			}
+			break
+		}
+		if err := writePacket(os.Stdout, line); err != nil {
+			return err
+		}
+	}
+	if _, err := io.Copy(io.Discard, output); err != nil {
+		return err
+	}
+	return cmd.Wait()
+}
+
+func TestPushWithoutReportCanHavePublished(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, true)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(self, filepath.Join(r.root, "receive-without-report")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", r.root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("RELAY_TEST_GIT", r.git)
+	r.run(r.project, "config", "remote.origin.receivepack", "receive-without-report")
+	const ref = "refs/heads/applied"
+	output, err := r.try(r.state.ClonePath(), "push", "origin", "HEAD:"+ref)
+	r.expectRefused(output, err, "the push outcome for host remote origin is unknown")
+	if tip := r.upstreamRef(r.upstream, ref); tip != r.base {
+		t.Fatalf("destination tip = %q, want %q", tip, r.base)
 	}
 }
 

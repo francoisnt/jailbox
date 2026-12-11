@@ -29,6 +29,10 @@ lifecycle_fault_jobs() {
     done
 }
 
+lifecycle_reconnection_cases() {
+    printf '%s\n' hold direct forwarding lifecycle
+}
+
 # A row is one job (each command gets an independent fixture). Each fault job keeps
 # its healthy trace and its interruptions in one worker's project identity.
 lifecycle_jobs() {
@@ -44,6 +48,9 @@ lifecycle_jobs() {
     done <<< "$faults"
     printf '%s\n' 'resume|special|resume' 'removal|special|removal' \
         'dependency|special|dependency' 'inspection|special|inspection'
+    while IFS= read -r key; do
+        printf 'reconnect.%s|special|reconnect|%s\n' "$key" "$key"
+    done < <(lifecycle_reconnection_cases)
 }
 
 # Historical timings influence order only, never membership. Unknown sweeps
@@ -106,6 +113,7 @@ lifecycle_case_job() {
         failed-new-container-cleanup) printf 'removal\n' ;;
         failed-create.*) printf 'dependency\n' ;;
         home-inspection.*) printf 'inspection\n' ;;
+        reconnect.*) printf '%s\n' "$1" ;;
         ?*.?*) printf 'row.%s\n' "${1%.*}" ;;
         *) return 1 ;;
     esac
@@ -179,6 +187,7 @@ lifecycle_fixed_cases() {
         done
     done
     for baseline in networks-only missing-dev; do printf 'failed-create.%s\n' "$baseline"; done
+    while IFS= read -r key; do printf 'reconnect.%s\n' "$key"; done < <(lifecycle_reconnection_cases)
 }
 
 # A piece of a split sweep takes one block of consecutive selected steps,
@@ -342,6 +351,7 @@ lifecycle_dispatch_job() {
                 removal) run_removal_failure ;;
                 dependency) run_existing_dependency_failure ;;
                 inspection) run_home_inspection_failure ;;
+                reconnect) run_reconnection "$2" ;;
                 *) return 1 ;;
             esac ;;
         *) return 1 ;;

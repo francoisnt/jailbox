@@ -460,20 +460,29 @@ func TestNumericExitAndBashInterrupt(t *testing.T) {
 	}
 }
 
-func TestConnectionLostAfterStart(t *testing.T) {
-	client, server := net.Pipe()
-	go func() {
-		defer server.Close()
-		for range 2 {
-			if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
-				return
+func TestConnectionLost(t *testing.T) {
+	for _, name := range []string{"before acknowledgement", "after acknowledgement"} {
+		t.Run(name, func(t *testing.T) {
+			client, server := net.Pipe()
+			go func() {
+				defer server.Close()
+				for range 2 {
+					if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
+						return
+					}
+				}
+				if name == "after acknowledgement" {
+					forwardproto.Send(server, 'S', nil)
+				}
+			}()
+			status, err := forward(client, "", "unused")
+			if status == 0 || err == nil || !strings.Contains(err.Error(), "Command outcome is unknown") {
+				t.Fatalf("lost connection: %d %v", status, err)
 			}
-		}
-		forwardproto.Send(server, 'S', nil)
-	}()
-	status, err := forward(client, "", "unused")
-	if status == 0 || err == nil || !strings.Contains(err.Error(), "Command outcome is unknown") {
-		t.Fatalf("lost connection: %d %v", status, err)
+			if name == "before acknowledgement" && !strings.Contains(err.Error(), forwardproto.Unavailable) {
+				t.Fatalf("lost connection without recovery guidance: %v", err)
+			}
+		})
 	}
 }
 

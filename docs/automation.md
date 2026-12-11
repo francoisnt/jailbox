@@ -116,8 +116,8 @@ An active Git relay and a nonempty host command policy are incompatible.
 With the relay inactive, set `JAILBOX_CONFIG_HOST_COMMAND_POLICY` to enable
 host forwarding for machine launches. Use the same project-relative path on `up` and attachment
 commands. Core applies automatic protection and includes its exact contents in
-the configuration digest. Run `stop` before launching with changed contents
-or after a forwarding failure. `status`, `stop`, and `--clean`
+the configuration digest. Run `stop` before launching with changed contents.
+`status`, `stop`, and `--clean`
 remain available with missing or invalid policy input. See the
 [policy syntax and usage](development.md#forward-selected-host-commands).
 
@@ -134,8 +134,9 @@ launch from committed host work and registers the host review remote;
 `stop` keeps the clone and `--clean` deletes it and removes the remote. A stopped
 relay-only container can resume with `up` after retiring and draining its old
 forwarding service.
-Running containers with broken forwarding and projects using host command
-policies still require explicit `stop` then `up`. See
+While the original container is running, forwarding reconnects automatically.
+Attachments requiring forwarding refuse until the live check passes. If the
+connection does not recover, use `stop` followed by `up`. See
 [Git in the sandbox](development.md#use-git-in-the-sandbox).
 
 ## Command reference
