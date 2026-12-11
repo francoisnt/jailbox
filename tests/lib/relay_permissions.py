@@ -12,14 +12,14 @@ def exercise_permissions_hooks(fixture):
     case.host("add", "--", protected)
     case.host("commit", "-qm", "protected fixture file")
     base = case.host("rev-parse", "HEAD").stdout.strip()
-    case.env = fixture.project_config(DEV_IMAGE="jailbox-test-fedora", READONLY_PATHS=protected)
+    case.env = fixture.project_config(DEV_IMAGE="jailbox-test-fedora", READONLY_PATHS_0=protected)
     case.cli("up", timeout=600)
     require(case.git_series("Fedora") >= (2, 54), "Fedora fixture needs Git 2.54 or newer")
     case.git("config", "--local", "user.name", "Permission Hook Fixture")
     case.git("config", "--local", "user.email", "permission-hook@example.invalid")
 
     def assert_protected():
-        case.sandbox("test", "!", "-w", protected)
+        case.sandbox("sh", "-c", 'test -f "$1" && test ! -w "$1"', "check", protected)
 
     def change(contents):
         case.sandbox(

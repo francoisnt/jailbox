@@ -75,10 +75,15 @@ build_project_mounts() {
     printf 'mounts\n' >> "$GENERATION_FIXTURE/reached-$GENERATION_FAILURE"
     [ "$GENERATION_FAILURE" != before ]
 }
+publish_runtime_path_policy() {
+    local rules_dir="$SSH_GENERATION_DIR/path-policy"
+    mkdir -m 755 -- "$rules_dir" && printf 'fixture path rules\n' > "$rules_dir/path-policy.txt"
+}
 create_home_volume() { :; }
 start_jailbox_container() {
-    # The new pin must already exist when the engine is first invoked.
+    # The new pin and rules file must already exist when the engine is invoked.
     validate_ssh_generation || return 1
+    [ -f "$SSH_GENERATION_DIR/path-policy/path-policy.txt" ] || return 1
     printf 'run\n' >> "$GENERATION_FIXTURE/reached-$GENERATION_FAILURE"
     printf '%064d' 1 > "$SSH_GENERATION_DIR/container-id"
     chmod 640 "$SSH_GENERATION_DIR/container-id"
