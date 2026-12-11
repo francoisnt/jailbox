@@ -349,9 +349,11 @@ validate_ssh_resume() {
 
 ssh_config_quote() {
     local value=$1
+    local -n quoted_result=$2
     value="${value//\\/\\\\}"
     value="${value//\"/\\\"}"
-    printf -v "$2" '"%s"' "$value"
+    # shellcheck disable=SC2034 # The nameref assigns the caller's quoted path.
+    quoted_result="\"$value\""
 }
 
 write_ssh_host_block() {

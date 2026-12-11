@@ -238,4 +238,21 @@ for phase in before during readiness; do
     echo "PASS: launch trap rolls back $phase failure"
 done
 
+# A fresh Bash has no prior background PID, even on Bash 4.4 under nounset.
+# Verify the first setup job as well as the next one with a previous PID.
+if ! bash -euo pipefail -c '
+    source "$1"
+    reset_launch_attempts
+    run_setup_job ssh true
+    [[ $- = *u* && -z "$LAUNCH_PREVIOUS_JOB" && -z "$LAUNCH_SETUP_JOB" ]]
+    first_job=$!
+    status=0
+    run_setup_job ssh false || status=$?
+    [[ $- = *u* && "$LAUNCH_PREVIOUS_JOB" = "$first_job" && -z "$LAUNCH_SETUP_JOB" && "$status" = 1 ]]
+' bash "$JAILBOX_DIR/src/host/core/commands/up.sh"; then
+    printf 'FAIL: setup job tracking did not preserve the previous PID, status, and nounset\n' >&2
+    exit 1
+fi
+echo 'PASS: first and subsequent setup jobs preserve status and nounset'
+
 echo 'SSH generation tests passed'

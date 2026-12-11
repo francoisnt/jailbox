@@ -185,6 +185,16 @@ exec_sandbox_setup() {
     exec_ssh_command "$1"
 }
 
+read_launch_background_job() {
+    local -n job_result=$1
+    # Bash 4.4 treats an unset $! as an error even with a default expansion.
+    # Restore the caller's shell options on return.
+    local -
+    set +u
+    # shellcheck disable=SC2034 # The nameref assigns the caller's PID variable.
+    job_result=$!
+}
+
 run_setup_job() {
     local job_type=$1 result=0 previous_flags=$-
     shift
@@ -192,7 +202,7 @@ run_setup_job() {
     # for cancellation. The SSH client stays in the launch process group.
     if [[ "$job_type" = provider ]]; then set -m; else set +m; fi
     # Arm cleanup before starting the job. $! identifies it at the next trap.
-    LAUNCH_PREVIOUS_JOB=${!:-}
+    read_launch_background_job LAUNCH_PREVIOUS_JOB
     LAUNCH_SETUP_JOB=$job_type
     "$@" &
     set +m
@@ -370,10 +380,11 @@ fail_sandbox_readiness() {
 # rollback; Bash retains the original failing exit status after this callback.
 rollback_launch_on_exit() {
     [ "$1" -ne 0 ] || return 0
-    local path job=${!:-} target
+    local path job target
     [[ -z "$LAUNCH_SETUP_INPUT_FD" ]] || exec {LAUNCH_SETUP_INPUT_FD}<&-
     [[ -z "$LAUNCH_SETUP_OUTPUT_FD" ]] || exec {LAUNCH_SETUP_OUTPUT_FD}>&-
-    if [[ -n "$LAUNCH_SETUP_JOB" && -n "$job" && "$job" != "$LAUNCH_PREVIOUS_JOB" ]]; then
+    if [[ -n "$LAUNCH_SETUP_JOB" ]] && read_launch_background_job job &&
+        [[ -n "$job" && "$job" != "$LAUNCH_PREVIOUS_JOB" ]]; then
         target=$job
         [[ "$LAUNCH_SETUP_JOB" != provider ]] || target=-$job
         # Bash can report the killed job between these two commands.
