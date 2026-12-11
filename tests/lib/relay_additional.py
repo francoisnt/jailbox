@@ -6,7 +6,6 @@ import shlex
 import sys
 
 from relay_fixture import ROOT, write_file
-from relay_attach_profile import measure_attach
 from relay_retained import REF_FORMAT, RelayCase, refused, require, same_host
 
 
@@ -138,7 +137,6 @@ def exercise_transports(fixture, project, repositories):
     case.container = fixture.register_project(project)
     case.env = fixture.project_config(EGRESS_ALLOW_0="relay-fixture.invalid")
     case.cli("up", timeout=600)
-    measure_attach(case, "smoke", egress=True)
     host = case.host_state()
     for repo, name in zip(repositories, ("origin", "https-fixture")):
 
@@ -282,7 +280,6 @@ def exercise_project_config(fixture):
 def exercise_push_rules(fixture):
     case = seed_case(fixture, "push-rules")
     case.cli("up", timeout=600)
-    measure_attach(case, "push-rules", egress=False)
     host = case.host_state()
     base = case.value("git", "rev-parse", "HEAD")
     case.git("switch", "-c", "feature")
