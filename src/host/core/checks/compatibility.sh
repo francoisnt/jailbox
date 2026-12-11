@@ -19,17 +19,18 @@ initialize_compatibility_observation() {
 }
 
 refresh_compatibility_observation() {
-    local response snapshot records target status value extra state gateway
-    local -a volumes=()
+    local response record target status value extra state gateway
+    local -a volumes=() observation=()
     RESOURCE_SNAPSHOT=''
     RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
     RESOURCE_PROXY_GATEWAY=''
     [[ ${1:-} = structure ]] || volumes=("$NORMAL_VOLUME_NAME" "$MAINTENANCE_VOLUME_NAME")
     response=$(core_tool observe-project "$CONTAINER_NAME" "$PROXY_NAME" "$NETWORK_NAME" "${volumes[@]}") || return 1
-    [[ "$response" = *$'\n'* ]] || die 'invalid project observation'
-    snapshot=${response%%$'\n'*}
-    records=${response#*$'\n'}
-    while IFS=$'\t' read -r target status value extra state gateway; do
+    # The first line is the JSON snapshot. Split lines without globbing it.
+    mapfile -t observation <<< "$response" || return 1
+    [[ ${#observation[@]} -gt 1 && -n "${observation[0]}" ]] || die 'invalid project observation'
+    for record in "${observation[@]:1}"; do
+        IFS=$'\t' read -r target status value extra state gateway <<< "$record" || return 1
         [[ "$target" =~ ^(container|network|volume):[a-z0-9-]+$ ]] || die 'invalid project observation'
         RESOURCE_STATUS[$target]=$status
         case "$target" in
@@ -42,8 +43,8 @@ refresh_compatibility_observation() {
             network:*) RESOURCE_DIGEST[$target]=$value; RESOURCE_DETAIL[$target]=$extra ;;
             volume:*) RESOURCE_DETAIL[$target]=$value; RESOURCE_STATE[$target]=$extra ;;
         esac
-    done <<< "$records"
-    RESOURCE_SNAPSHOT=$snapshot
+    done
+    RESOURCE_SNAPSHOT=${observation[0]}
 }
 
 compatibility_result() {
