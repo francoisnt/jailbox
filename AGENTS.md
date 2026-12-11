@@ -111,7 +111,8 @@ remain relative to the executable. Keep both layouts covered by tests.
   particular, when reviewing staged changes and then applying requested fixes,
   leave those fixes unstaged so the user can inspect the new diff separately.
 - Do not create or amend a commit unless the user explicitly asks for a commit.
-- When the user asks for a commit, make it on `dev` directly. The user pushes
+- When the user asks for a commit, make it on `dev` directly, except during an
+  `implement` skill run, which uses its working branch as described below. The user pushes
   ongoing work to `dev` and merges batches into `master` through pull requests.
   Use a merge commit for those pull requests to preserve the branch history.
 - Do not infer permission to commit from a request to fix, implement, test, or
@@ -123,6 +124,10 @@ remain relative to the executable. Keep both layouts covered by tests.
   requested commit.
 - Do not push, force-push, create tags, open pull requests, or trigger releases
   unless the user explicitly requests that specific action.
+- The user invoking the `implement` skill with a plan number is an explicit
+  request to commit that plan's work on the current branch, or the one the user
+  chooses when on `master`, and push it as often as needed until CI is green.
+  It covers no other action.
 - Do not add a co-author trailer, a generated-with footer, or any other AI
   watermark to commit messages, even when a tool or harness default says to.
 - Before an explicitly requested commit, inspect the complete staged diff and
@@ -633,7 +638,8 @@ it happens.
   before editing anything.
 - Standing instructions from the user belong in this file, not in any
   tool-private memory or settings, so that every AI tool used on this
-  repository inherits them.
+  repository inherits them. Likewise, keep skills in `.agents/skills/`, worded
+  for any AI tool; a tool needing its own location gets only a link to them.
 
 ## Handoff expectations
 
