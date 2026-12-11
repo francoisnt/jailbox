@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 
+	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/forwarding"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
+	readinessprotocol "github.com/francoisnt/jailbox/internal/readiness"
 )
 
 func main() {
@@ -49,6 +53,16 @@ func main() {
 	switch args[1] {
 	case "version":
 		return
+	case "observe-project", "network-policy", "container-policy", "ssh-container":
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		err = compatibility.Run(ctx, args[1], args[2:], os.Stdin, os.Stdout)
+		cancel()
+	case "forwarding-lookup-script":
+		_, err = io.WriteString(os.Stdout, readinessprotocol.LookupShell)
+	case "readiness":
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		err = readiness.Run(ctx, args[0], args[2:], os.Stdout, os.Stderr)
+		cancel()
 	case "path-policy":
 		if len(args) != 4 || (args[2] != "true" && args[2] != "false") {
 			err = errors.New("invalid path policy arguments")

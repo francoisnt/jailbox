@@ -1,0 +1,160 @@
+"""Emit Podman's inspection JSON from the convergence fixture's recorded argv."""
+
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(os.environ["CONVERGENCE_ENGINE"])
+CONTAINER_TIME = "2026-01-02T03:04:05.123456789Z"
+NETWORK_TIME = "2026-01-01T03:04:05.123456789+00:00"
+DEFECT = os.environ.get("CONVERGENCE_BAD_PROPERTY", "")
+
+
+def labels(arguments):
+    return dict(
+        arguments[i + 1].split("=", 1) for i, arg in enumerate(arguments) if arg == "--label"
+    )
+
+
+def container(name, path):
+    args = os.fsdecode(Path(f"{path}.argv").read_bytes()).split("\0")[:-1]
+    # Names contain no dots, and each fake resource stores its argv alongside it.
+    status = Path(f"{path}.status").read_text().strip()
+    running = status == "running"
+    proxy = name.endswith("-proxy")
+    mount_records = []
+    networks = {}
+    env = []
+    for i, arg in enumerate(args):
+        if arg == "-v":
+            source, destination, *options = args[i + 1].split(":")
+            options = options[0].split(",") if options else []
+            mount_records.append(
+                {
+                    "Type": "bind" if source.startswith("/") else "volume",
+                    "Source": source,
+                    "Name": "" if source.startswith("/") else source,
+                    "Destination": destination,
+                    "RW": "ro" not in options,
+                    "Propagation": "rprivate" if "rprivate" in options else "",
+                }
+            )
+        elif arg == "--network":
+            network, _, option = args[i + 1].partition(":")
+            networks[network] = {"NetworkID": network} if running else {}
+            if option.startswith("ip="):
+                networks[network]["IPAddress"] = option[3:]
+            if network.endswith("-external"):
+                networks[network]["Gateway"] = "10.89.0.1"
+        elif arg == "--env":
+            env.append(args[i + 1])
+    port_bindings = {}
+    if "-p" in args:
+        port = args[args.index("-p") + 1].split(":")[1]
+        port_bindings["2222/tcp"] = [{"HostIp": "127.0.0.1", "HostPort": port}]
+    if not proxy:
+        if DEFECT == "Mounts":
+            mount_records = []
+        elif DEFECT.startswith('.Destination "'):
+            mount_records = [
+                mount
+                for mount in mount_records
+                if mount["Destination"] != DEFECT.removeprefix('.Destination "').removesuffix('"')
+            ]
+        elif DEFECT.startswith("{{range .Mounts"):
+            mount_records.append(
+                {"Type": "bind", "Destination": "/extra", "Source": "/tmp", "RW": True}
+            )
+        elif DEFECT == "NetworkSettings":
+            networks = {}
+        elif DEFECT == "PortBindings":
+            port_bindings = {}
+        elif DEFECT == ".Config.Env":
+            env = []
+    ids = {"UidMap": ["1000:0:1"], "GidMap": ["1000:0:1"]}
+    if not proxy and DEFECT == "UsernsMode":
+        ids["GidMap"] = ["0:0:65536"]
+    current_labels = labels(args)
+    current_labels["jailbox.config-digest"] = path.read_text().removesuffix("\n")
+    mode = os.environ.get("CONVERGENCE_MODE")
+    if mode:
+        current_labels["jailbox.launch-mode"] = mode
+    return {
+        "Name": name,
+        "Id": Path(f"{path}.id").read_text().strip(),
+        "Created": CONTAINER_TIME,
+        "Pod": "",
+        "State": {"Status": status, "Running": running},
+        "EffectiveCaps": ["CAP_NET_ADMIN"] if DEFECT == "EffectiveCaps" else [],
+        "BoundingCaps": [],
+        "Mounts": mount_records,
+        "NetworkSettings": {"Networks": networks},
+        "Config": {
+            "User": "tinyproxy" if proxy else "1000:1000",
+            "Env": env,
+            "Labels": current_labels,
+            "CreateCommand": [] if DEFECT == "CreateCommand" else args,
+        },
+        "HostConfig": {
+            "ReadonlyRootfs": DEFECT != "ReadonlyRootfs",
+            "Privileged": DEFECT == "Privileged",
+            "CapAdd": None,
+            "Devices": [],
+            "SecurityOpt": [] if DEFECT == "SecurityOpt" else ["no-new-privileges"],
+            "PidMode": "",
+            "IpcMode": "private",
+            "UTSMode": "",
+            "NetworkMode": "bridge",
+            "Tmpfs": {"/run": "", "/tmp": ""},
+            "UsernsMode": "private",
+            "IDMappings": ids,
+            "PortBindings": port_bindings,
+        },
+    }
+
+
+def volume(name, path):
+    metadata = {"jailbox.ephemeral-home": path.read_text().removesuffix("\n")}
+    generation = ROOT / f"home-generation.{name}"
+    if generation.exists():
+        metadata["jailbox.home-generation"] = generation.read_text().removesuffix("\n")
+    if inspections := os.environ.get("CONVERGENCE_VOLUME_INSPECTIONS"):
+        with Path(inspections).open("a") as stream:
+            print(name, file=stream)
+    return {"Name": name, "Labels": metadata, "Mountpoint": str(ROOT / "home")}
+
+
+def network(name, path):
+    internal = name.endswith("-internal")
+    return {
+        "name": name,
+        "id": "3" * 64,
+        "created": ("2026-01-03T03:04:05Z" if Path(f"{path}.recreated").exists() else NETWORK_TIME),
+        "driver": "bridge",
+        "internal": internal,
+        "dns_enabled": not internal,
+        "ipv6_enabled": False,
+        "subnets": [{"subnet": "10.240.57.0/24"}],
+        "labels": {"jailbox.config-digest": path.read_text().removesuffix("\n")},
+    }
+
+
+def main():
+    kind, *names = sys.argv[1:]
+    result = []
+    failed = False
+    for name in names:
+        path = ROOT / f"{kind}.{name}"
+        if not path.is_file() or os.environ.get("CONVERGENCE_INSPECT_ERROR") == kind:
+            failed = True
+            continue
+        result.append(
+            {"container": container, "network": network, "volume": volume}[kind](name, path)
+        )
+    print(json.dumps(result))
+    return 125 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

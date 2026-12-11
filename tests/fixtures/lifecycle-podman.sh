@@ -23,6 +23,10 @@ case "$1 $2" in
         ;;
     "container inspect"|"volume inspect"|"network inspect")
         [ "${FAKE_PODMAN_INSPECT_ERROR_KIND:-}" != "$1" ] || exit 125
+        if [[ " $* " != *' --format '* ]]; then
+            kind=$1; shift 2
+            exec "$LABEL_FIXTURE_PYTHON" -I -B "$LABEL_INSPECTION_FIXTURE" "$kind" "$@"
+        fi
         file=$(resource_file "$1" "$3")
         [ -f "$file" ] || exit 1
         if [ "$1" = volume ]; then

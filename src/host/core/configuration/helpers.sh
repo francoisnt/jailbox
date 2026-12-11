@@ -2,7 +2,7 @@
 core_tool() {
     local program="$SCRIPT_DIR/libexec/jailbox-core" version
     require_private_program "$program" || return 1
-    version=$(jailbox_version) || return 1
+    read_jailbox_version version || return 1
     "$program" "$version" "$@"
 }
 
@@ -15,6 +15,6 @@ require_private_program() {
 
 container_helper_command() {
     local version
-    version=$(jailbox_version) || return 1
+    read_jailbox_version version || return 1
     printf '/usr/local/lib/jailbox/jailbox-container %s' "$version"
 }

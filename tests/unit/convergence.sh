@@ -91,15 +91,15 @@ done
 echo 'PASS: CLI mutation failures reach rollback without readiness success'
 
 CONVERGENCE_SSH_LOG="$FIXTURE/create-ssh" CONVERGENCE_IMAGE_MISSING=true expect_success
-grep -q '^bash -s -- launch ' "$FIXTURE/create-ssh"
+grep -q '^readiness session launch ' "$FIXTURE/create-ssh"
 grep -q '^pull localhost/convergence$' "$CONVERGENCE_LOG"
 [[ -f "$GENERATION/key" ]]
 printf retained > "$CONVERGENCE_ENGINE/home/marker"
 before=$(snapshot)
 : > "$CONVERGENCE_LOG"
 CONVERGENCE_SSH_LOG="$FIXTURE/reuse-ssh" expect_success
-grep -q '^bash -s -- full ' "$FIXTURE/reuse-ssh"
-if grep -q '^bash -s -- launch ' "$FIXTURE/reuse-ssh"; then exit 1; fi
+grep -q '^readiness session full ' "$FIXTURE/reuse-ssh"
+if grep -q '^readiness session launch ' "$FIXTURE/reuse-ssh"; then exit 1; fi
 [[ "$before" == "$(snapshot)" ]]
 if grep -Eq '^(build|probe|run|start|stop|rm|network create|volume create)' "$CONVERGENCE_LOG"; then exit 1; fi
 echo 'PASS: absent creation and running reuse preserve identities and home'
@@ -118,6 +118,7 @@ echo 'PASS: absent creation and running reuse preserve identities and home'
     LAUNCH_ATTEMPTED_RESOURCES=(network:attempted)
     LAUNCH_ATTEMPTED_HOST_PATHS=("$FIXTURE/attempted")
     for mode in launch attach; do
+        refresh_compatibility_observation
         if ! inspect_sandbox_compatibility "$mode"; then exit 1; fi
         [[ ${LAUNCH_ATTEMPTED_RESOURCES[*]} = network:attempted ]]
         [[ ${LAUNCH_ATTEMPTED_HOST_PATHS[*]} = "$FIXTURE/attempted" ]]
@@ -139,7 +140,7 @@ CONVERGENCE_FAIL_START=$PREFIX expect_failure 'could not start development conta
 grep -q 'sandbox convergence failed' "$FIXTURE/output"
 [[ "$before" == "$(snapshot)" ]]
 CONVERGENCE_SSH_LOG="$FIXTURE/resume-ssh" expect_success
-grep -q '^bash -s -- launch ' "$FIXTURE/resume-ssh"
+grep -q '^readiness session launch ' "$FIXTURE/resume-ssh"
 if grep -Eq '^(build|probe)' "$CONVERGENCE_LOG"; then exit 1; fi
 [[ "$keys" == "$(find "$GENERATION" -type f -exec cksum {} + | sort)" ]]
 [[ $(cat "$CONVERGENCE_ENGINE/home/marker") == retained ]]
@@ -201,13 +202,14 @@ echo 'PASS: unsafe directory metadata names a manual correction that preserves t
     PROJECT_DIR=$FIXTURE/project
     prepare_launch
     initialize_runtime_ids
+    refresh_compatibility_observation
     inspect_sandbox_compatibility
     before=$(snapshot)
     for property in ReadonlyRootfs SecurityOpt PortBindings Mounts NetworkSettings; do
         : > "$CONVERGENCE_LOG"
         if (
             export CONVERGENCE_BAD_PROPERTY=$property
-            validate_ssh_container_mount && validate_sandbox_structure
+            refresh_compatibility_observation && validate_ssh_resume && validate_sandbox_structure
         ) > "$FIXTURE/output" 2>&1; then exit 1; fi
         grep -q 'incompatible\|unsafe authentication' "$FIXTURE/output"
         assert_no_mutation

@@ -20,5 +20,5 @@ chmod 644 /state/key.pub /state/server/ssh_host_ed25519_key.pub
 mv -- /state/.ssh-generation.random /state/ssh-generation
 rm -rf -- /state/.ssh-generation.random
 podman run -d --name jailbox-project-abc --cidfile /state/ssh-generation/container-id
-ssh -F /state/config jailbox-project-abc bash\ -s\ --\ launch\ /project\ ''\ 1\ /project/lane\ /
+ssh -F /state/config jailbox-project-abc /usr/local/lib/jailbox/jailbox-container\ dev\ readiness\ launch
 ssh -F /state/config jailbox-project-abc jailbox-manage-proxy\ enable\ http://proxy

@@ -3,15 +3,12 @@
 # Classify inside the template: arbitrary label bytes (including trailing
 # newlines) must never become valid through shell command substitution. An
 # absent key, a present empty value, and failed inspection stay distinct.
-# Failed inspection exits. Recovery asks for retention only. Launch and
-# attachment also need the generation, so read both labels together.
+# Failed inspection exits. Recovery needs only this label and does not use
+# the launch compatibility snapshot.
 # shellcheck disable=SC2016 # Podman expands the Go template variables.
 inspect_home_metadata() {
     local volume="${2:-$VOLUME_NAME}"
     local format='{{range $key, $value := .Labels}}{{if eq $key "jailbox.ephemeral-home"}}{{if eq $value "true"}}true{{else if eq $value "false"}}false{{else}}corrupt{{end}}{{end}}{{end}}'
-    if [[ "$1" = setup ]]; then
-        format+='|{{range $key, $value := .Labels}}{{if eq $key "jailbox.home-generation"}}{{if or (eq $value "plain") (eq (len $value) 64)}}{{$value}}{{else}}invalid{{end}}{{end}}{{end}}|'
-    fi
     podman volume inspect "$volume" --format "$format" || \
         die "could not inspect retention metadata for home '$volume'; no resources were changed"
 }
@@ -77,17 +74,17 @@ require_completed_home_setup() {
 # Read-only launch/attachment policy check. Exits with recovery guidance for
 # incompatible or corrupt retention; stop uses the recorded policy separately.
 require_compatible_home() {
-    local policy metadata generation retention
+    local policy generation retention
     retention=$(effective_home_retention) || return 1
-    local -a present=()
-
-    resolve_present_resources present "volume:$VOLUME_NAME" "container:$CONTAINER_NAME"
-    [[ " ${present[*]} " == *" volume:$VOLUME_NAME "* ]] || return 0
-    metadata=$(inspect_home_metadata setup) || return $?
-    [[ "$metadata" = *'|'*'|' ]] || die "invalid setup metadata for home '$VOLUME_NAME'"
-    policy=$(normalize_home_retention "${metadata%%|*}") || return $?
-    generation=${metadata#*|}
-    generation=${generation%|}
+    case "${RESOURCE_STATUS[volume:$VOLUME_NAME]-}" in
+        absent) return 0 ;;
+        present) ;;
+        *) die "could not inspect retention metadata for home '$VOLUME_NAME'; no resources were changed" ;;
+    esac
+    policy=${RESOURCE_DETAIL[volume:$VOLUME_NAME]}
+    generation=${RESOURCE_STATE[volume:$VOLUME_NAME]}
+    [[ "$policy" != unreadable ]] ||
+        die "could not inspect retention metadata for home '$VOLUME_NAME'; no resources were changed"
     if [[ "${LAUNCH_MODE:-normal}" = maintenance && "$policy" != true ]]; then
         die "maintenance home '$VOLUME_NAME' has invalid retention metadata; run 'jailbox stop' to remove it without deleting the persistent home"
     fi
@@ -104,8 +101,11 @@ require_compatible_home() {
             fi
             ;;
         true)
-            [[ " ${present[*]} " == *" container:$CONTAINER_NAME "* ]] || \
-                die "home '$VOLUME_NAME' is an orphaned ephemeral home; run 'jailbox stop' (deletes the recorded ephemeral home) and then '$(launch_command)'"
+            case "${RESOURCE_STATUS[container:$CONTAINER_NAME]-}" in
+                present) ;;
+                absent) die "home '$VOLUME_NAME' is an orphaned ephemeral home; run 'jailbox stop' (deletes the recorded ephemeral home) and then '$(launch_command)'" ;;
+                *) die "could not determine whether container '$CONTAINER_NAME' exists with Podman" ;;
+            esac
             [ "$retention" = true ] || \
                 die "home '$VOLUME_NAME' is ephemeral; run 'jailbox stop' (deletes the recorded ephemeral home) and then '$(launch_command)' to change to persistent"
             ;;

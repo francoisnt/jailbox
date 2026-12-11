@@ -115,7 +115,7 @@ ATTACH_PUBLIC=true observe allow
 check_foreign_network_member "$PREFIX-net-internal"
 check_foreign_network_member "$PREFIX-net-external"
 CONVERGENCE_UPSTREAM_FAILURE=true observe allow
-if grep -q 'https://example.com/' "$CONVERGENCE_SSH_LOG"; then fail 'attachment contacted the advisory upstream website'; fi
+if grep -q '^readiness upstream ' "$CONVERGENCE_SSH_LOG"; then fail 'attachment contacted the advisory upstream website'; fi
 CONVERGENCE_PROXY_FAILURE=true observe refuse 'proxy'
 ATTACH_PUBLIC=true CONVERGENCE_DENIAL_TRANSPORT_FAILURE=true observe refuse 'transport failed'
 CONVERGENCE_DENIAL_CODE=200 observe refuse 'outside the allowlist'
@@ -202,9 +202,7 @@ cat > "$FIXTURE/bin/cat" <<'READER'
 if [[ ${1:-} = "${ATTACH_FAIL_READ:-}" && -n ${ATTACH_FAIL_READ:-} ]]; then exit 42; fi
 READER
 chmod 755 "$FIXTURE/bin/cat"
-for ATTACH_FAIL_READ in "$GENERATION/server/ssh_host_ed25519_key.pub" "$GENERATION/container-id"; do
-    observe refuse 'could not read'
-done
+ATTACH_FAIL_READ="$GENERATION/container-id" observe refuse 'could not read container identity'
 unset ATTACH_FAIL_READ
 launch stop >/dev/null
 export JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com

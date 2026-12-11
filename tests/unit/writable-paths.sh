@@ -59,8 +59,7 @@ printf 'DEV_IMAGE=fixture\nWRITABLE_PATHS=file,file\n' > "$PROJECT_DIR/jailbox.c
 frontend_validate
 printf 'DEV_IMAGE=fixture\nWRITABLE_PATHS=jailbox.conf\n' > "$PROJECT_DIR/jailbox.conf"
 frontend_validate
-# Read exact predicates: every lane needs its own source/type/RW check and only
-# exact destinations enter the inventory; descendants never get blanket access.
+# Check the exact mount inventory passed to the container validator.
 WRITABLE_PATHS=(src file)
 finalize_project_path_policy
 CONTAINER_NAME=fixture
@@ -68,17 +67,31 @@ MANAGED_USER=jailbox
 VOLUME_NAME="fixture-home"
 SSH_DIR=/state
 LOCAL_PORT=50222
-validate_development_identity() { :; }
-validate_ssh_container_mount() { :; }
-require_container_properties() { printf '%s\n' "$@" >> "$fixture/predicates"; }
+compatibility_result() { printf '%s\n' "$@" >> "$fixture/predicates"; }
+assert_mount_field() {
+    local field=$1 actual=$2 expected=$3
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'FAIL: %s: expected %q, got %q\n' "$field" "$expected" "$actual" >&2
+        exit 1
+    fi
+}
 validate_development_mounts
-grep -Fq '(eq .RW false)' "$fixture/predicates"
-grep -Fq "(eq .Source \"$PROJECT_DIR/src\")" "$fixture/predicates"
-grep -Fq "(eq .Destination \"$REMOTE_PATH/file\")" "$fixture/predicates"
-# Empty policy retains the original writable project mount predicate.
+mapfile -t observed < "$fixture/predicates"
+assert_mount_field 'validation mode' "${observed[5]-}" development
+assert_mount_field 'project source' "${observed[6]-}" "$PROJECT_DIR"
+assert_mount_field 'project root writable with lanes' "${observed[10]-}" false
+# The writable src lane contains the selected Containerfile and declared policy.
+assert_mount_field 'read-only mount count' "${observed[16]-}" 2
+assert_mount_field 'first read-only mount' "${observed[17]-}" src/Containerfile
+assert_mount_field 'second read-only mount' "${observed[18]-}" src/policy
+assert_mount_field 'first writable mount' "${observed[19]-}" file
+assert_mount_field 'second writable mount' "${observed[20]-}" src
+assert_mount_field 'total argument count' "${#observed[@]}" 21
+# An empty writable-path list keeps the project root writable.
 WRITABLE_PATHS=()
 finalize_project_path_policy
 : > "$fixture/predicates"
 validate_development_mounts
-head -2 "$fixture/predicates" | grep -Fq '(eq .RW true)'
+mapfile -t observed < "$fixture/predicates"
+assert_mount_field 'project root writable without lanes' "${observed[10]-}" true
 printf 'PASS: writable path validation, protected precedence, rechecks and exact mount inventory\n'

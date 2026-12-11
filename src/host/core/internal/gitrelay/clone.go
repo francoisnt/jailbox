@@ -54,6 +54,10 @@ func checkoutMarkerRoot(project string) (string, error) {
 // A .git file also identifies a linked worktree. Only host-selected paths are
 // accepted: the sandbox supplies neither the executable nor the checkout.
 func DetectCheckout(ctx context.Context, git, project string) (*Checkout, error) {
+	return detectCheckout(ctx, git, project, true)
+}
+
+func detectCheckout(ctx context.Context, git, project string, needBranch bool) (*Checkout, error) {
 	if !filepath.IsAbs(project) {
 		return nil, errors.New("Git relay project path must be absolute")
 	}
@@ -89,12 +93,13 @@ func DetectCheckout(ctx context.Context, git, project string) (*Checkout, error)
 	if topLevel != root {
 		return nil, errors.New("select the Git checkout's top level" + offSuggestion)
 	}
-	// A detached host HEAD does not prevent relaying an existing clone. Only
-	// clone creation needs a branch.
 	checkout := &Checkout{Root: root}
-	branchRef, err := gitCommand(ctx, git, root, "", "symbolic-ref", "-q", "HEAD").Output()
-	if branch, isBranch := strings.CutPrefix(strings.TrimSuffix(string(branchRef), "\n"), "refs/heads/"); err == nil && isBranch {
-		checkout.Branch = branch
+	// A detached host HEAD does not prevent attaching to an existing clone.
+	if needBranch {
+		branchRef, err := gitCommand(ctx, git, root, "", "symbolic-ref", "-q", "HEAD").Output()
+		if branch, isBranch := strings.CutPrefix(strings.TrimSuffix(string(branchRef), "\n"), "refs/heads/"); err == nil && isBranch {
+			checkout.Branch = branch
+		}
 	}
 	commit, err := gitCommand(ctx, git, root, "", "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").Output()
 	if err != nil || !validObjectID(strings.TrimSuffix(string(commit), "\n")) {

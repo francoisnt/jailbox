@@ -25,8 +25,14 @@ exec_ssh_command() {
 
 validate_development_session() {
     assert_project_mount_inventory_ready || return 1
-    local mode="$1" path arguments result proxy="" index payload status=0 project_rw=true kind required_readonly_count source
+    local mode="$1" path result proxy="" index project_rw=true kind required_readonly_count source
+    local -a steps=()
     local -a paths=(/) writable=() hidden=() missing_setup_paths=()
+    shift
+    if [[ ${1:-} = proof ]]; then
+        steps=("${@:1:4}")
+        shift 4
+    fi
     if [[ "$PROJECT_ROOT_WRITABLE" = false ]]; then
         paths+=("$REMOTE_PATH")
         project_rw=false
@@ -55,34 +61,41 @@ validate_development_session() {
         hidden+=("$kind" "$REMOTE_PATH/$path")
     done
     if [[ "$mode" != mounts && -n "${EGRESS_ALLOW[*]-}" ]]; then proxy=${NETWORK_STATE[proxy_url]}; fi
-    if [[ ! -f "$SCRIPT_DIR/container/checks/validate-session.sh" ]] ||
-        ! payload=$(< "$SCRIPT_DIR/container/checks/validate-session.sh"); then
+    local payload="$SCRIPT_DIR/container/checks/validate-session.sh"
+    if [[ ! -f "$payload" || ! -r "$payload" ]]; then
+        if [[ -n ${steps[*]-} ]]; then
+            result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" "${steps[@]}") || return 1
+            [[ "$result" = ok ]] || refuse_sandbox 'host forwarding is unavailable for the current container generation'
+        fi
         refuse_local_validation 'could not read local validation payload; repair the jailbox installation before retrying'
         return 1
     fi
-    printf -v arguments "%q " "$mode" "$REMOTE_PATH" "$proxy" "$project_rw" "${#writable[@]}" "${#hidden[@]}" \
-        "$required_readonly_count" "${writable[@]}" "${hidden[@]}" "${paths[@]}"
-    result=$(validation_ssh "bash -s -- $arguments" <<< "$payload" && printf '.') || status=$?
-    if [[ "$status" != 0 ]]; then
-        refuse_sandbox "SSH validation command failed (exit $status; transport or remote execution error)"
-        return 1
-    fi
+    steps+=(session "$((8 + ${#writable[@]} + ${#hidden[@]} + ${#paths[@]}))"
+        "$payload" "$mode" "$REMOTE_PATH" "$proxy" "$project_rw"
+        "${#writable[@]}" "${#hidden[@]}" "$required_readonly_count"
+        "${writable[@]}" "${hidden[@]}" "${paths[@]}" "$@")
+    result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" "${steps[@]}") || return 1
     case "$result" in
-        $'ok\n.') return 0 ;;
-        $'identity\n.') refuse_sandbox 'live SSH user differs from managed identity' ;;
-        $'authorized-keys\n.') refuse_sandbox 'authorized_keys is unavailable' ;;
-        $'project-write\n.') refuse_local_validation 'managed user cannot write the project; correct host project ownership and permissions before retrying' ;;
-        $'lane-write\n.') refuse_local_validation 'managed user cannot write a declared writable lane; correct host ownership and permissions before retrying' ;;
-        $'hidden-mask\n.') refuse_sandbox 'hidden path mask differs from policy' ;;
-        $'lane-mount\n.') refuse_sandbox 'writable lane mount differs from policy' ;;
-        $'probe-cleanup\n.') refuse_local_validation 'could not remove writable-lane readiness marker' ;;
-        $'sockets\n.') refuse_sandbox 'runtime socket isolation could not be established' ;;
-        $'hardening\n.') refuse_sandbox 'live process hardening could not be established' ;;
-        $'proxy-env\n.') refuse_sandbox 'live SSH proxy settings differ from policy' ;;
-        $'direct-route\n.') refuse_sandbox 'direct-route isolation could not be established' ;;
+        'proof '*) refuse_sandbox 'host forwarding is unavailable for the current container generation' ;;
+        'session local') refuse_local_validation 'could not read local validation payload; repair the jailbox installation before retrying' ;;
+        'session exit '*|'session transport '*)
+            refuse_sandbox "SSH validation command failed (exit ${result##* }; transport or remote execution error)" ;;
+        'downloader '*) refuse_downloader_sync 'stale managed downloader settings remain' ;;
+        ok) return 0 ;;
+        'session check identity') refuse_sandbox 'live SSH user differs from managed identity' ;;
+        'session check authorized-keys') refuse_sandbox 'authorized_keys is unavailable' ;;
+        'session check project-write') refuse_local_validation 'managed user cannot write the project; correct host project ownership and permissions before retrying' ;;
+        'session check lane-write') refuse_local_validation 'managed user cannot write a declared writable lane; correct host ownership and permissions before retrying' ;;
+        'session check hidden-mask') refuse_sandbox 'hidden path mask differs from policy' ;;
+        'session check lane-mount') refuse_sandbox 'writable lane mount differs from policy' ;;
+        'session check probe-cleanup') refuse_local_validation 'could not remove writable-lane readiness marker' ;;
+        'session check sockets') refuse_sandbox 'runtime socket isolation could not be established' ;;
+        'session check hardening') refuse_sandbox 'live process hardening could not be established' ;;
+        'session check proxy-env') refuse_sandbox 'live SSH proxy settings differ from policy' ;;
+        'session check direct-route') refuse_sandbox 'direct-route isolation could not be established' ;;
         *)
             for index in "${!paths[@]}"; do
-                if [[ "$result" = "mount:$index"$'\n.' ]]; then
+                if [[ "$result" = "session check mount:$index" ]]; then
                     refuse_sandbox "read-only mount '${paths[index]}' could not be established"
                     return 1
                 fi
@@ -137,7 +150,10 @@ validate_ssh_state_path() {
         if [[ -e "$path" && ! -d "$path" ]]; then
             ssh_state_path_error "$path" 'is not a directory'; return 1
         fi
-        path=$(dirname "$path") || return 1
+        # Strip a component without normalizing dot segments or following links.
+        path=${path%/*}
+        while [[ "$path" = */ ]]; do path=${path%/}; done
+        path=${path:-/}
     done
 }
 
@@ -204,7 +220,9 @@ create_ssh_generation() (
 )
 
 ssh_file_metadata() {
-    stat -c '%u:%a' "$1" 2>/dev/null || stat -f '%u:%Lp' "$1"
+    local -n result=$1
+    shift
+    result=$(stat -c '%u:%a' "$@" 2>/dev/null) || result=$(stat -f '%u:%Lp' "$@")
 }
 
 # Read-only metadata predicate: 0 valid, nonzero invalid or unobservable. The
@@ -217,8 +235,12 @@ validate_ssh_file() {
     else
         [[ -f "$path" && -s "$path" ]] || return 1
     fi
-    metadata=$(ssh_file_metadata "$path") || return 1
-    [ "$metadata" = "$(id -u):$mode" ]
+    if [[ $# -eq 4 ]]; then
+        metadata=$4
+    else
+        ssh_file_metadata metadata "$path" || return 1
+    fi
+    [ "$metadata" = "${MY_UID:-$EUID}:$mode" ]
 }
 
 # The engine writes the container-ID receipt under the caller's umask, so its
@@ -230,155 +252,128 @@ validate_ssh_receipt() {
     local path="$SSH_GENERATION_DIR/container-id" metadata mode
     [ ! -L "$path" ] || return 1
     [[ -f "$path" && -s "$path" ]] || return 1
-    metadata=$(ssh_file_metadata "$path") || return 1
-    [ "${metadata%%:*}" = "$(id -u)" ] || return 1
+    ssh_file_metadata metadata "$path" || return 1
+    [ "${metadata%%:*}" = "${MY_UID:-$EUID}" ] || return 1
     mode=${metadata#*:}
     # Validate before the arithmetic context so stat output cannot be evaluated.
     case "$mode" in ''|*[!0-7]*) return 1 ;; esac
     [ "$((8#$mode & 8#022))" -eq 0 ]
 }
 
+# Read through EOF to preserve all trailing newlines. A successful read found
+# a NUL delimiter, which these text files must never contain.
+read_ssh_text() {
+    local -n contents=$2
+    contents=
+    [[ -r "$1" ]] && ! IFS= read -r -d '' contents < "$1" && [[ -n "$contents" ]]
+}
+
 validate_ssh_pair() {
-    local key="$1" derived published type bytes rest lines trailing
+    local key="$1" public="$2" derived type bytes rest published
     derived=$(ssh-keygen -y -P '' -f "$key" 2>/dev/null) || return 1
-    read -r type bytes rest < "$key.pub" || return 1
+    # Comments are not identity, but extra records or an unterminated line are invalid.
+    [[ "$public" = *$'\n' && "${public%$'\n'}" != *$'\n'* ]] || return 1
+    read -r type bytes rest <<< "${public%$'\n'}" || return 1
     published="$type $bytes"
-    # Comments are not identity, but extra public-key records are invalid.
-    lines=$(wc -l < "$key.pub") || return 1
-    trailing=$(tail -n +2 "$key.pub") || return 1
-    [ "$lines" -eq 1 ] || return 1
-    [ -z "$trailing" ] || return 1
-    [ "$derived" = "$published" ] || [ "${derived% *}" = "$published" ]
+    [[ "$derived" = "$published" || "${derived% *}" = "$published" ]]
 }
 
 # Expected session configuration comes from validated policy and the live
 # network. No file is sourced, repaired, or passed to ssh before comparison.
 # Returns nonzero with a diagnostic for invalid/unreadable material; missing
-# required initialization exits. Success proves local consistency, not binding
-# to a particular container or live SSH readiness (checked separately).
+# required initialization exits. Container binding and live readiness are separate.
 validate_ssh_generation() {
-    local root="${1:-$SSH_GENERATION_DIR}" path mode public expected_config
+    local root="${1:-$SSH_GENERATION_DIR}" path mode kind metadata public client expected_config actual i
+    local -a relative=(key key.pub known_hosts ssh_config server/authorized_keys
+        server/ssh_host_ed25519_key server/ssh_host_ed25519_key.pub)
+    local -a paths=() records=() observed=()
     assert_ssh_state_initialized
     validate_ssh_state_path || return 1
-    for path in "$SSH_DIR" "$root" "$root/server"; do
-        validate_ssh_file "$path" 700 directory || { ssh_state_error 'has unsafe directory metadata'; return 1; }
+    paths=("$SSH_DIR" "$root" "$root/server")
+    for path in "${relative[@]}"; do paths+=("$root/$path"); done
+    if ssh_file_metadata metadata "${paths[@]}" 2>/dev/null; then
+        mapfile -t records <<< "$metadata"
+    fi
+    for i in "${!paths[@]}"; do
+        path=${paths[i]}
+        mode=700 kind=directory
+        if ((i >= 3)); then
+            mode=600 kind=file
+            [[ "$path" != *.pub ]] || mode=644
+        fi
+        observed=()
+        if [[ ${#records[@]} -eq ${#paths[@]} ]]; then
+            observed=("${records[i]}")
+        fi
+        # On an unsuccessful aggregate read, locate the original per-path
+        # diagnostic. A successful retry does not authorize reuse.
+        validate_ssh_file "$path" "$mode" "$kind" "${observed[@]}" && continue
+        if ((i < 3)); then
+            ssh_state_error 'has unsafe directory metadata'
+        else
+            ssh_state_error "has invalid ${relative[i-3]} metadata"
+        fi
+        return 1
     done
-    for path in key key.pub known_hosts ssh_config server/authorized_keys \
-        server/ssh_host_ed25519_key server/ssh_host_ed25519_key.pub; do
-        mode=600
-        case "$path" in *.pub) mode=644 ;; esac
-        validate_ssh_file "$root/$path" "$mode" file || { ssh_state_error "has invalid $path metadata"; return 1; }
-    done
-    public=$(cat "$root/server/ssh_host_ed25519_key.pub") || { ssh_state_error 'could not read server public key'; return 1; }
+    [[ ${#records[@]} -eq ${#paths[@]} ]] || { ssh_state_error 'has unsafe directory metadata'; return 1; }
+    read_ssh_text "$root/server/ssh_host_ed25519_key.pub" public || { ssh_state_error 'could not read server public key'; return 1; }
     expected_config=$(write_ssh_host_block && printf '.') || { ssh_state_error 'could not render expected client configuration'; return 1; }
-    if ! { validate_ssh_pair "$root/key" && validate_ssh_pair "$root/server/ssh_host_ed25519_key" &&
-        cmp -s "$root/key.pub" "$root/server/authorized_keys" &&
-        cmp -s "$root/known_hosts" <(printf '[localhost]:%s %s\n' "$LOCAL_PORT" "$public") &&
-        cmp -s "$root/ssh_config" <(printf '%s' "${expected_config%.}"); }; then
+    if ! { read_ssh_text "$root/key.pub" client &&
+        validate_ssh_pair "$root/key" "$client" &&
+        validate_ssh_pair "$root/server/ssh_host_ed25519_key" "$public" &&
+        read_ssh_text "$root/server/authorized_keys" actual && [[ "$actual" = "$client" ]] &&
+        read_ssh_text "$root/known_hosts" actual && [[ "$actual" = "[localhost]:$LOCAL_PORT $public" ]] &&
+        read_ssh_text "$root/ssh_config" actual && [[ "$actual" = "${expected_config%.}" ]]; }; then
         ssh_state_error 'has inconsistent keys, pin, or SSH configuration'
         return 1
     fi
 }
 
-# Podman's template compares paths in the engine, so tabs/newlines in a host
-# path cannot be confused with inspection record separators.
-ssh_inspect_quote() {
-    local value="$1"
-    value=${value//\\/\\\\}
-    value=${value//\"/\\\"}
-    value=${value//$'\n'/\\n}
-    value=${value//$'\r'/\\r}
-    value=${value//$'\t'/\\t}
-    value=${value//$'\b'/\\b}
-    value=${value//$'\f'/\\f}
-    value=${value//$'\v'/\\v}
-    value=${value//$'\a'/\\a}
-    printf '"%s"' "$value"
-}
-
-validate_ssh_container_mount() {
-    local template result path
-    template='{{range .Mounts}}{{if eq .Destination "/run/jailbox-sshd"}}{{if and (eq .Type "bind") (not .RW) (eq .Source '
-    template+="$(ssh_inspect_quote "$SSHD_RUNTIME_DIR")"
-    template+=')}}ok{{else}}invalid{{end}}{{end}}'
-    template+='{{if ge (len .Destination) 18}}{{if eq (slice .Destination 0 18) "/run/jailbox-sshd/"}}overlay{{end}}{{end}}'
-    # Reject mounts exposing the client files or any containing directory.
-    for path in "$KEY_FILE" "$KNOWN_HOSTS" "$SSH_CONFIG"; do
-        template+='{{if eq .Source '
-        template+="$(ssh_inspect_quote "$path")"
-        template+='}}exposed{{end}}'
-    done
-    path="$SSH_GENERATION_DIR"
-    while :; do
-        template+='{{if eq .Source '
-        template+="$(ssh_inspect_quote "$path")"
-        template+='}}exposed{{end}}'
-        [ "$path" != / ] || break
-        path=$(dirname "$path") || return 1
-    done
-    template+='{{end}}'
-    result=$(podman container inspect "$CONTAINER_NAME" --format "$template") || {
-        ssh_state_error 'mount inspection failed'; return 1;
-    }
-    [ "$result" = ok ] || { ssh_state_error 'has unsafe authentication mounts'; return 1; }
-    validate_ssh_session_environment
-}
-
-# Compare inside the engine: arbitrary image environment values never enter
-# a host-side line parser. Exactly one matching delivery variable is required.
-validate_ssh_session_environment() {
-    local template result expected
-    expected=$(ssh_inspect_quote "JAILBOX_SSH_PROXY_URL=${NETWORK_STATE[proxy_url]}") || return 1
-    template='{{range .Config.Env}}{{if ge (len .) 22}}{{if eq (slice . 0 22) "JAILBOX_SSH_PROXY_URL="}}{{if eq . '
-    template+="$expected"
-    template+='}}ok{{else}}invalid{{end}}{{end}}{{end}}{{end}}'
-    result=$(podman container inspect "$CONTAINER_NAME" --format "$template") || {
-        ssh_state_error 'session environment inspection failed'; return 1;
-    }
-    [ "$result" = ok ] || { ssh_state_error 'has inconsistent session environment'; return 1; }
-}
-
 validate_ssh_resume() {
-    local recorded actual
+    local recorded actual problem
     validate_ssh_generation || return 1
     validate_ssh_receipt || { ssh_state_error 'has invalid container identity metadata'; return 1; }
     recorded=$(cat "$SSH_GENERATION_DIR/container-id") || { ssh_state_error 'could not read container identity'; return 1; }
     [[ "$recorded" =~ ^[a-f0-9]{64}$ ]] || { ssh_state_error 'has invalid container identity'; return 1; }
-    actual=$(podman container inspect "$CONTAINER_NAME" --format '{{.Id}}') || {
-        ssh_state_error 'container identity inspection failed'; return 1;
-    }
-    [ "$recorded" = "$actual" ] || { ssh_state_error 'belongs to a different container'; return 1; }
-    validate_ssh_container_mount
+    # Read the live ID after the receipt, as before. A concurrent stop/up can
+    # replace both the named container and the pin behind the same SSH config
+    # path. An SSH handshake can then succeed with the replacement's pin.
+    actual=$(podman container inspect "$CONTAINER_NAME" --format '{{.Id}}') ||
+        { ssh_state_error 'container identity inspection failed'; return 1; }
+    [[ "$recorded" = "$actual" ]] || { ssh_state_error 'belongs to a different container'; return 1; }
+    problem=$(core_tool ssh-container "$CONTAINER_NAME" "$recorded" "$SSH_GENERATION_DIR" "$SSHD_RUNTIME_DIR" \
+        "${NETWORK_STATE[proxy_url]}" <<< "$RESOURCE_SNAPSHOT") || return 1
+    [[ -z "$problem" ]] || { ssh_state_error "$problem"; return 1; }
 }
 
-ssh_config_quote() {
-    local value
 
-    value="$1"
+ssh_config_quote() {
+    local value=$1
     value="${value//\\/\\\\}"
     value="${value//\"/\\\"}"
-    printf '"%s"' "$value"
+    printf -v "$2" '"%s"' "$value"
 }
 
 write_ssh_host_block() {
-    cat <<SSHEOF || return 1
-Host $CONTAINER_NAME
-    HostName localhost
-    Port $LOCAL_PORT
-    User $MANAGED_USER
-    IdentityFile $(ssh_config_quote "$KEY_FILE")
-    IdentitiesOnly yes
-    PreferredAuthentications publickey
-    PasswordAuthentication no
-    StrictHostKeyChecking yes
-    UserKnownHostsFile $(ssh_config_quote "$KNOWN_HOSTS")
-    GlobalKnownHostsFile /dev/null
-    UpdateHostKeys no
-    BatchMode yes
-    ForwardAgent no
-    ForwardX11 no
-SSHEOF
-
+    local key hosts
+    ssh_config_quote "$KEY_FILE" key
+    ssh_config_quote "$KNOWN_HOSTS" hosts
+    printf '%s\n' \
+        "Host $CONTAINER_NAME" \
+        '    HostName localhost' \
+        "    Port $LOCAL_PORT" \
+        "    User $MANAGED_USER" \
+        "    IdentityFile $key" \
+        '    IdentitiesOnly yes' \
+        '    PreferredAuthentications publickey' \
+        '    PasswordAuthentication no' \
+        '    StrictHostKeyChecking yes' \
+        "    UserKnownHostsFile $hosts" \
+        '    GlobalKnownHostsFile /dev/null' \
+        '    UpdateHostKeys no' \
+        '    BatchMode yes' \
+        '    ForwardAgent no' \
+        '    ForwardX11 no' || return 1
     write_ssh_setenv '    '
 }
 
@@ -407,7 +402,9 @@ print_ssh_config_instructions() {
         printf 'This path cannot be represented safely in an SSH Include instruction.\n'
         return 0
     fi
-    printf 'Manual ~/.ssh/config instruction:\n  Include %s\n' "$(ssh_config_quote "$SSH_CONFIG")"
+    local quoted
+    ssh_config_quote "$SSH_CONFIG" quoted
+    printf 'Manual ~/.ssh/config instruction:\n  Include %s\n' "$quoted"
 }
 
 wait_for_ssh() {

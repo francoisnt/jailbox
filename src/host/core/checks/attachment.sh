@@ -2,23 +2,23 @@
 
 validate_existing_sandbox_health() {
     if [ "$OBSERVED_DEV_STATE" = running ]; then
-        validate_running_development || return 1
+        validate_development_session full "${FORWARD_PENDING_PROOF[@]}" || return 1
     fi
     if [ "$OBSERVED_PROXY_STATE" = running ]; then
         validate_proxy_ready || return 1
     fi
     if [ "$OBSERVED_DEV_STATE" = running ] && [ "$OBSERVED_PROXY_STATE" = running ]; then
-        check_proxy_egress_denied || return 1
+        validate_egress_session || return 1
     fi
 }
 
 post_start_validation() {
-    if [ -n "${EGRESS_ALLOW[*]-}" ]; then
-        check_downloader_proxy_config || return 1
-        check_proxy_egress_denied || return 1
-        check_proxy_egress_allowed || return 1
+    local result
+    if [[ -n "${EGRESS_ALLOW[*]-}" ]]; then
+        validate_egress_session launch || return 1
     else
-        check_downloader_proxy_config_absent || return 1
+        result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" downloader 1 check-disable) || return 1
+        [[ "$result" = ok ]] || refuse_downloader_sync 'stale managed downloader settings remain'
     fi
 }
 
@@ -40,13 +40,14 @@ validate_attachment() {
     initialize_git_relay_state || return 1
     initialize_network_state || return 1
     initialize_container_runtime_state || return 1
+    initialize_compatibility_observation || return 1
     initialize_convergence_state || return 1
     initialize_runtime_ids || return 1
-    local mode probe=0
-    jailbox_resource_exists container "$CONTAINER_NAME" || probe=$?
-    case "$probe" in
-        0) mode=$(inspect_launch_mode) || return 1; select_launch_mode "$mode" || return 1 ;;
-        1) die "development sandbox is absent; run 'jailbox up' or 'jailbox up-maintain' before attaching" ;;
+    local mode
+    refresh_compatibility_observation || return 1
+    case "${RESOURCE_STATUS[container:$CONTAINER_NAME]-}" in
+        present) mode=$(inspect_launch_mode) || return 1; select_launch_mode "$mode" || return 1 ;;
+        absent) die "development sandbox is absent; run 'jailbox up' or 'jailbox up-maintain' before attaching" ;;
         *) die "could not inspect existing sandbox mode" ;;
     esac
     validate_ssh_state_path || return 1
@@ -57,18 +58,17 @@ validate_attachment() {
     capture_forwarding_policy || return 1
     compute_config_digest attach || return 1
     require_compatible_project_resources attach || return 1
-    inspect_sandbox_compatibility attach || return 1
+    inspect_sandbox_compatibility attach readonly-validated || return 1
     [ "$OBSERVED_DEV_STATE" = running ] || die "development sandbox is $OBSERVED_DEV_STATE; run '$(launch_command)' before attaching"
     if [ -n "${EGRESS_ALLOW[*]-}" ]; then
         [ "$OBSERVED_PROXY_STATE" = running ] || die "proxy is $OBSERVED_PROXY_STATE; run '$(launch_command)' before attaching"
     fi
-    validate_forwarding_reuse || return 1
-    validate_running_development || return 1
-    validate_proxy_ready || return 1
-    if [ -n "${EGRESS_ALLOW[*]-}" ]; then
-        check_proxy_egress_denied || return 1
-        check_downloader_proxy_config || return 1
+    validate_forwarding_reuse defer-proof || return 1
+    if [[ -n "${EGRESS_ALLOW[*]-}" ]]; then
+        validate_development_session full "${FORWARD_PENDING_PROOF[@]}" || return 1
+        validate_proxy_ready || return 1
+        validate_egress_session attach || return 1
     else
-        check_downloader_proxy_config_absent || return 1
+        validate_development_session full "${FORWARD_PENDING_PROOF[@]}" downloader 1 check-disable || return 1
     fi
 }

@@ -91,7 +91,7 @@ func absoluteLocalURL(root, url string) string {
 // Detect reports whether the relay applies to a project: "relay" for the top
 // level of a Git checkout, "none" outside any checkout.
 func Detect(ctx context.Context, project, git string) (string, error) {
-	checkout, err := DetectCheckout(ctx, git, project)
+	checkout, err := detectCheckout(ctx, git, project, false)
 	if err != nil {
 		return "", err
 	}

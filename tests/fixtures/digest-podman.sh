@@ -16,6 +16,10 @@ case "$1 $2" in
         [ -f "$file" ]
         ;;
     "container inspect"|"volume inspect"|"network inspect")
+        if [[ " $* " != *' --format '* ]]; then
+            kind=$1; shift 2
+            exec "$LABEL_FIXTURE_PYTHON" -I -B "$LABEL_INSPECTION_FIXTURE" "$kind" "$@"
+        fi
         [ -f "$file" ] || exit 1
         label=$(printf '%s' "$5" | sed -n 's/.*index [^ ]* "\([^"]*\)".*/\1/p')
         [ -n "$label" ] || exit 1

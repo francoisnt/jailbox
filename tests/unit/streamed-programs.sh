@@ -30,28 +30,34 @@ NETWORK_NAME=fixture-net
 PROXY_NAME=fixture-proxy
 declare -A NETWORK_STATE=([proxy_url]=http://10.0.0.2:8888)
 transport_status=0
+mkdir "$tmp/bin"
+cat > "$tmp/bin/awk" <<'AWK'
+#!/bin/sh
+exec "$REAL_AWK" -f - "$PROXY_ROUTES"
+AWK
+cat > "$tmp/bin/nc" <<'NC'
+#!/bin/sh
+printf 'probe\n' >> "$PROXY_CALLS"
+cat >/dev/null
+printf 'HTTP/1.0 403 Forbidden\r\n\r\n'
+NC
+chmod 755 "$tmp/bin/"*
+export REAL_AWK PROXY_ROUTES="$tmp/routes" PROXY_CALLS="$tmp/probes"
+REAL_AWK=$(command -v awk)
+RESOURCE_PROXY_GATEWAY=10.89.0.1
 podman() {
-    printf '%s\n' "$*" >> "$tmp/calls"
-    case "$1 $2" in
-        'container inspect') printf '10.89.0.1\n' ;;
-        'exec -i')
-            [[ "$3" = -e && "$5" = "$PROXY_NAME" && "$6" = awk &&
-               "$7" = -f && "$8" = - && "$9" = /proc/net/route ]] || return 98
-            # Preserve streamed program and environment; substitute only the
-            # kernel route-table input, which belongs to the simulated container.
-            env "$4" awk -f - "$tmp/routes" || return $?
-            return "$transport_status"
-            ;;
-        "exec $PROXY_NAME") printf 'HTTP/1.0 403 Forbidden\r\n\r\n' ;;
-        *) return 99 ;;
-    esac
+    printf 'exec\n' >> "$tmp/calls"
+    [[ "$1 $2 $3 $5 $6 $7" = "exec -i -e $PROXY_NAME sh -c" ]] || return 99
+    [[ "$transport_status" = 0 ]] || return "$transport_status"
+    env "PATH=$tmp/bin:$PATH" "$4" sh -c "$8" "${@:9}"
 }
 printf 'Iface Destination Gateway\neth0 00000000 0100590A\n' > "$tmp/routes"
 validate_proxy_ready
-[[ $(wc -l < "$tmp/calls") = 3 ]] || fail 'healthy proxy did not complete both checks'
+[[ $(wc -l < "$tmp/calls") = 1 ]] || fail 'healthy proxy did not complete both checks'
 
 for scenario in bad-route transport missing directory; do
     : > "$tmp/calls"
+    : > "$tmp/probes"
     if (
         case "$scenario" in
             bad-route) printf 'Iface Destination Gateway\neth0 00000000 0200590A\n' > "$tmp/routes" ;;
@@ -67,10 +73,10 @@ for scenario in bad-route transport missing directory; do
         esac
         validate_proxy_ready
     ) > "$tmp/output" 2>&1; then fail "accepted $scenario proxy check"; fi
-    if grep -Fq "exec $PROXY_NAME " "$tmp/calls"; then fail 'denial probe ran after failed route preparation or validation'; fi
+    [[ ! -s "$tmp/probes" ]] || fail 'denial probe ran after failed route preparation or validation'
     case "$scenario" in
         missing|directory)
-            [[ $(wc -l < "$tmp/calls") = 1 ]] || fail 'remote execution followed missing local payload'
+            [[ ! -s "$tmp/calls" ]] || fail 'remote execution followed missing local payload'
             grep -Fq 'repair the jailbox installation' "$tmp/output" || fail 'missing local repair guidance'
             ;;
         *) grep -Fq 'proxy external default route is not ready' "$tmp/output" || fail 'missing route refusal' ;;

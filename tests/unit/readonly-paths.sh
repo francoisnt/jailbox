@@ -91,10 +91,14 @@ test_anchor_and_empty_regression() {
     output_file=$(mktemp)
     (
         SCRIPT_DIR=$JAILBOX_DIR/src
-        validation_ssh() { printf "%s\n" "$*" > "$output_file"; cat >/dev/null; printf 'ok\n'; }
+        core_tool() {
+            [[ "$1" = readiness && "$4" = session ]] || return 99
+            printf '%s\n' "${@:7}" > "$output_file"
+            printf 'ok\n'
+        }
         check_readonly_mounts
     )
-    if grep -Eq ' / $' "$output_file"; then pass "empty protected set still validates root mount"; else fail "empty protected set still validates root mount"; fi
+    if grep -Fxq / "$output_file"; then pass "empty protected set still validates root mount"; else fail "empty protected set still validates root mount"; fi
     rm -f "$output_file"
     if [ ! -e "$PROJECT_DIR/.env" ] && [ ! -e "$PROJECT_DIR/.github/workflows" ]; then pass "no legacy built-ins or stubs"; else fail "no legacy built-ins or stubs"; fi
     rm -rf "$PROJECT_DIR" "$external"

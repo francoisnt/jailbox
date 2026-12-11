@@ -93,13 +93,21 @@ READONLY_PATHS=(lane lane/hidden/Containerfile)
 WRITABLE_PATHS=()
 finalize_project_path_policy
 CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state LOCAL_PORT=50222
-validate_development_identity() { :; }
-validate_ssh_container_mount() { :; }
-require_container_properties() { printf '%s\n' "$@" >> "$fixture/predicates"; }
+compatibility_result() { printf '%s\n' "$@" >> "$fixture/predicates"; }
 validate_development_mounts
-grep -Fq '.Config.CreateCommand' "$fixture/predicates"
-grep -Fq '(eq .Propagation "rprivate")' "$fixture/predicates"
-grep -Fq "(eq .Source \"$PROJECT_DIR/lane\")" "$fixture/predicates"
-if grep -Fq "(eq .Destination \"$REMOTE_PATH/lane/hidden" "$fixture/predicates"; then exit 1; fi
-if grep -Fq "(eq .Destination \"$REMOTE_PATH/dir,comma\")" "$fixture/predicates"; then exit 1; fi
+mapfile -t observed < "$fixture/predicates"
+assert_mount_field() {
+    local field=$1 actual=$2 expected=$3
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'FAIL: %s: expected %q, got %q\n' "$field" "$expected" "$actual" >&2
+        exit 1
+    fi
+}
+assert_mount_field 'validation mode' "${observed[5]-}" development
+assert_mount_field 'project source' "${observed[6]-}" "$PROJECT_DIR"
+# The path planner emits effective hidden paths in sorted order.
+assert_mount_field 'native mask' "${observed[15]-}" "mask=$REMOTE_PATH/dir,comma:$REMOTE_PATH/lane/hidden"
+assert_mount_field 'read-only mount count' "${observed[16]-}" 1
+assert_mount_field 'read-only mount path' "${observed[17]-}" lane
+assert_mount_field 'total argument count' "${#observed[@]}" 18
 printf 'PASS: hidden paths, literal options, overlap precedence, rechecks, frontend and exact mount inventory\n'

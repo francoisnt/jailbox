@@ -33,9 +33,12 @@ invalidate_project_mount_inventory() {
 }
 
 validate_configured_readonly_paths() {
-    local path
+    local path root=''
+    if [[ -n "${READONLY_PATHS[*]-}" ]]; then
+        root=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || root=''
+    fi
     for path in "${READONLY_PATHS[@]}"; do
-        check_configured_project_path "$path" READONLY_PATHS >/dev/null || return 1
+        check_configured_project_path "$path" READONLY_PATHS "$root" >/dev/null || return 1
     done
 }
 
@@ -43,7 +46,7 @@ validate_configured_readonly_paths() {
 # unchanged for digest identity. Only a complete result is published; callers
 # must stop on failure rather than consume partial or stale policy.
 finalize_project_path_policy() {
-    local setup_mode=${1:-initialize} key path relative classified records resolved kind root=true resolved_root='' published_root=''
+    local setup_mode=${1:-initialize} key path relative classified records resolved kind root=true resolved_root='' published_root='' project_root=''
     local -a readonly=() writable=() hidden=() anchors=() publication=()
     PROJECT_PATH_POLICY_READY=false
     invalidate_project_mount_inventory
@@ -60,7 +63,14 @@ finalize_project_path_policy() {
         # shellcheck disable=SC2178 # Nameref to a declared array.
         local -n paths="$key"
         for path in "${paths[@]}"; do
-            relative=$(check_configured_project_path "$path" "$key") || return 1
+            if [[ "$key" = READONLY_PATHS && ${2:-} = readonly-validated ]]; then
+                relative=$path
+            else
+                if [[ -z "$project_root" ]]; then
+                    project_root=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || project_root=''
+                fi
+                relative=$(check_configured_project_path "$path" "$key" "$project_root") || return 1
+            fi
             records+=$'\n'"$kind"$'\t'"$relative"
         done
     done
@@ -271,150 +281,32 @@ resume_jailbox_container() {
 }
 
 inspect_launch_mode() {
-    local result
-    result=$(podman container inspect "$CONTAINER_NAME" --format '{{with index .Config.Labels "jailbox.launch-mode"}}{{if eq . "normal"}}normal{{else if eq . "maintenance"}}maintenance{{else}}invalid{{end}}{{else}}normal{{end}}') || return 1
-    case "$result" in
-        normal|maintenance) printf '%s\n' "$result" ;;
+    case "${RESOURCE_DETAIL[container:$CONTAINER_NAME]-}" in
+        normal|maintenance) printf '%s\n' "${RESOURCE_DETAIL[container:$CONTAINER_NAME]}" ;;
         *) die 'invalid recorded sandbox mode' ;;
     esac
 }
 
-# Uses the compatibility snapshot for presence, then reads engine lifecycle
-# state. Prints absent/running/exited/stopped/created/configured. Inspection
-# failure exits; unsupported states refuse with recovery guidance. No mutation.
 inspect_container_lifecycle_state() {
     local state
     if ! observed_resource_present "container:$1"; then printf 'absent\n'; return 0; fi
-    state=$(podman container inspect "$1" --format '{{.State.Status}}') || die "could not inspect state of '$1'"
+    state=${RESOURCE_STATE[container:$1]-unreadable}
     case "$state" in
         running|exited|stopped|created|configured) printf '%s\n' "$state" ;;
+        unreadable) die "could not inspect state of '$1'" ;;
         *) refuse_sandbox "container '$1' has unsupported state '$state'" ;;
     esac
 }
 
-# Templates compare untrusted paths inside the engine; their bytes never form
-# shell records or executable expressions. Only a literal true is accepted.
-require_container_property() {
-    local result
-    result=$(podman container inspect "$1" --format "$2") || die "could not inspect $3 on '$1'"
-    [ "$result" = true ] || refuse_sandbox "$3 on '$1' is incompatible"
-}
-
-# Each predicate emits only comparison results, never resource data. A separator
-# terminates each result; the sentinel preserves framing through substitution.
-require_container_properties() {
-    local name="$1" template='' result predicate message line
-    shift
-    local -a messages=()
-    while (($#)); do
-        predicate=$1; message=$2; shift 2
-        template+="$predicate"'{{printf "|"}}'
-        messages+=("$message")
-    done
-    result=$(podman container inspect "$name" --format "$template" && printf '.') || die "could not inspect container properties on '$name'"
-    # Podman terminates the complete formatted record with a newline.
-    [[ "$result" = *$'\n.' ]] || die "invalid container property inspection on '$name'"
-    result=${result%$'\n.'}
-    for message in "${messages[@]}"; do
-        [[ "$result" = *'|'* ]] || die "incomplete container property inspection on '$name'"
-        line=${result%%|*}
-        result=${result#*|}
-        if [[ "$line" != true ]]; then
-            refuse_sandbox "$message on '$name' is incompatible"
-            return 1
-        fi
-    done
-    [[ -z "$result" ]] || die "extra container property inspection output on '$name'"
-}
-
-validate_container_hardening() {
-    local name="$1"
-    # shellcheck disable=SC2016  # Go template variables, not shell expansions.
-    require_container_properties "$name" \
-        '{{and .HostConfig.ReadonlyRootfs (not .HostConfig.Privileged) (eq (len .EffectiveCaps) 0) (eq (len .BoundingCaps) 0) (eq (len .HostConfig.CapAdd) 0) (eq (len .HostConfig.Devices) 0)}}' 'runtime hardening' \
-        '{{range .HostConfig.SecurityOpt}}{{if or (eq . "no-new-privileges") (eq . "no-new-privileges=true")}}true{{end}}{{end}}' 'no-new-privileges' \
-        '{{and (or (eq .HostConfig.PidMode "") (eq .HostConfig.PidMode "private")) (or (eq .HostConfig.IpcMode "") (eq .HostConfig.IpcMode "private") (eq .HostConfig.IpcMode "shareable")) (or (eq .HostConfig.UTSMode "") (eq .HostConfig.UTSMode "private")) (ne .HostConfig.NetworkMode "host") (eq .Pod "")}}' 'namespace isolation' \
-        '{{if eq (len .HostConfig.Tmpfs) 2}}{{range $path, $options := .HostConfig.Tmpfs}}{{if not (or (eq $path "/tmp") (eq $path "/run"))}}invalid{{end}}{{end}}true{{end}}' 'tmpfs mount inventory'
-}
-
-container_mount_predicate() {
-    local destination="$1" kind="$2" source="$3" rw="$4" propagation=${5:-} predicate
-    predicate="(and (eq .Type $(ssh_inspect_quote "$kind")) (eq .RW $rw)"
-    if [ "$kind" = volume ]; then
-        predicate+=" (eq .Name $(ssh_inspect_quote "$source")))"
-    else
-        predicate+=" (eq .Source $(ssh_inspect_quote "$source")))"
-    fi
-    if [[ -n "$propagation" ]]; then
-        predicate="(and $predicate (eq .Propagation $(ssh_inspect_quote "$propagation")))"
-    fi
-    printf '%s' "{{range .Mounts}}{{if eq .Destination $(ssh_inspect_quote "$destination")}}{{$predicate}}{{end}}{{end}}"
-}
-
-require_container_mount() {
-    local predicate
-    predicate=$(container_mount_predicate "$2" "$3" "$4" "$5") || return 1
-    require_container_property "$1" "$predicate" "mount '$2'"
-}
-
-# Require the declared non-root process identity and its host-user mapping to
-# agree. This is read-only and uses the existing container, never a moving tag.
-validate_development_identity() {
-    local identity managed uid_map gid_map
-    # Podman reports keep-id as "private". Inspect the effective mappings:
-    # parent-namespace ID zero is the rootless invoking host user/group.
-    identity=$(podman container inspect "$CONTAINER_NAME" --format '{{.Config.User}}|{{.HostConfig.UsernsMode}}|{{range .HostConfig.IDMappings.UIDMap}}{{.}},{{end}}|{{range .HostConfig.IDMappings.GIDMap}}{{.}},{{end}}' && printf '.') || die 'could not inspect development identity'
-    [[ "$identity" = *$'\n.' ]] || { refuse_sandbox 'invalid development identity'; return 1; }
-    identity=${identity%$'\n.'}
-    [[ "$identity" =~ ^([1-9][0-9]{0,4}):([1-9][0-9]{0,4})\|private\|([0-9:,]+)\|([0-9:,]+)$ ]] || { refuse_sandbox 'invalid development identity'; return 1; }
-    managed=${BASH_REMATCH[1]}
-    [[ "$managed" = "${BASH_REMATCH[2]}" && "$managed" -le 60000 ]] || { refuse_sandbox 'incompatible development identity'; return 1; }
-    uid_map=,${BASH_REMATCH[3]}
-    gid_map=,${BASH_REMATCH[4]}
-    [[ "$uid_map" = *",$managed:0:1,"* && "$gid_map" = *",$managed:0:1,"* ]] || { refuse_sandbox 'incompatible development user mapping'; return 1; }
-}
-
 validate_development_mounts() {
     assert_project_mount_inventory_ready || return 1
-    validate_development_identity || return 1
-    local path template allowed mask project_rw=true source
-    project_rw=$PROJECT_ROOT_WRITABLE
-    local -a properties=()
+    local mask source
     source=$(project_root_mount_source) || return 1
-    template=$(container_mount_predicate "$REMOTE_PATH" bind "$source" "$project_rw" rprivate) || return 1
-    properties+=("$template" "mount '$REMOTE_PATH'")
-    template=$(container_mount_predicate "/home/$MANAGED_USER" volume "$VOLUME_NAME" true) || return 1
-    properties+=("$template" "mount '/home/$MANAGED_USER'")
-    require_container_properties "$CONTAINER_NAME" "${properties[@]}" || return 1
-    validate_ssh_container_mount || return 1
-    properties=()
-    for path in "${EFFECTIVE_READONLY_PATHS[@]}"; do
-        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$source/$path" false rprivate) || return 1
-        properties+=("$template" "mount '$REMOTE_PATH/$path'")
-    done
-    for path in "${EFFECTIVE_WRITABLE_PATHS[@]}"; do
-        template=$(container_mount_predicate "$REMOTE_PATH/$path" bind "$source/$path" true rprivate) || return 1
-        properties+=("$template" "mount '$REMOTE_PATH/$path'")
-    done
-    # Podman exposes native masks in neither .Mounts nor SecurityOpt. Its
-    # recorded creation argv establishes intent; the live session independently
-    # verifies the mask mounts and substitutes before reuse or attachment.
     mask=$(build_hidden_mask_option) || return 1
-    if [[ -n "$mask" ]]; then
-        template="{{\$previous := \"\"}}{{range .Config.CreateCommand}}{{if and (eq \$previous \"--security-opt\") (eq . $(ssh_inspect_quote "$mask"))}}true{{end}}{{\$previous = .}}{{end}}"
-        properties+=("$template" 'native mask options')
-    fi
-    # Reject additional mounts, including overlays below protected mounts and
-    # host socket aliases. Only jailbox's explicit mount inventory is eligible.
-    allowed="(or (eq .Destination $(ssh_inspect_quote "$REMOTE_PATH")) (eq .Destination $(ssh_inspect_quote "/home/$MANAGED_USER")) (eq .Destination \"/run/jailbox-sshd\")"
-    for path in "${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_WRITABLE_PATHS[@]}"; do
-        allowed+=" (eq .Destination $(ssh_inspect_quote "$REMOTE_PATH/$path"))"
-    done
-    allowed+=" (and (eq .Destination $(ssh_inspect_quote "/home/$MANAGED_USER/.gitconfig")) (eq .Type \"bind\") (not .RW) (eq .Source $(ssh_inspect_quote "$SSH_DIR/gitconfig"))))"
-    template="{{range .Mounts}}{{if not $allowed}}invalid{{end}}{{end}}true"
-    properties+=("$template" 'mount inventory')
-    properties+=("{{if eq (len .HostConfig.PortBindings) 1}}{{range \$port, \$bindings := .HostConfig.PortBindings}}{{if and (eq \$port \"2222/tcp\") (eq (len \$bindings) 1)}}{{range \$bindings}}{{and (eq .HostIP \"127.0.0.1\") (eq .HostPort $(ssh_inspect_quote "$LOCAL_PORT"))}}{{end}}{{end}}{{end}}{{end}}" 'SSH port publication')
-    require_container_properties "$CONTAINER_NAME" "${properties[@]}"
+    compatibility_result container-policy "$CONTAINER_NAME" "${1:-}" '' '' development \
+        "$source" "$REMOTE_PATH" "/home/$MANAGED_USER" "$VOLUME_NAME" "$PROJECT_ROOT_WRITABLE" \
+        "$SSH_GENERATION_DIR" "$SSHD_RUNTIME_DIR" "${NETWORK_STATE[proxy_url]}" "$LOCAL_PORT" "$mask" \
+        "${#EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_WRITABLE_PATHS[@]}"
 }
 
 validate_running_development() {

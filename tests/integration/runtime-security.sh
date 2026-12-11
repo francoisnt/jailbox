@@ -107,7 +107,7 @@ assert_zero_effective_capabilities() {
 # Request forwarding explicitly with a real local agent: absence of an agent
 # socket must result from server policy, not from a client default or no agent.
 assert_ssh_forwarding_disabled() (
-    local config=$1 container=$2 agent_dir agent_pid="" attempt policy
+    local config=$1 target_container=$2 agent_dir agent_pid="" attempt policy
     agent_dir=$(mktemp -d) || return 1
     # shellcheck disable=SC2329 # Invoked by this subshell's EXIT trap.
     cleanup_forwarding_agent() {
@@ -131,7 +131,7 @@ assert_ssh_forwarding_disabled() (
     [[ -S "$agent_dir/socket" ]] || return 1
     SSH_AUTH_SOCK="$agent_dir/socket" ssh -A -F "$config" -o ConnectTimeout=3 \
         jailbox-test 'test -z "${SSH_AUTH_SOCK:-}"' || return 1
-    policy=$(podman exec "$container" sshd -T -f /etc/ssh/jailbox_sshd_config) || return 1
+    policy=$(podman exec "$target_container" sshd -T -f /etc/ssh/jailbox_sshd_config) || return 1
     # OpenSSH versions differ in the casing of dumped configuration keys.
     grep -Fixq 'allowagentforwarding no' <<< "$policy" || return 1
     grep -Fixq 'x11forwarding no' <<< "$policy"
@@ -186,6 +186,10 @@ assert_readonly_mount_validation() {
     # Host validation resolves its shipped payload relative to the CLI root.
     local SCRIPT_DIR="$JAILBOX_DIR/src"
 
+    # shellcheck source=src/host/core/configuration/helpers.sh
+    source "$JAILBOX_DIR/src/host/core/configuration/helpers.sh"
+    # shellcheck source=src/host/core/configuration/version.sh
+    source "$JAILBOX_DIR/src/host/core/configuration/version.sh"
     # shellcheck source=src/host/core/resources/ssh.sh
     source "$JAILBOX_DIR/src/host/core/resources/ssh.sh"
     # shellcheck source=src/host/core/checks/attachment.sh
@@ -320,7 +324,7 @@ assert_generation_restart() {
 
 # Real kernel mount enforcement: nested RW lane over RO base, then RO children.
 assert_writable_lanes() (
-    local image="$1" managed_id="$2" project probe_container built_image=''
+    local image="$1" managed_id="$2" project probe_container built_image='' transport=''
     project=$(mktemp -d) || return 1
     probe_container="jailbox-writable-${project##*/}"
     # This name also prefixes image repositories, which require lowercase.
@@ -329,7 +333,7 @@ assert_writable_lanes() (
     cleanup_writable_fixture() {
         podman rm -f --ignore "$probe_container" >/dev/null || return 1
         if [[ -n "$built_image" ]]; then podman image rm --ignore "$built_image" >/dev/null || return 1; fi
-        rm -rf -- "$project"
+        rm -rf -- "$project" "${transport:-}"
     }
     trap cleanup_writable_fixture EXIT
     trap 'exit 1' HUP INT TERM
@@ -377,8 +381,17 @@ assert_writable_lanes() (
     printf 'FROM %s\n' "$image" > "$project/lane/Containerfile" || return 1
     cp "$project/lane/Containerfile" "$project/lane/hidden/Containerfile" || return 1
     chmod 644 "$project/lane/Containerfile" "$project/lane/hidden/Containerfile" "$project/lane/hidden/.secret" || return 1
-    # shellcheck disable=SC2329 # Called by the shared production validator.
-    validation_ssh() { podman exec -i "$probe_container" bash -c "$1"; }
+    # Use the production batch protocol in the mount-only fixture, which
+    # deliberately has no sshd. The shim changes only command transport.
+    transport=$(mktemp -d) || return 1
+    cat > "$transport/ssh" <<'SSH' || return 1
+#!/bin/bash
+set -euo pipefail
+[[ "${!#}" = '/usr/local/lib/jailbox/jailbox-container dev readiness mounts' ]] || exit 99
+exec podman exec -i "$RUNTIME_MOUNT_PROBE" /usr/local/lib/jailbox/jailbox-container dev readiness mounts
+SSH
+    chmod 700 "$transport/ssh" || return 1
+    export PATH="$transport:$PATH" RUNTIME_MOUNT_PROBE="$probe_container"
     # Exercise both nesting directions with the production mount planner and
     # independent kernel assertions, including an automatic file in an exception.
     mkdir -p "$project/lane/protected/generated/restricted/output/hidden" || return 1

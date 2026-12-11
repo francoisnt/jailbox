@@ -9,11 +9,3 @@ configure_downloader_proxy() {
         validation_ssh 'jailbox-manage-proxy disable'
     fi
 }
-
-check_downloader_proxy_config() {
-    validation_ssh "jailbox-manage-proxy check-enable $(printf '%q' "${NETWORK_STATE[proxy_url]}")" || refuse_downloader_sync "managed downloader settings are not synchronized"
-}
-
-check_downloader_proxy_config_absent() {
-    validation_ssh 'jailbox-manage-proxy check-disable' || refuse_downloader_sync "stale managed downloader settings remain"
-}

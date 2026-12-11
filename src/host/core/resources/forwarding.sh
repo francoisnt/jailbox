@@ -5,10 +5,11 @@ FORWARD_POLICY_DIGEST=''
 FORWARD_POLICY_DESCRIPTION=''
 FORWARD_RECOVERY=false
 FORWARD_RECOVERY_TYPES=''
+FORWARD_PENDING_PROOF=()
 validate_forwarding_installation() {
     local program="$SCRIPT_DIR/libexec/jailbox-core" resolved
     require_private_program "$program" || return 1
-    require_host_realpath || return 1
+    # The core entry paths check realpath before collecting forwarding policy.
     resolved=$(realpath -- "$program") || return 1
     if [[ "$SCRIPT_DIR/" = "$PROJECT_DIR/"* || "$resolved" = "$PROJECT_DIR/"* ]]; then
         die 'the jailbox installation must be outside the forwarded project tree'
@@ -116,28 +117,32 @@ forwarding_container_identity() {
     printf '%s\n' "$generation"
 }
 
+run_forwarding_lookup() {
+    [[ $# != 0 ]] || return 0
+    local result
+    result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" lookup "$#" "$@" login-lookup "$#" "$@") || return 1
+    [[ "$result" = ok ]]
+}
+
+forwarding_lookup_names() {
+    core_tool names "$SSH_DIR/forwarding"
+}
+
 check_forwarding_lookup() {
-    local names command checks
-    names=$(core_tool names "$SSH_DIR/forwarding") || return 1
+    local names
+    local -a arguments=()
+    names=$(forwarding_lookup_names) || return 1
     [[ -n "$names" ]] || return 0
-    # Names are validated by the policy parser. Quote them again when
-    # constructing the remote Bash command.
-    local -a arguments
     read -r -a arguments <<< "$names"
-    # shellcheck disable=SC2016 # The checks run in the sandbox.
-    printf -v checks '%s' '
-        for name do
-            [[ $(command -v -- "$name") == "/run/jailbox-sshd/host-commands/$name" &&
-                -x "/run/jailbox-sshd/host-commands/$name" ]] || {
-                printf "Error: jailbox forwarding shim is unavailable or shadowed for %s\n" "$name" >&2
-                exit 1
-            }
-        done'
-    printf -v command '%q ' /bin/bash -c "$checks" bash "${arguments[@]}"
-    forwarding_ssh "$command" </dev/null || return 1
-    printf -v command '%q ' /bin/bash -lc "$checks" bash "${arguments[@]}"
-    forwarding_ssh "$command" </dev/null || return 1
-    podman exec "$CONTAINER_NAME" /bin/bash -c "$checks" bash "${arguments[@]}" || return 1
+    run_forwarding_lookup "${arguments[@]}" || return 1
+    inspect_forwarding_lookup "${arguments[@]}"
+}
+
+inspect_forwarding_lookup() {
+    [[ $# != 0 ]] || return 0
+    local checks
+    checks=$(core_tool forwarding-lookup-script) || return 1
+    podman exec "$CONTAINER_NAME" /bin/bash -c "$checks" bash "$@"
 }
 
 forwarding_ssh() {
@@ -171,14 +176,31 @@ start_forwarding() {
 }
 
 require_forwarding_health() {
-    local generation
+    local generation response challenge expected names result
+    local -a steps=() arguments=()
     generation=$(forwarding_container_identity) || return 1
-    probe_forwarding "$generation" || return 1
-    check_forwarding_lookup
+    response=$(core_tool check "$SSH_DIR/forwarding" "$generation") || return 1
+    read -r challenge expected <<< "$response"
+    is_config_digest_value "$challenge" && is_config_digest_value "$expected" || return 1
+    names=$(forwarding_lookup_names) || return 1
+    steps=(proof 2 "$challenge" "$expected")
+    # Without lookup names there is no intervening Podman check. Running
+    # sandboxes can share this proof with read-only session validation.
+    if [[ -n "$names" ]]; then
+        read -r -a arguments <<< "$names"
+        steps+=(lookup "${#arguments[@]}" "${arguments[@]}" login-lookup "${#arguments[@]}" "${arguments[@]}")
+    elif [[ ${1:-} = defer-proof ]]; then
+        FORWARD_PENDING_PROOF=("${steps[@]}")
+        return 0
+    fi
+    result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" "${steps[@]}") || return 1
+    [[ "$result" = ok ]] || return 1
+    inspect_forwarding_lookup "${arguments[@]}"
 }
 
 validate_forwarding_reuse() {
     local probe=0
+    FORWARD_PENDING_PROOF=()
     forwarding_state_present || probe=$?
     [[ "$probe" -ne 2 ]] || return 1
     if [[ "$OBSERVED_DEV_STATE" = absent ]] || ! forwarding_enabled; then
@@ -193,7 +215,7 @@ validate_forwarding_reuse() {
         FORWARD_RECOVERY=true
         return 0
     fi
-    if [[ "$OBSERVED_DEV_STATE" != running || "$probe" != 0 ]] || ! require_forwarding_health; then
+    if [[ "$OBSERVED_DEV_STATE" != running || "$probe" != 0 ]] || ! require_forwarding_health "${1:-}"; then
         refuse_sandbox 'host forwarding is unavailable for the current container generation'
     fi
 }

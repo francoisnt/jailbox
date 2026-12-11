@@ -32,7 +32,7 @@ func run(operation string, args []string) (int, error) {
 		if len(args) != 1 {
 			return 1, errors.New("expected a readiness challenge")
 		}
-		if err := probe(args[0]); err != nil {
+		if err := Probe(args[0], os.Stdout); err != nil {
 			return 1, err
 		}
 		return 0, nil
@@ -229,7 +229,8 @@ func forwardWith(conn net.Conn, request func(sender) error, onStart func(), refu
 	return status, nil
 }
 
-func probe(challenge string) error {
+// Probe writes the response to a generation-bound readiness challenge.
+func Probe(challenge string, output io.Writer) error {
 	conn, err := net.DialTimeout("unix", forwardproto.Socket, 3*time.Second)
 	if err != nil {
 		return err
@@ -245,7 +246,7 @@ func probe(challenge string) error {
 	if err != nil || kind != 'P' || len(response) != 64 {
 		return errors.New("invalid forwarding readiness response")
 	}
-	_, err = fmt.Fprintln(os.Stdout, string(response))
+	_, err = fmt.Fprintln(output, string(response))
 	return err
 }
 

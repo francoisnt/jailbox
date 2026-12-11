@@ -20,32 +20,6 @@ jailbox_resource_exists() {
     esac
 }
 
-# Read the fixed-width digest label, rejecting extra bytes inside the engine
-# before command substitution can strip trailing newlines. An absent label
-# stays empty; inspection failure remains an operational error.
-jailbox_resource_label() {
-    local kind name label
-
-    kind="$1"
-    name="$2"
-    label="$3"
-    case "$kind" in
-        container)
-            podman container inspect "$name" \
-                --format '{{with index .Config.Labels "'"$label"'"}}{{if eq (len .) 64}}{{.}}{{else}}invalid{{end}}{{end}}'
-            ;;
-        volume)
-            podman volume inspect "$name" \
-                --format '{{with index .Labels "'"$label"'"}}{{if eq (len .) 64}}{{.}}{{else}}invalid{{end}}{{end}}'
-            ;;
-        network)
-            podman network inspect "$name" \
-                --format '{{with index .Labels "'"$label"'"}}{{if eq (len .) 64}}{{.}}{{else}}invalid{{end}}{{end}}'
-            ;;
-        *) die "internal error: unknown jailbox resource type '$kind'" ;;
-    esac
-}
-
 # Resolve "TYPE:NAME" targets into the present removal set named by the first
 # argument. Every target is probed before anything is removed, so a Podman
 # probe failure aborts the whole operation with nothing mutated.

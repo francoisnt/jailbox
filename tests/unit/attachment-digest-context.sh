@@ -56,9 +56,8 @@ for mode in normal maintenance; do
             CONFIG_DIGEST_LABEL_ARGS=(--label fixture)
             VOLUME_NAME=fixture-home
             config_digest_inventory() { printf 'container:fixture\n'; }
-            jailbox_resource_exists() { return 0; }
-            jailbox_resource_label() { printf '%064d' 2; }
-            resolve_present_resources() { :; }
+            RESOURCE_STATUS[container:fixture]=present
+            RESOURCE_DIGEST[container:fixture]=$(printf '%064d' 2)
             print_attachment_digest_context() { printf 'advisory context\n'; return "$context_status"; }
             if require_compatible_project_resources attach; then printf 'unexpected success\n'; fi
             printf 'unexpected continuation\n'

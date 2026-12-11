@@ -118,9 +118,9 @@ printf 'PASS: malformed clone mount inventories provide a diagnostic and remain 
     EFFECTIVE_READONLY_PATHS=(setup)
     EFFECTIVE_WRITABLE_PATHS=() EFFECTIVE_HIDDEN_PATHS=()
     HOME_SETUP_SCRIPT=setup
-    validation_ssh() {
-        cat >/dev/null
-        printf '%s\n' "$*" > "$fixture/session"
+    core_tool() {
+        [[ "$1" = readiness && "$4" = session ]] || return 99
+        printf '%s\n' "${@:7}" > "$fixture/session"
         printf 'ok\n'
     }
     for relay in true false; do
@@ -128,8 +128,8 @@ printf 'PASS: malformed clone mount inventories provide a diagnostic and remain 
         local_required=2
         [[ "$relay" != false ]] || local_required=1
         validate_development_session full
-        printf -v expected '%q ' full "$REMOTE_PATH" '' true 0 0 "$local_required" / "$REMOTE_PATH/setup"
-        [[ $(cat "$fixture/session") = "bash -s -- $expected" ]]
+        printf -v expected '%s\n' full "$REMOTE_PATH" '' true 0 0 "$local_required" / "$REMOTE_PATH/setup"
+        [[ $(cat "$fixture/session")$'\n' = "$expected" ]]
     done
 )
 printf 'PASS: setup mount readiness follows the selected working tree\n'

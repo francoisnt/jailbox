@@ -5,6 +5,58 @@ OBSERVED_RESOURCES=()
 OBSERVED_DEV_STATE=absent
 OBSERVED_PROXY_STATE=absent
 
+RESOURCE_SNAPSHOT=''
+RESOURCE_PROXY_GATEWAY=''
+declare -A RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
+
+initialize_compatibility_observation() {
+    OBSERVED_RESOURCES=()
+    OBSERVED_DEV_STATE=absent
+    OBSERVED_PROXY_STATE=absent
+    RESOURCE_SNAPSHOT=''
+    RESOURCE_PROXY_GATEWAY=''
+    RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
+}
+
+refresh_compatibility_observation() {
+    local response snapshot records target status value extra state gateway
+    local -a volumes=()
+    RESOURCE_SNAPSHOT=''
+    RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
+    RESOURCE_PROXY_GATEWAY=''
+    [[ ${1:-} = structure ]] || volumes=("$NORMAL_VOLUME_NAME" "$MAINTENANCE_VOLUME_NAME")
+    response=$(core_tool observe-project "$CONTAINER_NAME" "$PROXY_NAME" "$NETWORK_NAME" "${volumes[@]}") || return 1
+    [[ "$response" = *$'\n'* ]] || die 'invalid project observation'
+    snapshot=${response%%$'\n'*}
+    records=${response#*$'\n'}
+    while IFS=$'\t' read -r target status value extra state gateway; do
+        [[ "$target" =~ ^(container|network|volume):[a-z0-9-]+$ ]] || die 'invalid project observation'
+        RESOURCE_STATUS[$target]=$status
+        case "$target" in
+            container:*)
+                RESOURCE_DETAIL[$target]=$value
+                RESOURCE_DIGEST[$target]=$extra
+                RESOURCE_STATE[$target]=$state
+                if [[ "$target" = "container:$PROXY_NAME" ]]; then RESOURCE_PROXY_GATEWAY=$gateway; fi
+                ;;
+            network:*) RESOURCE_DIGEST[$target]=$value; RESOURCE_DETAIL[$target]=$extra ;;
+            volume:*) RESOURCE_DETAIL[$target]=$value; RESOURCE_STATE[$target]=$extra ;;
+        esac
+    done <<< "$records"
+    RESOURCE_SNAPSHOT=$snapshot
+}
+
+compatibility_result() {
+    local result
+    result=$(core_tool "$@" <<< "$RESOURCE_SNAPSHOT") || return 1
+    case "$result" in
+        ok) ;;
+        'refuse '*) refuse_sandbox "${result#refuse }" ;;
+        'ssh '*) ssh_state_error "${result#ssh }" ;;
+        *) die 'invalid project compatibility result' ;;
+    esac
+}
+
 # Query the current compatibility snapshot; return 0 for present, 1 for absent.
 # No engine call, refresh, or launch-bookkeeping update occurs here.
 observed_resource_present() {
@@ -39,13 +91,24 @@ refuse_sandbox() {
     die "refusing sandbox reuse: $*. $guidance"
 }
 
-# Read-only with respect to sandbox resources. Refreshes OBSERVED_* and derived
+# Uses the current phase's snapshot. Refreshes OBSERVED_* and derived
 # network/image-selection/mount inputs. Does not reset or record launch attempts.
 # Returns nonzero or exits with recovery guidance on failure; partial outputs
 # must not authorize mutation. Launch and attach differ only in input selection.
 inspect_sandbox_compatibility() {
     local mode="${1:-launch}" setup_mode=mounted
-    resolve_project_resources OBSERVED_RESOURCES
+    local target
+    local -a targets=()
+    [[ -n "$RESOURCE_SNAPSHOT" ]] || die "internal error: project compatibility observation has not been refreshed"
+    project_resource_targets targets || return 1
+    OBSERVED_RESOURCES=()
+    for target in "${targets[@]}"; do
+        case "${RESOURCE_STATUS[$target]-}" in
+            present) OBSERVED_RESOURCES+=("$target") ;;
+            absent) ;;
+            *) die "could not determine whether ${target%%:*} '${target#*:}' exists with Podman" ;;
+        esac
+    done
     OBSERVED_DEV_STATE=$(inspect_container_lifecycle_state "$CONTAINER_NAME") || return 1
     OBSERVED_PROXY_STATE=$(inspect_container_lifecycle_state "$PROXY_NAME") || return 1
     inspect_network_compatibility || return 1
@@ -73,7 +136,7 @@ inspect_sandbox_compatibility() {
             setup_mode=initialize
         fi
     fi
-    finalize_project_path_policy "$setup_mode" || return 1
+    finalize_project_path_policy "$setup_mode" "${2:-}" || return 1
     if [[ "$GIT_RELAY_ACTIVE" = true && "$OBSERVED_DEV_STATE" != absent ]]; then
         local mount_action=restore
         if [[ "$mode" = launch && "$OBSERVED_DEV_STATE" != running ]]; then
@@ -84,18 +147,25 @@ inspect_sandbox_compatibility() {
     validate_sandbox_structure
 }
 
-# Re-inspects container structure and relationships, without live service probes
+# Checks observed container structure and relationships, without live service probes
 # or repair. Required inspection failures and incompatibilities refuse reuse.
 validate_sandbox_structure() {
-    local name present=()
-    resolve_present_resources present "container:$CONTAINER_NAME" "container:$PROXY_NAME"
+    local name external='' ip=''
     for name in "$CONTAINER_NAME" "$PROXY_NAME"; do
-        [[ " ${present[*]} " == *" container:$name "* ]] || continue
-        validate_container_hardening "$name" || return 1
-        validate_container_networks "$name" || return 1
-        if [ "$name" = "$CONTAINER_NAME" ]; then
-            validate_development_mounts || return 1
+        case "${RESOURCE_STATUS[container:$name]-}" in
+            absent) continue ;;
+            present) ;;
+            *) die "could not determine whether container '$name' exists with Podman" ;;
+        esac
+        if [[ "$name" = "$PROXY_NAME" ]]; then
+            external="${NETWORK_NAME}-external"
+            ip=${NETWORK_STATE[proxy_url]#http://}
+            ip=${ip%:8888}
+        fi
+        if [[ "$name" = "$CONTAINER_NAME" ]]; then
+            validate_development_mounts "${NETWORK_STATE[selected_network]}" || return 1
         else
+            compatibility_result container-policy "$name" "${NETWORK_STATE[selected_network]}" "$external" "$ip" structure || return 1
             validate_proxy_configuration || return 1
         fi
     done
@@ -118,7 +188,7 @@ config_digest_incompatibility() {
 
     recorded="$1"
     case "$recorded" in
-        ""|"<no value>") printf 'no configuration digest label\n' ;;
+        ""|"missing") printf 'no configuration digest label\n' ;;
         *)
             if is_config_digest_value "$recorded"; then
                 printf 'a digest from a different configuration or jailbox version\n'
@@ -133,22 +203,21 @@ config_digest_incompatibility() {
 # exactly the current digest; missing, malformed, inconsistent, and mismatched
 # labels all refuse here, before anything is created, removed, or reused.
 require_compatible_project_resources() {
-    local target kind name recorded status reason guidance summary policy
-    local -a incompatible=() homes=()
+    local target kind name recorded reason guidance summary policy
+    local -a incompatible=()
 
     assert_config_digest_ready
     while IFS= read -r target; do
         kind="${target%%:*}"
         name="${target#*:}"
-        status=0
-        jailbox_resource_exists "$kind" "$name" || status=$?
-        case "$status" in
-            0) ;;
-            1) continue ;;
+        case "${RESOURCE_STATUS[$target]-}" in
+            present) ;;
+            absent) continue ;;
             *) die "could not determine whether $kind '$name' exists with Podman" ;;
         esac
 
-        recorded=$(jailbox_resource_label "$kind" "$name" "$CONFIG_DIGEST_LABEL") || \
+        recorded=${RESOURCE_DIGEST[$target]-unreadable}
+        [[ "$recorded" != unreadable ]] ||
             die "could not inspect configuration digest on $kind '$name'; no sandbox resources were changed"
         [ "$recorded" = "$CONFIG_DIGEST" ] && continue
         reason=$(config_digest_incompatibility "$recorded")
@@ -162,9 +231,8 @@ require_compatible_project_resources() {
         summary="${summary:+$summary; }$reason"
     done
     guidance="Run 'jailbox stop' and then '$(launch_command)' to recreate the containers and networks."
-    resolve_present_resources homes "volume:$VOLUME_NAME"
-    if [ -n "${homes[*]-}" ]; then
-        policy=$(home_retention_policy) || return 1
+    if [[ ${RESOURCE_STATUS[volume:$VOLUME_NAME]-} = present ]]; then
+        policy=${RESOURCE_DETAIL[volume:$VOLUME_NAME]}
         case "$policy" in
             true) guidance+=" Stop deletes the recorded ephemeral home." ;;
             *) guidance+=" Stop preserves the persistent home." ;;

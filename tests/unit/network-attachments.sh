@@ -1,124 +1,76 @@
 #!/bin/bash
-# Network identity representations used by older and newer Podman releases.
+# Exercise the host bridge with network inspection records in both name and ID form.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=src/host/core/project/hash.sh
-source "$ROOT/src/host/core/project/hash.sh"
-# shellcheck source=src/host/core/resources/network.sh
-source "$ROOT/src/host/core/resources/network.sh"
-# shellcheck source=src/host/core/commands/up.sh
-source "$ROOT/src/host/core/commands/up.sh"
-# shellcheck source=src/host/core/resources/proxy.sh
-source "$ROOT/src/host/core/resources/proxy.sh"
-# shellcheck source=src/host/core/resources/ssh.sh
-source "$ROOT/src/host/core/resources/ssh.sh"
-# shellcheck source=src/host/core/resources/container.sh
-source "$ROOT/src/host/core/resources/container.sh"
-# shellcheck source=src/host/core/commands/status.sh
-source "$ROOT/src/host/core/commands/status.sh"
-# shellcheck source=src/host/core/resources/inventory.sh
-source "$ROOT/src/host/core/resources/inventory.sh"
-# shellcheck source=src/host/core/resources/home.sh
-source "$ROOT/src/host/core/resources/home.sh"
-# shellcheck source=src/host/core/commands/stop.sh
-source "$ROOT/src/host/core/commands/stop.sh"
-# shellcheck source=src/host/core/resources/runtime-files.sh
-source "$ROOT/src/host/core/resources/runtime-files.sh"
-# shellcheck source=src/host/core/commands/clean.sh
-source "$ROOT/src/host/core/commands/clean.sh"
-# shellcheck source=src/host/core/commands/up.sh
-source "$ROOT/src/host/core/commands/up.sh"
-# shellcheck source=src/host/core/checks/compatibility.sh
-source "$ROOT/src/host/core/checks/compatibility.sh"
+# shellcheck source=tests/lib/core.sh
+source "$ROOT/tests/lib/core.sh" "$ROOT/src"
 
-die() { echo "$*" >&2; exit 1; }
-refuse_sandbox() { die "$*"; }
-PROXY_NAME=test-proxy
-NETWORK_STATE[selected_network]=test-network
-TEST_NETWORK_ID=$(printf '%064d' 3)
-TEST_ATTACHMENT_ID=$TEST_NETWORK_ID
-attachment_present=true
-attachment_count=true
-network_original=true
+id=$(printf '%064d' 3)
+name=test-dev
+network=test-network
+external=''
+address=''
+status=running
 running=true
-proxy_address=true
-TEST_CREATED=1770000000000000000
-inspect_failure=false
+endpoint=$id
+attachment=test-network
+extra=''
+network_created='2026-01-01T00:00:00Z'
+container_created='2026-01-02T00:00:00Z'
+inspect_failed=false
 
-podman() {
-    [[ "$inspect_failure" = false ]] || return 125
-    if [[ "$1 $2" = 'container inspect' && "$5" = *'{{printf "|"}}'* ]]; then
-        local identity=false stopped=true template="$5" predicate value
-        if [[ "$TEST_ATTACHMENT_ID" = "$TEST_NETWORK_ID" || "$TEST_ATTACHMENT_ID" = test-network || -z "$TEST_ATTACHMENT_ID" ]]; then identity=true; fi
-        if [[ -z "$TEST_ATTACHMENT_ID" && "$running" = true ]]; then stopped=false; fi
-        while [[ "$template" = *'{{printf "|"}}'* ]]; do
-            predicate=${template%%'{{printf "|"}}'*}
-            template=${template#*'{{printf "|"}}'}
-            case "$predicate" in
-                *'(len .NetworkSettings.Networks)'*) value=$attachment_count ;;
-                *'.IPAddress'*) value=$proxy_address ;;
-                *'or (eq .NetworkID'*) value=$identity ;;
-                *'or (ne .NetworkID'*) value=$stopped ;;
-                *) value=$attachment_present ;;
-            esac
-            printf '%s|' "$value"
-        done
-        printf '\n'
-        return
-    fi
-    case "$1 $2 $5" in
-        'network inspect {{.ID}} {{le .Created.UnixNano '*) printf '%s %s\n' "$TEST_NETWORK_ID" "$network_original" ;;
-        'network inspect {{.ID}}') echo "$TEST_NETWORK_ID" ;;
-        'network inspect '*'.Created.UnixNano'*) echo "$network_original" ;;
-        'container inspect {{.Created.UnixNano}}') echo "$TEST_CREATED" ;;
-        'container inspect '*'.NetworkID'*) printf '%s\n' "$TEST_ATTACHMENT_ID" ;;
-        'container inspect {{not .State.Running}}')
-            if [ "$running" = true ]; then echo false; else echo true; fi ;;
-        'container inspect '*'(len .NetworkSettings.Networks)'*) echo "$attachment_count" ;;
-        'container inspect '*'.NetworkSettings.Networks'*) echo "$attachment_present" ;;
-        *) return 125 ;;
-    esac
+check() {
+    local dev net outside map result
+    local hardening='"Pod":"","EffectiveCaps":[],"BoundingCaps":[],"HostConfig":{"ReadonlyRootfs":true,"Privileged":false,"CapAdd":[],"Devices":[],"SecurityOpt":["no-new-privileges"],"PidMode":"","IpcMode":"private","UTSMode":"","NetworkMode":"bridge","Tmpfs":{"/tmp":"","/run":""}}'
+    printf -v map '"%s":{"NetworkID":"%s","IPAddress":"%s"}%s' "$attachment" "$endpoint" "$address" "$extra"
+    printf -v dev '{"Name":"%s","Created":"%s","State":{"Status":"%s","Running":%s},"NetworkSettings":{"Networks":{%s}},%s}' \
+        "$name" "$container_created" "$status" "$running" "$map" "$hardening"
+    printf -v net '{"Data":{"name":"%s","id":"%s","created":"%s"}}' "$network" "$id" "$network_created"
+    [[ "$inspect_failed" = false ]] || net='{"Error":"failed inspection"}'
+    printf -v outside '{"Data":{"name":"%s","id":"%s","created":"%s"}}' "$external" "$id" "$network_created"
+    result=$(core_tool container-policy "$name" "$network" "$external" 10.0.0.2 structure \
+        <<< "{\"Containers\":{\"$name\":{\"Data\":$dev}},\"Networks\":{\"$network\":$net,\"$external\":$outside}}") || return 1
+    [[ "$result" = ok ]]
 }
 
-for running in true false; do
-    for TEST_ATTACHMENT_ID in "$TEST_NETWORK_ID" test-network; do
-        validate_container_networks test-dev
-    done
-done
-TEST_ATTACHMENT_ID=
-validate_container_networks test-dev
-
+check
+endpoint=$network
+check
+status=exited running=false endpoint=''
+check
+status=running running=true
 for scenario in running_empty wrong_id missing extra recreated; do
     if (
-        TEST_ATTACHMENT_ID=$TEST_NETWORK_ID
-        running=true
+        endpoint=$id
         case "$scenario" in
-            running_empty) TEST_ATTACHMENT_ID= ;;
-            wrong_id) TEST_ATTACHMENT_ID=$(printf '%064d' 4) ;;
-            missing) attachment_present=false ;;
-            extra) attachment_count=false ;;
-            recreated) TEST_ATTACHMENT_ID=test-network; network_original=false ;;
+            running_empty) endpoint='' ;;
+            wrong_id) endpoint=$(printf '%064d' 4) ;;
+            missing) attachment=another-network ;;
+            extra) extra=',"extra":{}' ;;
+            recreated) endpoint=$network; network_created='2026-01-03T00:00:00Z' ;;
         esac
-        validate_container_networks test-dev
+        check
     ) >/dev/null 2>&1; then
-        echo "FAIL: accepted $scenario network attachment" >&2
+        printf 'FAIL: accepted %s network attachment\n' "$scenario" >&2
         exit 1
     fi
 done
-NETWORK_NAME='test'
-NETWORK_STATE[proxy_url]=http://10.0.0.2:8888
-TEST_ATTACHMENT_ID=$TEST_NETWORK_ID
-validate_container_networks "$PROXY_NAME"
+name=test-proxy
+external=test-external
+extra=',"test-external":{"NetworkID":"test-external"}'
+endpoint=$id
+address=10.0.0.2
+check
 for scenario in proxy_address invalid_created inspect_failure; do
     if (
         case "$scenario" in
-            proxy_address) proxy_address=false ;;
-            invalid_created) TEST_CREATED='invalid' ;;
-            inspect_failure) inspect_failure=true ;;
+            proxy_address) address=10.0.0.3 ;;
+            invalid_created) container_created=invalid ;;
+            inspect_failure) inspect_failed=true ;;
         esac
-        validate_container_networks "$PROXY_NAME"
+        check
     ) >/dev/null 2>&1; then
-        echo "FAIL: accepted $scenario" >&2
+        printf 'FAIL: accepted %s\n' "$scenario" >&2
         exit 1
     fi
 done

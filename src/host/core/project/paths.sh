@@ -87,7 +87,7 @@ check_project_path_no_symlinks() {
     local -a components
 
     relative="$1"
-    current=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || return 1
+    current="$2"
     IFS='/' read -ra components <<< "$relative"
     for component in "${components[@]}"; do
         [[ ! -e "$current" || -d "$current" ]] || return 1
@@ -110,18 +110,20 @@ project_path_type() {
 }
 
 check_project_mount_path() {
-    local path candidate canonical root_abs type
+    local path candidate canonical root_abs
 
     path="$1"
     validate_project_mount_path_lexical "$path" || return 1
-    root_abs=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || return 4
+    root_abs=${2:-}
+    if [[ -z "$root_abs" ]]; then
+        root_abs=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || return 4
+    fi
     candidate="$root_abs/$path"
-    check_project_path_no_symlinks "$path" || return 3
+    check_project_path_no_symlinks "$path" "$root_abs" || return 3
     [ -e "$candidate" ] || return 2
     canonical=$(realpath -- "$candidate" 2>/dev/null) || return 4
     [[ "$canonical" = "$root_abs/"* ]] || return 4
-    type=$(project_path_type "$candidate")
-    [ "$type" != special ] || return 5
+    [[ -f "$candidate" || -d "$candidate" ]] || return 5
     printf '%s\n' "$path"
 }
 
@@ -131,7 +133,7 @@ check_configured_project_path() {
     path="$1"
     key="$2"
     status=0
-    result=$(check_project_mount_path "$path") || status=$?
+    result=$(check_project_mount_path "$path" "${3:-}") || status=$?
     if [ "$status" -eq 0 ]; then
         printf '%s\n' "$result"
         return 0

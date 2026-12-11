@@ -50,12 +50,12 @@ producer_status=0
 OBSERVED_RESOURCES=(container:fixture)
 refuse_sandbox() { printf 'refused: %s\n' "$*" >&2; return 1; }
 for state in running exited stopped created configured; do
-    reply="$state"
+    RESOURCE_STATE[container:fixture]=$state
     expect "$state" inspect_container_lifecycle_state fixture
 done
-reply=paused
+RESOURCE_STATE[container:fixture]=paused
 reject inspect_container_lifecycle_state fixture
-reply=running producer_status=125
+unset 'RESOURCE_STATE[container:fixture]'
 reject inspect_container_lifecycle_state fixture
 producer_status=0
 OBSERVED_RESOURCES=()
@@ -84,13 +84,15 @@ reject home_retention_policy
 )
 (
     LAUNCH_MODE=maintenance VOLUME_NAME=fixture-maintenance-home
-    # shellcheck disable=SC2329 # Invoked indirectly through reject.
-    resolve_present_resources() {
-        local -n result="$1"
-        result=("volume:$VOLUME_NAME")
-    }
-    # shellcheck disable=SC2329 # Invoked indirectly through reject.
-    podman() { printf 'true|plain|\n'; }
+    RESOURCE_STATUS[volume:$VOLUME_NAME]=present
+    RESOURCE_DETAIL[volume:$VOLUME_NAME]=true
+    RESOURCE_STATE[volume:$VOLUME_NAME]=plain
+    CONTAINER_NAME=fixture
+    RESOURCE_STATUS[container:$CONTAINER_NAME]=failed
+    reject require_compatible_home
+    grep -Fq "could not determine whether container 'fixture' exists with Podman" "$tmp/err"
+    if grep -q orphaned "$tmp/err"; then fail 'failed container inspection was treated as absence'; fi
+    RESOURCE_STATUS[container:$CONTAINER_NAME]=absent
     reject require_compatible_home
     grep -Fq "and then 'jailbox up-maintain'" "$tmp/err" || fail 'orphaned maintenance home gave normal launch guidance'
 )

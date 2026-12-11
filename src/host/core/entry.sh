@@ -73,5 +73,6 @@ initialize_launch_state() {
     initialize_git_relay_state
     initialize_network_state
     initialize_container_runtime_state
+    initialize_compatibility_observation
     initialize_convergence_state
 }

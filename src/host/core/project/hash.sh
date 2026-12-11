@@ -21,7 +21,9 @@ jailbox_project_slug_for_path() {
 jailbox_resource_prefix_for_path() {
     local slug hash
 
-    hash=$(jailbox_project_hash_for_path "$1") || return 1
+    hash=${2:-}
+    if [[ -z "$hash" ]]; then hash=$(jailbox_project_hash_for_path "$1") || return 1; fi
+    [[ "$hash" =~ ^[0-9a-f]{12}$ ]] || return 1
     slug=$(jailbox_project_slug_for_path "$1") || return 1
     if [ -n "$slug" ]; then
         printf 'jailbox-%s-%s\n' "$slug" "$hash"

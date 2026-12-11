@@ -72,3 +72,36 @@ done
     cmp -s "$fixture/actions" <(printf 'retire\ndrain\n') || fail 'incorrect recovery order after failed drain'
 )
 printf 'PASS: forwarding recovery eligibility and failed drain sequencing\n'
+
+# Relay-only proof can join the session batch. A configured lookup must finish
+# both SSH contexts and the independent Podman lookup before session validation.
+(
+    check_names=''
+    digest=$(printf '%064d' 1)
+    forwarding_container_identity() { printf '%s\n' "$digest"; }
+    is_config_digest_value() { [[ "$1" = "$digest" ]]; }
+    core_tool() {
+        case "$1" in
+            check) printf '%s %s\n' "$digest" "$digest" ;;
+            names) printf '%s' "$check_names" ;;
+            readiness) printf 'SSH %s\n' "${*:4}" >> "$fixture/batches"; printf 'ok\n' ;;
+            forwarding-lookup-script) printf 'check-lookup' ;;
+            *) fail "unexpected helper $1" ;;
+        esac
+    }
+    podman() { printf 'Podman %s\n' "$*" >> "$fixture/batches"; }
+    CONTAINER_NAME=fixture
+    require_forwarding_health defer-proof
+    [[ "${FORWARD_PENDING_PROOF[*]}" = "proof 2 $digest $digest" && ! -e "$fixture/batches" ]]
+    require_forwarding_health
+    grep -Fxq "SSH proof 2 $digest $digest" "$fixture/batches"
+    : > "$fixture/batches"
+    FORWARD_PENDING_PROOF=()
+    check_names=git
+    require_forwarding_health defer-proof
+    [[ -z ${FORWARD_PENDING_PROOF[*]-} ]]
+    cmp -s "$fixture/batches" <(printf '%s\n' \
+        "SSH proof 2 $digest $digest lookup 1 git login-lookup 1 git" \
+        'Podman exec fixture /bin/bash -c check-lookup bash git') || fail 'forwarding lookup did not preserve its Podman boundary'
+)
+printf 'PASS: only relay-only proof defers to session validation\n'

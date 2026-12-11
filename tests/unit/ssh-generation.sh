@@ -62,7 +62,7 @@ reject create_ssh_generation
 [ "$before" = "$(snapshot)" ]
 cp -R "$SSH_GENERATION_DIR" "$FIXTURE/pristine"
 
-for damage in missing symlink directory fifo owner mode server_pair client_pair authorized pin config parent_mode parent_link; do
+for damage in missing symlink directory fifo owner mode server_pair client_pair public_nul authorized pin config parent_mode parent_link; do
     rm -rf "$SSH_GENERATION_DIR"
     cp -R "$FIXTURE/pristine" "$SSH_GENERATION_DIR"
     case "$damage" in
@@ -70,13 +70,11 @@ for damage in missing symlink directory fifo owner mode server_pair client_pair 
         symlink) rm "$KEY_FILE"; ln -s "$FIXTURE/pristine/key" "$KEY_FILE" ;;
         directory) rm "$KEY_FILE"; mkdir "$KEY_FILE" ;;
         fifo) rm "$KEY_FILE"; mkfifo "$KEY_FILE" ;;
-        owner)
-            # Exercise the ownership result without requiring host chown rights.
-            ssh_file_metadata() { printf '999999:600\n'; }
-            ;;
+        owner) ;;
         mode) chmod 644 "$KEY_FILE" ;;
         server_pair) cp "$KEY_FILE.pub" "$SSHD_RUNTIME_DIR/ssh_host_ed25519_key.pub" ;;
         client_pair) cp "$SSHD_RUNTIME_DIR/ssh_host_ed25519_key.pub" "$KEY_FILE.pub" ;;
+        public_nul) printf '\0' >> "$SSHD_RUNTIME_DIR/ssh_host_ed25519_key.pub" ;;
         authorized) printf 'altered\n' >> "$SSHD_RUNTIME_DIR/authorized_keys" ;;
         pin) printf '\n' >> "$KNOWN_HOSTS" ;;
         config) printf '    StrictHostKeyChecking no\n' >> "$SSH_CONFIG" ;;
@@ -84,11 +82,19 @@ for damage in missing symlink directory fifo owner mode server_pair client_pair 
         parent_link) rm -rf "$SSHD_RUNTIME_DIR"; ln -s "$FIXTURE/pristine/server" "$SSHD_RUNTIME_DIR" ;;
     esac
     damaged=$(snapshot)
-    reject validate_ssh_generation
+    (
+        if [ "$damage" = owner ]; then
+            # Exercise the ownership result without requiring chown rights.
+            # shellcheck disable=SC2329,SC2034 # The validator calls this override and reads its nameref.
+            ssh_file_metadata() {
+                local -n destination=$1
+                shift
+                printf -v destination '999999:600%.0s\n' "$@"
+            }
+        fi
+        reject validate_ssh_generation
+    )
     [ "$damaged" = "$(snapshot)" ]
-    if [ "$damage" = owner ]; then
-        ssh_file_metadata() { stat -c '%u:%a' "$1" 2>/dev/null || stat -f '%u:%Lp' "$1"; }
-    fi
     echo "PASS: rejects $damage"
 done
 remove_ssh_generation
@@ -163,50 +169,53 @@ create_ssh_generation
 printf '%s\n' "$container_id" > "$SSH_GENERATION_DIR/container-id"
 chmod 640 "$SSH_GENERATION_DIR/container-id"
 
-# Inspection failure and mismatched mounts fail closed; no SSH process runs.
-# shellcheck disable=SC2329 # Called indirectly through reject.
-podman() {
-    if [ "$5" = '{{.Id}}' ]; then printf '%s\n' "$container_id"; else printf 'invalid\n'; fi
+# Material, identity, and the immutable runtime mount/session values are all
+# required before callers may attempt an SSH connection.
+generation_snapshot() {
+    local id=$1 mounts_json=$2 session_env=$3
+    RESOURCE_SNAPSHOT=$(printf '{"Containers":{"%s":{"Data":{"Id":"%s","Mounts":%s,"Config":{"Env":%s}}}}}' \
+        "$CONTAINER_NAME" "$id" "$mounts_json" "$session_env")
 }
+good_mounts=$(printf '[{"Destination":"/run/jailbox-sshd","Type":"bind","Source":"%s","RW":false}]' "$SSHD_RUNTIME_DIR")
+good_env='["JAILBOX_SSH_PROXY_URL="]'
+generation_snapshot "$container_id" '[]' "$good_env"
 reject validate_ssh_resume
-# shellcheck disable=SC2329 # Called indirectly through reject.
-podman() { return 125; }
+RESOURCE_SNAPSHOT=$(printf '{"Containers":{"%s":{"Error":"failed inspection"}}}' "$CONTAINER_NAME")
 reject validate_ssh_resume
-podman() {
-    if [ "$5" = '{{.Id}}' ]; then printf '%s\n' "$container_id"; else printf 'ok\n'; fi
-}
+# The named container can change after the bulk inspection returned. Existing
+# credentials and the old snapshot still agree, so the live ID must refuse it.
+podman() { printf '%s\n' "$container_id"; }
+generation_snapshot "$container_id" "$good_mounts" "$good_env"
 validate_ssh_resume
-# The immutable container input must match policy even when keys and mounts
-# remain healthy. Reject missing, different, duplicated, or failed inspections.
-podman() {
-    case "$5" in
-        '{{.Id}}') printf '%s\n' "$container_id" ;;
-        *'.Config.Env'*) printf '%s\n' "$session_inspection"; return "$session_inspection_status" ;;
-        *) printf 'ok\n' ;;
-    esac
-}
-session_inspection_status=0
-for session_inspection in '' invalid okok okinvalid; do
+for unexpected in '[]' '["JAILBOX_SSH_PROXY_URL=wrong"]' '["JAILBOX_SSH_PROXY_URL=","JAILBOX_SSH_PROXY_URL="]' null; do
+    generation_snapshot "$container_id" "$good_mounts" "$unexpected"
     before_refusal=$(snapshot)
     reject validate_ssh_resume
     [[ $(snapshot) == "$before_refusal" ]]
 done
-session_inspection=ok
-session_inspection_status=125
-reject validate_ssh_resume
-session_inspection_status=0
-validate_ssh_resume
-# Any private receipt mode resumes; shared write access refuses, because that
-# is what would let another account forge the recorded identity.
+generation_snapshot "$container_id" "$good_mounts" "$good_env"
 chmod 600 "$SSH_GENERATION_DIR/container-id"
 validate_ssh_resume
 chmod 664 "$SSH_GENERATION_DIR/container-id"
 reject validate_ssh_resume
 chmod 640 "$SSH_GENERATION_DIR/container-id"
-podman() { printf '%064d\n' 2; }
+(
+    # shellcheck disable=SC2329 # Called by the sourced SSH resume check.
+    podman() { printf '%064d\n' 2; }
+    if validate_ssh_resume > "$FIXTURE/error" 2>&1; then exit 1; fi
+    grep -Fq 'belongs to a different container' "$FIXTURE/error"
+)
+generation_snapshot "$(printf '%064d' 2)" "$good_mounts" "$good_env"
 reject validate_ssh_resume
 
-
+# Walking to the state root cannot normalize away a symlink before "..".
+mkdir -p "$FIXTURE/actual/child"
+ln -s "$FIXTURE/actual/child" "$FIXTURE/state-link"
+(
+    SSH_DIR="$FIXTURE/state-link/../jailbox"
+    if validate_ssh_state_path > "$FIXTURE/error" 2>&1; then exit 1; fi
+    grep -Fq "SSH state path '$FIXTURE/state-link' is a symlink" "$FIXTURE/error"
+)
 # Exercise the production launch ordering and EXIT trap with actual key creation.
 # Only image/network work is stubbed; each failure runs in a fresh Bash process
 # so errexit has its normal CLI semantics.
@@ -218,6 +227,12 @@ for phase in before during readiness; do
         bash "$FIXTURE/launch-test"; then
         echo "FAIL: launch ignored $phase failure"; exit 1
     fi
+    case "$phase" in
+        before) expected=mounts ;;
+        during) expected=$'mounts\nrun' ;;
+        readiness) expected=$'mounts\nrun\nwait' ;;
+    esac
+    [[ $(< "$FIXTURE/reached-$phase") = "$expected" ]]
     [ ! -e "$FIXTURE/container-$phase" ]
     [ ! -e "$FIXTURE/launch-state/projects/$phase/ssh-generation" ]
     echo "PASS: launch trap rolls back $phase failure"

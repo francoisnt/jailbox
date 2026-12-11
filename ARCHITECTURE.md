@@ -309,6 +309,12 @@ the state can be reused, resumed, or completed. Missing dependencies underneath
 surviving objects are not silently reconstructed when that would violate their
 creation contract. Broken inspection is an error, not evidence of absence.
 
+Within a read-only phase, core reads Podman inspection JSON by resource
+type and reuses the resulting observations for labels, state, networks,
+and mounts. It confirms each omitted resource with a Podman existence
+check, and uses a fresh observation after launch changes resources.
+Recovery observes survivors separately before removing anything.
+
 When containers are missing, core prepares the images they need. These builds
 can change the image store even though sandbox container/network mutation has
 not begun. Existing running services undergo required health checks; a needed
@@ -402,6 +408,17 @@ machine keys and their types. Neither substitutes for attachment validation.
 resource compatibility, SSH generation, hardening, mounts, and live services.
 They do not create, resume, or repair sandbox resources. `exec` and `shell`
 then run user code, which can of course modify writable files inside the sandbox.
+
+Consecutive live checks in the development container share one SSH
+session. Relay-only attachment batches the forwarding proof with session
+validation. If forwarded commands are configured, the Podman lookup check
+ends that batch. Each check has a framed result so the host can distinguish
+it from other checks and from diagnostics, which go to stderr. These checks
+run with the sandbox user's permissions. The host verifies the ordered results
+and the SSH exit status before moving on. The forwarding proof is judged on
+the host and bound to the container generation. The host sends the challenge
+and keeps the expected response locally. Proxy route and denial checks run
+together inside the proxy.
 
 | Command | Result after validation |
 |---|---|

@@ -237,12 +237,11 @@ test_proxy_policy_equivalence() (
     NETWORK_STATE[proxy_conf_file]=$fixture/conf
     die() { printf '%s\n' "$*" >&2; exit 1; }
     sandbox_stop_guidance() { printf "Run 'jailbox stop' and then 'jailbox up'.\n"; }
-    podman() {
-        [[ "$1 $2 $3" = 'network inspect test-net-internal' ]] || return 125
-        printf '10.240.57.0/24\n'
+    RESOURCE_DETAIL[network:test-net-internal]=10.240.57.0/24
+    compatibility_result() {
+        [[ "$*" = "container-policy test-proxy    proxy ${NETWORK_STATE[filter_file]} ${NETWORK_STATE[proxy_conf_file]}" ]] || return 125
+        printf 'policy\n' >> "$fixture/checks"
     }
-    require_container_mount() { printf 'mount\n' >> "$fixture/checks"; }
-    require_container_property() { printf 'property\n' >> "$fixture/checks"; }
     render_tinyproxy_conf "${NETWORK_STATE[proxy_conf_file]}" 10.240.57.0/24
 
     for editor in '' /usr/bin/codium /usr/bin/code; do
@@ -264,7 +263,7 @@ test_proxy_policy_equivalence() (
         cmp "$fixture/original" "$fixture/reordered"
         : > "$fixture/checks"
         if ! validate_proxy_configuration; then exit 1; fi
-        [[ $(wc -l < "$fixture/checks") -eq 4 ]]
+        [[ $(wc -l < "$fixture/checks") -eq 1 ]]
         cmp "$fixture/original" "${NETWORK_STATE[filter_file]}"
 
         EGRESS_ALLOW+=(changed.example.com)

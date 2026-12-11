@@ -41,8 +41,19 @@ CONTAINER_NAME=jailbox-test
 LOCAL_PORT=50222
 MANAGED_USER=jailbox
 NETWORK_SSH_SESSION_ENV=()
+HOME_SETUP_SCRIPT=''
+GIT_RELAY_DIR=''
+FORWARD_RECOVERY=false
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 initialize_ssh_state
 initialize_runtime_ids() { :; }
+detect_git_relay() { :; }
+validate_hidden_git_paths() { :; }
+capture_forwarding_policy() { :; }
+validate_forwarding_reuse() { :; }
+describe_forwarding_policy() { :; }
+prepare_git_relay() { :; }
+forwarding_enabled() { return 1; }
 PROXY_NAME=jailbox-test-proxy
 VOLUME_NAME=jailbox-test-home
 inspect_sandbox_compatibility() { OBSERVED_DEV_STATE=absent; }
@@ -50,6 +61,7 @@ build_current_proxy_image() { :; }
 validate_existing_sandbox_health() { :; }
 validate_configured_readonly_paths() { :; }
 check_local_port_available() { :; }
+refresh_compatibility_observation() { :; }
 require_compatible_home() { :; }
 compute_config_digest() { :; }
 require_compatible_project_resources() { :; }
@@ -58,21 +70,29 @@ validate_dev_image() { :; }
 finalize_project_path_policy() { :; }
 build_jailbox_image() { :; }
 configure_network() { :; }
-build_project_mounts() { [ "$GENERATION_FAILURE" != before ]; }
+build_project_mounts() {
+    validate_ssh_generation || return 1
+    printf 'mounts\n' >> "$GENERATION_FIXTURE/reached-$GENERATION_FAILURE"
+    [ "$GENERATION_FAILURE" != before ]
+}
 create_home_volume() { :; }
 start_jailbox_container() {
     # The new pin must already exist when the engine is first invoked.
-    validate_ssh_generation
+    validate_ssh_generation || return 1
+    printf 'run\n' >> "$GENERATION_FIXTURE/reached-$GENERATION_FAILURE"
     printf '%064d' 1 > "$SSH_GENERATION_DIR/container-id"
     chmod 640 "$SSH_GENERATION_DIR/container-id"
     touch "$GENERATION_FIXTURE/container-$GENERATION_FAILURE"
     [ "$GENERATION_FAILURE" != during ]
 }
-wait_for_ssh() { return 1; }
+wait_for_ssh() {
+    printf 'wait\n' >> "$GENERATION_FIXTURE/reached-$GENERATION_FAILURE"
+    return 1
+}
 podman() {
     case "$1 $2" in
         'container exists') [ "$3" = "$CONTAINER_NAME" ] && [ -f "$GENERATION_FIXTURE/container-$GENERATION_FAILURE" ] ;;
-        'volume exists') return 1 ;;
+        'volume exists'|'volume rm') return 1 ;;
         'rm -f')
             [ -f "$KEY_FILE" ] || exit 1
             rm "$GENERATION_FIXTURE/container-$GENERATION_FAILURE"

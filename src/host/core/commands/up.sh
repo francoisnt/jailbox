@@ -52,6 +52,7 @@ bring_up_sandbox() {
     validate_hidden_git_paths || return 1
     # Stored home policy outranks digest incompatibility: stop cannot repair
     # a persistent-to-ephemeral change or corrupt retention metadata.
+    refresh_compatibility_observation || return 1
     require_compatible_home || return 1
     # The digest is the compatibility gate for every policy-bearing resource
     # that outlives a single launch, so it is computed — and every surviving
@@ -59,8 +60,12 @@ bring_up_sandbox() {
     capture_forwarding_policy || return 1
     compute_config_digest launch || return 1
     require_compatible_project_resources || return 1
-    inspect_sandbox_compatibility || return 1
-    validate_forwarding_reuse || return 1
+    inspect_sandbox_compatibility launch readonly-validated || return 1
+    if [[ "$OBSERVED_DEV_STATE" = running && ( -z "${EGRESS_ALLOW[*]-}" || "$OBSERVED_PROXY_STATE" = running ) ]]; then
+        validate_forwarding_reuse defer-proof || return 1
+    else
+        validate_forwarding_reuse || return 1
+    fi
     if [ "$OBSERVED_DEV_STATE" = absent ]; then
         describe_forwarding_policy || return 1
         if [[ -n "$HOME_SETUP_SCRIPT" ]] && ! observed_resource_present "volume:$VOLUME_NAME"; then
@@ -71,7 +76,7 @@ bring_up_sandbox() {
         validate_dev_image || return 1
         # Classify launch inputs before the wrapper build. Mount construction
         # repeats this to catch subsequent path replacement.
-        finalize_project_path_policy mounted || return 1
+        finalize_project_path_policy mounted readonly-validated || return 1
         build_jailbox_image || return 1
     elif [[ "$FORWARD_RECOVERY" = true ]]; then
         describe_forwarding_policy || return 1
@@ -128,6 +133,7 @@ bring_up_sandbox() {
         resume_jailbox_container || return 1
     fi
     wait_for_ssh || return 1
+    refresh_compatibility_observation structure || return 1
     validate_sandbox_structure || return 1
     # Healthy reuse must not create write probes that change project metadata.
     validate_development_session "$session_mode" || return 1

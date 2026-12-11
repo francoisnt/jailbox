@@ -516,6 +516,8 @@ fi
 echo "── compatibility gate ──"
 
 mkdir -p "$FIXTURE/bin"
+export LABEL_FIXTURE_PYTHON LABEL_INSPECTION_FIXTURE="$JAILBOX_DIR/tests/fixtures/label-inspection.py"
+LABEL_FIXTURE_PYTHON=$(command -v python3)
 cp "$JAILBOX_DIR/tests/fixtures/digest-podman.sh" "$FIXTURE/bin/podman"
 chmod +x "$FIXTURE/bin/podman"
 
@@ -542,6 +544,9 @@ run_compatibility_gate() {
         NETWORK_NAME="jailbox-gate-net"
         CONFIG_DIGEST="$GATE_DIGEST"
         CONFIG_DIGEST_LABEL_ARGS=(--label "$CONFIG_DIGEST_LABEL=$CONFIG_DIGEST")
+        NORMAL_VOLUME_NAME=jailbox-gate-home
+        MAINTENANCE_VOLUME_NAME=jailbox-gate-maintenance-home
+        refresh_compatibility_observation
         require_compatible_project_resources
     ) 2>&1
 }

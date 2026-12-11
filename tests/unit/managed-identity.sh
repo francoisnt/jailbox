@@ -57,19 +57,3 @@ probe_output=$'1002\n1002\n'
 probe_status=42
 if (build_jailbox_image) > "$fixture/output" 2>&1; then fail 'failed image probe accepted plausible identity'; fi
 printf 'PASS: image identity probe rejects malformed and failed results\n'
-
-CONTAINER_NAME=test-container
-container_identity='1002:1002|private|0:1:1002,1002:0:1,1003:1003:64534,|0:1:1002,1002:0:1,1003:1003:64534,'
-probe_status=0
-# shellcheck disable=SC2329 # Called by production validator.
-podman() { printf '%s\n' "$container_identity"; return "$probe_status"; }
-validate_development_identity
-for container_identity in '1002:1002|private|0:0:65536,|0:0:65536,' '0:0|private|0:0:1,|0:0:1,' \
-    '1002:1003|private|1002:0:1,|1003:0:1,' '1002:1002|host|1002:0:1,|1002:0:1,' \
-    '1002:1002|private|1002:0:1,|1002:1:1,'; do
-    if (validate_development_identity) > "$fixture/output" 2>&1; then fail 'incompatible runtime mapping accepted'; fi
-done
-container_identity='1002:1002|private|1002:0:1,|1002:0:1,'
-probe_status=42
-if (validate_development_identity) > "$fixture/output" 2>&1; then fail 'failed runtime inspection accepted'; fi
-printf 'PASS: runtime mapping requires non-root managed UID/GID mapped to host user/group\n'

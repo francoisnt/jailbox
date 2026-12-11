@@ -2,52 +2,73 @@
 
 validate_proxy_ready() {
     [ -n "${EGRESS_ALLOW[*]-}" ] || return 0
-    local ip response denied gateway
+    local ip response denied gateway checks status=0
     denied=$(proxy_denied_test_host)
     ip=${NETWORK_STATE[proxy_url]#http://}; ip=${ip%:8888}
-    gateway=$(podman container inspect "$PROXY_NAME" --format \
-        "{{with index .NetworkSettings.Networks $(ssh_inspect_quote "${NETWORK_NAME}-external")}}{{.Gateway}}{{end}}") || \
-        die 'could not inspect proxy external gateway'
+    gateway=$RESOURCE_PROXY_GATEWAY
     [[ "$gateway" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || refuse_sandbox 'proxy external gateway is missing or invalid'
-    # A broken local default route is a readiness failure, not an upstream
-    # outage. Compare kernel routing evidence with the external attachment.
-    [[ -f "$SCRIPT_DIR/container/checks/proxy-route.awk" ]] || \
+    # Compare the kernel default route to the external attachment, then require
+    # a 403 from the proxy's own internal address. These distinguish local
+    # routing and policy failures from an outage upstream, even with dev stopped.
+    if [[ ! -f "$SCRIPT_DIR/container/checks/proxy-route.awk" || ! -r "$SCRIPT_DIR/container/checks/proxy-route.awk" ||
+          ! -f "$SCRIPT_DIR/container/checks/proxy-readiness.sh" ]] ||
+        ! checks=$(< "$SCRIPT_DIR/container/checks/proxy-readiness.sh"); then
         refuse_local_validation 'could not read local proxy validation payload; repair the jailbox installation before retrying'
-    podman exec -i -e "EXPECTED_GATEWAY=$gateway" "$PROXY_NAME" awk -f - /proc/net/route < "$SCRIPT_DIR/container/checks/proxy-route.awk" >/dev/null || refuse_sandbox 'proxy external default route is not ready'
-    # Probe from the proxy's internal address, which its ACL permits, even when
-    # the development container is stopped. Positive 403 evidence distinguishes
-    # policy denial from DNS/transport failure. nc writes no persistent files.
-    response=$(podman exec "$PROXY_NAME" sh -c \
-        'printf "GET http://%s/ HTTP/1.0\r\nHost: %s\r\n\r\n" "$2" "$2" | nc -w 5 "$1" 8888' sh "$ip" "$denied") || refuse_sandbox 'proxy readiness probe failed'
-    [[ "$response" == HTTP/1.[01]' 403 '* ]] || refuse_sandbox 'proxy did not demonstrate allowlist denial'
+        return 1
+    fi
+    response=$(
+        rc=0
+        podman exec -i -e "EXPECTED_GATEWAY=$gateway" "$PROXY_NAME" sh -c "$checks" sh "$ip" "$denied" \
+            < "$SCRIPT_DIR/container/checks/proxy-route.awk" || rc=$?
+        printf '.'
+        exit "$rc"
+    ) || status=$?
+    if [[ "$status" != 0 ]]; then
+        [[ "$response" = $'route-ok\n'* ]] || refuse_sandbox 'proxy external default route is not ready'
+        refuse_sandbox 'proxy readiness probe failed'
+    fi
+    case "$response" in
+        $'route-ok\ndenied\n.') ;;
+        $'route-ok\nallowlist-failed\n.') refuse_sandbox 'proxy did not demonstrate allowlist denial' ;;
+        $'route-ok\n'*) refuse_sandbox 'proxy readiness probe failed' ;;
+        *) refuse_sandbox 'proxy external default route is not ready' ;;
+    esac
 }
 
-check_proxy_egress_denied() {
-    local result denied status attempt attempts=1 request_timeout=8
+validate_egress_session() {
+    local phase=${1:-preflight} result denied attempt attempts=1 request_timeout=8
+    local -a checks=() tail=()
     denied=$(proxy_denied_test_host)
-    # A newly started dependency may accept its own local probe before it is
-    # reachable from an already-running development container. Retry transport
-    # readiness only after starting/creating that dependency, never an observed
-    # policy failure or an independently checkable pre-existing health failure.
-    # Recreating a proxy changes its MAC while retaining its IP. The surviving
-    # development container can temporarily retain the old ARP mapping. Allow
-    # roughly a minute of transport retries without changing its network state.
+    # A newly started proxy may pass its local probe before dev can reach it.
+    # A recreated proxy keeps its IP but changes MAC, and a surviving dev
+    # container can temporarily retain the old ARP mapping. Allow about a minute
+    # only after starting the proxy, without changing network state.
     if [ "${OBSERVED_PROXY_STATE:-running}" != running ]; then
         attempts=16
         request_timeout=3
     fi
+    if [[ "$phase" = launch ]]; then
+        checks+=(downloader 2 check-enable "${NETWORK_STATE[proxy_url]}")
+        tail=(upstream 2 "${NETWORK_STATE[proxy_url]}" "${EGRESS_ALLOW[0]}")
+    elif [[ "$phase" = attach ]]; then
+        tail=(downloader 2 check-enable "${NETWORK_STATE[proxy_url]}")
+    fi
     for ((attempt = 1; attempt <= attempts; attempt++)); do
-        status=0
-        result=$(validation_ssh "curl -q --noproxy '' --proxy $(printf '%q' "${NETWORK_STATE[proxy_url]}") --silent --show-error --connect-timeout 3 --max-time $request_timeout --output /dev/null --write-out '%{http_code}' http://$denied/") || status=$?
-        if [ "$status" -eq 0 ]; then
-            [ "$result" = 403 ] || refuse_sandbox 'proxy allowed a host outside the allowlist'
-            return 0
-        fi
-        case "$status" in
-            7|28) ;; # Connection refused/unreachable or transport timeout.
+        result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" "${checks[@]}" \
+            denial 3 "${NETWORK_STATE[proxy_url]}" "$denied" "$request_timeout" "${tail[@]}") || return 1
+        case "$result" in
+            ok) return 0 ;;
+            'downloader '*) refuse_downloader_sync 'managed downloader settings are not synchronized' ;;
+            'denial policy') refuse_sandbox 'proxy allowed a host outside the allowlist' ;;
+            'denial exit 7'|'denial exit 28') ;; # Only retry unreachable/refused connections or timeouts.
+            'upstream unavailable')
+                printf 'Warning: upstream availability for %s was not verified; local proxy policy/readiness checks passed.\n' "${EGRESS_ALLOW[0]}" >&2
+                return 0 ;;
+            'upstream invalid') refuse_sandbox 'invalid SSH response for upstream availability check' ;;
             *) break ;;
         esac
         [ "$attempt" -lt "$attempts" ] || break
+        checks=()
         printf 'Waiting for development-to-proxy connectivity (%s/%s)...\n' "$attempt" "$attempts" >&2
         sleep 1
     done
@@ -66,14 +87,6 @@ proxy_denied_test_host() {
         if [ "$matched" = false ]; then printf '%s\n' "$candidate"; return 0; fi
         attempt=$((attempt + 1))
     done
-}
-
-check_proxy_egress_allowed() {
-    local domain
-    domain=${EGRESS_ALLOW[0]}
-    if ! validation_ssh "curl -q --noproxy '' --proxy $(printf '%q' "${NETWORK_STATE[proxy_url]}") -fsS --connect-timeout 3 --max-time 8 $(printf '%q' "https://$domain/") >/dev/null"; then
-        printf 'Warning: upstream availability for %s was not verified; local proxy policy/readiness checks passed.\n' "$domain" >&2
-    fi
 }
 
 effective_egress_allowlist() {
@@ -150,10 +163,11 @@ print_tinyproxy_conf() {
 }
 
 validate_proxy_configuration() {
-    local subnet template expected_filter expected_conf
+    local subnet expected_filter expected_conf
     local effective=()
     effective_egress_allowlist effective || return 1
-    subnet=$(podman network inspect "${NETWORK_NAME}-internal" --format '{{(index .Subnets 0).Subnet}}') || die 'could not inspect proxy subnet'
+    subnet=${RESOURCE_DETAIL[network:${NETWORK_NAME}-internal]-}
+    [[ -n "$subnet" ]] || die 'could not inspect proxy subnet'
     if ! validate_ssh_file "${NETWORK_STATE[filter_file]}" 644 file ||
         ! validate_ssh_file "${NETWORK_STATE[proxy_conf_file]}" 644 file; then
         refuse_sandbox 'unsafe proxy configuration files'
@@ -164,11 +178,8 @@ validate_proxy_configuration() {
         ! cmp -s "${NETWORK_STATE[proxy_conf_file]}" <(printf '%s' "${expected_conf%.}"); then
         refuse_sandbox 'proxy configuration differs from requested policy'
     fi
-    require_container_mount "$PROXY_NAME" /etc/tinyproxy/filter bind "${NETWORK_STATE[filter_file]}" false
-    require_container_mount "$PROXY_NAME" /etc/tinyproxy/tinyproxy.conf bind "${NETWORK_STATE[proxy_conf_file]}" false
-    template='{{range .Mounts}}{{if not (or (eq .Destination "/etc/tinyproxy/filter") (eq .Destination "/etc/tinyproxy/tinyproxy.conf"))}}invalid{{end}}{{end}}true'
-    require_container_property "$PROXY_NAME" "$template" 'proxy mount inventory'
-    require_container_property "$PROXY_NAME" '{{and (eq .Config.User "tinyproxy") (eq (len .HostConfig.PortBindings) 0)}}' 'proxy user/port policy'
+    compatibility_result container-policy "$PROXY_NAME" '' '' '' proxy \
+        "${NETWORK_STATE[filter_file]}" "${NETWORK_STATE[proxy_conf_file]}"
 }
 
 start_proxy_container() {

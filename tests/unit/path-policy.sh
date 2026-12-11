@@ -21,10 +21,14 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 # SSH work, while a successfully finalized empty policy remains valid.
 (
     CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state LOCAL_PORT=50222
-    validation_ssh() { cat >/dev/null; printf 'ssh\n' >> "$fixture/calls"; printf 'ok\n'; }
-    validate_development_identity() { printf 'identity\n' >> "$fixture/calls"; }
-    validate_ssh_container_mount() { :; }
-    require_container_properties() { printf 'inspect\n' >> "$fixture/calls"; }
+    SSH_CONFIG=/state/config
+    core_tool() {
+        case "$1" in
+            readiness) printf 'ssh\n' >> "$fixture/calls"; printf 'ok\n' ;;
+            *) "$ROOT/src/libexec/jailbox-core" dev "$@" ;;
+        esac
+    }
+    compatibility_result() { printf 'inspect\n' >> "$fixture/calls"; }
     reject_unready_consumers() {
         local consumer
         : > "$fixture/calls"
@@ -179,18 +183,14 @@ cat > "$fixture/mountinfo" <<'MOUNTS'
 15 14 0:2 / /project/a/b/c/d/hidden ro - tmpfs tmpfs ro
 MOUNTS
 checker=$ROOT/src/container/runtime/lib/jailbox/readonly-mount.awk
-for path in /project /project/a /project/a/b/c; do
-    TARGET=$path EXPECTED=ro awk -f "$checker" "$fixture/mountinfo"
-done
-for path in /project/a/b /project/a/b/c/d; do
-    TARGET=$path EXPECTED=rw awk -f "$checker" "$fixture/mountinfo"
-    if TARGET=$path EXPECTED=ro awk -f "$checker" "$fixture/mountinfo"; then fail 'writable mount accepted as readonly'; fi
-done
-TARGET=/project/a/b/c/d/hidden EXPECTED=mask-directory awk -f "$checker" "$fixture/mountinfo"
+[[ $(awk -f "$checker" "$fixture/mountinfo" ro /project ro /project/a rw /project/a/b \
+    ro /project/a/b/c rw /project/a/b/c/d mask-directory /project/a/b/c/d/hidden) = 111111 ]] ||
+    fail 'checker did not accept the declared nested mount modes'
+[[ $(awk -f "$checker" "$fixture/mountinfo" ro /project/a/b ro /project/a/b/c/d) = 00 ]] ||
+    fail 'writable mount accepted as readonly'
 printf '16 15 0:1 /secret /project/a/b/c/d/hidden/child ro - ext4 /dev/root rw\n' >> "$fixture/mountinfo"
-if TARGET=/project/a/b/c/d/hidden EXPECTED=mask-directory awk -f "$checker" "$fixture/mountinfo"; then
+[[ $(awk -f "$checker" "$fixture/mountinfo" mask-directory /project/a/b/c/d/hidden) = 0 ]] ||
     fail 'mask checker accepted descendant overlay'
-fi
 printf 'PASS: path precedence, duplicate identity, alternating overlays and failed policy publication\n'
 
 # A relay cannot synchronize a protected Git configuration, and must not

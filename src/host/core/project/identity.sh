@@ -28,7 +28,7 @@ initialize_project_names() {
     # Podman resources carry the project name for readability; the hash of
     # the full path remains the identity. State directories below stay keyed
     # on the hash alone.
-    PROJECT_RESOURCE_PREFIX=$(jailbox_resource_prefix_for_path "$PROJECT_DIR") || die "could not derive project resource identity"
+    PROJECT_RESOURCE_PREFIX=$(jailbox_resource_prefix_for_path "$PROJECT_DIR" "$PROJECT_HASH") || die "could not derive project resource identity"
     PROJECT_STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/jailbox"
     CONTAINER_NAME="${PROJECT_RESOURCE_PREFIX}"
     PROXY_NAME="${PROJECT_RESOURCE_PREFIX}-proxy"
@@ -46,7 +46,7 @@ initialize_runtime_ids() {
     # Stable port derived from the full project path (49152-65534).
     offset=$(jailbox_project_hash_port_offset "$PROJECT_HASH") || exit 1
     LOCAL_PORT=$(( 49152 + offset ))
-    MY_UID=$(id -u)
+    MY_UID=$EUID
 }
 
 select_launch_mode() {

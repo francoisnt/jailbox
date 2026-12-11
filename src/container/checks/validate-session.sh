@@ -32,11 +32,20 @@ fi
 # Native file masks expose the null device, not the original inode. Directory
 # masks expose an empty read-only tmpfs. Check mount shape and contents without
 # probing writes or reading the original host data.
+mount_args=()
+for ((index=0; index<${#hidden[@]}; index+=2)); do
+    mount_args+=("mask-${hidden[index]}" "${hidden[index+1]}")
+done
+for target in "${writable[@]}"; do mount_args+=(rw "$target"); done
+for target in "$@"; do mount_args+=(ro "$target"); done
+# A failed reader cannot publish a partial result as evidence.
+mounts=$(awk -f /usr/local/lib/jailbox/readonly-mount.awk /proc/self/mountinfo "${mount_args[@]}") || mounts=''
+mount_index=0
 for ((index=0; index<${#hidden[@]}; index+=2)); do
     kind=${hidden[index]}
     TARGET=${hidden[index+1]}
-    export TARGET
-    EXPECTED="mask-$kind" awk -f "/usr/local/lib/jailbox/readonly-mount.awk" /proc/self/mountinfo || reject hidden-mask
+    [[ "${mounts:mount_index:1}" = 1 ]] || reject hidden-mask
+    mount_index=$((mount_index + 1))
     case "$kind" in
         file)
             [[ -c "$TARGET" ]] || reject hidden-mask
@@ -50,19 +59,19 @@ for ((index=0; index<${#hidden[@]}; index+=2)); do
     esac
 done
 for TARGET in "${writable[@]}"; do
-    export TARGET
-    EXPECTED=rw awk -f "/usr/local/lib/jailbox/readonly-mount.awk" /proc/self/mountinfo || reject lane-mount
+    [[ "${mounts:mount_index:1}" = 1 ]] || reject lane-mount
+    mount_index=$((mount_index + 1))
     [[ -w "$TARGET" ]] || reject lane-write
 done
 index=0
 for TARGET in "$@"; do
-    export TARGET
-    # Environment transport preserves backslashes that awk -v would interpret.
-    if ! EXPECTED=ro awk -f "/usr/local/lib/jailbox/readonly-mount.awk" /proc/self/mountinfo; then
+    # The mount notation's ordering is the same as the argument list above.
+    if [[ "${mounts:mount_index:1}" != 1 ]]; then
         [[ "$mode" = full && "$index" -ge "$required_readonly_count" && ! -e "$TARGET" && ! -L "$TARGET" ]] ||
             reject "mount:$index"
     fi
     index=$((index + 1))
+    mount_index=$((mount_index + 1))
 done
 if [[ "$mode" = full || "$mode" = launch ]]; then
     awk -f "/usr/local/lib/jailbox/process-hardening.awk" /proc/1/status || reject hardening

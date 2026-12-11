@@ -210,7 +210,7 @@ lifecycle_fault_requirements() {
             requirements=(
                 'home-creation-and-ownership|1|^podman volume create .* --opt o=uid=0\\,gid=0 '
                 'development-container|1|^podman run .* --cidfile '
-                'launch-write-probes|1|^ssh .*bash.*-s.*--.*launch'
+                'launch-write-probes|1|^ssh .*jailbox-container.*readiness.*launch$'
                 'proxy-session-configuration|1|^ssh .*jailbox-manage-proxy.*enable'
             )
             ;;
@@ -235,7 +235,7 @@ lifecycle_fault_requirements() {
                 'ssh-public-permissions|1|^chmod 644 .*/server/ssh_host_ed25519_key[.]pub$'
                 'ssh-publication|1|^mv .*/[.]ssh-generation[.].* /.*ssh-generation$'
                 'ssh-staging-cleanup|1|^rm .*/[.]ssh-generation[.][^ /]+$'
-                'launch-write-probes|1|^ssh .*bash.*-s.*--.*launch'
+                'launch-write-probes|1|^ssh .*jailbox-container.*readiness.*launch$'
                 'proxy-session-configuration|1|^ssh .*jailbox-manage-proxy.*enable'
             )
             if [[ "$policy" != false ]]; then

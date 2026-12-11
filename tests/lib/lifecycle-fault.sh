@@ -10,9 +10,12 @@ case "$name" in
     podman)
         # Fail only retention inspection; existence and unrelated inspections
         # still reach the engine so operational failure cannot masquerade as absence.
-        if [[ ${1:-} = volume && ${2:-} = inspect &&
-            ${3:-} = "${LIFECYCLE_FAIL_HOME_INSPECT:-}" && "$*" = *jailbox.ephemeral-home* ]]; then
-            exit 125
+        if [[ ${1:-} = volume && ${2:-} = inspect && -n ${LIFECYCLE_FAIL_HOME_INSPECT:-} ]]; then
+            if [[ " $* " != *' --format '* || "$*" = *jailbox.ephemeral-home* ]]; then
+                for argument in "${@:3}"; do
+                    [[ "$argument" != "$LIFECYCLE_FAIL_HOME_INSPECT" ]] || exit 125
+                done
+            fi
         fi
         case "${1:-} ${2:-}" in
             'network create'|'network rm'|'volume create'|'volume rm'|'image rm'|'unshare chown') mutation=true ;;
@@ -47,7 +50,7 @@ case "$name" in
         fi
         ;;
     ssh)
-        case " $* " in *'bash -s -- launch '*|*'jailbox-manage-proxy enable'*|*'jailbox-manage-proxy disable'*|*'jailbox-container dev git-config '*) mutation=true ;; esac
+        case " $* " in *'jailbox-container dev readiness launch '*|*'jailbox-manage-proxy enable'*|*'jailbox-manage-proxy disable'*|*'jailbox-container dev git-config '*) mutation=true ;; esac
         if [[ -n ${LIFECYCLE_SETUP_FRAME:-} && ${!#} = "/usr/local/lib/jailbox/jailbox-container dev exec /home/jailbox/project $LIFECYCLE_SETUP_FRAME" ]]; then
             mutation=true
         fi

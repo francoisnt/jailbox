@@ -19,6 +19,8 @@ fail() { echo "  ❌ $*"; FAILED=$((FAILED + 1)); }
 # unlabeled resource. Removals delete the file, so surviving files are the
 # assertion.
 mkdir -p "$FIXTURE/bin"
+export LABEL_FIXTURE_PYTHON LABEL_INSPECTION_FIXTURE="$JAILBOX_DIR/tests/fixtures/label-inspection.py"
+LABEL_FIXTURE_PYTHON=$(command -v python3)
 cp "$JAILBOX_DIR/tests/fixtures/lifecycle-podman.sh" "$FIXTURE/bin/podman"
 chmod +x "$FIXTURE/bin/podman"
 
@@ -849,6 +851,7 @@ run_home_function() (
     EPHEMERAL_HOME="$1"
     PATH="$FIXTURE/bin:$PATH"
     shift
+    if [[ "$1" = require_compatible_home ]]; then refresh_compatibility_observation || exit 1; fi
     "$@"
 )
 

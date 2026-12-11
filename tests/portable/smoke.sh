@@ -97,6 +97,7 @@ smoke_install_update_uninstall() {
     test -r "$tmp/share/jailbox/container/runtime/lib/jailbox/process-hardening.awk"
     test -r "$tmp/share/jailbox/container/runtime/bin/jailbox-write-editor-settings"
     test -r "$tmp/share/jailbox/container/checks/proxy-route.awk"
+    test -r "$tmp/share/jailbox/container/checks/proxy-readiness.sh"
     test -r "$tmp/share/jailbox/container/checks/validate-session.sh"
     [[ $("$tmp/bin/jailbox" --version) == 'jailbox dev' ]]
 

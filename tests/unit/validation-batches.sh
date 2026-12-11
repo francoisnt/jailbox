@@ -2,94 +2,40 @@
 # Batched checks retain each refusal and reject malformed/failed producers.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-SCRIPT_DIR=$ROOT/src
-# shellcheck source=src/host/core/resources/container.sh
-source "$ROOT/src/host/core/resources/container.sh"
-# shellcheck source=src/host/core/commands/status.sh
-source "$ROOT/src/host/core/commands/status.sh"
-# shellcheck source=src/host/core/resources/inventory.sh
-source "$ROOT/src/host/core/resources/inventory.sh"
-# shellcheck source=src/host/core/resources/home.sh
-source "$ROOT/src/host/core/resources/home.sh"
-# shellcheck source=src/host/core/commands/stop.sh
-source "$ROOT/src/host/core/commands/stop.sh"
-# shellcheck source=src/host/core/resources/runtime-files.sh
-source "$ROOT/src/host/core/resources/runtime-files.sh"
-# shellcheck source=src/host/core/commands/clean.sh
-source "$ROOT/src/host/core/commands/clean.sh"
-# shellcheck source=src/host/core/commands/up.sh
-source "$ROOT/src/host/core/commands/up.sh"
-# shellcheck source=src/host/core/checks/compatibility.sh
-source "$ROOT/src/host/core/checks/compatibility.sh"
-# shellcheck source=src/host/core/resources/ssh.sh
-source "$ROOT/src/host/core/resources/ssh.sh"
-# shellcheck source=src/host/core/checks/attachment.sh
-source "$ROOT/src/host/core/checks/attachment.sh"
-# shellcheck source=src/host/core/resources/container.sh
-source "$ROOT/src/host/core/resources/container.sh"
-# shellcheck source=src/host/core/resources/proxy.sh
-source "$ROOT/src/host/core/resources/proxy.sh"
-# shellcheck source=src/host/core/resources/downloader.sh
-source "$ROOT/src/host/core/resources/downloader.sh"
-# shellcheck source=src/host/core/commands/connection-info.sh
-source "$ROOT/src/host/core/commands/connection-info.sh"
-# shellcheck source=src/host/core/checks/compatibility.sh
-source "$ROOT/src/host/core/checks/compatibility.sh"
+# shellcheck source=tests/lib/core.sh
+source "$ROOT/tests/lib/core.sh" "$ROOT/src"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 die() { fail "$@"; }
 refuse_sandbox() { fail "$@"; }
-reply=$'true|true|true|true|\n'
-producer_status=0
-podman() { printf 'inspect\n' >> "$tmp/calls"; printf '%s' "$reply"; return "$producer_status"; }
-validate_container_hardening fixture
-[[ $(wc -l < "$tmp/calls") = 1 ]] || fail 'hardening did not batch inspections'
-for field in 0 1 2 3; do
-    values=(true true true true)
-    values[field]=false
-    printf -v reply '%s|%s|%s|%s|\n' "${values[@]}"
-    if (validate_container_hardening fixture) > "$tmp/out" 2>&1; then fail "accepted hardening field $field"; fi
-done
-for reply in '' $'true|true|true|true|' $'true|true|true|\n' $'true|true|true|true|extra|\n' $'true|true|true|true|\n\n'; do
-    if (validate_container_hardening fixture) > "$tmp/out" 2>&1; then fail 'accepted malformed inspection'; fi
-done
-reply=$'true|true|true|true|\n'
-producer_status=125
-if (validate_container_hardening fixture) > "$tmp/out" 2>&1; then fail 'accepted failed inspection with plausible output'; fi
+export READINESS_CALLS="$tmp/ssh-calls" READINESS_PAYLOAD="$tmp/payload"
+export READINESS_REPLY=$'ok\n' READINESS_STATUS=0
+mkdir "$tmp/transport"
+printf '#!/bin/bash\nexec %q -I -B %q\n' "$(command -v python3)" "$ROOT/tests/fixtures/readiness-ssh.py" > "$tmp/transport/ssh"
+chmod 755 "$tmp/transport/ssh"
+payload_path=$PATH
+export PATH="$tmp/transport:$PATH"
 
 REMOTE_PATH='/project with spaces'
-# This transport fixture supplies finalized state directly, including unusual
-# bytes used to test argument encoding independently of config validation.
 PROJECT_PATH_POLICY_READY=true PROJECT_MOUNT_INVENTORY_READY=true
 GIT_RELAY_ACTIVE=false
 EFFECTIVE_READONLY_PATHS=('policy with spaces' $'literal\\path\nnext')
 EGRESS_ALLOW=()
-validation_ssh() {
-    printf '%s\n' "$*" >> "$tmp/ssh-calls"
-    cat > "$tmp/payload"
-    printf '%s' "$reply"
-    return "$producer_status"
-}
-producer_status=0
-reply=$'ok\n'
 validate_running_development
 [[ $(wc -l < "$tmp/ssh-calls") = 1 ]] || fail 'session checks did not use one SSH call'
 cmp "$ROOT/src/container/checks/validate-session.sh" "$tmp/payload"
 for token in identity authorized-keys project-write sockets hardening proxy-env direct-route mount:0 mount:1 mount:2 'mount:999999999999999999999999' garbage; do
-    reply="$token"$'\n'
-    if (validate_running_development) > "$tmp/out" 2>&1; then fail "accepted remote failure $token"; fi
+    if (READINESS_REPLY="$token"$'\n' validate_running_development) > "$tmp/out" 2>&1; then fail "accepted remote failure $token"; fi
 done
 for reply in '' ok $'ok\n\n' $'noise\nok\n'; do
-    if (validate_running_development) > "$tmp/out" 2>&1; then fail 'accepted malformed SSH response'; fi
+    if (READINESS_REPLY="$reply" validate_running_development) > "$tmp/out" 2>&1; then fail 'accepted malformed SSH response'; fi
     grep -Fq 'check shell startup files for unexpected output' "$tmp/out" || fail 'missing unexpected-output guidance'
 done
-reply=$'ok\n'
-for producer_status in 1 255; do
-    if (validate_running_development) > "$tmp/out" 2>&1; then fail 'accepted failed SSH with plausible output'; fi
-    grep -Fq "SSH validation command failed (exit $producer_status; transport or remote execution error)" "$tmp/out" || fail 'misleading SSH failure diagnostic'
+for status in 1 255; do
+    if (READINESS_STATUS="$status" validate_running_development) > "$tmp/out" 2>&1; then fail 'accepted failed SSH with plausible output'; fi
+    grep -Fq "SSH validation command failed (exit $status; transport or remote execution error)" "$tmp/out" || fail 'misleading SSH failure diagnostic'
 done
-producer_status=0
 cp "$tmp/ssh-calls" "$tmp/ssh-before"
 mkdir -p "$tmp/invalid-install/container/checks/validate-session.sh"
 for install in "$tmp/missing-install" "$tmp/invalid-install"; do
@@ -112,15 +58,14 @@ done
     EFFECTIVE_READONLY_PATHS=(setup-home.sh setup-input.sh)
     touch "$PROJECT_DIR/$HOME_SETUP_SCRIPT"
     validate_development_session full
-    printf -v expected '%q ' true 0 0 2 / "$REMOTE_PATH/$HOME_SETUP_SCRIPT" "$REMOTE_PATH/$SETUP_INPUT_SCRIPT"
-    [[ $(tail -1 "$tmp/ssh-calls") = *"$expected" ]] || fail 'attachment did not allow only the missing setup path'
+    tail -1 "$tmp/ssh-calls" | grep -Fq "'true', '0', '0', '2', '/', '$REMOTE_PATH/$HOME_SETUP_SCRIPT', '$REMOTE_PATH/$SETUP_INPUT_SCRIPT'" ||
+        fail 'attachment did not allow only the missing setup path'
     validate_development_session launch
-    printf -v expected '%q ' true 0 0 3 / "$REMOTE_PATH/$HOME_SETUP_SCRIPT" "$REMOTE_PATH/$SETUP_INPUT_SCRIPT"
-    [[ $(tail -1 "$tmp/ssh-calls") = *"$expected" ]] || fail 'launch allowed a missing setup path'
+    tail -1 "$tmp/ssh-calls" | grep -Fq "'true', '0', '0', '3', '/', '$REMOTE_PATH/$HOME_SETUP_SCRIPT', '$REMOTE_PATH/$SETUP_INPUT_SCRIPT'" ||
+        fail 'launch allowed a missing setup path'
 )
 
-# The real runtime harness has its own SCRIPT_DIR. It must scope the CLI root
-# while calling host validation and restore its directory afterward.
+# The runtime harness must scope the CLI root while calling host validation.
 (
     # shellcheck source=tests/integration/runtime-security.sh
     source "$ROOT/tests/integration/runtime-security.sh"
@@ -129,15 +74,7 @@ done
     mkdir "$tmp/runtime-project"
     printf 'unchanged\n' > "$tmp/runtime-project/Dockerfile"
     pass() { printf '%s\n' "$*" >> "$tmp/runtime-passes"; }
-    ssh() {
-        cat > "$tmp/runtime-payload" || return 1
-        cmp "$ROOT/src/container/checks/validate-session.sh" "$tmp/runtime-payload" || return 1
-        case "$*" in
-            *Dockerfile*) printf 'mount:3\n' ;;
-            *.github/workflows*) printf 'mount:1\n' ;;
-            *) printf 'ok\n' ;;
-        esac
-    }
+    export READINESS_RUNTIME=true
     assert_readonly_mount_validation fixture-config "$tmp/runtime-project"
     [[ "$SCRIPT_DIR" = "$ROOT/tests/integration" ]] || fail 'runtime harness changed its script directory'
     [[ $(wc -l < "$tmp/runtime-passes") = 4 ]] || fail 'runtime mount checks did not all pass'
@@ -177,7 +114,7 @@ healthy() {
     printf 'Iface Destination\neth0 01000000\n' > "$tmp/route"
     : > "$tmp/ipv6"
 }
-remote() { PATH="$tmp/bin:$PATH" bash -s -- full "$tmp/project" '' true 0 0 "${#paths[@]}" "${paths[@]}" < "$tmp/remote"; }
+remote() { PATH="$tmp/bin:$payload_path" bash -s -- full "$tmp/project" '' true 0 0 "${#paths[@]}" "${paths[@]}" < "$tmp/remote"; }
 healthy
 result=$(remote)
 [[ "$result" = ok ]] || fail "healthy remote payload rejected: $result"
@@ -203,7 +140,7 @@ mv "$tmp/changed" "$tmp/mountinfo"
 [[ $(remote) = mount:2 ]] || fail 'missing protected mount accepted'
 setup_path="$tmp/project/setup-input.sh"
 setup_remote() {
-    PATH="$tmp/bin:$PATH" bash "$tmp/remote" "$1" "$tmp/project" '' true 0 0 "${#paths[@]}" "${paths[@]}" "$setup_path"
+    PATH="$tmp/bin:$payload_path" bash "$tmp/remote" "$1" "$tmp/project" '' true 0 0 "${#paths[@]}" "${paths[@]}" "$setup_path"
 }
 healthy
 [[ $(setup_remote full) = ok ]] || fail 'attachment refused an absent setup path'
@@ -230,10 +167,10 @@ proxy=http://10.0.0.2:8888
 proxy_remote() {
     HTTP_PROXY="$proxy" HTTPS_PROXY="$proxy" http_proxy="$proxy" https_proxy="$proxy" \
         NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
-        PATH="$tmp/bin:$PATH" bash -s -- full "$tmp/project" "$proxy" true 0 0 "${#paths[@]}" "${paths[@]}" < "$tmp/remote"
+        PATH="$tmp/bin:$payload_path" bash -s -- full "$tmp/project" "$proxy" true 0 0 "${#paths[@]}" "${paths[@]}" < "$tmp/remote"
 }
 [[ $(proxy_remote) = ok ]] || fail 'healthy proxy session rejected'
-[[ $(PATH="$tmp/bin:$PATH" HTTP_PROXY=wrong bash "$tmp/remote" full "$tmp/project" "$proxy" true 0 0 "${#paths[@]}" "${paths[@]}") = proxy-env ]] || fail 'wrong proxy environment accepted'
+[[ $(PATH="$tmp/bin:$payload_path" HTTP_PROXY=wrong bash "$tmp/remote" full "$tmp/project" "$proxy" true 0 0 "${#paths[@]}" "${paths[@]}") = proxy-env ]] || fail 'wrong proxy environment accepted'
 printf 'eth0 00000000\n' >> "$tmp/route"
 [[ $(proxy_remote) = direct-route ]] || fail 'direct IPv4 route accepted'
 healthy
@@ -250,7 +187,7 @@ healthy
 printf '2 0 0:1 / %s ro - tmpfs tmpfs ro\n' "$tmp/project" >> "$tmp/mountinfo"
 printf '3 0 0:1 / %s rw - tmpfs tmpfs rw\n' "$tmp/project/lane" "$tmp/project/file" >> "$tmp/mountinfo"
 lane_remote() {
-    PATH="$tmp/bin:$PATH" bash "$tmp/remote" "$1" "$tmp/project" '' false 2 0 2 \
+    PATH="$tmp/bin:$payload_path" bash "$tmp/remote" "$1" "$tmp/project" '' false 2 0 2 \
         "$tmp/project/lane" "$tmp/project/file" / "$tmp/project"
 }
 touch -t 200001010000 "$tmp/lane-timestamp" "$tmp/project/lane"
@@ -267,7 +204,7 @@ touch -t 200001010000 "$tmp/lane-timestamp" "$tmp/project/lane"
     export -f mktemp
     [[ $(lane_remote full) = ok ]] || fail 'attachment attempted marker allocation'
     [[ $(lane_remote launch) = lane-write ]] || fail 'failed marker allocation accepted'
-    [[ $(PATH="$tmp/bin:$PATH" bash "$tmp/remote" launch "$tmp/project" '' false 1 0 2 \
+    [[ $(PATH="$tmp/bin:$payload_path" bash "$tmp/remote" launch "$tmp/project" '' false 1 0 2 \
         "$tmp/project/file" / "$tmp/project") = ok ]] || fail 'file-only launch attempted a marker'
 )
 (
@@ -313,7 +250,7 @@ chmod 755 "$tmp/bin/stat"
 mkdir "$tmp/masked-directory"
 chmod 755 "$tmp/masked-directory"
 mask_remote() {
-    PATH="$tmp/bin:$PATH" bash "$tmp/remote" mounts "$tmp/project" '' false 0 4 2 \
+    PATH="$tmp/bin:$payload_path" bash "$tmp/remote" mounts "$tmp/project" '' false 0 4 2 \
         file "$mask_file" directory "$tmp/masked-directory" / "$tmp/project"
 }
 mask_mounts() {
@@ -366,5 +303,5 @@ cat > "$tmp/bin/awk" <<'STUB'
 exit 42
 STUB
 chmod 755 "$tmp/bin/awk"
-[[ $(PATH="$tmp/bin:$PATH" remote) = mount:0 ]] || fail 'failed mount-table reader accepted'
+[[ $(PATH="$tmp/bin:$payload_path" remote) = mount:0 ]] || fail 'failed mount-table reader accepted'
 printf 'PASS: batched inspection and SSH checks retain refusals, framing, paths and producer failures\n'

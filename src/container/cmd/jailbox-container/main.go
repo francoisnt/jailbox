@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/container/internal/forwardclient"
+	"github.com/francoisnt/jailbox/container/internal/readiness"
 	"github.com/francoisnt/jailbox/container/internal/relayconfig"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
@@ -22,6 +23,11 @@ func main() {
 		os.Exit(1)
 	}
 	switch args[1] {
+	case "readiness":
+		if err := readiness.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
 	case "version":
 		return
 	case "exec":

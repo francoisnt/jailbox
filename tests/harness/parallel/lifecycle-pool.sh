@@ -378,7 +378,7 @@ TEST_CASE='ephemeral sweeps retain all three faults at the selected operations'
 printf '%s\n' 'podman run -d --name jailbox-project-abc-proxy' \
     'podman volume create --label policy jailbox-project-abc-home' \
     'podman run -d --name jailbox-project-abc --cidfile /state/container-id' \
-    'ssh-keygen -t ed25519 -f /state/key' 'ssh -F /state/config jailbox-project-abc bash\ -s\ --\ launch' \
+    'ssh-keygen -t ed25519 -f /state/key' 'ssh -F /state/config jailbox-project-abc /usr/local/lib/jailbox/jailbox-container\ dev\ readiness\ launch' \
     'ssh -F /state/config jailbox-project-abc jailbox-manage-proxy\ enable\ http://proxy' > "$TEST_ROOT/launch-trace"
 printf '%s\n' 'podman rm jailbox-project-abc' 'podman volume rm jailbox-project-abc-home' \
     'rm -rf -- /state/ssh-generation /state/key' 'rm -rf -- /state/jailbox/projects/abc' > "$TEST_ROOT/cleanup-trace"
