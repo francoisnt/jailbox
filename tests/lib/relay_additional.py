@@ -466,17 +466,18 @@ def exercise_review(fixture):
     case.shell("printf approved > reviewed && git commit -qam 'host approval'")
     candidate = case.value("git", "rev-parse", "HEAD")
     handoff_host, handoff_clone = case.host_state(), case.sandbox_state()
-    review = json.loads(case.cli("review-prepare", "delivered", audit=True).stdout)
+    review = json.loads(case.cli("review-prepare", "delivered").stdout)
     require(
         review["candidate"] == candidate and review["expected"] == "",
         "preparation did not identify the exact candidate and absent host branch",
     )
-    terminal = case.cli("review", "delivered", input_text="reject\n", audit=True).stdout
+    terminal = case.cli("review", "delivered", input_text="reject\n").stdout
     require("+approved" in terminal and "Review rejected." in terminal, terminal)
     same_host(handoff_host, case.host_state())
     require(case.sandbox_state() == handoff_clone, "host review changed the sandbox checkout")
     case.git("reset", "--hard", held)
     case.review_fetch()
+    require(case.review_tip("held-review") == held, "review fetch did not show the reset branch")
     case.cli("stop")
 
     result = case.cli("review-apply", "delivered", candidate, "", review["token"])
