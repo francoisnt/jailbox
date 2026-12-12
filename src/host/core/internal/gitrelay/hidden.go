@@ -16,10 +16,12 @@ import (
 // hiddenInspection uses effective ignore configuration, unlike the isolated
 // relay preparation commands. These local, read-only queries do not need
 // configured programs, optional index writes, or any remote transport.
+// An empty monitor disables it on every supported Git: before Git 2.36,
+// core.fsmonitor=false names a program called "false" to run.
 func hiddenInspection(ctx context.Context, git, root string, args ...string) ([]byte, error) {
 	cmd := gitCommand(ctx, git, root, "", append([]string{
 		"--no-replace-objects",
-		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.fsmonitor=", "-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.untrackedCache=false",
 	}, args...)...)
 	var env []string
