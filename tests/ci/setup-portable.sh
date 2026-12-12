@@ -41,6 +41,7 @@ install_portable_tools() {
                 packages+=(build-essential libcurl4-openssl-dev libssl-dev zlib1g-dev libexpat1-dev xz-utils)
             fi
             if [[ -n "${packages[*]-}" ]]; then
+                remove_unused_apt_sources
                 sudo apt-get update
                 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
                     "${packages[@]+"${packages[@]}"}"

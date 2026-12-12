@@ -41,6 +41,16 @@ parse_setup_args() {
     done
 }
 
+# GitHub's Ubuntu runner images add Microsoft's package repository. CI installs
+# nothing from it, and its intermittent HTTP 403 refusals make apt-get update
+# fail, so remove the image's source file before updating. Only on GitHub-hosted
+# runners: a developer's own machine keeps its package sources.
+remove_unused_apt_sources() {
+    [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || return 0
+    sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+        /etc/apt/sources.list.d/microsoft-prod.sources
+}
+
 verify_portable_tools() {
     python3 --version
     realpath --version

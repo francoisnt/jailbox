@@ -33,6 +33,7 @@ install_base_tools() {
         xvfb
     )
 
+    remove_unused_apt_sources
     sudo apt-get update
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${packages[@]}"
 }
