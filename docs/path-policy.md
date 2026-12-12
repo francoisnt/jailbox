@@ -186,9 +186,20 @@ hidden-path check fail even when Git would otherwise succeed.
 | Review required | Refused | Refused | Accepted with review report |
 | Hidden | Refused | Refused | Excluded |
 
-These checks apply to commits newly introduced at the destination. Other
-relay push rules and upstream permissions still apply. The developer can
-review the reported changes and publish from the host using ordinary Git.
+The relay checks every commit new to the destination repository, even when
+the target is a new branch. For a merge, it compares the full set of changes
+against each parent separately. A push can pass if one comparison changes
+only writable paths. A host review fetch prefers a comparison with only
+writable changes, then one with changes that require review, over one that
+must be excluded. For equal outcomes the first matching parent in Git's
+parent order wins. Findings for a merge name that parent. The rule lets you
+merge protected versions already in the destination's history. Changes
+across different parents cannot be combined to pass, and all earlier new
+commits still have to pass their own checks. If any comparison cannot be
+completed, the check fails.
+
+Other relay push rules and upstream permissions still apply. The developer
+can review the reported changes and publish from the host using ordinary Git.
 
 ### Hidden host files
 

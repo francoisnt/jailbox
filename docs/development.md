@@ -212,11 +212,10 @@ Pushes refuse branch deletion, forced updates of the remote's default branch,
 and tags, unless `GIT_RELAY_ALLOW` lists `delete`, `force-default` or `tags`.
 Hidden paths must be ignored and untracked on the host in both Git modes.
 See the [path-policy reference](path-policy.md) for requirements and recovery.
-The relay refuses pushes introducing commits that change read-only, hidden
-or review-required paths. Host review fetches also exclude read-only and
-hidden changes, but accept and report review-required changes. The check is
-specific to each destination: publishing a reviewed commit to one remote
-does not authorize the sandbox to push it to another. A forced update applies only if the
+The relay applies the [publication rules](path-policy.md#publication) to each
+new commit. Host review fetches can accept and report changes that require
+review. Publishing a reviewed commit to one remote does not authorize the
+sandbox to push it to another. A forced update applies only if the
 destination still has the value the sandbox saw; `--force-with-lease` keeps
 its meaning. The sandbox sees each ref's result and a short reason; push from
 the host to see a provider's detailed explanation or links. A remote whose
@@ -236,9 +235,11 @@ Replace `agent-work` and `origin/main` with the sandbox branch and intended
 destination (or intended base for a new branch). Inspect the exact candidate
 commit without checking it out, using the host's Git or your editor's Source
 Control Graph branch comparison where supported. Publish the reviewed commit
-with ordinary host Git. Rebase or fast-forward in the sandbox and make merge
-commits on the host: a sandbox merge can introduce a protected-path change
-relative to one parent even if it takes the upstream version unchanged.
+with ordinary host Git. You can merge in the sandbox and keep protected files
+as they appear in the destination's history. For example, after merging an
+upstream branch into your work, you can push a new branch to that same remote
+if the merge differs from the upstream parent only on writable paths and the
+other new commits pass their own checks.
 
 Git can update protected paths in the same sandbox. Jailbox restores
 advisory file permissions at launch and after common Git operations when
@@ -246,9 +247,9 @@ the image has Git 2.54 or newer. VS Code and VSCodium show protected files
 as read-only in the isolated jailbox profile. See
 [local file permissions and the launch rules](path-policy.md#filesystem-access).
 
-Fetching never changes your local branches or working tree. Branches that change
-read-only or hidden paths are left out and reported; review-required paths
-are accepted and named. When the sandbox is stopped, the
+Fetching never changes your local branches or working tree. The relay reports
+branches excluded for read-only or hidden changes and names the paths that
+need review in the branches it serves. When the sandbox is stopped, the
 fetch serves its last checked branches. Pushing to `jailbox` is refused. If
 the host repository already has a remote with that name, launch reports it and
 registers nothing. Git finds the remote through the `git-remote-jailbox`

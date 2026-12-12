@@ -54,8 +54,8 @@ func requireChecked(repository string) error {
 // RejectedBranch reports why a branch is excluded from the checked review
 // repository. No branch path or commit data is interpreted as shell input.
 type RejectedBranch struct {
-	Ref        string
-	Violations []Violation
+	Ref         string
+	Comparisons HistoryResult
 }
 
 func branchTips(ctx context.Context, git, repository string) (map[string]string, error) {
@@ -99,7 +99,7 @@ func sortedRefs(tips map[string]string) []string {
 // The caller owns both repositories and holds the project review lock for
 // the entire operation, including the incoming refresh and any subsequent
 // read of served. Neither repository may be the sandbox working copy.
-func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination []string, policy pathpolicy.PathPolicy, reportReview func(string, []Violation)) ([]RejectedBranch, error) {
+func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination []string, policy pathpolicy.PathPolicy, reportReview func(string, HistoryResult)) ([]RejectedBranch, error) {
 	if !filepath.IsAbs(git) || !filepath.IsAbs(incoming) || !filepath.IsAbs(served) {
 		return nil, errors.New("invalid Git review repository paths")
 	}
@@ -125,29 +125,19 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 	}
 	approved := make(map[string]string)
 	var rejected []RejectedBranch
-	reviewed := make(map[string][]Violation)
+	reviewed := make(map[string]HistoryResult)
 	for _, ref := range sortedRefs(branches) {
 		tip := branches[ref]
-		violations, err := CheckHistory(ctx, git, incoming, tip, destination, policy)
+		history, err := CheckHistory(ctx, git, incoming, tip, destination, policy, ReviewFetch)
 		if err != nil {
 			return nil, err
 		}
-		var refused, review []Violation
-		for _, violation := range violations {
-			switch violation.Class.Publication().ReviewFetch {
-			case pathpolicy.FetchAccepted:
-			case pathpolicy.FetchReviewRequired:
-				review = append(review, violation)
-			default:
-				refused = append(refused, violation)
-			}
-		}
-		if len(refused) != 0 {
-			rejected = append(rejected, RejectedBranch{Ref: ref, Violations: refused})
+		if refused := history.withOutcome(ReviewFetch, historyRefused); len(refused) != 0 {
+			rejected = append(rejected, RejectedBranch{Ref: ref, Comparisons: refused})
 			continue
 		}
 		approved[ref] = tip
-		if len(review) != 0 {
+		if review := history.withOutcome(ReviewFetch, historyReviewRequired); len(review) != 0 {
 			reviewed[ref] = review
 		}
 	}

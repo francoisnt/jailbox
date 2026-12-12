@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
@@ -17,13 +17,85 @@ func atOrBelow(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
 }
 
-// Violation identifies a commit and a changed path that cannot be published.
+// Violation identifies a changed path that is refused or requires host review.
 // Paths can contain arbitrary Git filename bytes; callers must quote them when
 // displaying them in human-readable diagnostics.
 type Violation struct {
-	Commit string
-	Path   string
-	Class  pathpolicy.PathClass
+	Path  string
+	Class pathpolicy.PathClass
+}
+
+// CommitComparison records the selected comparison for a newly introduced
+// commit. Parent is empty for a root commit.
+type CommitComparison struct {
+	Commit     string
+	Parent     string
+	Violations []Violation
+	merge      bool
+}
+
+func (comparison CommitComparison) parentDescription() string {
+	if comparison.merge {
+		return " relative to parent " + comparison.Parent
+	}
+	return ""
+}
+
+// HistoryResult retains the comparison for every inspected commit, including
+// comparisons without violations.
+type HistoryResult []CommitComparison
+
+// HistoryOperation determines which publication outcomes a merge can prefer.
+type HistoryOperation int
+
+const (
+	DirectPush HistoryOperation = iota + 1
+	ReviewFetch
+)
+
+type historyOutcome int
+
+// Lower outcomes are preferred when choosing a merge parent. Any path with
+// a worse outcome raises the outcome of the entire comparison.
+const (
+	historyAccepted historyOutcome = iota
+	historyReviewRequired
+	historyRefused
+)
+
+func (operation HistoryOperation) outcome(class pathpolicy.PathClass) historyOutcome {
+	publication := class.Publication()
+	switch operation {
+	case DirectPush:
+		if publication.DirectPushAllowed {
+			return historyAccepted
+		}
+	case ReviewFetch:
+		switch publication.ReviewFetch {
+		case pathpolicy.FetchAccepted:
+			return historyAccepted
+		case pathpolicy.FetchReviewRequired:
+			return historyReviewRequired
+		}
+	}
+	return historyRefused
+}
+
+func (history HistoryResult) withOutcome(operation HistoryOperation, outcome historyOutcome) HistoryResult {
+	var matches HistoryResult
+	for _, comparison := range history {
+		var violations []Violation
+		for _, violation := range comparison.Violations {
+			if operation.outcome(violation.Class) == outcome {
+				violations = append(violations, violation)
+			}
+		}
+		if len(violations) != 0 {
+			comparison.Violations = violations
+			matches = append(matches, comparison)
+		}
+	}
+	return matches
 }
 
 func validObjectID(id string) bool {
@@ -54,8 +126,9 @@ func localGit(ctx context.Context, git, repository, input string, args ...string
 	return output, nil
 }
 
-// CheckHistory inspects every commit newly reachable from proposed, compared
-// with every parent (and the empty tree for a root commit). Destination contains
+// CheckHistory inspects every commit newly reachable from proposed and selects
+// its best complete comparison for the operation. Ties use Git parent order.
+// A root commit is compared with the empty tree. Destination contains
 // only the commit tips already reachable at this particular destination. It is
 // deliberately explicit: refs in other repositories, or unchecked refs in the
 // same object store, must not exempt history from inspection.
@@ -65,8 +138,9 @@ func localGit(ctx context.Context, git, repository, input string, args ...string
 // clone. Object IDs must resolve to commits; ref deletion and non-commit tags
 // are outside this check. An error means the check did not complete and must
 // not be treated as approval.
-func CheckHistory(ctx context.Context, git, repository, proposed string, destination []string, policy pathpolicy.PathPolicy) ([]Violation, error) {
-	if !filepath.IsAbs(git) || !filepath.IsAbs(repository) || !validObjectID(proposed) {
+func CheckHistory(ctx context.Context, git, repository, proposed string, destination []string, policy pathpolicy.PathPolicy, operation HistoryOperation) (HistoryResult, error) {
+	if !filepath.IsAbs(git) || !filepath.IsAbs(repository) || !validObjectID(proposed) ||
+		(operation != DirectPush && operation != ReviewFetch) {
 		return nil, errors.New("invalid Git history inspection input")
 	}
 	if err := requireBareRepository(ctx, git, repository); err != nil {
@@ -87,50 +161,74 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 	if string(shallow) != "false\n" {
 		return nil, errors.New("cannot check incomplete Git history")
 	}
-	commits, err := localGit(ctx, git, repository, revisions.String(), "rev-list", "--stdin")
+	commits, err := localGit(ctx, git, repository, revisions.String(), "rev-list", "--parents", "--stdin")
 	if err != nil {
 		return nil, err
 	}
-	var violations []Violation
+	var history HistoryResult
 	classifier := policy.Classifier()
-	for _, commit := range strings.Fields(string(commits)) {
-		if !validObjectID(commit) || len(commit) != len(proposed) {
+	for record := range strings.Lines(string(commits)) {
+		line, complete := strings.CutSuffix(record, "\n")
+		ids := strings.Split(line, " ")
+		if !complete {
 			return nil, errors.New("invalid Git commit enumeration")
 		}
-		paths, err := localGit(ctx, git, repository, "", "diff-tree", "--root", "-m", "-r",
-			"--no-commit-id", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv",
-			"--ignore-submodules=none", commit, "--")
-		if err != nil {
-			return nil, err
-		}
-		if len(paths) == 0 {
-			continue
-		}
-		if paths[len(paths)-1] != 0 {
-			return nil, errors.New("invalid Git path enumeration")
-		}
-		// A merge can report the same path relative to several parents.
-		// Keep each violation once and return deterministic path order.
-		blocked := make(map[string]pathpolicy.PathClass)
-		for pathBytes := range bytes.SplitSeq(paths[:len(paths)-1], []byte{0}) {
-			path := string(pathBytes)
-			if !pathpolicy.ValidPath(path) {
-				return nil, errors.New("invalid Git changed path")
-			}
-			class := classifier.Classify(path)
-			outcome := class.Publication()
-			if !outcome.DirectPushAllowed || outcome.ReviewFetch != pathpolicy.FetchAccepted {
-				blocked[path] = class
+		for _, id := range ids {
+			if !validObjectID(id) || len(id) != len(proposed) {
+				return nil, errors.New("invalid Git commit enumeration")
 			}
 		}
-		var names []string
-		for path := range blocked {
-			names = append(names, path)
+		commit, parents := ids[0], ids[1:]
+		merge := len(parents) > 1
+		if len(parents) == 0 {
+			parents = []string{""}
 		}
-		sort.Strings(names)
-		for _, path := range names {
-			violations = append(violations, Violation{Commit: commit, Path: path, Class: blocked[path]})
+		var best CommitComparison
+		bestOutcome := historyRefused
+		for i, parent := range parents {
+			violations, outcome, err := compareCommit(ctx, git, repository, parent, commit, classifier, operation)
+			if err != nil {
+				return nil, err
+			}
+			if i == 0 || outcome < bestOutcome {
+				best = CommitComparison{Commit: commit, Parent: parent, Violations: violations, merge: merge}
+				bestOutcome = outcome
+			}
+		}
+		history = append(history, best)
+	}
+	return history, nil
+}
+
+func compareCommit(ctx context.Context, git, repository, parent, commit string, classifier pathpolicy.Classifier, operation HistoryOperation) ([]Violation, historyOutcome, error) {
+	args := []string{"diff-tree", "--root", "-r", "--no-commit-id", "--name-only", "-z",
+		"--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"}
+	if parent != "" {
+		args = append(args, parent)
+	}
+	paths, err := localGit(ctx, git, repository, "", append(args, commit, "--")...)
+	if err != nil {
+		return nil, historyRefused, err
+	}
+	if len(paths) == 0 {
+		return nil, historyAccepted, nil
+	}
+	if paths[len(paths)-1] != 0 {
+		return nil, historyRefused, errors.New("invalid Git path enumeration")
+	}
+	var violations []Violation
+	outcome := historyAccepted
+	for pathBytes := range bytes.SplitSeq(paths[:len(paths)-1], []byte{0}) {
+		path := string(pathBytes)
+		if !pathpolicy.ValidPath(path) {
+			return nil, historyRefused, errors.New("invalid Git changed path")
+		}
+		class := classifier.Classify(path)
+		if pathOutcome := operation.outcome(class); pathOutcome != historyAccepted {
+			violations = append(violations, Violation{Path: path, Class: class})
+			outcome = max(outcome, pathOutcome)
 		}
 	}
-	return violations, nil
+	slices.SortFunc(violations, func(a, b Violation) int { return strings.Compare(a.Path, b.Path) })
+	return slices.Compact(violations), outcome, nil
 }

@@ -142,15 +142,8 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 		if err != nil {
 			return err
 		}
-		reportReview := func(ref string, hits []Violation) {
-			seen := make(map[string]bool)
-			for _, hit := range hits {
-				if !seen[hit.Path] {
-					fmt.Fprintf(diagnostics, "jailbox: branch %s requires review of %s\n",
-						strconv.Quote(strings.TrimPrefix(ref, "refs/heads/")), strconv.Quote(hit.Path))
-					seen[hit.Path] = true
-				}
-			}
+		reportReview := func(ref string, comparisons HistoryResult) {
+			reportReviewChanges(diagnostics, ref, comparisons)
 		}
 		refused, err := PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy(), reportReview)
 		if err != nil && brokenHistory(ctx, git, served) {
@@ -164,7 +157,7 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 		}
 		for _, branch := range refused {
 			fmt.Fprintf(diagnostics, "jailbox: not serving branch %s: %s\n",
-				strconv.Quote(strings.TrimPrefix(branch.Ref, "refs/heads/")), protectionReason(branch.Violations))
+				strconv.Quote(strings.TrimPrefix(branch.Ref, "refs/heads/")), protectionReason(branch.Comparisons))
 		}
 	}
 	if _, err := branchTips(ctx, git, served); err != nil {
@@ -190,6 +183,25 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 		return errors.New("could not serve checked Git review history")
 	}
 	return nil
+}
+
+func reportReviewChanges(diagnostics io.Writer, ref string, comparisons HistoryResult) {
+	branch := strconv.Quote(strings.TrimPrefix(ref, "refs/heads/"))
+	seen := make(map[string]bool)
+	for _, comparison := range comparisons {
+		suffix := ""
+		if comparison.merge {
+			suffix = " in commit " + comparison.Commit[:12] + comparison.parentDescription()
+		}
+		for _, hit := range comparison.Violations {
+			change := strconv.Quote(hit.Path) + suffix
+			if seen[change] {
+				continue
+			}
+			fmt.Fprintf(diagnostics, "jailbox: branch %s requires review of %s\n", branch, change)
+			seen[change] = true
+		}
+	}
 }
 
 // refreshIncoming copies the sandbox clone's branches over jailbox SSH into

@@ -115,22 +115,19 @@ func (f historyFixture) commit(files map[string]string, parents ...string) strin
 	return f.run("", args...)
 }
 
-func (f historyFixture) check(tip string, destination []string, policy pathpolicy.PathPolicy, want ...Violation) {
+func (f historyFixture) check(tip string, destination []string, policy pathpolicy.PathPolicy, operation HistoryOperation, want ...CommitComparison) {
 	f.t.Helper()
-	got, err := CheckHistory(context.Background(), f.git, f.repo, tip, destination, policy)
+	got, err := CheckHistory(context.Background(), f.git, f.repo, tip, destination, policy, operation)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	compare := func(a, b Violation) int {
-		if a.Commit != b.Commit {
-			return strings.Compare(a.Commit, b.Commit)
-		}
-		return strings.Compare(a.Path, b.Path)
+	compare := func(a, b CommitComparison) int {
+		return strings.Compare(a.Commit, b.Commit)
 	}
 	slices.SortFunc(got, compare)
 	slices.SortFunc(want, compare)
-	if !reflect.DeepEqual(got, want) {
-		f.t.Errorf("violations = %#v, want %#v", got, want)
+	if !reflect.DeepEqual(got, HistoryResult(want)) {
+		f.t.Errorf("comparisons = %#v, want %#v", got, want)
 	}
 }
 
@@ -144,30 +141,72 @@ func TestNewHistoryProtection(t *testing.T) {
 	deleted := f.commit(map[string]string{"policy": "original", "notes": "new", "ordinary/file": "original"}, clean)
 	// A ref elsewhere in this object store is not part of the destination.
 	f.run("", "update-ref", "refs/heads/other-destination", bad)
-	f.check(clean, []string{base}, policy)
-	f.check(bad, []string{base}, policy, Violation{bad, "policy", pathpolicy.ReadOnly})
-	f.check(reverted, []string{base}, policy, Violation{bad, "policy", pathpolicy.ReadOnly}, Violation{reverted, "policy", pathpolicy.ReadOnly})
-	f.check(deleted, []string{base}, policy, Violation{deleted, "protected/file", pathpolicy.ReadOnly})
-	f.check(bad, []string{bad}, policy)
-	f.check(base, nil, policy, Violation{base, "policy", pathpolicy.ReadOnly}, Violation{base, "protected/file", pathpolicy.ReadOnly})
+	f.check(clean, []string{base}, policy, DirectPush, CommitComparison{Commit: clean, Parent: base})
+	f.check(bad, []string{base}, policy, DirectPush,
+		CommitComparison{Commit: bad, Parent: clean, Violations: []Violation{{"policy", pathpolicy.ReadOnly}}},
+		CommitComparison{Commit: clean, Parent: base})
+	f.check(reverted, []string{base}, policy, DirectPush,
+		CommitComparison{Commit: bad, Parent: clean, Violations: []Violation{{"policy", pathpolicy.ReadOnly}}},
+		CommitComparison{Commit: reverted, Parent: bad, Violations: []Violation{{"policy", pathpolicy.ReadOnly}}},
+		CommitComparison{Commit: clean, Parent: base})
+	f.check(deleted, []string{base}, policy, DirectPush,
+		CommitComparison{Commit: deleted, Parent: clean, Violations: []Violation{{"protected/file", pathpolicy.ReadOnly}}},
+		CommitComparison{Commit: clean, Parent: base})
+	f.check(bad, []string{bad}, policy, DirectPush)
+	f.check(base, nil, policy, DirectPush, CommitComparison{Commit: base,
+		Violations: []Violation{{"policy", pathpolicy.ReadOnly}, {"protected/file", pathpolicy.ReadOnly}}})
 	// A name need not be representable as a line of text to be protected.
 	odd := "protected/file\n\t\xff"
 	bytesCommit := f.commit(map[string]string{"policy": "original", "protected/file": "original", "notes": "new", odd: "new"}, clean)
-	f.check(bytesCommit, []string{clean}, policy, Violation{bytesCommit, odd, pathpolicy.ReadOnly})
+	f.check(bytesCommit, []string{clean}, policy, DirectPush,
+		CommitComparison{Commit: bytesCommit, Parent: clean, Violations: []Violation{{odd, pathpolicy.ReadOnly}}})
 }
 
-func TestMergeProtectionChecksEveryParent(t *testing.T) {
+func TestMergeProtectionSelectsOneCompleteComparison(t *testing.T) {
 	f := newHistoryFixture(t)
-	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"policy"}}
-	base := f.commit(map[string]string{"policy": "old"})
-	other := f.commit(map[string]string{"policy": "different"}, base)
-	first := f.commit(map[string]string{"policy": "old", "notes": "first"}, base)
-	// The merge leaves the first parent's policy unchanged but differs from
-	// the second parent's policy. Both parent histories are already accepted.
-	merge := f.commit(map[string]string{"policy": "old", "notes": "first"}, first, other)
-	f.check(merge, []string{first, other}, policy, Violation{merge, "policy", pathpolicy.ReadOnly})
-	both := f.commit(map[string]string{"policy": "third"}, first, other)
-	f.check(both, []string{first, other}, policy, Violation{both, "policy", pathpolicy.ReadOnly})
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"left", "right"}, Review: []string{"review"}}
+	first := f.commit(map[string]string{"left": "old", "right": "old", "review": "old"})
+	second := f.commit(map[string]string{"left": "upstream", "right": "upstream", "review": "upstream"}, first)
+	destination := []string{second}
+	accepted := f.commit(map[string]string{"left": "upstream", "right": "upstream", "review": "upstream", "notes": "new"}, first, second)
+	mixed := f.commit(map[string]string{"left": "upstream", "right": "old", "review": "old"}, first, second)
+	novel := f.commit(map[string]string{"left": "old", "right": "novel", "review": "old"}, first, second)
+	samePolicy := f.commit(map[string]string{"left": "old", "right": "old", "review": "old", "notes": "parent"}, first)
+	tied := f.commit(map[string]string{"left": "old", "right": "old", "review": "old", "notes": "new"}, first, samePolicy, second)
+	for _, operation := range []HistoryOperation{DirectPush, ReviewFetch} {
+		f.check(accepted, destination, policy, operation, CommitComparison{Commit: accepted, Parent: second, merge: true})
+		f.check(mixed, destination, policy, operation,
+			CommitComparison{Commit: mixed, Parent: first, Violations: []Violation{{"left", pathpolicy.ReadOnly}}, merge: true})
+		f.check(novel, destination, policy, operation,
+			CommitComparison{Commit: novel, Parent: first, Violations: []Violation{{"right", pathpolicy.ReadOnly}}, merge: true})
+	}
+	f.check(tied, []string{samePolicy, second}, policy, ReviewFetch, CommitComparison{Commit: tied, Parent: first, merge: true})
+
+	review := f.commit(map[string]string{"left": "upstream", "right": "upstream", "review": "old"}, first, second)
+	f.check(review, destination, policy, DirectPush, CommitComparison{Commit: review, Parent: first,
+		Violations: []Violation{{"left", pathpolicy.ReadOnly}, {"right", pathpolicy.ReadOnly}}, merge: true})
+	f.check(review, destination, policy, ReviewFetch, CommitComparison{Commit: review, Parent: second,
+		Violations: []Violation{{"review", pathpolicy.Review}}, merge: true})
+	// On a direct push, even a review-only comparison is refused and ties
+	// with a read-only refusal. The first parent still wins in this order.
+	reversed := f.commit(map[string]string{"left": "upstream", "right": "upstream", "review": "old"}, second, first)
+	f.check(reversed, destination, policy, DirectPush, CommitComparison{Commit: reversed, Parent: second,
+		Violations: []Violation{{"review", pathpolicy.Review}}, merge: true})
+
+	third := f.commit(map[string]string{"left": "upstream", "right": "upstream", "review": "old"}, second)
+	octopus := f.commit(map[string]string{"left": "upstream", "right": "upstream", "review": "old", "notes": "new"}, first, second, third)
+	f.check(octopus, []string{third}, policy, ReviewFetch, CommitComparison{Commit: octopus, Parent: third, merge: true})
+
+	// A clean merge comparison cannot clear a finding from an earlier commit.
+	untrusted := f.commit(map[string]string{"left": "local", "right": "old", "review": "old"}, first)
+	requiresReview := f.commit(map[string]string{"left": "local", "right": "old", "review": "local"}, untrusted)
+	merge := f.commit(map[string]string{"left": "upstream", "right": "upstream", "review": "upstream"}, requiresReview, second)
+	for _, operation := range []HistoryOperation{DirectPush, ReviewFetch} {
+		f.check(merge, destination, policy, operation,
+			CommitComparison{Commit: merge, Parent: second, merge: true},
+			CommitComparison{Commit: untrusted, Parent: first, Violations: []Violation{{"left", pathpolicy.ReadOnly}}},
+			CommitComparison{Commit: requiresReview, Parent: untrusted, Violations: []Violation{{"review", pathpolicy.Review}}})
+	}
 }
 
 func TestHistoryProtectionRespectsWritableLanes(t *testing.T) {
@@ -193,9 +232,11 @@ func TestHistoryProtectionRespectsWritableLanes(t *testing.T) {
 		"src/hidden/new":           "hidden change",
 		"outside":                  "changed",
 	}, clean)
-	f.check(clean, []string{base}, policy)
-	f.check(bad, []string{base}, policy,
-		Violation{bad, "outside", pathpolicy.ReadOnly}, Violation{bad, "src/hidden/new", pathpolicy.Hidden}, Violation{bad, "src/locked/output/policy", pathpolicy.ReadOnly})
+	f.check(clean, []string{base}, policy, DirectPush, CommitComparison{Commit: clean, Parent: base})
+	f.check(bad, []string{base}, policy, DirectPush,
+		CommitComparison{Commit: bad, Parent: clean,
+			Violations: []Violation{{"outside", pathpolicy.ReadOnly}, {"src/hidden/new", pathpolicy.Hidden}, {"src/locked/output/policy", pathpolicy.ReadOnly}}},
+		CommitComparison{Commit: clean, Parent: base})
 }
 
 func TestHistoryInspectionFailsClosed(t *testing.T) {
@@ -205,28 +246,48 @@ func TestHistoryInspectionFailsClosed(t *testing.T) {
 	bad := f.commit(map[string]string{"policy": "changed"}, base)
 	missing := strings.Repeat("f", 40)
 	for _, tip := range []string{"HEAD", "--all", missing} {
-		if got, err := CheckHistory(context.Background(), f.git, f.repo, tip, []string{base}, policy); err == nil || got != nil {
+		if got, err := CheckHistory(context.Background(), f.git, f.repo, tip, []string{base}, policy, DirectPush); err == nil || got != nil {
 			t.Errorf("invalid or missing tip %q returned %v, %v", tip, got, err)
 		}
 	}
-	if got, err := CheckHistory(context.Background(), f.git, f.repo, bad, []string{missing}, policy); err == nil || got != nil {
+	if got, err := CheckHistory(context.Background(), f.git, f.repo, bad, []string{missing}, policy, DirectPush); err == nil || got != nil {
 		t.Errorf("missing destination returned %v, %v", got, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := CheckHistory(ctx, f.git, f.repo, bad, []string{base}, policy); !errors.Is(err, context.Canceled) {
+	if _, err := CheckHistory(ctx, f.git, f.repo, bad, []string{base}, policy, DirectPush); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled inspection returned %v", err)
 	}
 	// Git context inherited from a caller must not select another index,
 	// object database or repository for the read-only checks.
 	t.Setenv("GIT_DIR", "/nonexistent")
 	t.Setenv("GIT_OBJECT_DIRECTORY", "/nonexistent")
-	f.check(bad, []string{base}, policy, Violation{bad, "policy", pathpolicy.ReadOnly})
+	f.check(bad, []string{base}, policy, DirectPush,
+		CommitComparison{Commit: bad, Parent: base, Violations: []Violation{{"policy", pathpolicy.ReadOnly}}})
 	// A shallow boundary could conceal a parent that must be checked.
 	if err := os.WriteFile(filepath.Join(f.repo, "shallow"), []byte(bad+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := CheckHistory(context.Background(), f.git, f.repo, bad, []string{base}, policy); err == nil || got != nil {
+	if got, err := CheckHistory(context.Background(), f.git, f.repo, bad, []string{base}, policy, DirectPush); err == nil || got != nil {
 		t.Errorf("shallow history returned %v, %v", got, err)
+	}
+}
+
+func TestMergeInspectionFailsAfterAcceptedParent(t *testing.T) {
+	f := newHistoryFixture(t)
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"policy"}}
+	first := f.commit(map[string]string{"policy": "original"})
+	second := f.commit(map[string]string{"policy": "second"}, first)
+	merge := f.commit(map[string]string{"policy": "original", "notes": "work"}, first, second)
+	f.check(merge, []string{second}, policy, ReviewFetch, CommitComparison{Commit: merge, Parent: first, merge: true})
+	tree := f.run("", "rev-parse", second+"^{tree}")
+	if err := os.Remove(filepath.Join(f.repo, "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []HistoryOperation{DirectPush, ReviewFetch} {
+		got, err := CheckHistory(context.Background(), f.git, f.repo, merge, []string{second}, policy, operation)
+		if err == nil || got != nil {
+			t.Errorf("incomplete later comparison returned %#v, %v", got, err)
+		}
 	}
 }

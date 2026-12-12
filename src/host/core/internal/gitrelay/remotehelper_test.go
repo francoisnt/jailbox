@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 // The test executable runs the production review helper, proc-receive hook,
@@ -82,6 +84,23 @@ func installReviewHelper(t *testing.T, r relayFixture) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("XDG_STATE_HOME", r.stateHome)
+}
+
+func TestReviewReportKeepsOrdinaryAndMergeNotices(t *testing.T) {
+	findings := []Violation{{"policy", pathpolicy.Review}}
+	first := CommitComparison{Commit: strings.Repeat("a", 40), Violations: findings}
+	second := CommitComparison{Commit: strings.Repeat("b", 40), Parent: first.Commit, Violations: findings}
+	merge := CommitComparison{Commit: strings.Repeat("c", 40), Parent: second.Commit, Violations: findings, merge: true}
+	const ordinary = "jailbox: branch \"work\" requires review of \"policy\"\n"
+	merged := "jailbox: branch \"work\" requires review of \"policy\" in commit cccccccccccc relative to parent " + second.Commit + "\n"
+	for _, comparisons := range []HistoryResult{{merge, second, first}, {first, second, merge}} {
+		var diagnostics strings.Builder
+		reportReviewChanges(&diagnostics, "refs/heads/work", comparisons)
+		got := diagnostics.String()
+		if got != ordinary+merged && got != merged+ordinary {
+			t.Errorf("review report = %q, want one ordinary notice and one selected-parent notice", got)
+		}
+	}
 }
 
 func TestNativeReviewRemote(t *testing.T) {

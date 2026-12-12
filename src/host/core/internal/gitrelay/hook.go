@@ -193,13 +193,11 @@ func checkProposed(ctx context.Context, git, mirror string, command pushCommand,
 	if _, err := localGit(ctx, git, mirror, "", "rev-parse", "--verify", "--quiet", command.New+"^{commit}"); err != nil {
 		return "only commits and tags of commits can be pushed through the relay", false
 	}
-	violations, err := CheckHistory(ctx, git, mirror, command.New, destination, policy)
+	history, err := CheckHistory(ctx, git, mirror, command.New, destination, policy, DirectPush)
 	if err != nil {
 		return "the relay could not check the pushed history", false
 	}
-	refused := slices.DeleteFunc(violations, func(change Violation) bool {
-		return change.Class.Publication().DirectPushAllowed
-	})
+	refused := history.withOutcome(DirectPush, historyRefused)
 	if len(refused) > 0 {
 		return protectionReason(refused), false
 	}
@@ -219,18 +217,22 @@ func checkProposed(ctx context.Context, git, mirror string, command pushCommand,
 }
 
 // protectionReason names a few refused paths; Git shows it on one line.
-func protectionReason(violations []Violation) string {
+func protectionReason(refused HistoryResult) string {
 	var reasons []string
-	for _, violation := range violations[:min(len(violations), 3)] {
-		rule := "read-only"
-		if violation.Class == pathpolicy.Review {
-			rule = "review-required"
+	total := 0
+	for _, comparison := range refused {
+		total += len(comparison.Violations)
+		for _, violation := range comparison.Violations[:min(3-len(reasons), len(comparison.Violations))] {
+			rule := "read-only"
+			if violation.Class == pathpolicy.Review {
+				rule = "review-required"
+			}
+			reasons = append(reasons, fmt.Sprintf("commit %s changes %s path %s%s",
+				comparison.Commit[:12], rule, strconv.Quote(violation.Path), comparison.parentDescription()))
 		}
-		reasons = append(reasons, fmt.Sprintf("commit %s changes %s path %s",
-			violation.Commit[:12], rule, strconv.Quote(violation.Path)))
 	}
-	if len(violations) > len(reasons) {
-		reasons = append(reasons, fmt.Sprintf("and %d more protected changes", len(violations)-len(reasons)))
+	if total > len(reasons) {
+		reasons = append(reasons, fmt.Sprintf("and %d more protected changes", total-len(reasons)))
 	}
 	return strings.Join(reasons, "; ") + ". See " + pathpolicy.RulesFile + " in the sandbox"
 }

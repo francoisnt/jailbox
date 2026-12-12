@@ -45,7 +45,9 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 			t.Errorf("unchecked object %s was stored in served", oid)
 		}
 	}
-	check([]string{base}, RejectedBranch{"refs/heads/bad", []Violation{{bad, "policy", pathpolicy.ReadOnly}}})
+	check([]string{base}, RejectedBranch{"refs/heads/bad", HistoryResult{
+		{Commit: bad, Parent: base, Violations: []Violation{{"policy", pathpolicy.ReadOnly}}},
+	}})
 	assertTips(map[string]string{"refs/heads/good": good})
 	assertAbsent(bad)
 	assertAbsent(badBlob)
@@ -62,7 +64,9 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	newBad := f.commit(map[string]string{"policy": "second unchecked change", "notes": "good"}, good)
 	f.run("", "update-ref", "refs/heads/good", newBad)
 	f.run("", "update-ref", "-d", "refs/heads/bad")
-	check([]string{base, good}, RejectedBranch{"refs/heads/good", []Violation{{newBad, "policy", pathpolicy.ReadOnly}}})
+	check([]string{base, good}, RejectedBranch{"refs/heads/good", HistoryResult{
+		{Commit: newBad, Parent: good, Violations: []Violation{{"policy", pathpolicy.ReadOnly}}},
+	}})
 	assertTips(map[string]string{"refs/heads/new-good": newGood})
 	assertAbsent(newBad)
 	assertAbsent(bad)
@@ -103,29 +107,32 @@ func TestReviewRequiredBranches(t *testing.T) {
 	if err := CreateBareRepository(ctx, f.git, Checkout{Root: f.repo, Commit: base}, served, ""); err != nil {
 		t.Fatal(err)
 	}
-	var reported []Violation
-	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, policy, func(ref string, hits []Violation) {
+	var reported HistoryResult
+	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, policy, func(ref string, comparisons HistoryResult) {
 		if ref != "refs/heads/review" {
 			t.Errorf("reported %s", ref)
 		}
-		reported = append(reported, hits...)
+		reported = append(reported, comparisons...)
 	})
 	wantRejected := []RejectedBranch{
-		{"refs/heads/bad", []Violation{{bad, "locked", pathpolicy.ReadOnly}}},
-		{"refs/heads/hidden", []Violation{{hidden, "private", pathpolicy.Hidden}}},
+		{"refs/heads/bad", HistoryResult{{Commit: bad, Parent: base, Violations: []Violation{{"locked", pathpolicy.ReadOnly}}}}},
+		{"refs/heads/hidden", HistoryResult{{Commit: hidden, Parent: base, Violations: []Violation{{"private", pathpolicy.Hidden}}}}},
 	}
 	if err != nil || !reflect.DeepEqual(rejected, wantRejected) {
 		t.Fatalf("review fetch: %v %v", rejected, err)
 	}
-	if !reflect.DeepEqual(reported, []Violation{{review, "config", pathpolicy.Review}, {review, "policy", pathpolicy.Review}}) {
+	if !reflect.DeepEqual(reported, HistoryResult{
+		{Commit: review, Parent: base, Violations: []Violation{{"config", pathpolicy.Review}, {"policy", pathpolicy.Review}}},
+	}) {
 		t.Fatalf("review hits: %v", reported)
 	}
 	tips, err := branchTips(ctx, f.git, served)
 	if err != nil || !reflect.DeepEqual(tips, map[string]string{"refs/heads/review": review, "refs/heads/ordinary": ordinary}) {
 		t.Fatalf("served: %v %v", tips, err)
 	}
-	f.check(review, []string{base}, policy, Violation{review, "config", pathpolicy.Review}, Violation{review, "policy", pathpolicy.Review})
-	f.check(review, []string{review}, policy)
+	f.check(review, []string{base}, policy, ReviewFetch,
+		CommitComparison{Commit: review, Parent: base, Violations: []Violation{{"config", pathpolicy.Review}, {"policy", pathpolicy.Review}}})
+	f.check(review, []string{review}, policy, ReviewFetch)
 	for _, tc := range []struct{ tip, reason string }{
 		{ordinary, ""}, {review, "review-required path"}, {bad, "read-only path"}, {hidden, "read-only path"},
 	} {
@@ -133,5 +140,49 @@ func TestReviewRequiredBranches(t *testing.T) {
 		if (tc.reason == "" && reason != "") || !strings.Contains(reason, tc.reason) {
 			t.Fatalf("push %s: reason %q, want %q", tc.tip, reason, tc.reason)
 		}
+	}
+}
+
+func TestReviewFetchReportsSelectedMergeComparison(t *testing.T) {
+	f := newHistoryFixture(t)
+	ctx := context.Background()
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"locked"}, Review: []string{"policy"}}
+	base := f.commit(map[string]string{"locked": "original", "policy": "initial"})
+	upstream := f.commit(map[string]string{"locked": "upstream", "policy": "upstream"}, base)
+	review := f.commit(map[string]string{"locked": "original", "policy": "local"}, base)
+	clean := f.commit(map[string]string{"locked": "upstream", "policy": "upstream", "notes": "integrated"}, review, upstream)
+	needsReview := f.commit(map[string]string{"locked": "upstream", "policy": "local"}, review, upstream)
+	refused := f.commit(map[string]string{"locked": "new content", "policy": "local"}, review, upstream)
+	f.run("", "update-ref", "refs/heads/clean", clean)
+	f.run("", "update-ref", "refs/heads/review", needsReview)
+	f.run("", "update-ref", "refs/heads/refused", refused)
+	served := filepath.Join(filepath.Dir(f.repo), "served.git")
+	if err := CreateBareRepository(ctx, f.git, Checkout{Root: f.repo, Commit: base}, served, ""); err != nil {
+		t.Fatal(err)
+	}
+	reported := make(map[string]HistoryResult)
+	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{upstream}, policy, func(ref string, comparisons HistoryResult) {
+		reported[ref] = comparisons
+	})
+	wantRejected := []RejectedBranch{{"refs/heads/refused", HistoryResult{
+		{Commit: refused, Parent: review, Violations: []Violation{{"locked", pathpolicy.ReadOnly}}, merge: true},
+	}}}
+	if err != nil || !reflect.DeepEqual(rejected, wantRejected) {
+		t.Fatalf("review fetch: %#v, %v; want %#v", rejected, err, wantRejected)
+	}
+	earlier := CommitComparison{Commit: review, Parent: base, Violations: []Violation{{"policy", pathpolicy.Review}}}
+	wantReported := map[string]HistoryResult{
+		"refs/heads/clean": {earlier},
+		"refs/heads/review": {
+			{Commit: needsReview, Parent: upstream, Violations: []Violation{{"policy", pathpolicy.Review}}, merge: true},
+			earlier,
+		},
+	}
+	if !reflect.DeepEqual(reported, wantReported) {
+		t.Fatalf("reviewed comparisons: %#v; want %#v", reported, wantReported)
+	}
+	tips, err := branchTips(ctx, f.git, served)
+	if err != nil || !reflect.DeepEqual(tips, map[string]string{"refs/heads/clean": clean, "refs/heads/review": needsReview}) {
+		t.Fatalf("served tips: %v, %v", tips, err)
 	}
 }

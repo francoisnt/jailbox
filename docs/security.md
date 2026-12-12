@@ -240,10 +240,13 @@ or change the host repository's refs, objects or files.
   host repository's connection and authentication settings and runs commands
   they name, such as credential helpers, with your permissions. Hooks always
   come from jailbox.
-- Push protection blocks commits changing read-only, hidden or review-required
-  paths. Code the sandbox writes can still run wherever it runs, such as CI or your host after
-  a merge. `direct` lets the sandbox publish under your identity, subject to
-  the remote's own permissions and branch protection.
+- The relay checks all commits new to the destination repository. A merge can
+  carry protected changes already in that history when one complete
+  comparison to a parent passes the [publication rules](path-policy.md#publication).
+  Each earlier new commit still has to pass its own check.
+  Code the sandbox writes can run in CI or on your host after you integrate it.
+  `direct` lets the sandbox publish under your identity, subject to the
+  remote's own permissions and branch protection.
 - With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the
   project can run programs the sandbox planted. Protecting `.git/hooks` and
   `.git/config` with `READONLY_PATHS` mitigates accidents only. Host `.git`

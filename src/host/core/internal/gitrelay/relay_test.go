@@ -314,6 +314,53 @@ func TestRelayDirectTransfers(t *testing.T) {
 	r.expectHostUnchanged()
 }
 
+func TestRelayMergePushTrustsOnlyTheDestination(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	clone := r.state.ClonePath()
+	scratch := filepath.Join(r.root, "upstream-work")
+	r.run(r.root, "clone", "-q", r.upstream, scratch)
+	r.write(scratch, "protected", "new upstream policy")
+	r.run(scratch, "add", "protected")
+	r.commit(scratch)
+	upstream := r.run(scratch, "rev-parse", "HEAD")
+	r.run(scratch, "push", "-q", "origin", "HEAD:refs/heads/trusted")
+
+	r.sandbox(clone, "fetch", "-q", "origin")
+	r.write(clone, "tracked", "sandbox work")
+	r.sandbox(clone, "commit", "-qam", "work")
+	work := r.sandbox(clone, "rev-parse", "HEAD")
+	r.sandbox(clone, "merge", "-q", "--no-ff", "-m", "merge trusted branch", "origin/trusted")
+	merge := r.sandbox(clone, "rev-parse", "HEAD")
+	const ref = "refs/heads/merged-work"
+	output, err := r.try(clone, "push", "fork", "HEAD:"+ref)
+	r.expectRefused(output, err, `commit `+upstream[:12]+` changes read-only path "protected"`)
+	if tip := r.upstreamRef(r.fork, ref); tip != "" {
+		t.Fatalf("push published untrusted history to fork: %s", tip)
+	}
+	r.sandbox(clone, "push", "-q", "origin", "HEAD:"+ref)
+	if tip := r.upstreamRef(r.upstream, ref); tip != merge {
+		t.Fatalf("new destination branch = %s, want %s", tip, merge)
+	}
+	if tip := r.upstreamRef(r.upstream, "refs/heads/main"); tip != r.base {
+		t.Fatalf("push changed the default branch: %s", tip)
+	}
+
+	r.write(clone, "protected", "new local resolution")
+	r.sandbox(clone, "commit", "--amend", "--no-edit", "-qa")
+	bad := r.sandbox(clone, "rev-parse", "HEAD")
+	output, err = r.try(clone, "push", "origin", "HEAD:refs/heads/refused-merge")
+	r.expectRefused(output, err, `commit `+bad[:12]+` changes read-only path "protected" relative to parent `+work)
+
+	r.relaunch(ModeHold, false, PushAllow{})
+	const held = "refs/heads/held-merge"
+	output, err = r.try(clone, "push", "origin", merge+":"+held)
+	r.expectRefused(output, err, "GIT_RELAY=hold refuses pushes")
+	if tip := r.upstreamRef(r.upstream, held); tip != "" {
+		t.Fatalf("hold mode published a merge: %s", tip)
+	}
+	r.expectHostUnchanged()
+}
+
 func TestRelayHoldRefusesPushes(t *testing.T) {
 	r := newRelayFixture(t, ModeHold, false)
 	clone := r.state.ClonePath()
@@ -564,11 +611,11 @@ func TestReviewHistoryAfterHostAdvance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	violations, err := CheckHistory(ctx, f.git, incoming, previous, history, pathpolicy.PathPolicy{
+	comparisons, err := CheckHistory(ctx, f.git, incoming, previous, history, pathpolicy.PathPolicy{
 		RootWritable: true, ReadOnly: []string{"protected"},
-	})
-	if err != nil || len(violations) != 0 {
-		t.Fatalf("existing host history was rechecked: %v, %v", violations, err)
+	}, ReviewFetch)
+	if err != nil || len(comparisons) != 0 {
+		t.Fatalf("existing host history was rechecked: %v, %v", comparisons, err)
 	}
 }
 
