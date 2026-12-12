@@ -734,7 +734,7 @@ VSCodium REH server, and container base images — so a green gate vouches for
 this specific matrix. A daily workflow tests the newest published release with
 the newest editors and records the result in the release history linked below.
 
-| Container OS | VS Code 1.149.0 | VSCodium 1.143.17232 |
+| Container OS | VS Code 1.150.0 | VSCodium 1.143.17232 |
 |---|---|---|
 | Debian 13 | ✅ | ✅ |
 | Alpine 3.25 | — | ✅ |
