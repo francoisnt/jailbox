@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
@@ -31,6 +32,7 @@ func startReviewFixture(t *testing.T, mode Mode, remotes bool) relayFixture {
 		t.Fatal(err)
 	}
 	fakeSSH(t, r.root, r.git, r.state.ClonePath())
+	installReviewHelper(t, r)
 	r.sandbox(r.state.ClonePath(), "switch", "-qc", "sandbox-work")
 	return r
 }
@@ -49,124 +51,93 @@ func prepareReviewForTest(t *testing.T, r relayFixture, branch string) reviewpro
 }
 
 func applyReviewForTest(ctx context.Context, r relayFixture, p reviewprotocol.Prepared, diagnostics io.Writer) error {
-	return r.reviewProject().apply(ctx, string(p.Branch), p.Candidate, p.Expected, p.Token, diagnostics)
+	return r.reviewProject().apply(ctx, string(p.Branch), p.Candidate, p.Token, diagnostics)
 }
 
-func expectReviewRefusal(t *testing.T, err error, result, cause string) {
+func expectReviewAgain(t *testing.T, err error, cause string) {
 	t.Helper()
-	var refused reviewRefusal
-	if !errors.As(err, &refused) || refused.result != result || !strings.Contains(refused.message, cause) {
-		t.Fatalf("wanted %s containing %q, got %#v", result, cause, err)
+	var refused reviewAgain
+	if !errors.As(err, &refused) || !strings.Contains(refused.Error(), cause) {
+		t.Fatalf("wanted review-again containing %q, got %#v", cause, err)
 	}
 }
 
-func TestHostReviewKeepsExactCandidateAndWorktree(t *testing.T) {
+func TestHostReviewRecordsExactComparisonsWithoutWritingHostGit(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.Anchors = toBytes([]string{"jailbox.conf"}) })
 	clone := r.state.ClonePath()
-	r.write(clone, "jailbox.conf", "temporary launch change\n")
-	r.sandbox(clone, "add", ".")
-	r.sandbox(clone, "commit", "-qm", "launch change")
+	r.write(clone, "jailbox.conf", "unapproved contents")
+	r.sandbox(clone, "add", "jailbox.conf")
+	r.sandbox(clone, "commit", "-qm", "required")
 	first := r.sandbox(clone, "rev-parse", "HEAD")
-	r.sandbox(clone, "rm", "-q", "jailbox.conf")
-	r.write(clone, "incoming", "approved contents\n")
-	r.write(clone, "hook-body", "#!/bin/sh\ncat incoming > hook-ran\n")
-	r.sandbox(clone, "add", ".")
-	r.sandbox(clone, "update-index", "--chmod=+x", "hook-body")
-	r.sandbox(clone, "commit", "-qm", "ordinary and reverted changes")
+	r.sandbox(clone, "rm", "jailbox.conf")
+	r.write(clone, "ordinary", "ordinary work")
+	r.sandbox(clone, "add", "ordinary")
+	r.sandbox(clone, "commit", "-qm", "ordinary and revert")
 	candidate := r.sandbox(clone, "rev-parse", "HEAD")
-	r.write(clone, "tracked", "unstaged sandbox edit\n")
-	r.write(clone, "staged", "staged sandbox edit\n")
-	r.sandbox(clone, "add", "staged")
+	p := prepareReviewForTest(t, r, "")
+	if string(p.Branch) != "sandbox-work" || string(p.Remote) != "jailbox" || p.Candidate != candidate ||
+		len(p.Commits) != 2 || p.Commits[0].ID != first || !p.LaunchInputs ||
+		!p.Commits[0].Changes[0].Review || !p.Commits[1].Changes[0].Review {
+		t.Fatalf("wrong checked review: %+v", p)
+	}
+	if want := []reviewprotocol.File{{Path: []byte("jailbox.conf"), Status: "touched"}, {Path: []byte("ordinary"), Status: "touched"}}; !reflect.DeepEqual(p.Files, want) {
+		t.Fatalf("wrong review summary: %+v", p.Files)
+	}
+	r.write(r.project, "tracked", "staged host contents")
+	r.run(r.project, "add", "tracked")
+	r.write(r.project, "tracked", "unstaged host contents")
+	index := filepath.Join(r.project, ".git", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(clone, "switch", "-q", "main")
+	var diagnostics strings.Builder
+	if err := applyReviewForTest(t.Context(), r, p, &diagnostics); err != nil || diagnostics.Len() != 0 {
+		t.Fatalf("switching checkout should not move reviewed branch: %v, %s", err, &diagnostics)
+	}
+	r.expectHostUnchanged()
+	if after, err := os.ReadFile(index); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("approval changed index: %v", err)
+	}
+	if content, err := os.ReadFile(filepath.Join(r.project, "tracked")); err != nil || string(content) != "unstaged host contents" {
+		t.Fatalf("approval changed working files: %s, %v", content, err)
+	}
+	if _, err := gitCommand(t.Context(), r.git, r.project, "", "cat-file", "-e", candidate).Output(); err == nil {
+		t.Fatal("approval copied candidate objects into the host repository")
+	}
 	m, err := r.state.readManifest()
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Anchors = [][]byte{[]byte("jailbox.conf")}
-	if err := r.state.writeManifest(m); err != nil {
-		t.Fatal(err)
+	record, ok := readApproval(r.state.approvalsPath(), p.Token, len(candidate))
+	if !ok || record.Policy != m.policy().Identity() || record.Candidate != candidate || string(record.Branch) != "sandbox-work" ||
+		!reflect.DeepEqual(record.Comparisons, []reviewComparison{{candidate, first}, {first, r.base}}) {
+		t.Fatalf("wrong approval record: %+v", record)
 	}
 
-	// The host hook dispatches to a script that exists only in the candidate.
-	// Preparing and the subsequent refusals must never run it.
-	hook := filepath.Join(r.project, ".git", "hooks", "post-merge")
-	if err := os.MkdirAll(filepath.Dir(hook), 0700); err != nil {
+	r.sandbox(clone, "switch", "-q", "sandbox-work")
+	r.sandbox(clone, "commit", "--allow-empty", "-qm", "later work")
+	next := prepareReviewForTest(t, r, "sandbox-work")
+	if len(next.Commits) != 1 || next.Commits[0].ID != next.Candidate || next.Candidate == candidate {
+		t.Fatalf("already approved comparisons shown again: %+v", next.Commits)
+	}
+	var moved strings.Builder
+	// Prepare two more reviews and move only the reviewed ref before applying.
+	same := prepareReviewForTest(t, r, "sandbox-work")
+	r.sandbox(clone, "reset", "-q", "--hard", candidate)
+	if err := applyReviewForTest(t.Context(), r, next, &moved); err != nil || !strings.Contains(moved.String(), "sandbox branch changed") {
+		t.Fatalf("apply after branch movement: %v, %s", err, &moved)
+	}
+	if err := applyReviewForTest(t.Context(), r, same, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexec ./hook-body\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(hook, 0700); err != nil {
-		t.Fatal(err)
-	}
-	status := r.sandbox(clone, "status", "--porcelain")
-	p := prepareReviewForTest(t, r, "main")
-	newBranch := prepareReviewForTest(t, r, "approved")
-	if string(p.Checkout) != r.project || len(newBranch.Checkout) != 0 {
-		t.Fatalf("wrong prepared checkout paths: main %q, approved %q", p.Checkout, newBranch.Checkout)
-	}
-	if p.Expected != r.base || p.Candidate != candidate || string(p.SandboxBranch) != "sandbox-work" ||
-		len(p.Commits) != 2 || p.Commits[0].ID != first || !p.LaunchInputs ||
-		!p.Commits[0].Changes[0].Review || !p.Commits[1].Changes[2].Review {
-		t.Fatalf("wrong checked review: %+v", p)
-	}
-	if want := []reviewprotocol.File{{Path: []byte("hook-body"), Status: "A"}, {Path: []byte("incoming"), Status: "A"}}; !reflect.DeepEqual(p.Files, want) {
-		t.Fatalf("wrong approval summary: %+v", p.Files)
-	}
-	if newBranch.Expected != "" || len(newBranch.Files) != 3 || string(newBranch.Files[2].Path) != "jailbox.conf" {
-		t.Fatalf("wrong new-branch summary: %+v", newBranch)
-	}
-	r.expectHostUnchanged()
-	if r.sandbox(clone, "status", "--porcelain") != status || r.run(r.project, "status", "--porcelain") != "" {
-		t.Fatal("preparation changed a checkout or index")
-	}
-	if _, err := os.Stat(filepath.Join(r.project, "hook-ran")); !os.IsNotExist(err) {
-		t.Fatal("preparation ran the host hook")
-	}
-
-	ctx := context.Background()
-	r.write(r.project, "tracked", "host edit")
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.FixCheckout, "unstaged")
-	r.run(r.project, "restore", "tracked")
-	for _, ignored := range []bool{false, true} {
-		if ignored {
-			if err := os.MkdirAll(filepath.Join(r.project, ".git", "info"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			r.write(r.project, ".git/info/exclude", "/incoming\n")
-		}
-		r.write(r.project, "incoming", "unapproved host file\n")
-		expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.FixCheckout, "incoming")
-		data, err := os.ReadFile(filepath.Join(r.project, "incoming"))
-		if err != nil || string(data) != "unapproved host file\n" {
-			t.Fatalf("host file changed: %s, %v", data, err)
-		}
-		if err := os.Remove(filepath.Join(r.project, "incoming")); err != nil {
-			t.Fatal(err)
+	for _, token := range []string{p.Token, next.Token, same.Token} {
+		if _, ok := readApproval(r.state.approvalsPath(), token, len(candidate)); !ok {
+			t.Errorf("approval %s did not survive another approval", token)
 		}
 	}
-	// Move the sandbox tip and replace its served snapshot. A retained review
-	// must survive both that and the absence of running sandbox SSH.
-	r.sandbox(clone, "reset", "-q", "--hard", r.base)
-	_ = prepareReviewForTest(t, r, "other")
-	var diagnostics strings.Builder
-	if err := applyReviewForTest(ctx, r, newBranch, &diagnostics); err != nil ||
-		!strings.Contains(diagnostics.String(), "sandbox branch changed") {
-		t.Fatalf("apply after moving sandbox ref: %v, %s", err, diagnostics.String())
-	}
-	if r.run(r.project, "rev-parse", "approved") != candidate || r.run(r.project, "rev-parse", "HEAD") != r.base {
-		t.Fatal("approval did not update exactly its target")
-	}
-	if err := os.Remove(r.sshConfig); err != nil {
-		t.Fatal(err)
-	}
-	if err := applyReviewForTest(ctx, r, p, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	when, err := os.ReadFile(filepath.Join(r.project, "hook-ran"))
-	if err != nil || string(when) != "approved contents\n" || r.run(r.project, "rev-parse", "HEAD") != candidate {
-		t.Fatalf("fast-forward did not run the approved hook against approved files: %v, %s", err, when)
-	}
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, "moved")
 }
 
 func TestHostReviewTrustAndOfflineRefresh(t *testing.T) {
@@ -178,7 +149,7 @@ func TestHostReviewTrustAndOfflineRefresh(t *testing.T) {
 	r.write(clone, "introduced", "not published")
 	r.sandbox(clone, "add", "introduced")
 	r.sandbox(clone, "commit", "-qm", "sandbox")
-	p := prepareReviewForTest(t, r, "approved")
+	p := prepareReviewForTest(t, r, "sandbox-work")
 	if len(p.Commits) != 1 || p.Commits[0].Parent != upstream {
 		t.Fatalf("review did not refresh upstream or excluded wrong history: %+v", p)
 	}
@@ -186,7 +157,7 @@ func TestHostReviewTrustAndOfflineRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	var diagnostics strings.Builder
-	offline, err := r.reviewProject().prepare(context.Background(), "offline", &diagnostics)
+	offline, err := r.reviewProject().prepare(context.Background(), "sandbox-work", &diagnostics)
 	if err != nil || !strings.Contains(diagnostics.String(), "using its last relay copy") || !reflect.DeepEqual(offline.Commits, p.Commits) {
 		t.Fatalf("offline review: %v, %s, %+v", err, diagnostics.String(), offline)
 	}
@@ -195,12 +166,12 @@ func TestHostReviewTrustAndOfflineRefresh(t *testing.T) {
 	}
 	// Remove the upstream-only base without trusting it via any host ref.
 	r.run(r.upstream, "update-ref", "refs/heads/main", r.base, upstream)
-	_ = prepareReviewForTest(t, r, "recheck")
-	expectReviewRefusal(t, applyReviewForTest(context.Background(), r, p, io.Discard), reviewprotocol.ReviewAgain, "no longer in trusted history")
+	_ = prepareReviewForTest(t, r, "sandbox-work")
+	expectReviewAgain(t, applyReviewForTest(context.Background(), r, p, io.Discard), "no longer trusted or approved")
 	// A real direct push updates the remote. Later review does not show
 	// already published commits as new, and the earlier token still works.
 	r.sandbox(clone, "push", "origin", "HEAD:refs/heads/work")
-	known := prepareReviewForTest(t, r, "trusted")
+	known := prepareReviewForTest(t, r, "sandbox-work")
 	if known.Candidate != p.Candidate || len(known.Commits) != 0 {
 		t.Fatalf("already published history reported as new: %+v", known)
 	}
@@ -209,72 +180,53 @@ func TestHostReviewTrustAndOfflineRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if r.upstreamRef(r.upstream, "refs/heads/approved") != "" || r.upstreamRef(r.upstream, "refs/heads/trusted") != "" {
+	if r.upstreamRef(r.upstream, "refs/heads/main") != r.base || r.upstreamRef(r.upstream, "refs/heads/work") != p.Candidate {
 		t.Fatal("review pushed to the remote")
 	}
 }
 
-func TestHostReviewLinkedCheckoutAndConcurrency(t *testing.T) {
+func TestHostReviewConcurrentPreparationsAndApprovalRetry(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
-	clone := r.state.ClonePath()
-	r.write(clone, "tracked", "new content")
-	r.sandbox(clone, "commit", "-qam", "new")
-	worktree := filepath.Join(r.root, "work tree")
-	r.run(r.project, "worktree", "add", "-qb", "destination", worktree)
-	results := make(chan reviewprotocol.Prepared, 2)
-	failed := make(chan error, 2)
+	r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "candidate")
+	type response struct {
+		prepared reviewprotocol.Prepared
+		err      error
+	}
+	responses := make(chan response, 2)
 	for range 2 {
 		go func() {
-			result, err := r.reviewProject().prepare(context.Background(), "destination", io.Discard)
-			results <- result
-			failed <- err
+			prepared, err := r.reviewProject().prepare(t.Context(), "sandbox-work", io.Discard)
+			responses <- response{prepared, err}
 		}()
 	}
-	first, second := <-results, <-results
+	first, second := <-responses, <-responses
+	if first.err != nil || second.err != nil || first.prepared.Token == second.prepared.Token {
+		t.Fatalf("concurrent preparations: %+v, %+v", first, second)
+	}
+	results := make(chan error, 2)
 	for range 2 {
-		if err := <-failed; err != nil {
+		go func() { results <- applyReviewForTest(t.Context(), r, first.prepared, io.Discard) }()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if first.Candidate != second.Candidate || first.Token == second.Token {
-		t.Fatal("concurrent prepares did not produce independent tokens for the same candidate")
+	if err := os.RemoveAll(r.state.retainedReviews()); err != nil {
+		t.Fatal(err)
 	}
-	if string(first.Checkout) != worktree || string(second.Checkout) != worktree {
-		t.Fatalf("wrong prepared linked checkout: %q and %q, want %q", first.Checkout, second.Checkout, worktree)
+	if err := applyReviewForTest(t.Context(), r, first.prepared, io.Discard); err != nil {
+		t.Fatalf("record alone did not allow the retry: %v", err)
 	}
-
-	moved := filepath.Join(r.root, "moved work tree")
-	r.run(r.project, "worktree", "move", worktree, moved)
-	worktree = moved
-	r.write(worktree, "tracked", "dirty")
-	expectReviewRefusal(t, applyReviewForTest(context.Background(), r, first, io.Discard), reviewprotocol.FixCheckout, "moved work tree")
-	r.run(worktree, "restore", "tracked")
-	for _, p := range []reviewprotocol.Prepared{first, second} {
-		go func() { failed <- applyReviewForTest(context.Background(), r, p, io.Discard) }()
-	}
-	a, b := <-failed, <-failed
-	if a != nil {
-		a, b = b, a
-	}
-	if a != nil {
-		t.Fatalf("no apply succeeded: %v / %v", a, b)
-	}
-	expectReviewRefusal(t, b, reviewprotocol.ReviewAgain, "moved")
-	if r.run(worktree, "rev-parse", "HEAD") != first.Candidate ||
-		r.run(r.project, "rev-parse", "HEAD") != r.base || r.run(worktree, "status", "--porcelain") != "" {
-		t.Fatal("wrong worktree was updated")
-	}
-
-	r.sandbox(r.project, "commit", "--allow-empty", "-qm", "different descendant")
-	diverged := prepareReviewForTest(t, r, "main")
-	expectReviewRefusal(t, applyReviewForTest(context.Background(), r, diverged, io.Discard), reviewprotocol.MergeByHand, "does not fast-forward")
+	expectReviewAgain(t, applyReviewForTest(t.Context(), r, second.prepared, io.Discard), "unavailable")
+	r.expectHostUnchanged()
 }
 
 func TestHostReviewRetentionExpiryAndDamage(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
 	clone := r.state.ClonePath()
 	r.sandbox(clone, "commit", "--allow-empty", "-qm", "review candidate")
-	p := prepareReviewForTest(t, r, "destination")
+	p := prepareReviewForTest(t, r, "sandbox-work")
 	ctx := context.Background()
 	m, err := r.state.readManifest()
 	if err != nil {
@@ -282,7 +234,7 @@ func TestHostReviewRetentionExpiryAndDamage(t *testing.T) {
 	}
 	repo := r.state.retainedReviews()
 	preparedAt := time.Now().Add(-reviewLifetime)
-	old, err := saveReview(ctx, r.git, repo, p, []string{r.base}, preparedAt)
+	old, err := saveReview(ctx, r.git, repo, p, reviewSelection{Policy: m.policy().Identity(), Comparisons: []reviewComparison{{p.Candidate, r.base}}}, preparedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,21 +242,21 @@ func TestHostReviewRetentionExpiryAndDamage(t *testing.T) {
 	if err := r.state.pruneReviews(ctx, m, preparedAt.Add(reviewLifetime), io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadReview(ctx, r.git, repo, string(p.Branch), p.Candidate, p.Expected, old); err != nil {
+	if _, err := loadReview(ctx, r.git, repo, string(p.Branch), p.Candidate, old); err != nil {
 		t.Fatalf("exactly seven days should still be retained: %v", err)
 	}
 	if err := r.state.pruneReviews(ctx, m, preparedAt.Add(reviewLifetime+time.Nanosecond), io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, "unavailable")
+	expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), "unavailable")
 
-	p = prepareReviewForTest(t, r, "destination")
+	p = prepareReviewForTest(t, r, "sandbox-work")
 	_, tag, _ := parseReviewToken(p.Token, len(p.Candidate))
 	if err := os.Remove(filepath.Join(repo, "objects", tag[:2], tag[2:])); err != nil {
 		t.Fatal(err)
 	}
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, "damaged")
-	recovered := prepareReviewForTest(t, r, "destination")
+	expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), "damaged")
+	recovered := prepareReviewForTest(t, r, "sandbox-work")
 	if err := applyReviewForTest(ctx, r, recovered, io.Discard); err != nil {
 		t.Fatalf("fresh review after damaged candidate record: %v", err)
 	}
@@ -318,11 +270,11 @@ func TestHostReviewRenderingUsesSelectedMergeComparison(t *testing.T) {
 	candidate := f.commit(map[string]string{"locked": "new", "policy": "left", "source": "new"}, left, right)
 	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"locked"}, Review: []string{"policy"}}
 	ctx := context.Background()
-	result, err := CheckHistory(ctx, f.git, f.repo, candidate, []string{left, right}, policy, ReviewFetch)
+	result, err := CheckHistory(ctx, f.git, f.repo, candidate, []string{left, right}, policy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := reviewprotocol.Prepared{Candidate: candidate, Expected: left}
+	p := reviewprotocol.Prepared{Candidate: candidate}
 	if err := describeReview(ctx, f.git, f.repo, policy, result, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -335,124 +287,41 @@ func TestHostReviewRenderingUsesSelectedMergeComparison(t *testing.T) {
 		changes[1].Review || !bytes.Equal(changes[1].Path, []byte("source")) {
 		t.Fatalf("review and full views diverged from selected parent: %+v", changes)
 	}
-	if len(p.Files) != 2 || string(p.Files[0].Path) != "locked" {
-		t.Fatalf("approval summary omitted trusted changes: %+v", p.Files)
+	if len(p.Files) != 2 || string(p.Files[0].Path) != "policy" {
+		t.Fatalf("approval summary differs from the chosen comparison: %+v", p.Files)
 	}
 }
 
 func TestHostReviewStoppedDetachedAndProtected(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
 	clone := r.state.ClonePath()
-	ctx := context.Background()
-	refused := func(cause string) {
+	ctx := t.Context()
+	refused := func(branch, cause string) {
 		t.Helper()
-		_, err := r.reviewProject().prepare(ctx, "main", io.Discard)
+		_, err := r.reviewProject().prepare(ctx, branch, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), cause) {
 			t.Fatalf("expected %q: %v", cause, err)
 		}
 	}
 	r.sandbox(clone, "checkout", "-q", "--detach")
-	refused("detached HEAD")
+	refused("", "detached HEAD")
+	refused("absent", "does not exist")
+	if p := prepareReviewForTest(t, r, "sandbox-work"); string(p.Branch) != "sandbox-work" || p.Candidate != r.base {
+		t.Fatalf("named branch from detached HEAD: %+v", p)
+	}
 	r.sandbox(clone, "switch", "-q", "sandbox-work")
 	r.write(clone, "protected", "unapproved")
 	r.sandbox(clone, "commit", "-qam", "locked")
-	refused("read-only")
+	refused("", "read-only")
 	if err := os.Remove(r.sshConfig); err != nil {
 		t.Fatal(err)
 	}
-	refused("stopped")
-}
-
-func TestHostReviewExpectedRefIsEnforcedByGit(t *testing.T) {
-	r := startReviewFixture(t, ModeHold, false)
-	r.run(r.project, "branch", "target", r.base)
-	r.sandbox(r.project, "commit", "--allow-empty", "-qm", "different host commit")
-	moved := r.run(r.project, "rev-parse", "HEAD")
-	clone := r.state.ClonePath()
-	r.sandbox(clone, "commit", "--allow-empty", "-qm", "approved sandbox commit")
-	p := prepareReviewForTest(t, r, "target")
-	// Move target just as Git starts the expected-old-value transaction.
-	m, err := r.state.readManifest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapper := filepath.Join(r.root, "git")
-	script := fmt.Sprintf(`#!/bin/sh
-if [ "$1 $2 $3" = '--no-replace-objects update-ref --no-deref' ]; then
-  '%s' update-ref refs/heads/target %s || exit 1
-fi
-exec '%s' "$@"
-`, r.git, moved, r.git)
-	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	m.Git = []byte(wrapper)
-	if err := r.state.writeManifest(m); err != nil {
-		t.Fatal(err)
-	}
-	expectReviewRefusal(t, applyReviewForTest(context.Background(), r, p, io.Discard), reviewprotocol.ReviewAgain, "moved")
-	if got := r.run(r.project, "rev-parse", "target"); got != moved {
-		t.Fatalf("concurrent host update was overwritten: %s", got)
-	}
-}
-
-func TestHostReviewApplyOverridesMergeMode(t *testing.T) {
-	for _, tc := range []struct {
-		name, key, value string
-	}{
-		{"squash", "branch.topic=review.mergeOptions", "--squash"},
-		{"strategy", "pull.twohead", "ours"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := startReviewFixture(t, ModeHold, false)
-			r.run(r.project, "switch", "-qc", "topic=review")
-			r.run(r.project, "config", tc.key, tc.value)
-			clone := r.state.ClonePath()
-			r.write(clone, "tracked", "reviewed contents")
-			r.sandbox(clone, "commit", "-qam", "candidate")
-			p := prepareReviewForTest(t, r, "topic=review")
-			if err := applyReviewForTest(t.Context(), r, p, io.Discard); err != nil {
-				t.Fatal(err)
-			}
-			if head := r.run(r.project, "rev-parse", "HEAD"); head != p.Candidate {
-				t.Fatalf("applied %s, want %s", head, p.Candidate)
-			}
-			if status := r.run(r.project, "status", "--porcelain"); status != "" {
-				t.Fatalf("approval left a dirty checkout: %s", status)
-			}
-		})
-	}
-}
-
-func TestHostReviewApplyVerifiesMergedRef(t *testing.T) {
-	r := startReviewFixture(t, ModeHold, false)
-	r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "candidate")
-	p := prepareReviewForTest(t, r, "main")
-
-	// Git still reports a successful merge if its post-merge hook moves
-	// the branch back to the original commit.
-	hook := filepath.Join(r.project, ".git", "hooks", "post-merge")
-	if err := os.MkdirAll(filepath.Dir(hook), 0700); err != nil {
-		t.Fatal(err)
-	}
-	script := "#!/bin/sh\nexec git update-ref refs/heads/main " + p.Expected + "\n"
-	if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(hook, 0700); err != nil {
-		t.Fatal(err)
-	}
-	err := applyReviewForTest(t.Context(), r, p, io.Discard)
-	var refusal reviewRefusal
-	if err == nil || !strings.Contains(err.Error(), "host branch \"main\" did not advance to "+p.Candidate) || errors.As(err, &refusal) {
-		t.Fatalf("expected a plain failure after the merge hook changed the ref: %v", err)
-	}
-	r.expectHostUnchanged()
+	refused("sandbox-work", "stopped")
 }
 
 func TestHostReviewInterruptedRefreshPreservesCompletedCopy(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, true)
-	base := prepareReviewForTest(t, r, "baseline")
+	base := prepareReviewForTest(t, r, "sandbox-work")
 	mirror, err := r.state.CachePath(MirrorCache, "origin")
 	if err != nil {
 		t.Fatal(err)
@@ -482,7 +351,7 @@ func TestHostReviewInterruptedRefreshPreservesCompletedCopy(t *testing.T) {
 	defer interrupt()
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.reviewProject().prepare(opCtx, "interrupted", io.Discard)
+		_, err := r.reviewProject().prepare(opCtx, "sandbox-work", io.Discard)
 		done <- err
 	}()
 	for {
@@ -516,7 +385,7 @@ func TestHostReviewInterruptedRefreshPreservesCompletedCopy(t *testing.T) {
 		t.Fatalf("interrupted refresh changed completed view: %+v, %v", after, err)
 	}
 	release()
-	next := prepareReviewForTest(t, r, "next")
+	next := prepareReviewForTest(t, r, "sandbox-work")
 	if base.Candidate != next.Candidate {
 		t.Fatal("interruption changed the sandbox branch")
 	}
@@ -527,7 +396,7 @@ func TestHostReviewRetainedObjectsSurviveReviewCacheRecovery(t *testing.T) {
 	clone := r.state.ClonePath()
 	r.write(clone, "tracked", "candidate to retain")
 	r.sandbox(clone, "commit", "-qam", "candidate")
-	p := prepareReviewForTest(t, r, "destination")
+	p := prepareReviewForTest(t, r, "sandbox-work")
 	r.sandbox(clone, "reset", "-q", "--hard", r.base)
 	ctx := context.Background()
 	m, err := r.state.readManifest()
@@ -539,15 +408,15 @@ func TestHostReviewRetainedObjectsSurviveReviewCacheRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	serve := prepareReviewForTest(t, r, "another")
+	serve := prepareReviewForTest(t, r, "sandbox-work")
 	if serve.Candidate != r.base {
-		t.Fatal("later preparation did not replace the served snapshot")
+		t.Fatal("later preparation selected the wrong candidate")
 	}
 	served, _ := r.state.CachePath(ServedCache, "")
 	hold := r.state.retainedReviews()
 	r.run(hold, "gc", "--prune=now")
-	if refs, err := branchTips(ctx, r.git, served); err != nil || len(refs) == 0 {
-		t.Fatalf("served state contains non-branch retention refs: %+v %v", refs, err)
+	if refs, err := branchTips(ctx, r.git, served); err != nil || len(refs) != 0 {
+		t.Fatalf("preparation published refs to the review remote: %+v %v", refs, err)
 	}
 	if err := applyReviewForTest(ctx, r, p, io.Discard); err != nil {
 		t.Fatalf("cache recovery lost retained candidate: %v", err)
@@ -561,11 +430,11 @@ func TestHostReviewBatchesAndPrioritizesRequiredContents(t *testing.T) {
 	base := f.commit(map[string]string{"required": "base"})
 	candidate := f.commit(map[string]string{"required": "protected", "asset": large, "ordinary": "small"}, base)
 	policy := pathpolicy.PathPolicy{RootWritable: true, Review: []string{"required"}}
-	checked, err := CheckHistory(ctx, f.git, f.repo, candidate, []string{base}, policy, ReviewFetch)
+	checked, err := CheckHistory(ctx, f.git, f.repo, candidate, []string{base}, policy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := reviewprotocol.Prepared{Candidate: candidate, Expected: base}
+	p := reviewprotocol.Prepared{Candidate: candidate}
 	if err := describeReview(ctx, f.git, f.repo, policy, checked, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +459,7 @@ func TestHostReviewBatchesAndPrioritizesRequiredContents(t *testing.T) {
 	}
 
 	policy.Review = append(policy.Review, "asset")
-	checked, err = CheckHistory(ctx, f.git, f.repo, candidate, []string{base}, policy, ReviewFetch)
+	checked, err = CheckHistory(ctx, f.git, f.repo, candidate, []string{base}, policy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,30 +500,44 @@ func TestHostReviewBatchesMoreThan4096Blobs(t *testing.T) {
 
 func TestHostReviewRecoversDamagedRetentionStorage(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
-	p := prepareReviewForTest(t, r, "first")
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.ReviewPaths = toBytes([]string{"tracked"}) })
+	clone := r.state.ClonePath()
+	r.write(clone, "tracked", "requires approval")
+	r.sandbox(clone, "commit", "-qam", "review")
+	ctx := t.Context()
+	approved := prepareReviewForTest(t, r, "sandbox-work")
+	if err := applyReviewForTest(ctx, r, approved, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(clone, "commit", "--allow-empty", "-qm", "later work")
+	pending := prepareReviewForTest(t, r, "sandbox-work")
 	if err := os.Remove(filepath.Join(r.state.retainedReviews(), "HEAD")); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, "unavailable")
+	expectReviewAgain(t, applyReviewForTest(ctx, r, pending, io.Discard), "unavailable")
 	var diagnostics strings.Builder
-	recovered, err := r.reviewProject().prepare(ctx, "second", &diagnostics)
+	recovered, err := r.reviewProject().prepare(ctx, "sandbox-work", &diagnostics)
 	if err != nil || !strings.Contains(diagnostics.String(), "pending approvals were discarded") {
-		t.Fatalf("damaged storage recovery: %v, %s", err, diagnostics.String())
+		t.Fatalf("damaged storage recovery: %v, %s", err, &diagnostics)
 	}
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, "unavailable")
-	if err := applyReviewForTest(ctx, r, recovered, io.Discard); err != nil {
-		t.Fatal(err)
+	if len(recovered.Commits) != 1 || recovered.Commits[0].ID != pending.Candidate {
+		t.Fatalf("retention recovery lost the earlier approval: %+v", recovered.Commits)
+	}
+	expectReviewAgain(t, applyReviewForTest(ctx, r, pending, io.Discard), "unavailable")
+	for _, review := range []reviewprotocol.Prepared{approved, recovered} {
+		if err := applyReviewForTest(ctx, r, review, io.Discard); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
 func TestHostReviewIgnoresMalformedRetentionRef(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
-	p := prepareReviewForTest(t, r, "first")
+	p := prepareReviewForTest(t, r, "sandbox-work")
 	r.run(r.state.retainedReviews(), "update-ref", retainedRefPrefix+"malformed", p.Candidate)
 	var diagnostics strings.Builder
 	ctx := context.Background()
-	recovered, err := r.reviewProject().prepare(ctx, "second", &diagnostics)
+	recovered, err := r.reviewProject().prepare(ctx, "sandbox-work", &diagnostics)
 	if err != nil || !strings.Contains(diagnostics.String(), "ignored a malformed retained review reference") {
 		t.Fatalf("malformed retention reference: %v, %s", err, diagnostics.String())
 	}
@@ -667,7 +550,7 @@ func TestHostReviewIgnoresMalformedRetentionRef(t *testing.T) {
 
 func TestHostReviewRefusesRelayOffRelaunchBeforeGit(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
-	p := prepareReviewForTest(t, r, "target")
+	p := prepareReviewForTest(t, r, "sandbox-work")
 	m, err := r.state.readManifest()
 	if err != nil {
 		t.Fatal(err)
@@ -686,13 +569,106 @@ func TestHostReviewRefusesRelayOffRelaunchBeforeGit(t *testing.T) {
 	// A relay-off launch rotates the SSH key without publishing a manifest.
 	r.write(filepath.Dir(r.sshConfig), "key.pub", "different live generation")
 	ctx := context.Background()
-	_, err = r.reviewProject().prepare(ctx, "target", io.Discard)
+	_, err = r.reviewProject().prepare(ctx, "sandbox-work", io.Discard)
 	if !errors.Is(err, errReviewRelayInactive) {
 		t.Fatalf("prepare after relay-off launch: %v", err)
 	}
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, "without the recorded Git relay")
+	expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), "without the recorded Git relay")
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("review ran Git without a matching relay: %v", err)
+	}
+	r.expectHostUnchanged()
+}
+
+func TestHostReviewApplyAfterStopDrainsBeforeDirectMount(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	r.write(clone, "tracked", "reviewed change\n")
+	r.sandbox(clone, "commit", "-qam", "candidate")
+	p := prepareReviewForTest(t, r, "sandbox-work")
+
+	key := filepath.Join(filepath.Dir(r.sshConfig), "key.pub")
+	for _, path := range []string{key, r.sshConfig} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gate := filepath.Join(r.root, "hold-host-history")
+	ready, release := gateScript(t, r, gate, `exec "$RELAY_TEST_HOST_GIT" "$@"`)
+	t.Setenv("RELAY_TEST_HOST_GIT", r.git)
+	t.Setenv("RELAY_TEST_HOST_GIT_GATE", gate)
+	t.Setenv("RELAY_TEST_HOST_PROJECT", r.project)
+	wrapper := filepath.Join(r.root, "review-git")
+	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+if [ "$PWD" = "$RELAY_TEST_HOST_PROJECT" ] && [ "${2-}" = for-each-ref ]; then
+    exec "$RELAY_TEST_HOST_GIT_GATE" "$@"
+fi
+exec "$RELAY_TEST_HOST_GIT" "$@"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.Git = []byte(wrapper) })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	done := make(chan struct{})
+	var applyErr error
+	go func() {
+		defer close(done)
+		applyErr = applyReviewForTest(ctx, r, p, io.Discard)
+	}()
+	defer func() {
+		release()
+		cancel()
+		<-done
+	}()
+
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+			t.Fatalf("apply ended before reading host history: %v", applyErr)
+		case <-ctx.Done():
+			t.Fatal("apply after stop did not reach Git's host history read")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+
+	// A direct-mount launch publishes fresh credentials, then waits for
+	// existing admissions to finish before mounting the host checkout.
+	r.write(filepath.Dir(key), "key.pub", "new direct-mount generation")
+	r.write(filepath.Dir(r.sshConfig), filepath.Base(r.sshConfig), "Host direct\n")
+	blocked, cancelWait := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancelWait()
+	if err := Quiesce(blocked, r.state.root, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("quiesce did not wait for the in-flight host Git read: %v", err)
+	}
+
+	refuse, cancelRefuse := context.WithTimeout(ctx, time.Second)
+	defer cancelRefuse()
+	expectReviewAgain(t, applyReviewForTest(refuse, r, p, io.Discard), "without the recorded Git relay")
+	if _, err := r.reviewProject().prepare(refuse, "sandbox-work", io.Discard); !errors.Is(err, errReviewRelayInactive) {
+		t.Fatalf("prepare under the new direct-mount generation: %v", err)
+	}
+
+	release()
+	select {
+	case <-done:
+		if applyErr != nil {
+			t.Fatal(applyErr)
+		}
+	case <-ctx.Done():
+		t.Fatal("apply did not finish after the Git read returned")
+	}
+	if err := Quiesce(ctx, r.state.root, io.Discard); err != nil {
+		t.Fatalf("launch could not drain the finished apply: %v", err)
+	}
+	if err := applyReviewForTest(ctx, r, p, io.Discard); err != nil {
+		t.Fatalf("the completed record did not allow a retry: %v", err)
 	}
 	r.expectHostUnchanged()
 }
@@ -711,7 +687,7 @@ func TestHostReviewRefusesAfterRemoveReview(t *testing.T) {
 	if _, err := r.reviewProject().prepare(ctx, "main", io.Discard); !errors.Is(err, errNoLaunchManifest) {
 		t.Fatalf("prepare after removal: %v", err)
 	}
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, errNoLaunchManifest.Error())
+	expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), errNoLaunchManifest.Error())
 	r.expectHostUnchanged()
 }
 
@@ -730,9 +706,7 @@ func TestHostReviewAppliesAfterRegistrationRollback(t *testing.T) {
 	if err := applyReviewForTest(ctx, r, p, io.Discard); err != nil {
 		t.Fatalf("apply after rolling back review remote registration: %v", err)
 	}
-	if got := r.run(r.project, "rev-parse", "HEAD"); got != p.Candidate {
-		t.Fatalf("applied %s, want %s", got, p.Candidate)
-	}
+	r.expectHostUnchanged()
 }
 
 func TestWorktreeProjectIDMatchesLaunch(t *testing.T) {
@@ -765,7 +739,7 @@ func TestHostReviewRefusesRelayOffWorktree(t *testing.T) {
 				updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.Project = []byte(linked) })
 			}
 			r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "candidate")
-			p := prepareReviewForTest(t, r, "destination")
+			p := prepareReviewForTest(t, r, "sandbox-work")
 			ctx := context.Background()
 			projectState := filepath.Join(r.stateHome, "jailbox", "projects", worktreeProjectID(peer))
 			generation := filepath.Join(projectState, "ssh-generation")
@@ -790,10 +764,10 @@ func TestHostReviewRefusesRelayOffWorktree(t *testing.T) {
 				}
 			}
 			cause := fmt.Sprintf("worktree %q has a sandbox running without the Git relay; stop that sandbox first", peer)
-			if _, err := r.reviewProject().prepare(ctx, "destination", io.Discard); err == nil || err.Error() != cause {
+			if _, err := r.reviewProject().prepare(ctx, "sandbox-work", io.Discard); err == nil || err.Error() != cause {
 				t.Fatalf("prepare under another worktree's direct mount: %v", err)
 			}
-			expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, cause)
+			expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), cause)
 			if got := r.run(linked, "rev-parse", "HEAD"); got != r.base {
 				t.Fatalf("refusal moved the target to %s", got)
 			}
@@ -801,14 +775,14 @@ func TestHostReviewRefusesRelayOffWorktree(t *testing.T) {
 				t.Fatal(err)
 			}
 			cause = fmt.Sprintf("could not determine sandbox state for worktree %q", peer)
-			expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, cause)
+			expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), cause)
 			if !fromLinked {
 				moved := linked + "-moved"
 				if err := os.Rename(linked, moved); err != nil {
 					t.Fatal(err)
 				}
 				cause = fmt.Sprintf("could not resolve worktree %q", linked)
-				_, prepareErr := r.reviewProject().prepare(ctx, "destination", io.Discard)
+				_, prepareErr := r.reviewProject().prepare(ctx, "sandbox-work", io.Discard)
 				if err := os.Rename(moved, linked); err != nil {
 					t.Fatal(err)
 				}
@@ -831,7 +805,7 @@ func TestHostReviewRefusesWorktreeInsideRelayState(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
 	r.run(r.project, "branch", "destination")
 	r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "candidate")
-	p := prepareReviewForTest(t, r, "destination")
+	p := prepareReviewForTest(t, r, "sandbox-work")
 	worktree := filepath.Join(r.state.ClonePath(), "linked checkout")
 	r.run(r.project, "worktree", "add", "-q", worktree, "destination")
 
@@ -840,100 +814,10 @@ func TestHostReviewRefusesWorktreeInsideRelayState(t *testing.T) {
 	if _, err := r.reviewProject().prepare(ctx, "main", io.Discard); err == nil || !strings.Contains(err.Error(), cause) {
 		t.Fatalf("prepare with a worktree inside the sandbox clone: %v", err)
 	}
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, cause)
-	if _, err := r.state.checkoutForReview(ctx, r.git, r.project, "refs/heads/destination"); err == nil ||
-		!strings.Contains(err.Error(), cause) {
-		t.Fatalf("selecting a destination worktree inside the sandbox clone: %v", err)
+	expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), cause)
+	if got := r.run(r.project, "rev-parse", "destination"); got != r.base {
+		t.Fatalf("refusal moved the host branch to %s", got)
 	}
-	if got := r.run(r.project, "rev-parse", "destination"); got != p.Expected {
-		t.Fatalf("refusal moved the target to %s", got)
-	}
-}
-
-func TestHostReviewRefusesIndexFlags(t *testing.T) {
-	r := startReviewFixture(t, ModeHold, false)
-	clone := r.state.ClonePath()
-	r.write(clone, "added", "approved contents")
-	r.sandbox(clone, "add", "added")
-	r.sandbox(clone, "commit", "-qm", "candidate")
-	p := prepareReviewForTest(t, r, "main")
-	ctx := context.Background()
-	for _, flag := range []string{"assume-unchanged", "skip-worktree"} {
-		r.run(r.project, "update-index", "--"+flag, "--", "tracked")
-		r.write(r.project, "tracked", "local edit")
-		if got := r.run(r.project, "status", "--porcelain"); got != "" {
-			t.Fatalf("fixture should hide the edit from Git status: %s", got)
-		}
-		err := applyReviewForTest(ctx, r, p, io.Discard)
-		expectReviewRefusal(t, err, reviewprotocol.FixCheckout, fmt.Sprintf("%s set on \"tracked\"", flag))
-		expectReviewRefusal(t, err, reviewprotocol.FixCheckout, "git update-index --no-"+flag)
-		r.expectHostUnchanged()
-		r.run(r.project, "update-index", "--no-"+flag, "--", "tracked")
-		r.run(r.project, "restore", "tracked")
-	}
-	if err := applyReviewForTest(ctx, r, p, io.Discard); err != nil {
-		t.Fatalf("apply after clearing flags and restoring the edit: %v", err)
-	}
-}
-
-func TestHostReviewCancellationBeforeWorktreeUpdate(t *testing.T) {
-	r := startReviewFixture(t, ModeHold, false)
-	clone := r.state.ClonePath()
-	r.write(clone, "tracked", "approved content")
-	r.sandbox(clone, "commit", "-qam", "candidate")
-	p := prepareReviewForTest(t, r, "main")
-	index := filepath.Join(r.project, ".git", "index")
-	file := filepath.Join(r.project, "tracked")
-	read := func(path string) []byte {
-		t.Helper()
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
-	indexBefore, fileBefore := read(index), read(file)
-	ctx, done, _, cancel := pauseReviewBeforeWorktreeUpdate(t, r, p)
-	cancel()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("apply did not report cancellation: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("cancelled apply did not finish")
-	}
-	r.expectHostUnchanged()
-	if !bytes.Equal(read(index), indexBefore) || !bytes.Equal(read(file), fileBefore) {
-		t.Fatal("cancellation changed the host index or working file")
-	}
-}
-
-func TestHostReviewRechecksBasesBeforeWorktreeUpdate(t *testing.T) {
-	r := startReviewFixture(t, ModeHold, true)
-	clone := r.state.ClonePath()
-	upstream := r.advance(r.upstream, "main", "trusted upstream")
-	r.run(clone, "fetch", r.upstream, "main")
-	r.sandbox(clone, "reset", "-q", "--hard", upstream)
-	r.sandbox(clone, "commit", "--allow-empty", "-qm", "candidate")
-	p := prepareReviewForTest(t, r, "main")
-	ctx, done, release, _ := pauseReviewBeforeWorktreeUpdate(t, r, p)
-	r.run(r.upstream, "update-ref", "refs/heads/main", r.base, upstream)
-	m, err := r.state.readManifest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.state.refreshReviewMirrors(ctx, m, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	release()
-	select {
-	case err := <-done:
-		expectReviewRefusal(t, err, reviewprotocol.ReviewAgain, "no longer in trusted history")
-	case <-ctx.Done():
-		t.Fatal("apply did not finish after the mirror refresh")
-	}
-	r.expectHostUnchanged()
 }
 
 func updateReviewTestManifest(t *testing.T, r relayFixture, update func(*LaunchManifest)) {
@@ -948,107 +832,200 @@ func updateReviewTestManifest(t *testing.T, r relayFixture, update func(*LaunchM
 	}
 }
 
-// Pause an already-approved candidate at the checked-out branch's status
-// check. The caller can cancel apply or change trust before letting it merge.
-func pauseReviewBeforeWorktreeUpdate(t *testing.T, r relayFixture, p reviewprotocol.Prepared) (context.Context, <-chan error, func(), context.CancelFunc) {
-	t.Helper()
-	gate := filepath.Join(r.root, "status-gate")
-	ready, release := gateScript(t, r, gate, fmt.Sprintf("exec '%s' \"$@\"", r.git))
-	wrapper := filepath.Join(r.root, "git")
-	script := fmt.Sprintf(`#!/bin/sh
-if [ "$1" = --no-optional-locks ] && [ "$4" = status ]; then
-  exec '%s' "$@"
-fi
-exec '%s' "$@"
-`, gate, r.git)
-	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+func TestApprovalPublicationAcrossEndpoints(t *testing.T) {
+	r := startReviewFixture(t, ModeDirect, true)
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.ReviewPaths = toBytes([]string{"review"}) })
+	clone := r.state.ClonePath()
+	r.write(clone, "review", "first review")
+	r.sandbox(clone, "add", "review")
+	r.sandbox(clone, "commit", "-qm", "review-required change")
+	required := r.sandbox(clone, "rev-parse", "HEAD")
+	r.write(clone, "ordinary", "next change")
+	r.sandbox(clone, "add", "ordinary")
+	r.sandbox(clone, "commit", "-qm", "writable child")
+	candidate := r.sandbox(clone, "rev-parse", "HEAD")
+	ref := "refs/heads/sandbox-work"
+	check := func(reason string) {
+		t.Helper()
+		for _, remote := range []string{"jailbox-check", "origin"} {
+			out, err := r.try(clone, "push", "--porcelain", remote, "HEAD:"+ref)
+			if reason == "" {
+				if err != nil {
+					t.Fatalf("%s refused %s: %s", remote, candidate, out)
+				}
+			} else {
+				r.expectRefused(out, err, reason)
+				if remote == "jailbox-check" && reason == "review-required path" && !strings.Contains(out, "("+forwardproto.CheckNeedsApproval) {
+					t.Fatalf("approval-only check lacks its protocol result: %s", out)
+				}
+			}
+		}
+	}
+	fetch := func(reason string) {
+		t.Helper()
+		cmd := gitCommand(t.Context(), r.git, r.project, "jailbox", "fetch", "--prune", "jailbox")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("review fetch failed: %v: %s", err, out)
+		}
+		got := r.upstreamRef(r.project, "refs/remotes/jailbox/sandbox-work")
+		if reason == "" {
+			if got != candidate {
+				t.Fatalf("fetch did not deliver %s: %s", candidate, out)
+			}
+		} else {
+			for _, part := range []string{`not serving branch "sandbox-work"`, required, reason + ` "review"`} {
+				if got != "" || !bytes.Contains(out, []byte(part)) {
+					t.Fatalf("fetch did not withhold the branch and report %q: %s", part, out)
+				}
+			}
+		}
+	}
+
+	check("review-required path")
+	fetch("review-required path")
+	p := prepareReviewForTest(t, r, "sandbox-work")
+	if p.Candidate != candidate || len(p.Commits) != 2 {
+		t.Fatalf("withheld history could not be reviewed: %+v", p)
+	}
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.ReadOnly = toBytes([]string{"protected", "unrelated"}) })
+	expectReviewAgain(t, applyReviewForTest(t.Context(), r, p, io.Discard), "path policy has changed")
+	expectMissing(t, filepath.Join(r.state.approvalsPath(), p.Token))
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) {
+		m.ReadOnly = toBytes([]string{"protected"})
+		m.Allow.Delete = true // An unrelated launch setting changed.
+	})
+	if err := applyReviewForTest(t.Context(), r, p, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.Git = []byte(wrapper) })
-	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
-	t.Cleanup(stop)
-	t.Cleanup(release)
-	opCtx, cancel := context.WithCancel(ctx)
-	t.Cleanup(cancel)
-	done := make(chan error, 1)
-	go func() { done <- applyReviewForTest(opCtx, r, p, io.Discard) }()
-	for {
-		if _, err := os.Stat(ready); err == nil {
-			return ctx, done, release, cancel
+
+	// A stopped fetch can deliver a previously withheld candidate, from
+	// private incoming objects retained by preparation.
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	fetch("")
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.ReadOnly = toBytes([]string{"protected", "unrelated"}) })
+	check("review-required path")
+	fetch("review-required path")
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.ReadOnly = toBytes([]string{"protected"}) })
+	fetch("")
+	for _, hidden := range []bool{false, true} {
+		r.relaunch(ModeDirect, false, PushAllow{})
+		reason := "read-only path"
+		updateReviewTestManifest(t, r, func(m *LaunchManifest) {
+			m.ReviewPaths = toBytes([]string{"review"})
+			if hidden {
+				m.Hidden = toBytes([]string{"review"})
+			} else {
+				m.ReadOnly = toBytes([]string{"protected", "review"})
+			}
+		})
+		if hidden {
+			reason = "hidden path"
 		}
-		select {
-		case err := <-done:
-			t.Fatalf("apply ended before the worktree check: %v", err)
-		case <-ctx.Done():
-			t.Fatal("apply did not reach the worktree check")
-		case <-time.After(20 * time.Millisecond):
-		}
+		check(reason)
+		fetch(reason)
+	}
+
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) {
+		m.ReadOnly, m.Hidden = toBytes([]string{"protected"}), nil
+	})
+	fetch("")
+	path := filepath.Join(r.state.approvalsPath(), p.Token)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	check("review-required path")
+	// Even a branch we have already served is withheld while stopped when
+	// its approval cannot be read.
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	fetch("review-required path")
+	if err := writePrivateFile(r.state.approvalsPath(), p.Token, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fetch("review-required path")
+	if err := writePrivateFile(r.state.approvalsPath(), p.Token, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	fetch("")
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	if got := r.upstreamRef(r.upstream, ref); got != candidate {
+		t.Fatalf("direct push delivered %s, want %s", got, candidate)
 	}
 }
 
-func TestHostReviewApplyAfterStopDrainsBeforeDirectMount(t *testing.T) {
-	r := startReviewFixture(t, ModeHold, false)
+func TestApprovedTipDoesNotTrustItsBase(t *testing.T) {
+	r := startReviewFixture(t, ModeDirect, true)
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.ReviewPaths = toBytes([]string{"tracked", "review"}) })
 	clone := r.state.ClonePath()
-	r.write(clone, "tracked", "approved checkout\n")
-	r.sandbox(clone, "commit", "-qam", "candidate")
-	p := prepareReviewForTest(t, r, "main")
-
-	key := filepath.Join(filepath.Dir(r.sshConfig), "key.pub")
-	for _, path := range []string{key, r.sshConfig} {
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
+	base := r.advance(r.upstream, "main", "review-required but trusted upstream contents")
+	r.sandbox(clone, "fetch", "origin")
+	r.sandbox(clone, "reset", "--hard", base)
+	r.write(clone, "review", "requires review")
+	r.sandbox(clone, "add", "review")
+	r.sandbox(clone, "commit", "-qm", "needs approval")
+	p := prepareReviewForTest(t, r, "sandbox-work")
+	pending := prepareReviewForTest(t, r, "sandbox-work")
+	if len(p.Commits) != 1 || p.Commits[0].Parent != base {
+		t.Fatalf("upstream base was not trusted: %+v", p)
 	}
-	hook := filepath.Join(r.project, ".git", "hooks", "post-merge")
-	if err := os.MkdirAll(filepath.Dir(hook), 0700); err != nil {
+	if err := applyReviewForTest(t.Context(), r, p, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	ready, release := gateScript(t, r, hook, ":")
-	defer release()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- applyReviewForTest(ctx, r, p, io.Discard) }()
-	for {
-		if _, err := os.Stat(ready); err == nil {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("apply ended before the approved hook started: %v", err)
-		case <-ctx.Done():
-			t.Fatal("apply after stop did not reach the approved hook")
-		case <-time.After(20 * time.Millisecond):
-		}
+	r.run(r.upstream, "update-ref", "refs/heads/main", r.base, base)
+	again := prepareReviewForTest(t, r, "sandbox-work")
+	expectReviewAgain(t, applyReviewForTest(t.Context(), r, pending, io.Discard), "no longer trusted or approved")
+	expectMissing(t, filepath.Join(r.state.approvalsPath(), pending.Token))
+	if len(again.Commits) != 1 || again.Commits[0].ID != base {
+		t.Fatalf("review did not show newly untrusted base: %+v", again)
 	}
+	cmd := gitCommand(t.Context(), r.git, r.project, "jailbox", "ls-remote", "jailbox", "refs/heads/sandbox-work")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte(base+" changes review-required path")) ||
+		bytes.Contains(out, []byte(p.Candidate+"\trefs/heads")) {
+		t.Fatalf("fetch used trust from an approval: %v, %s", err, out)
+	}
+	for _, remote := range []string{"jailbox-check", "origin"} {
+		output, err := r.try(clone, "push", remote, "HEAD:refs/heads/sandbox-work")
+		r.expectRefused(output, err, base[:12]+` changes review-required path "tracked"`)
+	}
+	if err := applyReviewForTest(t.Context(), r, again, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyReviewForTest(t.Context(), r, pending, io.Discard); err != nil {
+		t.Fatalf("approval refused the previously trusted base after it was separately approved: %v", err)
+	}
+	none := prepareReviewForTest(t, r, "sandbox-work")
+	if len(none.Commits) != 0 {
+		t.Fatalf("both approvals should be in effect: %+v", none)
+	}
+}
 
-	// A direct-mount launch publishes fresh credentials and then quiesces
-	// the relay before attempting the mount.
-	r.write(filepath.Dir(key), "key.pub", "new direct-mount generation")
-	r.write(filepath.Dir(r.sshConfig), filepath.Base(r.sshConfig), "Host direct\n")
-	blocked, cancelWait := context.WithTimeout(ctx, 150*time.Millisecond)
-	defer cancelWait()
-	if err := Quiesce(blocked, r.state.root, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("quiesce did not wait for Git and its approved hook: %v", err)
+func TestRetainedObjectVerificationDetectsCorruptBlob(t *testing.T) {
+	f := newHistoryFixture(t)
+	candidate := f.commit(map[string]string{"review": "checked contents"})
+	blob := f.run("", "rev-parse", candidate+":review")
+	path := filepath.Join(f.repo, "objects", blob[:2], blob[2:])
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
 	}
-	expectReviewRefusal(t, applyReviewForTest(ctx, r, p, io.Discard), reviewprotocol.ReviewAgain, "without the recorded Git relay")
-	if _, err := r.reviewProject().prepare(ctx, "main", io.Discard); !errors.Is(err, errReviewRelayInactive) {
-		t.Fatalf("prepare under the new direct-mount generation: %v", err)
+	if err := os.WriteFile(path, []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
 	}
-
-	release()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal("apply did not finish after the hook returned")
-	}
-	if err := Quiesce(ctx, r.state.root, io.Discard); err != nil {
-		t.Fatalf("launch could not drain the finished apply: %v", err)
-	}
-	if got := r.run(r.project, "rev-parse", "HEAD"); got != p.Candidate {
-		t.Fatalf("applied %s, want %s", got, p.Candidate)
+	if err := verifyRetainedObjects(t.Context(), f.git, f.repo, candidate); err == nil {
+		t.Fatal("corrupt retained blob passed verification")
 	}
 }

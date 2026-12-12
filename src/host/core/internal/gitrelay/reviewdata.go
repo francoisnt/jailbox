@@ -64,17 +64,6 @@ func describeReview(ctx context.Context, git, repository string, policy pathpoli
 		}
 		prepared.Commits = append(prepared.Commits, reviewprotocol.Commit{ID: comparison.Commit, Parent: comparison.Parent, Changes: changes})
 	}
-	if prepared.Expected != "" {
-		changes, err := reviewChanges(ctx, git, repository, prepared.Expected, prepared.Candidate)
-		if err != nil {
-			return err
-		}
-		clear(files)
-		for _, change := range changes {
-			files[string(change.Path)] = change.Status
-			prepared.LaunchInputs = prepared.LaunchInputs || classifier.TouchesAnchor(string(change.Path))
-		}
-	}
 	for _, path := range sortedRefs(files) {
 		prepared.Files = append(prepared.Files, reviewprotocol.File{Path: []byte(path), Status: files[path]})
 	}

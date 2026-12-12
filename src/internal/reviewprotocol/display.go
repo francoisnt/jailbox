@@ -27,3 +27,18 @@ func TerminalText(text []byte) string {
 	}
 	return safe.String()
 }
+
+// Use Bash's byte escapes for paths that cannot safely be printed literally.
+// ShellQuote returns one argument for a Bash command.
+func ShellQuote(value string) string {
+	if strings.IndexFunc(value, func(r rune) bool { return r < 32 || r > 126 }) == -1 {
+		return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+	}
+	var quoted strings.Builder
+	quoted.WriteString("$'")
+	for _, b := range []byte(value) {
+		fmt.Fprintf(&quoted, "\\%03o", b)
+	}
+	quoted.WriteByte('\'')
+	return quoted.String()
+}

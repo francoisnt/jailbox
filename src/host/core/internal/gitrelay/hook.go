@@ -134,7 +134,7 @@ func relayPush(ctx context.Context, commands []pushCommand, atomic bool) []strin
 		return fail("the Git relay state is unavailable")
 	}
 	git := string(m.Git)
-	decideUpdates(ctx, git, mirror, m, commands)
+	decideUpdates(ctx, git, mirror, m, state.approvals(len(m.Commit)), commands)
 	refused := false
 	for _, command := range commands {
 		refused = refused || command.reason != ""
@@ -198,7 +198,7 @@ func relayPush(ctx context.Context, commands []pushCommand, atomic bool) []strin
 
 // decideUpdates applies the fixed ref rules and push protection. Commits
 // already at the destination are those reachable from the mirror's refs.
-func decideUpdates(ctx context.Context, git, mirror string, m LaunchManifest, commands []pushCommand) {
+func decideUpdates(ctx context.Context, git, mirror string, m LaunchManifest, approvals approvalIndex, commands []pushCommand) {
 	head, headErr := localGit(ctx, git, mirror, "", "symbolic-ref", "-q", "HEAD")
 	if headErr != nil {
 		for i := range commands {
@@ -220,20 +220,20 @@ func decideUpdates(ctx context.Context, git, mirror string, m LaunchManifest, co
 		case destinationErr != nil:
 			command.reason = "the relay could not read the destination history"
 		default:
-			command.reason, command.forced = checkProposed(ctx, git, mirror, *command, destination, m.policy())
+			command.reason, command.forced = checkProposed(ctx, git, mirror, *command, destination, m.policy(), approvals)
 		}
 	}
 }
 
-func checkProposed(ctx context.Context, git, mirror string, command pushCommand, destination []string, policy pathpolicy.PathPolicy) (string, bool) {
+func checkProposed(ctx context.Context, git, mirror string, command pushCommand, destination []string, policy pathpolicy.PathPolicy, approvals approvalIndex) (string, bool) {
 	if _, err := localGit(ctx, git, mirror, "", "rev-parse", "--verify", "--quiet", command.New+"^{commit}"); err != nil {
 		return "only commits and tags of commits can be pushed through the relay", false
 	}
-	history, err := CheckHistory(ctx, git, mirror, command.New, destination, policy, DirectPush)
+	history, err := CheckHistory(ctx, git, mirror, command.New, destination, policy, approvals)
 	if err != nil {
 		return "the relay could not check the pushed history", false
 	}
-	refused := history.withOutcome(DirectPush, historyRefused)
+	refused := history.refused()
 	if len(refused) > 0 {
 		return protectionReason(refused), false
 	}
@@ -252,19 +252,36 @@ func checkProposed(ctx context.Context, git, mirror string, command pushCommand,
 	return "", err != nil
 }
 
-// protectionReason names a few refused paths; Git shows it on one line.
+// protectionReason bounds the one-line Git push response.
 func protectionReason(refused HistoryResult) string {
+	return describeProtection(refused, 3, 12)
+}
+
+func allProtectionReasons(refused HistoryResult) string {
+	return describeProtection(refused, -1, 64)
+}
+
+func describeProtection(refused HistoryResult, limit, idLength int) string {
 	var reasons []string
 	total := 0
 	for _, comparison := range refused {
 		total += len(comparison.Violations)
-		for _, violation := range comparison.Violations[:min(3-len(reasons), len(comparison.Violations))] {
-			rule := "read-only"
-			if violation.Class == pathpolicy.Review {
-				rule = "review-required"
+		for _, violation := range comparison.Violations {
+			if limit >= 0 && len(reasons) >= limit {
+				break
 			}
-			reasons = append(reasons, fmt.Sprintf("commit %s changes %s path %s%s",
-				comparison.Commit[:12], rule, strconv.Quote(violation.Path), comparison.parentDescription()))
+			rule := "read-only"
+			suffix := ""
+			switch violation.Class {
+			case pathpolicy.Review:
+				rule = "review-required"
+				suffix = " (needs host review)"
+			case pathpolicy.Hidden:
+				rule = "hidden"
+			}
+			reasons = append(reasons, fmt.Sprintf("commit %s changes %s path %s%s%s",
+				comparison.Commit[:min(idLength, len(comparison.Commit))], rule, strconv.QuoteToASCII(violation.Path),
+				comparison.parentDescription(), suffix))
 		}
 	}
 	if total > len(reasons) {

@@ -26,8 +26,8 @@ run_validate() {
 }
 
 run_review() {
-    if [[ $# != 1 ]]; then
-        printf 'Usage: jailbox review BRANCH\n' >&2
+    if [[ $# -gt 1 ]]; then
+        printf 'Usage: jailbox review [BRANCH]\n' >&2
         return 2
     fi
     local program="$SCRIPT_DIR/libexec/jailbox-review"

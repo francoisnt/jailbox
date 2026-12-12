@@ -3,25 +3,21 @@ package reviewprotocol
 
 const (
 	ReviewAgain = "review-again"
-	MergeByHand = "merge-by-hand"
-	FixCheckout = "fix-checkout"
 	Applied     = "applied"
 )
 
 // Prepared describes a single immutable candidate. Byte fields encode Git
 // filenames and contents losslessly, including non-UTF-8 data.
 type Prepared struct {
-	Branch        []byte            `json:"branch"`
-	SandboxBranch []byte            `json:"sandbox_branch"`
-	Candidate     string            `json:"candidate"`
-	Expected      string            `json:"expected"`
-	Checkout      []byte            `json:"checkout"`
-	Token         string            `json:"token"`
-	Commits       []Commit          `json:"commits"`
-	Files         []File            `json:"files"`
-	LaunchInputs  bool              `json:"launch_inputs"`
-	Blobs         map[string][]byte `json:"blobs"`
-	OmittedBlobs  map[string]int64  `json:"omitted_blobs"`
+	Branch       []byte            `json:"branch"`
+	Remote       []byte            `json:"remote"`
+	Candidate    string            `json:"candidate"`
+	Token        string            `json:"token"`
+	Commits      []Commit          `json:"commits"`
+	Files        []File            `json:"files"`
+	LaunchInputs bool              `json:"launch_inputs"`
+	Blobs        map[string][]byte `json:"blobs"`
+	OmittedBlobs map[string]int64  `json:"omitted_blobs"`
 }
 
 type Commit struct {

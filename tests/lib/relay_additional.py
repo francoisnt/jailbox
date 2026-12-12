@@ -1,5 +1,6 @@
 """Transport, remote, review and lifecycle contracts of the installed relay."""
 
+import base64
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -426,6 +427,12 @@ def exercise_review(fixture):
     case.git("switch", "-c", "held-review")
     case.shell("printf reviewed > reviewed && git add reviewed && git commit -qm review")
     held = case.value("git", "rev-parse", "HEAD")
+    diagnostic = case.review_fetch()
+    require('not serving branch "held-review"' in diagnostic, diagnostic)
+    case.absent_review("held-review")
+    first = json.loads(case.cli("review-prepare").stdout)
+    require(first["candidate"] == held, "could not prepare the current sandbox branch")
+    case.cli("review-apply", "held-review", held, first["token"])
     case.git("branch", "prunable")
     case.review_fetch()
     require(
@@ -461,32 +468,38 @@ def exercise_review(fixture):
         ordinary_refs == [line for line in host["refs"] if line.startswith("refs/remotes/origin/")],
         "review pull changed upstream tracking refs",
     )
-    # Review over the real sandbox SSH connection and apply after it stops.
-    # Retention keeps the inspected commit available after a later fetch.
+    # Review the new commit over real SSH, then approve after stop. The
+    # incoming snapshot retains the branch while fetch refuses to serve it.
     case.shell("printf approved > reviewed && git commit -qam 'host approval'")
     candidate = case.value("git", "rev-parse", "HEAD")
     handoff_host, handoff_clone = case.host_state(), case.sandbox_state()
-    review = json.loads(case.cli("review-prepare", "delivered").stdout)
+    review = json.loads(case.cli("review-prepare", "held-review").stdout)
     require(
-        review["candidate"] == candidate and review["expected"] == "",
-        "preparation did not identify the exact candidate and absent host branch",
+        review["candidate"] == candidate
+        and base64.b64decode(review["branch"]) == b"held-review"
+        and base64.b64decode(review["remote"]) == b"jailbox",
+        "preparation did not identify the candidate, sandbox branch and review remote",
     )
-    terminal = case.cli("review", "delivered", input_text="reject\n").stdout
+    terminal = case.cli("review", "held-review", input_text="reject\n").stdout
     require("+approved" in terminal and "Review rejected." in terminal, terminal)
     same_host(handoff_host, case.host_state())
     require(case.sandbox_state() == handoff_clone, "host review changed the sandbox checkout")
-    case.git("reset", "--hard", held)
-    case.review_fetch()
-    require(case.review_tip("held-review") == held, "review fetch did not show the reset branch")
+    case.review_fetch("--prune")
+    case.absent_review("held-review")
     case.cli("stop")
-
-    result = case.cli("review-apply", "delivered", candidate, "", review["token"])
+    stopped = case.host("ls-remote", "jailbox", "refs/heads/held-review", audit=True)
+    require(
+        not stopped.stdout and 'not serving branch "held-review"' in stopped.stderr,
+        "stopped fetch served an unapproved branch",
+    )
+    result = case.cli("review-apply", "held-review", candidate, review["token"])
     require(json.loads(result.stdout)["result"] == "applied", result.stdout)
     require(
-        case.host("rev-parse", "delivered").stdout.strip() == candidate
-        and case.host("rev-parse", "HEAD").stdout.strip() == held,
-        "approval after stop changed the wrong branch",
+        case.host("rev-parse", "HEAD").stdout.strip() == held,
+        "approval after stop changed the host branch",
     )
+    case.host("fetch", "jailbox", audit=True)
+    require(case.review_tip("held-review") == candidate, "stopped fetch missed the approved branch")
     require(case.server_refs() == server, "host review approval pushed to an upstream")
 
     registration = case.host("remote", "get-url", "jailbox").stdout
@@ -496,6 +509,7 @@ def exercise_review(fixture):
     linked = fixture.allocate_project("linked")
     case.host("worktree", "add", "-b", "linked-branch", linked, "HEAD")
     worktree = RelayCase(fixture, linked, case.remote)
+    worktree.env = fixture.project_config(GIT_RELAY="hold", REVIEW_REQUIRED_PATHS_0="reviewed")
     write_file(linked / "linked-marker", "linked branch\n", 0o644)
     worktree.host("add", "linked-marker")
     worktree.host("commit", "-qm", "linked branch")
@@ -551,8 +565,26 @@ def exercise_review(fixture):
         == main_review_refs,
         "linked fetch changed main registration",
     )
+    worktree.shell("printf linked-approval > reviewed && git commit -qam 'linked approval'")
+    linked_candidate = worktree.value("git", "rev-parse", "HEAD")
+    prepared = json.loads(worktree.cli("review-prepare").stdout)
+    require(
+        base64.b64decode(prepared["remote"]).decode() == review_name,
+        "preparation did not identify the linked worktree's review remote",
+    )
+    linked_review = worktree.cli("review", input_text="approve\ny\n")
+    require(
+        "[y/N]" in linked_review.stdout
+        and worktree.host("rev-parse", "HEAD").stdout.strip() == linked_candidate
+        and (linked / "reviewed").read_text() == "linked-approval",
+        "linked integration did not merge the approved candidate",
+    )
+    project_hash = worktree.container.rsplit("-", 1)[1]
+    approvals = fixture.root / "state/jailbox/projects" / project_hash / "git-relay/approvals"
+    require(approvals.is_dir() and any(approvals.iterdir()), "linked approval record is missing")
     worktree.cli("stop")
     worktree.cli("--clean")
+    require(not approvals.exists(), "linked cleanup kept review approvals")
     require(
         review_name not in worktree.host("remote").stdout.splitlines()
         and not worktree.host("for-each-ref", f"refs/remotes/{review_name}/").stdout,

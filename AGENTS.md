@@ -281,8 +281,9 @@ documented security-model change:
   publication applies the stricter literal and canonical caseless Unicode
   outcome; normalized matching must never expand writable lanes. General host
   command forwarding requires an inactive relay. Review-required
-  changes cannot be published by the sandbox through the relay. Automatic
-  review protection cannot be removed by writable declarations and never
+  changes can be published by the sandbox through the relay only when the host
+  has approved them through host review. Automatic review protection cannot
+  be removed by writable declarations and never
   grants write access. Trusted launch inputs come from the host checkout.
 - Egress mode has no direct external route; outbound HTTP(S) passes through the
   allowlisting proxy sidecar.

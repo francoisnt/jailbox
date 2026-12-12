@@ -2,6 +2,10 @@
 package pathpolicy
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -86,6 +90,25 @@ func (policy PathPolicy) literalClassifier() Classifier {
 		}
 	}
 	return Classifier{rootWritable: policy.RootWritable, rules: rules, anchors: slices.Clone(policy.Anchors)}
+}
+
+// Identity covers only the path classification rules used by the relay.
+// Ordering and duplicate declarations do not change those rules.
+func (policy PathPolicy) Identity() string {
+	classifier := policy.literalClassifier()
+	slices.SortFunc(classifier.rules, func(a, b Rule) int {
+		return cmp.Or(cmp.Compare(a.Class, b.Class), strings.Compare(a.Path, b.Path))
+	})
+	slices.Sort(classifier.anchors)
+	digest := sha256.New()
+	fmt.Fprintf(digest, "path policy 1 %t\n", classifier.rootWritable)
+	for _, rule := range slices.Compact(classifier.rules) {
+		fmt.Fprintf(digest, "%d %x\n", rule.Class, rule.Path)
+	}
+	for _, anchor := range slices.Compact(classifier.anchors) {
+		fmt.Fprintf(digest, "anchor %x\n", anchor)
+	}
+	return hex.EncodeToString(digest.Sum(nil))
 }
 
 func (policy PathPolicy) Classifier() Classifier {

@@ -1,16 +1,16 @@
 # commands — host review
 
 run_review_prepare() {
-    if [[ $# != 1 ]]; then
-        printf 'Usage: jailbox review-prepare BRANCH\n' >&2
+    if [[ $# -gt 1 ]]; then
+        printf 'Usage: jailbox review-prepare [BRANCH]\n' >&2
         return 2
     fi
     exec_review_tool git-review-prepare "$@"
 }
 
 run_review_apply() {
-    if [[ $# != 4 ]]; then
-        printf 'Usage: jailbox review-apply BRANCH CANDIDATE EXPECTED TOKEN\n' >&2
+    if [[ $# != 3 ]]; then
+        printf 'Usage: jailbox review-apply BRANCH CANDIDATE TOKEN\n' >&2
         return 2
     fi
     exec_review_tool git-review-apply "$@"

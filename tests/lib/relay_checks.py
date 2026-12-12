@@ -1,5 +1,7 @@
 """Exercise the check remote and configured commit hook in both relay modes."""
 
+import json
+
 from relay_additional import seed_case
 from relay_fixture import write_file
 from relay_retained import refused, require, same_host
@@ -80,11 +82,7 @@ def exercise_checks(fixture):
         case.git("commit", "-qam", "review-required change")
         case.sandbox("test", "-f", ".git/project-pre-commit-ran")
         review = case.value("git", "rev-parse", "HEAD")
-        output = case.git("push", "jailbox-check", "HEAD")
-        require(
-            "pushed commits only" in output.stderr and "Nothing was published" in output.stderr,
-            output.stderr,
-        )
+        case.refuse_sandbox(("git", "push", "jailbox-check", "HEAD"), "needs host review")
         require(
             not case.git("for-each-ref", "refs/remotes/jailbox-check/").stdout,
             "check created a tracking ref",
@@ -151,7 +149,7 @@ def exercise_checks(fixture):
         case.git("commit", "-qm", "finish verified merge")
         parents = case.value("git", "show", "-s", "--format=%P", "HEAD").split()
         require(len(parents) == 3, "fixture did not create a three-parent merge")
-        case.git("push", "jailbox-check", "HEAD")
+        case.refuse_sandbox(("git", "push", "jailbox-check", "HEAD"), "needs host review")
         merged = case.value("git", "rev-parse", "HEAD")
         # Make the check transport unavailable to this invocation without
         # stopping the sandbox during the hook.
@@ -189,10 +187,35 @@ def exercise_checks(fixture):
         require(
             "not serving branch" in report and "protected" in report and "private" in report, report
         )
-        require(case.review_tip("review-work") == review, "host review refused a passing branch")
-        require(case.review_tip("merge-work") == merged, "host review refused the trusted merge")
+        for name in ("review-work", "merge-work"):
+            require(f'not serving branch "{name}"' in report, report)
+            case.absent_review(name)
         case.absent_review("blocked-work")
         case.absent_review("hidden-work")
+
+        prepared = json.loads(case.cli("review-prepare", "merge-work").stdout)
+        require(prepared["candidate"] == merged, "review could not read the withheld branch")
+        before_approval = case.host_state()
+        approved = case.cli("review-apply", "merge-work", merged, prepared["token"])
+        require(json.loads(approved.stdout)["result"] == "applied", approved.stdout)
+        same_host(before_approval, case.host_state())
+        case.review_fetch()
+        require(case.review_tip("review-work") == review, "host fetch withheld approved history")
+        require(case.review_tip("merge-work") == merged, "host fetch withheld the approved merge")
+        case.absent_review("blocked-work")
+        case.absent_review("hidden-work")
+        output = case.git("push", "jailbox-check", "HEAD")
+        require(
+            "pushed commits only" in output.stderr and "Nothing was published" in output.stderr,
+            output.stderr,
+        )
+        if mode == "hold":
+            case.refuse_sandbox(("git", "push", "origin", "HEAD"), "GIT_RELAY=hold refuses")
+        else:
+            case.git("push", "origin", "HEAD:refs/heads/approved-work")
+            require(
+                case.server_tip("approved-work") == merged, "direct push withheld approved work"
+            )
         if mode == "direct":
             case.git("remote", "remove", "jailbox-check")
             case.git("remote", "add", "jailbox-check", "/tmp/personal-check.git")

@@ -58,8 +58,8 @@ Core also owns the Git relay, enabled by default for Git projects. The
 sandbox works in an independent clone and uses normal Git commands and editor
 Git tools. The relay transfers Git data between that clone and host-managed
 repositories, using host credentials without sending them into the sandbox.
-The host fetches checked branches for human review through a separate
-read-only review remote.
+The host fetches passing branches from a separate read-only review remote.
+Host review records approvals in private state alongside the relay caches.
 The default hold mode refuses upstream pushes; direct mode permits publication.
 The relay uses the private forwarding connection, without general host command
 requests. Hidden declarations are publication rules, not mount masks, in a
@@ -170,7 +170,7 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Ephemeral by default with a setup script; stored retention policy decides removal on `stop` |
 | Project bind mount | Exposes the sandbox clone at `/home/jailbox/project`, or the host project when relay is inactive | Writes affect the mounted working tree |
 | Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
-| Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories; retain last checked review branches after `stop` |
+| Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories retain the last branch snapshot after `stop`. Approval records persist until `--clean`. |
 | Project path rules | Enforced mounts on the host project or advisory file permissions in the relay clone | The launch rules are mounted read-only at `/run/jailbox/path-policy.txt` until the container is removed |
 | Host runtime state | Holds SSH credentials/configuration and other project state outside the checkout | SSH generation follows the container; full cleanup removes project state |
 | Derived images | Cache built development, wrapper, and proxy images | Retained by `stop`; exact derived names removed by `--clean` |
@@ -445,7 +445,7 @@ values is acceptable; an actual policy difference is not.
 `jailbox stop` removes project containers and networks. SSH material is removed
 after its development container. Images and unrelated runtime state remain.
 The home is removed only when its recorded policy is ephemeral.
-The sandbox clone and last checked review branches remain. The forwarding
+The sandbox clone, last branch snapshot and review approvals remain. The forwarding
 service is retired before resources are removed.
 
 `jailbox --clean` additionally removes the home, project runtime state, and exact

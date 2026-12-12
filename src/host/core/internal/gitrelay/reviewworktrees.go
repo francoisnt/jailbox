@@ -14,12 +14,7 @@ import (
 	"strings"
 )
 
-type reviewWorktree struct {
-	directory string
-	branch    string
-}
-
-func listReviewWorktrees(ctx context.Context, git, project string) ([]reviewWorktree, error) {
+func listReviewWorktrees(ctx context.Context, git, project string) ([]string, error) {
 	output, err := gitCommand(ctx, git, project, "", "worktree", "list", "--porcelain", "-z").Output()
 	separator := byte(0)
 	if err != nil {
@@ -34,11 +29,11 @@ func listReviewWorktrees(ctx context.Context, git, project string) ([]reviewWork
 		}
 		separator = '\n'
 	}
-	var worktrees []reviewWorktree
-	var current *reviewWorktree
+	var worktrees []string
+	var inRecord bool
 	var needsHead bool
 	invalid := func() error {
-		return fixCheckout("Git could not report the worktree paths safely; repair the registrations or use Git 2.35 or newer")
+		return errors.New("Git could not report the worktree paths safely; repair the registrations or use Git 2.35 or newer")
 	}
 	for record := range bytes.SplitSeq(output, []byte{separator}) {
 		line := string(record)
@@ -47,14 +42,14 @@ func listReviewWorktrees(ctx context.Context, git, project string) ([]reviewWork
 			if needsHead {
 				return nil, invalid()
 			}
-			current = nil
-		case current == nil:
+			inRecord = false
+		case !inRecord:
 			directory, ok := strings.CutPrefix(line, "worktree ")
 			if !ok || !filepath.IsAbs(directory) {
 				return nil, invalid()
 			}
-			worktrees = append(worktrees, reviewWorktree{directory: directory})
-			current = &worktrees[len(worktrees)-1]
+			worktrees = append(worktrees, directory)
+			inRecord = true
 			needsHead = true
 		case needsHead:
 			id, hasHead := strings.CutPrefix(line, "HEAD ")
@@ -62,8 +57,7 @@ func listReviewWorktrees(ctx context.Context, git, project string) ([]reviewWork
 				return nil, invalid()
 			}
 			needsHead = false
-		case strings.HasPrefix(line, "branch refs/heads/") && current.branch == "":
-			current.branch = strings.TrimPrefix(line, "branch ")
+		case strings.HasPrefix(line, "branch refs/heads/"):
 		case line == "detached" || line == "locked", strings.HasPrefix(line, "locked "), strings.HasPrefix(line, "prunable "):
 		default:
 			return nil, invalid()
@@ -75,26 +69,6 @@ func listReviewWorktrees(ctx context.Context, git, project string) ([]reviewWork
 	return worktrees, nil
 }
 
-func (state StateLayout) checkoutForReview(ctx context.Context, git, project, ref string) (string, error) {
-	worktrees, err := listReviewWorktrees(ctx, git, project)
-	if err != nil {
-		return "", err
-	}
-	var checkout string
-	for _, tree := range worktrees {
-		if tree.branch == ref {
-			if checkout != "" {
-				return "", fixCheckout("the host branch has an ambiguous worktree; repair the worktree registrations")
-			}
-			checkout = tree.directory
-		}
-	}
-	if checkout == "" {
-		return "", nil
-	}
-	return state.resolveReviewWorktree(checkout)
-}
-
 func (state StateLayout) checkOtherReviewWorktrees(ctx context.Context, m LaunchManifest) error {
 	current := string(m.Project)
 	worktrees, err := listReviewWorktrees(ctx, string(m.Git), current)
@@ -102,15 +76,15 @@ func (state StateLayout) checkOtherReviewWorktrees(ctx context.Context, m Launch
 		return err
 	}
 	projects := filepath.Dir(filepath.Dir(state.root))
-	for _, tree := range worktrees {
-		root, err := state.resolveReviewWorktree(tree.directory)
+	for _, directory := range worktrees {
+		root, err := state.resolveReviewWorktree(directory)
 		if err != nil {
 			return err
 		}
 		if root == current {
 			continue
 		}
-		name := strconv.QuoteToASCII(tree.directory)
+		name := strconv.QuoteToASCII(directory)
 		err = checkWorktreeSandbox(filepath.Join(projects, worktreeProjectID(root)), root)
 		if errors.Is(err, errReviewRelayInactive) {
 			return fmt.Errorf("worktree %s has a sandbox running without the Git relay; stop that sandbox first", name)

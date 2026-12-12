@@ -167,9 +167,8 @@ are two ways for those commits to leave the clone:
   branches for review. This does not publish them upstream.
 
 The relay checks the changed paths in the commits before allowing either
-transfer. Review-required changes must be published by the developer from
-the host, while read-only and hidden changes are also excluded from host
-review fetches. For publication and tracked-path checks, valid Unicode
+transfer. Review-required changes need host approval. Read-only and hidden
+changes are prohibited. For publication and tracked-path checks, valid Unicode
 path components also match by canonical normalization and full case folding,
 on every platform. The stricter of literal and normalized publication
 results applies; aliases never extend writable lanes. Non-UTF-8 components
@@ -179,41 +178,36 @@ tracking checks refuse rather than assume that names are different. Git
 ignore matching uses native Git semantics; a Git diagnostic makes a
 hidden-path check fail even when Git would otherwise succeed.
 
-| Effective path policy | Sandbox push (`direct`) | Sandbox push (`hold`) | Host review fetch |
+| Effective path policy | Sandbox push (`direct`) | Sandbox push (`hold`) | Host fetch and explicit `jailbox-check` |
 |---|:---:|:---:|:---:|
-| Writable | Allowed | Refused | Accepted |
-| Read-only | Refused | Refused | Excluded |
-| Review required | Refused | Refused | Accepted with review report |
-| Hidden | Refused | Refused | Excluded |
+| Writable | Allowed | Refused | Allowed |
+| Read-only | Refused | Refused | Refused |
+| Review required | Needs host approval | Refused | Needs host approval |
+| Hidden | Refused | Refused | Refused |
 
-The relay checks every commit new to the destination repository, even when
-the target is a new branch. For a merge, it compares the full set of changes
-against each parent separately. A push can pass if one comparison changes
-only writable paths. A host review fetch prefers a comparison with only
-writable changes, then one with changes that require review, over one that
-must be excluded. For equal outcomes the first matching parent in Git's
-parent order wins. Findings for a merge name that parent. The rule lets you
-merge protected versions already in the destination's history. Changes
-across different parents cannot be combined to pass, and all earlier new
-commits still have to pass their own checks. If any comparison cannot be
-completed, the check fails.
+The relay checks every commit new to the destination, including on a new
+branch. For a merge it checks the full comparison against each parent
+separately. It prefers a passing comparison, then a comparison that needs
+only approval, then one with a prohibited change. For equal outcomes, the
+first parent in Git's order wins. Findings name the selected parent.
+This lets a merge carry protected versions already in trusted history.
+Every earlier new commit still gets its own check. If any comparison
+cannot be completed, the check fails.
 
-The sandbox can check its commits in either relay mode before handoff.
-On the host, `jailbox review BRANCH` shows review-required changes in each
-new commit against the same parent the relay selected. The summary covers
-every file approval changes on the target branch. Approval of launch inputs,
-including automatic protection anchors, affects the next launch. A
-read-only or hidden violation excludes the candidate. See the
+`jailbox review [BRANCH]` shows the review-required changes for each commit
+the user still needs to see, using the relay's selected comparison. An
+approval applies to the shown comparison of that exact commit and to the
+path policy used for review. It gives no approval or trust to that commit's
+ancestors. Read-only and hidden changes remain prohibited. See the
 [host review workflow](development.md#review-and-publish-from-the-host).
 
-`git push jailbox-check HEAD` uses the host review decision, including its
-merge rule. A pass covers committed history only and publishes nothing.
-Review and check operations trust the host checkout's existing history
-and the relay's copies of host remotes as last fetched. In `direct`, a
-push to a real remote still applies that destination's own rules and history.
-
-Other relay push rules and upstream permissions still apply. The developer
-can review the reported changes and publish from the host using ordinary Git.
+`git push jailbox-check HEAD` reports separately when a commit needs host
+approval. The pre-commit hook allows an approval-only refusal so review work
+can be committed. An explicit pass covers committed history only and
+publishes nothing. Review and check operations trust the host checkout's
+history and completed copies of host remotes. A `direct` push to a real remote
+trusts only that destination's history. The other relay push rules and
+upstream permissions still apply.
 
 ### Hidden host files
 

@@ -29,10 +29,10 @@ func TestClassifierDefaults(t *testing.T) {
 
 func TestPublicationOutcomes(t *testing.T) {
 	want := map[PathClass]PublicationOutcome{
-		Writable: {true, FetchAccepted},
-		Review:   {false, FetchReviewRequired},
-		ReadOnly: {false, FetchExcluded},
-		Hidden:   {false, FetchExcluded},
+		Writable: PublicationAllowed,
+		Review:   PublicationNeedsApproval,
+		ReadOnly: PublicationProhibited,
+		Hidden:   PublicationProhibited,
 	}
 	if len(want) != int(pathClassCount) || len(pathOutcomes) != len(want) {
 		t.Fatal("publication outcomes do not cover all path classes")
@@ -42,7 +42,7 @@ func TestPublicationOutcomes(t *testing.T) {
 			t.Errorf("class %v: publication outcome %v, want %v", class, got, expected)
 		}
 	}
-	if got := pathClassCount.Publication(); got.DirectPushAllowed || got.ReviewFetch != FetchExcluded {
+	if got := pathClassCount.Publication(); got != PublicationProhibited {
 		t.Fatal("unknown class permitted publication")
 	}
 }
@@ -289,15 +289,10 @@ func TestDocumentedPathOutcomes(t *testing.T) {
 				t.Fatalf("missing documented path-policy row: %s", row)
 			}
 		}
-		publication := class.Publication()
-		push := "Refused"
-		if publication.DirectPushAllowed {
-			push = "Allowed"
-		}
-		fetch := map[FetchOutcome]string{
-			FetchExcluded: "Excluded", FetchAccepted: "Accepted", FetchReviewRequired: "Accepted with review report",
-		}[publication.ReviewFetch]
-		row := fmt.Sprintf("| %s | %s | Refused | %s |", labels[class], push, fetch)
+		publication := map[PublicationOutcome]string{
+			PublicationProhibited: "Refused", PublicationAllowed: "Allowed", PublicationNeedsApproval: "Needs host approval",
+		}[class.Publication()]
+		row := fmt.Sprintf("| %s | %s | Refused | %s |", labels[class], publication, publication)
 		if !strings.Contains(doc, row+"\n") {
 			t.Fatalf("missing documented publication row: %s", row)
 		}
@@ -395,5 +390,25 @@ func TestTouchesAnchorUsesDeclaredCanonicalPaths(t *testing.T) {
 		if got := classifier.TouchesAnchor(path); got != want {
 			t.Errorf("TouchesAnchor(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+func TestPublicationIdentityUsesClassificationRules(t *testing.T) {
+	base := PathPolicy{RootWritable: true, Anchors: []string{"config"}, Review: []string{"a", "b", "a"}}
+	same := PathPolicy{RootWritable: true, Anchors: []string{"config", "config"}, Review: []string{"b", "a"}}
+	if base.Identity() != same.Identity() {
+		t.Fatal("ordering or duplicate declarations changed policy identity")
+	}
+	for _, changed := range []PathPolicy{
+		{Anchors: same.Anchors, Review: same.Review},
+		{RootWritable: true, Anchors: same.Anchors, ReadOnly: same.Review},
+		{RootWritable: true, Anchors: []string{"other"}, Review: same.Review},
+	} {
+		if changed.Identity() == base.Identity() {
+			t.Errorf("changed rules kept identity: %+v", changed)
+		}
+	}
+	if (PathPolicy{Review: []string{"\xff"}}).Identity() == (PathPolicy{Review: []string{"\xfe"}}).Identity() {
+		t.Fatal("non-UTF-8 names collapsed in policy identity")
 	}
 }

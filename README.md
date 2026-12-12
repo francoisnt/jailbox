@@ -96,13 +96,15 @@ In a Git project, create a branch in the editor's integrated terminal (for
 example, `git switch -c agent-work`), make changes or let your agent work, and
 commit them normally. The host working tree stays unchanged.
 
-In your original checkout on the host, run `jailbox review main`. Replace
-`main` with the host branch you want to update or create. Jailbox shows changes
-that require review and lists every file the approval brings in. Type
-`approve` to apply the exact commit you reviewed. Publish the host branch
-with Git when ready.
+In your original checkout on the host, run `jailbox review agent-work`.
+Omit the name to review the sandbox's checked-out branch. Jailbox shows
+changes that require review and lists the files touched by the shown commits.
+Type `approve` to let those changes through the relay. Then accept the offer
+to bring the exact commit into the host branch of the same name, or fetch and
+merge it yourself with Git.
 
-Use `git fetch jailbox` for manual review, including after the sandbox stops.
+`git fetch jailbox` withholds branches with unapproved review-required
+changes. It rechecks the last branch snapshot when the sandbox is stopped.
 See the [host review workflow](docs/development.md#review-and-publish-from-the-host).
 
 The default `GIT_RELAY=hold` allows fetching from your configured remotes but
@@ -205,20 +207,22 @@ Git transfers through the relay use host networking, outside `EGRESS_ALLOW`.
 `GIT_RELAY=direct` grants publication authority under your identity.
 The relay checks commits new to each destination and excludes unauthorized
 changes to read-only and hidden paths from pushes and host review fetches.
-Merges can carry protected changes already in the destination's history.
+Review-required changes pass only with host approval. Merges can carry
+protected changes already in the destination's history.
 Interactive host review reads checked Git objects and quotes unapproved
 terminal output. The configured host diff viewer runs only when requested.
-Approval can update a host branch and its clean checkout, using ordinary host
-Git hooks that can run approved files. Publish separately with host Git.
+Approval records what you reviewed in private jailbox state. If you choose
+to integrate the work, ordinary host Git performs the update and can run
+repository hooks.
 
 Host review and the sandbox's `jailbox-check` remote trust history from the
 host checkout and from host remotes as last fetched by the relay. That includes
 commits the sandbox placed on those remotes by other means, such as credentials
 it can reach through allowed egress.
-Review-required paths can be edited and committed in the clone, and the host
-developer publishes those changes. Advisory file permissions help prevent
-accidental edits in the clone. The file owner can
-change them, and Git can replace protected files. The relay enforces
+Review-required paths can be edited and committed in the clone. In `direct`
+mode the sandbox can push approved changes to its configured upstreams.
+Advisory file permissions help prevent accidental edits in the clone. The file
+owner can change them, and Git can replace protected files. The relay enforces
 publication independently. Code the sandbox writes can still run in CI or on
 your host after a merge. The check remote accepts uploads for inspection and
 publishes nothing. It can confirm the ID of a commit from a relay copy or an

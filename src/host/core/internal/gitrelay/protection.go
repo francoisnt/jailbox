@@ -52,6 +52,7 @@ type CommitComparison struct {
 	Parent     string
 	Violations []Violation
 	merge      bool
+	approved   bool
 }
 
 func (comparison CommitComparison) parentDescription() string {
@@ -65,14 +66,6 @@ func (comparison CommitComparison) parentDescription() string {
 // comparisons without violations.
 type HistoryResult []CommitComparison
 
-// HistoryOperation determines which publication outcomes a merge can prefer.
-type HistoryOperation int
-
-const (
-	DirectPush HistoryOperation = iota + 1
-	ReviewFetch
-)
-
 type historyOutcome int
 
 // Lower outcomes are preferred when choosing a merge parent. Any path with
@@ -83,30 +76,26 @@ const (
 	historyRefused
 )
 
-func (operation HistoryOperation) outcome(class pathpolicy.PathClass) historyOutcome {
-	publication := class.Publication()
-	switch operation {
-	case DirectPush:
-		if publication.DirectPushAllowed {
+func pathOutcome(class pathpolicy.PathClass, approved bool) historyOutcome {
+	switch class.Publication() {
+	case pathpolicy.PublicationAllowed:
+		return historyAccepted
+	case pathpolicy.PublicationNeedsApproval:
+		if approved {
 			return historyAccepted
 		}
-	case ReviewFetch:
-		switch publication.ReviewFetch {
-		case pathpolicy.FetchAccepted:
-			return historyAccepted
-		case pathpolicy.FetchReviewRequired:
-			return historyReviewRequired
-		}
+		return historyReviewRequired
+	default:
+		return historyRefused
 	}
-	return historyRefused
 }
 
-func (history HistoryResult) withOutcome(operation HistoryOperation, outcome historyOutcome) HistoryResult {
+func (history HistoryResult) withOutcome(outcome historyOutcome) HistoryResult {
 	var matches HistoryResult
 	for _, comparison := range history {
 		var violations []Violation
 		for _, violation := range comparison.Violations {
-			if operation.outcome(violation.Class) == outcome {
+			if pathOutcome(violation.Class, false) == outcome {
 				violations = append(violations, violation)
 			}
 		}
@@ -116,6 +105,12 @@ func (history HistoryResult) withOutcome(operation HistoryOperation, outcome his
 		}
 	}
 	return matches
+}
+
+func (history HistoryResult) refused() HistoryResult {
+	return slices.DeleteFunc(slices.Clone(history), func(comparison CommitComparison) bool {
+		return len(comparison.Violations) == 0
+	})
 }
 
 func validObjectID(id string) bool {
@@ -164,7 +159,8 @@ func inspectGitOutput(ctx context.Context, cmd *relayCommand, input, operation s
 }
 
 // CheckHistory inspects every commit newly reachable from proposed and selects
-// its best complete comparison for the operation. Ties use Git parent order.
+// its best complete comparison using approvals for this policy. Ties use Git
+// parent order.
 // A root commit is compared with the empty tree. Destination contains
 // only the commit tips already reachable at this particular destination. It is
 // deliberately explicit: refs in other repositories, or unchecked refs in the
@@ -175,9 +171,8 @@ func inspectGitOutput(ctx context.Context, cmd *relayCommand, input, operation s
 // clone. Object IDs must resolve to commits; ref deletion and non-commit tags
 // are outside this check. An error means the check did not complete and must
 // not be treated as approval.
-func CheckHistory(ctx context.Context, git, repository, proposed string, destination []string, policy pathpolicy.PathPolicy, operation HistoryOperation) (HistoryResult, error) {
-	if !filepath.IsAbs(git) || !filepath.IsAbs(repository) || !validObjectID(proposed) ||
-		(operation != DirectPush && operation != ReviewFetch) {
+func CheckHistory(ctx context.Context, git, repository, proposed string, destination []string, policy pathpolicy.PathPolicy, approvals approvalIndex) (HistoryResult, error) {
+	if !filepath.IsAbs(git) || !filepath.IsAbs(repository) || !validObjectID(proposed) {
 		return nil, errors.New("invalid Git history inspection input")
 	}
 	if err := requireBareRepository(ctx, git, repository); err != nil {
@@ -196,6 +191,10 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 	}
 	var history HistoryResult
 	classifier := policy.Classifier()
+	var covered approvedComparisons
+	if len(approvals) != 0 {
+		covered = approvals[policy.Identity()]
+	}
 	for record := range strings.Lines(string(commits)) {
 		line, complete := strings.CutSuffix(record, "\n")
 		ids := strings.Split(line, " ")
@@ -215,12 +214,13 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 		var best CommitComparison
 		bestOutcome := historyRefused
 		for i, parent := range parents {
-			violations, outcome, err := compareCommit(ctx, git, repository, parent, commit, classifier, operation)
+			_, approved := covered[reviewComparison{Commit: commit, Parent: parent}]
+			violations, outcome, err := compareCommit(ctx, git, repository, parent, commit, classifier, approved)
 			if err != nil {
 				return nil, err
 			}
 			if i == 0 || outcome < bestOutcome {
-				best = CommitComparison{Commit: commit, Parent: parent, Violations: violations, merge: merge}
+				best = CommitComparison{Commit: commit, Parent: parent, Violations: violations, merge: merge, approved: approved}
 				bestOutcome = outcome
 			}
 		}
@@ -264,7 +264,7 @@ func commitDiffArgs(parent, commit string, format ...string) []string {
 	return append(args, commit, "--")
 }
 
-func compareCommit(ctx context.Context, git, repository, parent, commit string, classifier pathpolicy.Classifier, operation HistoryOperation) ([]Violation, historyOutcome, error) {
+func compareCommit(ctx context.Context, git, repository, parent, commit string, classifier pathpolicy.Classifier, approved bool) ([]Violation, historyOutcome, error) {
 	paths, err := localGit(ctx, git, repository, "", commitDiffArgs(parent, commit, "--name-only")...)
 	if err != nil {
 		return nil, historyRefused, err
@@ -283,9 +283,9 @@ func compareCommit(ctx context.Context, git, repository, parent, commit string, 
 			return nil, historyRefused, errors.New("invalid Git changed path")
 		}
 		class := classifier.Classify(path)
-		if pathOutcome := operation.outcome(class); pathOutcome != historyAccepted {
+		if finding := pathOutcome(class, approved); finding != historyAccepted {
 			violations = append(violations, Violation{Path: path, Class: class})
-			outcome = max(outcome, pathOutcome)
+			outcome = max(outcome, finding)
 		}
 	}
 	slices.SortFunc(violations, func(a, b Violation) int { return strings.Compare(a.Path, b.Path) })

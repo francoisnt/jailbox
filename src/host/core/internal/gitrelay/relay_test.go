@@ -616,7 +616,7 @@ func TestReviewHistoryAfterHostAdvance(t *testing.T) {
 	}
 	comparisons, err := CheckHistory(withObjectDirectories(ctx, objects), f.git, incoming, previous, history, pathpolicy.PathPolicy{
 		RootWritable: true, ReadOnly: []string{"protected"},
-	}, ReviewFetch)
+	}, nil)
 	if err != nil || len(comparisons) != 0 {
 		t.Fatalf("existing host history was rechecked: %v, %v", comparisons, err)
 	}

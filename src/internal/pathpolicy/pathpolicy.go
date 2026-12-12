@@ -37,21 +37,15 @@ func (policy Classifier) effectiveRules(outcome func(PathClass) PathClass) []Rul
 	return rules
 }
 
-// FetchOutcome describes how the host review remote handles a path change.
-type FetchOutcome int
+// PublicationOutcome applies to review fetches, explicit checks and direct
+// pushes. Hold mode separately refuses sandbox publication.
+type PublicationOutcome int
 
 const (
-	FetchExcluded FetchOutcome = iota
-	FetchAccepted
-	FetchReviewRequired
+	PublicationProhibited PublicationOutcome = iota
+	PublicationAllowed
+	PublicationNeedsApproval
 )
-
-// PublicationOutcome is independent of the mount mode. Hold-mode authorization
-// separately refuses all sandbox pushes.
-type PublicationOutcome struct {
-	DirectPushAllowed bool
-	ReviewFetch       FetchOutcome
-}
 
 // Hidden names are omitted before classifying local clone files. Their
 // ordinary outcome comes from the remaining rules.
@@ -60,14 +54,13 @@ var pathOutcomes = map[PathClass]struct {
 	advisory    PathClass
 	publication PublicationOutcome
 }{
-	Writable: {Writable, Writable, PublicationOutcome{true, FetchAccepted}},
-	Review:   {ReadOnly, Writable, PublicationOutcome{false, FetchReviewRequired}},
-	ReadOnly: {ReadOnly, ReadOnly, PublicationOutcome{false, FetchExcluded}},
-	Hidden:   {Hidden, Hidden, PublicationOutcome{false, FetchExcluded}},
+	Writable: {Writable, Writable, PublicationAllowed},
+	Review:   {ReadOnly, Writable, PublicationNeedsApproval},
+	ReadOnly: {ReadOnly, ReadOnly, PublicationProhibited},
+	Hidden:   {Hidden, Hidden, PublicationProhibited},
 }
 
-// Publication returns the declared outcome; unknown classes deny both paths
-// by default.
+// Publication returns the declared outcome. Unknown classes deny publication.
 func (class PathClass) Publication() PublicationOutcome {
 	return pathOutcomes[class].publication
 }

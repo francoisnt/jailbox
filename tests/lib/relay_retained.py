@@ -1,6 +1,7 @@
 """Full-system relay assertions previously owned by the headless runtime gate."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -396,28 +397,32 @@ class RetainedRelay(RelayCase):
         self.refuse_sandbox(("git", "push", "origin", "review-work"), "review-required path")
         diagnostic = self.review_fetch()
         require(
-            'requires review of "review-file"' in diagnostic,
-            "review fetch did not name the review-required file",
+            'not serving branch "review-work"' in diagnostic
+            and 'review-required path "review-file"' in diagnostic,
+            "review fetch did not report the withheld review-required file",
         )
-        review_tip = self.review_tip("review-work")
+        self.absent_review("review-work")
+        prepared = json.loads(self.cli("review-prepare", "review-work").stdout)
+        review_tip = self.value("git", "rev-parse", "HEAD")
+        require(prepared["candidate"] == review_tip, "review did not prepare the exact sandbox tip")
+        approval = self.cli("review-apply", "review-work", review_tip, prepared["token"])
+        require(json.loads(approval.stdout)["result"] == "applied", approval.stdout)
+        self.review_fetch()
         require(
-            review_tip == self.value("git", "rev-parse", "HEAD"),
-            "host review did not serve the exact sandbox tip",
+            self.review_tip("review-work") == review_tip, "host could not fetch the approved tip"
         )
-        diff = self.host("diff", "HEAD", review_tip, "--", "review-file").stdout
-        require("+reviewed" in diff, "host could not inspect the review-required edit")
         self.host("push", "origin", f"{review_tip}:refs/heads/reviewed")
         require(
             self.server_tip("reviewed") == review_tip, "host did not publish the exact reviewed tip"
         )
-        self.refuse_sandbox(("git", "push", "other", "review-work"), "review-required path")
+        self.git("push", "other", "review-work")
 
         self.git("switch", "relay")
         self.git("switch", "-c", "hidden-work")
         self.git("add", "-f", "relay-hidden-absent")
         self.git("commit", "-qm", "hidden-work")
         self.refuse_sandbox(
-            ("git", "push", "origin", "hidden-work"), 'read-only path "relay-hidden-absent"'
+            ("git", "push", "origin", "hidden-work"), 'hidden path "relay-hidden-absent"'
         )
         diagnostic = self.review_fetch()
         require(
@@ -645,7 +650,6 @@ class RetainedRelay(RelayCase):
             "printf advisory-review > review-file && git add review-file && git commit -qm review"
         )
         self.refuse_sandbox(("git", "push", "origin", "advisory-review"), "review-required path")
-        review_tip = self.value("git", "rev-parse", "HEAD")
         self.git("switch", "main")
         self.git("switch", "-c", "advisory-protected")
         self.shell(
@@ -657,7 +661,7 @@ class RetainedRelay(RelayCase):
         self.host("fetch", "origin")
         diagnostic = self.review_fetch()
         require(
-            'requires review of "review-file"' in diagnostic,
+            'review-required path "review-file"' in diagnostic,
             "advisory review diagnostic missing",
         )
         require(
@@ -665,7 +669,7 @@ class RetainedRelay(RelayCase):
             and 'read-only path "protected"' in diagnostic,
             "advisory protected branch was not reported",
         )
-        require(self.review_tip("advisory-review") == review_tip, "advisory review tip differs")
+        self.absent_review("advisory-review")
         self.absent_review("advisory-protected")
 
         self.git("switch", "main")

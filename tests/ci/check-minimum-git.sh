@@ -1,6 +1,6 @@
 #!/bin/bash
-# Exercise the real host relay at its stated Git 2.34 minimum, including
-# HTTPS. Install only into an operation-owned directory on the CI runner.
+# Exercise the real host relay and review integration with Git 2.34.
+# Install only into an operation-owned directory on the CI runner.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fixture=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/jailbox-minimum-git.XXXXXXXX")
@@ -22,3 +22,5 @@ export PATH="$fixture/install/bin:$PATH"
 git --version
 cd "$ROOT_DIR/src"
 CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -count=1 ./host/core/internal/gitrelay
+CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -count=1 \
+    -run 'TestIntegration|TestReviewStreamsMergeEditorOutput' ./host/frontend/cmd/jailbox-review

@@ -59,6 +59,25 @@ func commitCheckRefusal(porcelain string) (string, bool) {
 	return "", false
 }
 
+// The hook pushes exactly one ref. Only an explicit approval-only rejection
+// of that ref can permit the staged commit after a failed push.
+func commitCheckNeedsApproval(porcelain string) bool {
+	needsApproval := false
+	for line := range strings.Lines(porcelain) {
+		fields := strings.SplitN(strings.TrimSuffix(line, "\n"), "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		if needsApproval || fields[0] != "!" ||
+			!strings.HasSuffix(fields[1], ":refs/heads/"+forwardproto.CheckRemote) ||
+			!strings.HasPrefix(fields[2], "[remote rejected] ("+forwardproto.CheckNeedsApproval) {
+			return false
+		}
+		needsApproval = true
+	}
+	return needsApproval
+}
+
 func checkCommit(git, target string, diagnostics io.Writer) error {
 	// Git can provide a temporary index, particularly for -a and path
 	// commits. Inherit the repository and index context of the hook.
@@ -113,6 +132,9 @@ func checkCommit(git, target string, diagnostics io.Writer) error {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
 			return fmt.Errorf("could not run Git for the jailbox commit check: %w", err)
+		}
+		if commitCheckNeedsApproval(porcelain.String()) {
+			return nil
 		}
 		if reason, refused := commitCheckRefusal(porcelain.String()); refused {
 			return commitCheckRefused{reason}

@@ -167,3 +167,17 @@ func TestCommitCheckDistinguishesRefusalFromFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestCommitHookOnlyAllowsApprovalRefusalForItsCheck(t *testing.T) {
+	review := "!\tHEAD:refs/heads/jailbox-check\t[remote rejected] (" + forwardproto.CheckNeedsApproval + "review-required change)\n"
+	prohibited := "!\tHEAD:refs/heads/jailbox-check\t[remote rejected] (" + forwardproto.CheckRefusal + "protected change)\n"
+	failed := "!\tHEAD:refs/heads/jailbox-check\t[remote rejected] (the relay could not check the pushed history)\n"
+	for status, want := range map[string]bool{
+		review: true, prohibited: false, failed: false, review + prohibited: false, review + failed: false,
+		strings.ReplaceAll(review, "refs/heads/jailbox-check", "refs/heads/other"): false,
+	} {
+		if got := commitCheckNeedsApproval(status); got != want {
+			t.Fatalf("approval-only status %q = %t, want %t", status, got, want)
+		}
+	}
+}

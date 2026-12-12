@@ -213,9 +213,9 @@ and tags, unless `GIT_RELAY_ALLOW` lists `delete`, `force-default` or `tags`.
 Hidden paths must be ignored and untracked on the host in both Git modes.
 See the [path-policy reference](path-policy.md) for requirements and recovery.
 The relay applies the [publication rules](path-policy.md#publication) to each
-new commit. Host review fetches can accept and report changes that require
-review. Publishing a reviewed commit to one remote does not authorize the
-sandbox to push it to another. A forced update applies only if the
+new commit. Review-required changes need host approval for fetches from
+the review remote, explicit checks and direct pushes. Each destination
+checks its own trusted history. A forced update applies only if the
 destination still has the value the sandbox saw; `--force-with-lease` keeps
 its meaning. The sandbox sees each ref's result and a short reason; push from
 the host to see a provider's detailed explanation or links. A remote whose
@@ -227,13 +227,13 @@ Before handing off work in either relay mode, run this in the sandbox.
 git push jailbox-check HEAD
 ```
 
-The check uses the same history rules as a host review fetch. It refuses
-read-only and hidden changes and accepts changes that require host review.
-A pass covers only the commits you push. It publishes nothing, and a real push
-or later review can still refuse the work. A plain check push looks for
-shared history using local and remote-tracking branches. Add
-`-c push.negotiate=true` before `push` to negotiate the exact commits,
-including tags or specific object IDs.
+The check uses the same publication rules as a host review fetch. It
+reports changes that still need host approval separately from prohibited
+read-only or hidden changes. A pass covers only the commits you push.
+It publishes nothing. A real push or later fetch can still refuse the work.
+A plain check push looks for shared history using local and remote-tracking
+branches. Add `-c push.negotiate=true` before `push` to negotiate the exact
+commits, including tags or specific object IDs.
 Objects left by a refused push to a real remote may be uploaded once more
 to the check remote.
 
@@ -252,21 +252,20 @@ nothing.
 
 ### Review and publish from the host
 
-Make sure the sandbox is running with the Git relay and has a named branch
-checked out. Commit the work in the sandbox, then run this from the original
-host checkout:
+With the sandbox running and the relay active, commit the work and run this
+from the original checkout on the host.
 
 ```bash
-jailbox review main
+jailbox review agent-work
 ```
 
-Here `main` is the host branch to update. You can also give a new branch name.
-Review shows committed changes that require approval, including changes
-reverted in later commits. It lists every file the host branch will gain or
-change, including changes from trusted upstream commits that branch lacks.
-A new branch leaves working files alone. Jailbox refreshes the relay's copies
-of host remotes first. If a remote is unavailable, it reports the fallback
-to the last available copy.
+Name any sandbox branch, or omit the name to review the branch checked out in
+the sandbox. If the sandbox has a detached HEAD, name a branch explicitly.
+Jailbox checks the new commits and skips ones already approved for the current
+path policy. It shows review-required diffs, including changes reverted in
+later commits, and lists paths touched in the shown comparisons. It refreshes
+the relay's copies of host remotes first. If a remote is unavailable,
+jailbox reports that it is using its last copy.
 
 Type `view-review` or `view-all` to open each commit's view with Git's
 directory difftool. Choose a viewer that supports directory comparisons.
@@ -276,34 +275,34 @@ private temporary repository, isolated from the project's local and
 worktree configuration. Both views use the same commit and parent
 comparisons as the terminal and show the original paths.
 
-Before every approval prompt, jailbox lists the ordinary file contents it
-could not show, with each path and omitted byte size. The viewer reports
-these omissions too. Use `git fetch jailbox` on the host to inspect the
-listed commits with Git. In a linked worktree, use its
-`jailbox-<worktree>` review remote.
+Before each approval prompt, jailbox lists ordinary file contents it could
+not show, with each path and omitted byte size. The viewer reports these
+omissions too.
 
-The approval prompt names the folder whose working files will change if the
-target branch is checked out. Otherwise it says that no working files change.
-Jailbox checks where the branch is checked out again when it applies the review.
-Type `approve` to update the host branch to the reviewed commit, or press
-Enter to reject. Approval runs ordinary host Git hooks, which may use approved
-files. Changes to jailbox configuration and protection anchors take effect at
-the next launch.
+Type `approve` to record approval of the shown comparisons. Press Enter to
+reject. Once recorded, the approval lets the review-required changes through
+the review remote, explicit checks and direct pushes. To apply changes to
+launch inputs, merge them into the host checkout and relaunch the sandbox.
 
-The host branch must be new or able to fast-forward to the reviewed commit.
-If it is checked out, including in a linked worktree, make sure the checkout
-and index are clean. Move any untracked or ignored file that blocks the update,
-or merge by hand. Publish with ordinary host Git when ready.
+After approval, jailbox offers to fetch and bring the exact approved commit
+into the host branch of the same name. It checks that the branch served by
+that fetch contains the commit. It can create the host branch, merge into a
+checkout here, or fast-forward an unchecked-out branch. Ordinary Git hooks,
+conflicts and refusals apply. If you decline or Git needs a merge in a different
+checkout, jailbox prints the commands to use. A failed fetch or merge leaves
+the approval in effect.
 
-For manual review, run `git fetch jailbox` and inspect the fetched branches
-with Git or your local editor. The remote is named `jailbox-<worktree>` for
-a linked worktree. For example:
+You can also fetch and merge from the host yourself. Use the
+`jailbox-<worktree>` remote in a linked worktree.
 
 ```bash
 git fetch jailbox
 git log main..jailbox/agent-work
-git diff main jailbox/agent-work
+git merge jailbox/agent-work
 ```
+
+Publish with ordinary host Git when ready. In direct mode, the sandbox can
+also push approved work under the relay's publication rules.
 
 A sandbox merge can keep protected files as they appear in trusted upstream
 history when its selected parent comparison passes the relay checks. All
@@ -313,23 +312,28 @@ Git can update protected paths in the same sandbox. Jailbox restores
 advisory file permissions at launch and after common Git operations when
 the image has Git 2.54 or newer. That version also checks the staged content
 before a commit, including when you finish a merge with `git commit`.
-Automatic merge commits and older Git still need the manual check. A lost
-relay connection can temporarily block commits while the relay reconnects.
-If it stays unavailable, run `jailbox stop` followed by `jailbox up` on the
-host. Use `git commit --no-verify` to commit anyway or to repair a refused
-last commit by amending it. VS Code and VSCodium show protected files
-as read-only in the isolated jailbox profile. See
+The hook allows work that only needs approval so you can commit it for
+review. Automatic merge commits and older Git still need the manual check.
+A lost relay connection can temporarily block commits while the relay
+reconnects. If it stays unavailable, run `jailbox stop` followed by
+`jailbox up` on the host. Use `git commit --no-verify` to commit anyway or
+to repair a refused last commit by amending it. VS Code and VSCodium show
+protected files as read-only in the isolated jailbox profile. See
 [local file permissions and the launch rules](path-policy.md#filesystem-access).
 
-Fetching never changes your local branches or working tree. The relay reports
-branches excluded for read-only or hidden changes and names the paths that
-need review in the branches it serves. When the sandbox is stopped, the
-fetch serves its last checked branches. Pushing to `jailbox` is refused. If
-the host repository already has a remote with that name, launch reports it and
-registers nothing. Git finds the remote through the `git-remote-jailbox`
-command the installer places beside `jailbox`; launch warns when it is not on
-`PATH`. `jailbox --clean` removes the remote and its branches, and
-`jailbox --uninstall` offers to remove the remotes of every project.
+An ordinary review fetch leaves your local branches and working tree in
+place. The relay withholds branches with unapproved or prohibited changes
+and reports the commits and paths. Use `git fetch --prune jailbox` to remove
+tracking refs for withheld branches fetched earlier. When the sandbox is
+stopped, the relay rechecks the last branch snapshot using current trust
+and approvals and the path policy of the last relay launch.
+
+The review remote is read-only. If Git already has a conflicting remote
+name, launch reports it and skips registration. Resolve the conflict and
+stop and relaunch with the relay. The installer places `git-remote-jailbox`
+beside `jailbox`. Launch warns if the helper is missing from `PATH`.
+`jailbox --clean` removes the review remote, its tracking refs and approvals.
+`jailbox --uninstall` offers to remove each project's review remote.
 
 Upstream operations use your user-level Git and SSH configuration and the
 credentials available where you launched the sandbox. They never prompt.

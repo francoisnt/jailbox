@@ -259,16 +259,26 @@ copy.
   Candidate paths are checked before Git writes them, and symlink contents
   are shown in regular files. Choose a viewer that handles unapproved input
   as data.
-- Approval creates or fast-forwards a host branch to the commit shown, after
-  checking the host branch and the continued trust of its reviewed bases. A
-  checked-out target must have clean tracked files and a clean index.
-  Approval can run ordinary repository Git hooks and use approved files.
-  Any later publication is an ordinary host Git operation.
-- Pending approvals keep checked objects in private host storage. A later
-  preparation expires reviews older than seven days. Retained commits do
-  not establish trusted history or appear in the branches served by the
-  review remote. `jailbox --clean` removes
-  the retained reviews with the rest of the project state.
+- Approval records the commit and parent comparisons the host accepted
+  under the effective path policy. The record lives in host-private jailbox
+  state beyond the sandbox's mounts and outside any repository a fetch
+  updates. A matching approval can permit review-required changes through the
+  review remote, an explicit check or a direct push. Each other commit still
+  needs its own trust or approval under those rules. A changed path policy
+  invalidates the match. The approval itself leaves host Git state in place.
+- The review remote checks branches on every fetch, including the last
+  branch snapshot when the sandbox is stopped. It withholds an entire
+  failing branch. This keeps ordinary fetches and merges from delivering
+  refused work by branch. The host user can still request previously stored
+  objects by ID. A tracking ref retained from an earlier fetch can be pruned.
+  After approval, the separately confirmed integration uses ordinary host
+  Git and can run its hooks.
+- Pending reviews keep checked objects in private storage. A later
+  preparation expires pending reviews older than seven days. Retention refs
+  do not establish trusted history and the review remote never advertises
+  them. Approval records survive pending-review and relay-cache recovery
+  and have no expiry. Unreadable records grant no approval.
+  `jailbox --clean` removes both pending and approved records.
 - Host review and `jailbox-check` trust history in the host repository and
   the last completed refresh of each relay copy. A check does not contact
   upstream servers. Relaunch discards copies whose effective addresses change.
@@ -278,8 +288,10 @@ copy.
   a commit from a relay copy or an object previously uploaded for a check or review, by
   ID. It does not list refs, confirm host-only objects, or offer downloads.
   Git 2.54 or newer runs this check before a commit. It sees the staged
-  content as it exists when the hook runs. Later project hooks can change
-  it, and `--no-verify` bypasses the hook. Publication checks still apply.
+  content as it exists when the hook runs. The hook permits an approval-only
+  refusal and blocks prohibited changes and inspection failures. Later
+  project hooks can change the staged content, and `--no-verify` bypasses
+  the hook. Publication checks still apply.
 - Check uploads and inspection have per-operation limits. Unreferenced relay
   objects become eligible for cleanup after two days. Reachable history
   remains in use, and these limits do not cap total disk use.
@@ -292,8 +304,8 @@ copy.
   without the relay.
   A sandbox running without the relay on another worktree of the same
   repository can change shared Git data and hooks, so review refuses if it
-  finds one during its initial check, and another sandbox can still start
-  during approval.
+  finds one during its initial check. The check is a snapshot. It cannot
+  detect a relay-off sandbox started in another worktree after the check.
   Review also refuses worktrees inside the project's relay state, including
   its sandbox clone.
   With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the

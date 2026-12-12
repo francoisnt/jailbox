@@ -197,7 +197,6 @@ func (d reviewDisplay) listOmissions(commits []reviewprotocol.Commit) {
 			}
 		}
 	}
-	fmt.Fprintln(d.output, "To inspect them with Git, fetch the host review remote with `git fetch jailbox`. For a linked worktree, use its `jailbox-<worktree>` remote name.")
 }
 
 func (d reviewDisplay) showChange(ctx context.Context, change reviewprotocol.Change) error {

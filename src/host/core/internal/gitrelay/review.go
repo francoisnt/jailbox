@@ -3,53 +3,12 @@ package gitrelay
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
-
-const checkedMarker = "jailbox-checked"
-
-// The marker is published only after a complete checked ref transaction.
-// An empty, newly created served repository must not appear to have a
-// successful review snapshot.
-func markChecked(repository string) (err error) {
-	path := filepath.Join(repository, checkedMarker)
-	file, err := os.CreateTemp(repository, ".checked-")
-	if err != nil {
-		return errors.New("could not record checked Git review state")
-	}
-	defer func() {
-		if cleanupErr := os.Remove(file.Name()); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
-			err = errors.Join(err, errors.New("could not clean up temporary Git review marker"))
-		}
-	}()
-	_, writeErr := file.WriteString("checked\n")
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		return errors.New("could not record checked Git review state")
-	}
-	if err := os.Rename(file.Name(), path); err != nil {
-		return errors.New("could not publish checked Git review state")
-	}
-	return nil
-}
-
-func requireChecked(repository string) error {
-	path := filepath.Join(repository, checkedMarker)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-		return errors.New("no checked Git review state is available")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || string(data) != "checked\n" {
-		return errors.New("no checked Git review state is available")
-	}
-	return nil
-}
 
 // RejectedBranch reports why a branch is excluded from the checked review
 // repository. No branch path or commit data is interpreted as shell input.
@@ -93,10 +52,11 @@ func (state StateLayout) reviewRepositories(ctx context.Context, m LaunchManifes
 }
 
 func (state StateLayout) publishReviewSnapshot(ctx context.Context, m LaunchManifest, incoming, served string,
-	trusted, objects []string, report, observe func(string, HistoryResult)) ([]RejectedBranch, error) {
+	trusted, objects []string) ([]RejectedBranch, error) {
 	git := string(m.Git)
+	approvals := state.approvals(len(m.Commit))
 	publish := func() ([]RejectedBranch, error) {
-		return publishCheckedBranches(ctx, git, incoming, served, trusted, objects, m.policy(), report, observe)
+		return PublishCheckedBranches(ctx, git, incoming, served, trusted, objects, m.policy(), approvals)
 	}
 	refused, err := publish()
 	if err == nil || !brokenHistory(ctx, git, served) {
@@ -127,12 +87,7 @@ func sortedRefs(tips map[string]string) []string {
 // The caller owns both repositories and holds the project review lock for
 // the entire operation, including the incoming refresh and any subsequent
 // read of served. Neither repository may be the sandbox working copy.
-func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination, objects []string, policy pathpolicy.PathPolicy, reportReview func(string, HistoryResult)) ([]RejectedBranch, error) {
-	return publishCheckedBranches(ctx, git, incoming, served, destination, objects, policy, reportReview, nil)
-}
-
-func publishCheckedBranches(ctx context.Context, git, incoming, served string, destination, objects []string,
-	policy pathpolicy.PathPolicy, reportReview, observe func(string, HistoryResult)) ([]RejectedBranch, error) {
+func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination, objects []string, policy pathpolicy.PathPolicy, approvals approvalIndex) ([]RejectedBranch, error) {
 	if !filepath.IsAbs(git) || !filepath.IsAbs(incoming) || !filepath.IsAbs(served) {
 		return nil, errors.New("invalid Git review repository paths")
 	}
@@ -158,25 +113,18 @@ func publishCheckedBranches(ctx context.Context, git, incoming, served string, d
 	}
 	approved := make(map[string]string)
 	var rejected []RejectedBranch
-	reviewed := make(map[string]HistoryResult)
 	historyContext := withObjectDirectories(ctx, objects)
 	for _, ref := range sortedRefs(branches) {
 		tip := branches[ref]
-		history, err := CheckHistory(historyContext, git, incoming, tip, destination, policy, ReviewFetch)
+		history, err := CheckHistory(historyContext, git, incoming, tip, destination, policy, approvals)
 		if err != nil {
 			return nil, err
 		}
-		if observe != nil {
-			observe(ref, history)
-		}
-		if refused := history.withOutcome(ReviewFetch, historyRefused); len(refused) != 0 {
+		if refused := history.refused(); len(refused) != 0 {
 			rejected = append(rejected, RejectedBranch{Ref: ref, Comparisons: refused})
 			continue
 		}
 		approved[ref] = tip
-		if review := history.withOutcome(ReviewFetch, historyReviewRequired); len(review) != 0 {
-			reviewed[ref] = review
-		}
 	}
 	if len(approved) > 0 {
 		var wants strings.Builder
@@ -215,16 +163,6 @@ func publishCheckedBranches(ctx context.Context, git, incoming, served string, d
 	transaction.WriteString("prepare\ncommit\n")
 	if _, err := localGit(ctx, git, served, transaction.String(), "update-ref", "--stdin"); err != nil {
 		return nil, err
-	}
-	if err := markChecked(served); err != nil {
-		return nil, err
-	}
-	if reportReview != nil {
-		for _, ref := range sortedRefs(approved) {
-			if hits := reviewed[ref]; len(hits) != 0 {
-				reportReview(ref, hits)
-			}
-		}
 	}
 	return rejected, nil
 }

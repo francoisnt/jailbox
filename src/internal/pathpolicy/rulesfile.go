@@ -36,7 +36,7 @@ func WriteRulesFile(out io.Writer, policy PathPolicy, mode, digest, commit strin
 Agents: Do not edit protected files or change their permissions. If a task
 requires changing one, ask the host developer to make the change or adjust
 the rules and relaunch. For review-required files, ask the host developer to
-review and publish your changes.
+review and approve your changes.
 
 These rules were fixed at launch and may differ from configuration in the
 sandbox. They do not identify the exact source file or its uncommitted contents.
@@ -91,17 +91,17 @@ Effective local mounts (ro = read-only, rw = read-write, hidden = masked)
 		}
 	}
 	if relay {
-		if _, err := fmt.Fprintln(out, "\nPublication outcomes\tSandbox push\tHost review fetch"); err != nil {
+		if _, err := fmt.Fprintln(out, "\nPublication outcomes\tSandbox push\tHost fetch and jailbox-check"); err != nil {
 			return err
 		}
+		labels := [...]string{PublicationAllowed: "allowed", PublicationNeedsApproval: "needs host approval", PublicationProhibited: "refused"}
 		for class := PathClass(0); class < pathClassCount; class++ {
-			outcome := class.Publication()
-			push := "refused"
-			if mode == "direct" && outcome.DirectPushAllowed {
-				push = "allowed"
+			outcome := labels[class.Publication()]
+			push := outcome
+			if mode == "hold" {
+				push = labels[PublicationProhibited]
 			}
-			fetch := [...]string{FetchExcluded: "excluded", FetchAccepted: "accepted", FetchReviewRequired: "accepted with review"}
-			if _, err := fmt.Fprintf(out, "%s\t%s\t%s\n", ruleNames[class], push, fetch[outcome.ReviewFetch]); err != nil {
+			if _, err := fmt.Fprintf(out, "%s\t%s\t%s\n", ruleNames[class], push, outcome); err != nil {
 				return err
 			}
 		}

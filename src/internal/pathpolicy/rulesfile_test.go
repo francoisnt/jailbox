@@ -41,7 +41,13 @@ func TestLaunchRules(t *testing.T) {
 				if mode == "direct" {
 					push = "allowed"
 				}
-				if !strings.Contains(body, "rw\t"+push+"\taccepted") {
+				review := "refused"
+				if mode == "direct" {
+					review = "needs host approval"
+				}
+				if !strings.Contains(body, "rw\t"+push+"\tallowed\n") ||
+					!strings.Contains(body, "review\t"+review+"\tneeds host approval\n") ||
+					!strings.Contains(body, "ro\trefused\trefused\n") || !strings.Contains(body, "hidden\trefused\trefused\n") {
 					t.Fatalf("wrong publication outcome: %s", body)
 				}
 			} else if !strings.Contains(body, "hidden\tsrc/secret\n") ||

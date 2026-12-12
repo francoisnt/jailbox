@@ -1,8 +1,12 @@
 package gitrelay
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,10 +27,8 @@ const (
 )
 
 type retainedReview struct {
-	Branch        []byte
-	SandboxBranch []byte
-	Expected      string
-	Bases         []string
+	reviewSelection
+	Branch []byte
 }
 
 func (state StateLayout) retainedReviews() string {
@@ -135,10 +137,62 @@ func reviewObjectsReadable(ctx context.Context, git, repository, candidate strin
 		"--no-object-names", "--missing=error", candidate, "--").Run() == nil
 }
 
+// Verify only the candidate's graph, including blob contents. An unrelated
+// damaged retention ref must not block approval of a readable review.
+func verifyRetainedObjects(ctx context.Context, git, repository, candidate string) error {
+	ids, err := localGit(ctx, git, repository, "", "rev-list", "--objects", "--no-object-names", "--missing=error", candidate, "--")
+	if err != nil {
+		return err
+	}
+	cmd := gitCommand(ctx, git, repository, "", "--no-replace-objects", "cat-file", "--batch")
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	cmd.Stdin, cmd.Stdout = bytes.NewReader(ids), writer
+	done := make(chan error, 1)
+	go func() {
+		err := cmd.Run()
+		writer.CloseWithError(err)
+		done <- err
+	}()
+	err = checkRetainedObjectStream(bufio.NewReader(reader), ids, len(candidate))
+	reader.CloseWithError(err)
+	return errors.Join(err, <-done)
+}
+
+func checkRetainedObjectStream(objects *bufio.Reader, ids []byte, idLength int) error {
+	invalid := errors.New("unreadable or damaged retained Git object")
+	for id := range bytes.SplitSeq(bytes.TrimSuffix(ids, []byte{'\n'}), []byte{'\n'}) {
+		header, err := objects.ReadString('\n')
+		fields := strings.Fields(header)
+		if err != nil || len(fields) != 3 || fields[0] != string(id) {
+			return invalid
+		}
+		size, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil || size < 0 {
+			return invalid
+		}
+		digest := sha1.New()
+		if idLength == 64 {
+			digest = sha256.New()
+		}
+		fmt.Fprintf(digest, "%s %s\x00", fields[1], fields[2])
+		if _, err := io.CopyN(digest, objects, size); err != nil || hex.EncodeToString(digest.Sum(nil)) != fields[0] {
+			return invalid
+		}
+		if end, err := objects.ReadByte(); err != nil || end != '\n' {
+			return invalid
+		}
+	}
+	if _, err := objects.ReadByte(); err != io.EOF {
+		return invalid
+	}
+	return nil
+}
+
 // The tag points to the candidate, keeping its objects reachable. Its
 // message records the approval inputs and its timestamp gives the expiry.
-func saveReview(ctx context.Context, git, repository string, p reviewprotocol.Prepared, bases []string, now time.Time) (string, error) {
-	data, err := json.Marshal(retainedReview{p.Branch, p.SandboxBranch, p.Expected, bases})
+func saveReview(ctx context.Context, git, repository string, p reviewprotocol.Prepared, selection reviewSelection, now time.Time) (string, error) {
+	data, err := json.Marshal(retainedReview{reviewSelection: selection, Branch: p.Branch})
 	if err != nil {
 		return "", err
 	}
@@ -163,7 +217,7 @@ func parseReviewToken(token string, idLength int) (time.Time, string, bool) {
 		strconv.FormatInt(nanos, 10) == stamp && len(id) == idLength && validObjectID(id)
 }
 
-func loadReview(ctx context.Context, git, repository, branch, candidate, expected, token string) (retainedReview, error) {
+func loadReview(ctx context.Context, git, repository, branch, candidate, token string) (retainedReview, error) {
 	var retained retainedReview
 	_, tag, valid := parseReviewToken(token, len(candidate))
 	if !valid {
@@ -175,9 +229,13 @@ func loadReview(ctx context.Context, git, repository, branch, candidate, expecte
 		return retained, errors.New("the reviewed candidate or its token is unavailable")
 	}
 	out, err = localGit(ctx, git, repository, "", "cat-file", "tag", tag)
+	if err != nil {
+		return retained, errors.New("the reviewed candidate or its record is damaged")
+	}
+	hash, err := localGit(ctx, git, repository, string(out), "hash-object", "-t", "tag", "--stdin")
 	header, data, ok := strings.Cut(string(out), "\n\n")
-	if err != nil || !ok || !strings.HasPrefix(header, "object "+candidate+"\ntype commit\n") ||
-		json.Unmarshal([]byte(data), &retained) != nil || string(retained.Branch) != branch || retained.Expected != expected {
+	if err != nil || string(hash) != tag+"\n" || !ok || !strings.HasPrefix(header, "object "+candidate+"\ntype commit\n") ||
+		json.Unmarshal([]byte(data), &retained) != nil || string(retained.Branch) != branch || !retained.reviewSelection.valid(len(candidate)) {
 		return retained, errors.New("the reviewed candidate does not match the approval or its record is damaged")
 	}
 	return retained, nil

@@ -14,12 +14,13 @@ import (
 	"strings"
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
 // RunReviewHelper implements the native read-only Git remote-helper protocol
 // for the host review remote. It never accepts a command or repository path
 // from Git's transfer stream. Each fetch refreshes the checked snapshot from
-// a running sandbox, or serves the last checked snapshot when it is stopped.
+// a running sandbox, or rechecks the last branch snapshot when it is stopped.
 func RunReviewHelper(ctx context.Context, args []string, directory, stateHome string, input io.Reader, output, diagnostics io.Writer) error {
 	if len(args) != 2 || !filepath.IsAbs(directory) || !filepath.IsAbs(stateHome) {
 		return errors.New("invalid Git review remote invocation")
@@ -105,47 +106,44 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 	}
 	defer maintainPinnedCache(ctx, git, incoming, diagnostics)
 	defer maintainCache(ctx, git, served, diagnostics)
-	note := ""
 	running, err := reviewSandboxRunning(m)
 	if err != nil {
 		return err
 	}
-	if !running {
-		note = "Sandbox stopped or Git relay inactive; serving its last checked branches, which may be older than its latest work."
-	} else {
+	if running {
 		if err := state.refreshReviewIncoming(ctx, m, incoming); err != nil {
 			return err
 		}
-		mirrors, release, err := state.pinMirrorObjects(ctx, m)
-		if err != nil {
-			return err
-		}
-		defer release()
-		destination, objects, err := trustedReviewHistory(ctx, git, project, string(m.Review), mirrors)
-		if err != nil {
-			return err
-		}
-		reportReview := func(ref string, comparisons HistoryResult) {
-			reportReviewChanges(diagnostics, ref, comparisons)
-		}
-		refused, err := state.publishReviewSnapshot(ctx, m, incoming, served, destination, objects, reportReview, nil)
-		if err != nil {
-			return err
-		}
-		release()
-		for _, branch := range refused {
-			fmt.Fprintf(diagnostics, "jailbox: not serving branch %s: %s\n",
-				strconv.Quote(strings.TrimPrefix(branch.Ref, "refs/heads/")), protectionReason(branch.Comparisons))
+	} else {
+		data, err := readPrivateFile(filepath.Join(incoming, branchSnapshotFile), 32)
+		if err != nil || string(data) != "complete\n" {
+			return errors.New("no sandbox branch snapshot is available for stopped review fetch")
 		}
 	}
-	if _, err := branchTips(ctx, git, served); err != nil {
+	mirrors, release, err := state.pinMirrorObjects(ctx, m)
+	if err != nil {
 		return err
 	}
-	if err := requireChecked(served); err != nil {
+	defer release()
+	destination, objects, err := trustedReviewHistory(ctx, git, project, string(m.Review), mirrors)
+	if err != nil {
 		return err
 	}
-	if note != "" {
-		fmt.Fprintln(diagnostics, note)
+	refused, err := state.publishReviewSnapshot(ctx, m, incoming, served, destination, objects)
+	if err != nil {
+		return err
+	}
+	release()
+	if !running {
+		fmt.Fprintln(diagnostics, "Sandbox stopped or Git relay inactive; checking its last branch snapshot, which may be older than its latest work.")
+	}
+	for _, branch := range refused {
+		fmt.Fprintf(diagnostics, "jailbox: not serving branch %s: %s\n",
+			strconv.QuoteToASCII(strings.TrimPrefix(branch.Ref, "refs/heads/")), allProtectionReasons(branch.Comparisons))
+		if len(branch.Comparisons.withOutcome(historyRefused)) == 0 {
+			fmt.Fprintf(diagnostics, "jailbox: run jailbox review %s on the host to review changes that need approval.\n",
+				reviewprotocol.ShellQuote(strings.TrimPrefix(branch.Ref, "refs/heads/")))
+		}
 	}
 	// An empty line acknowledges the connect request. From this point the
 	// stream is native Git traffic, with no intermediary line processing.
@@ -161,25 +159,6 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 		return errors.New("could not serve checked Git review history")
 	}
 	return nil
-}
-
-func reportReviewChanges(diagnostics io.Writer, ref string, comparisons HistoryResult) {
-	branch := strconv.Quote(strings.TrimPrefix(ref, "refs/heads/"))
-	seen := make(map[string]bool)
-	for _, comparison := range comparisons {
-		suffix := ""
-		if comparison.merge {
-			suffix = " in commit " + comparison.Commit[:12] + comparison.parentDescription()
-		}
-		for _, hit := range comparison.Violations {
-			change := strconv.Quote(hit.Path) + suffix
-			if seen[change] {
-				continue
-			}
-			fmt.Fprintf(diagnostics, "jailbox: branch %s requires review of %s\n", branch, change)
-			seen[change] = true
-		}
-	}
 }
 
 var errReviewRelayInactive = errors.New("the sandbox is running without the recorded Git relay; stop it or relaunch with the relay before reviewing")
@@ -210,10 +189,12 @@ func reviewSandboxState(m LaunchManifest) (bool, error) {
 func reviewSandboxRunning(m LaunchManifest) (bool, error) {
 	running, err := reviewSandboxState(m)
 	if errors.Is(err, errReviewRelayInactive) {
-		return false, nil // ordinary Git fetch can still serve its last snapshot
+		return false, nil // ordinary Git fetch can still recheck its last snapshot
 	}
 	return running, err
 }
+
+const branchSnapshotFile = "jailbox-branch-snapshot"
 
 func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchManifest, incoming string) error {
 	git := string(m.Git)
@@ -224,8 +205,11 @@ func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchMani
 			err = refreshIncoming(ctx, git, incoming, m)
 		}
 	}
-	if err == nil || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if err == nil {
+		return writePrivateFile(incoming, branchSnapshotFile, []byte("complete\n"), 0600)
 	}
 	return errors.New("could not refresh the sandbox's branches; no new review state was published")
 }

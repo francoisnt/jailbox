@@ -50,12 +50,12 @@ func Run(operation string, args []string) error {
 	defer cancel()
 	count := map[string]int{
 		"git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
-		"git-review-prepare": 3, "git-review-apply": 6,
+		"git-review-prepare": 2, "git-review-apply": 5,
 		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0, "git-validate-remotes": 2,
 	}
 	want, ok := count[operation]
 	if !ok || len(args) < want || (operation != "git-prepare" && operation != "git-clone" &&
-		operation != "git-hidden" && operation != "git-transfer" && operation != "git-clean" && len(args) != want) {
+		operation != "git-hidden" && operation != "git-review-prepare" && operation != "git-transfer" && operation != "git-clean" && len(args) != want) {
 		return errors.New("invalid Git relay operation or arguments")
 	}
 	switch operation {
@@ -124,25 +124,35 @@ func Run(operation string, args []string) error {
 		return Quiesce(ctx, args[0], os.Stderr)
 	case "git-review-prepare":
 		project := reviewProject{relayDir: args[0], root: args[1]}
-		prepared, err := project.prepare(ctx, args[2], os.Stderr)
+		var branch string
+		if len(args) > 3 {
+			return errors.New("invalid Git review preparation arguments")
+		}
+		if len(args) == 3 {
+			branch = args[2]
+			if branch == "" {
+				return errors.New("the sandbox branch name is empty")
+			}
+		}
+		prepared, err := project.prepare(ctx, branch, os.Stderr)
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(prepared)
 	case "git-review-apply":
 		project := reviewProject{relayDir: args[0], root: args[1]}
-		err := project.apply(ctx, args[2], args[3], args[4], args[5], os.Stderr)
-		result := reviewprotocol.Result{Result: reviewprotocol.Applied, Message: "approved commit applied"}
-		var refusal reviewRefusal
+		err := project.apply(ctx, args[2], args[3], args[4], os.Stderr)
+		result := reviewprotocol.Result{Result: reviewprotocol.Applied, Message: "review approval recorded"}
+		var refusal reviewAgain
 		if errors.As(err, &refusal) {
-			result = reviewprotocol.Result{Result: refusal.result, Message: refusal.message}
+			result = reviewprotocol.Result{Result: reviewprotocol.ReviewAgain, Message: refusal.Error()}
 		} else if err != nil {
 			return err
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 			return err
 		}
-		if refusal.result != "" {
+		if err != nil {
 			return ExitStatus(1)
 		}
 		return nil

@@ -21,10 +21,18 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 3 {
+	if len(os.Args) < 2 || len(os.Args) > 3 {
 		os.Exit(2)
 	}
-	cli, branch := os.Args[1], os.Args[2]
+	cli := os.Args[1]
+	var branch string
+	if len(os.Args) == 3 {
+		branch = os.Args[2]
+		if branch == "" {
+			fmt.Fprintln(os.Stderr, "The sandbox branch name is empty.")
+			os.Exit(2)
+		}
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	if err := checkVersion(cli); err != nil {
@@ -33,7 +41,7 @@ func main() {
 	}
 	if err := run(ctx, cli, branch, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		if ctx.Err() != nil {
-			fmt.Fprintln(os.Stderr, "Review interrupted. If application had started, check the host branch and worktree with Git.")
+			fmt.Fprintln(os.Stderr, "Review interrupted.")
 		} else {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 		}
@@ -68,29 +76,24 @@ func run(ctx context.Context, cli, branch string, input io.Reader, stdout, diagn
 	if err != nil {
 		return err
 	}
-	cmd := reviewCommand(ctx, cli, project, "review-prepare", branch)
+	args := []string{"review-prepare"}
+	if branch != "" {
+		args = append(args, branch)
+	}
+	cmd := reviewCommand(ctx, cli, project, args...)
 	cmd.Stderr = diagnostics
 	data, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("could not prepare the review: %w", err)
 	}
 	var p reviewprotocol.Prepared
-	if err := json.Unmarshal(data, &p); err != nil || string(p.Branch) != branch || p.Token == "" || p.Candidate == "" {
+	if err := json.Unmarshal(data, &p); err != nil || len(p.Branch) == 0 || (branch != "" && string(p.Branch) != branch) || p.Token == "" || p.Candidate == "" {
 		return errors.New("invalid prepared review response")
 	}
-	fmt.Fprintf(output, "Sandbox branch %s at %s\n", strconv.Quote(string(p.SandboxBranch)), p.Candidate)
-	fmt.Fprintf(output, "Host branch %s", strconv.Quote(branch))
-	switch {
-	case p.Expected != "":
-		fmt.Fprintf(output, " at %s\n", p.Expected)
-	case len(p.Checkout) == 0:
-		fmt.Fprintln(output, " will be created. No working files change.")
-	default:
-		fmt.Fprintln(output, " has no commit.")
-	}
-	fmt.Fprintln(output, "\nIntroduced commits")
+	fmt.Fprintf(output, "Sandbox branch %s at %s\n", strconv.Quote(string(p.Branch)), p.Candidate)
+	fmt.Fprintln(output, "\nCommits for review")
 	if len(p.Commits) == 0 {
-		fmt.Fprintln(output, "  None. The candidate is already in trusted history.")
+		fmt.Fprintln(output, "  None. The candidate's history is already trusted or approved.")
 	}
 	for _, commit := range p.Commits {
 		fmt.Fprintln(output, " ", commit.ID)
@@ -105,7 +108,7 @@ func run(ctx context.Context, cli, branch string, input io.Reader, stdout, diagn
 	if err := display.show(ctx, p.Commits, true, false, nil); err != nil {
 		return err
 	}
-	fmt.Fprintln(output, "\nFiles included by approval")
+	fmt.Fprintln(output, "\nFiles touched by the shown commits")
 	if len(p.Files) == 0 {
 		fmt.Fprintln(output, "  None.")
 	}
@@ -116,18 +119,15 @@ func run(ctx context.Context, cli, branch string, input io.Reader, stdout, diagn
 	reader := bufio.NewReader(input)
 	for {
 		display.listOmissions(p.Commits)
-		switch {
-		case len(p.Checkout) != 0 && p.Expected != "":
-			fmt.Fprintf(output, "Approval will fast-forward %s in %s and update its working files.\n", strconv.Quote(branch), strconv.Quote(string(p.Checkout)))
-		case len(p.Checkout) != 0:
-			fmt.Fprintf(output, "%s is checked out without a commit in %s. Switch that worktree to another branch before approving.\n", strconv.Quote(branch), strconv.Quote(string(p.Checkout)))
-		case p.Expected != "":
-			fmt.Fprintln(output, "No working files change.")
-		}
 		if p.LaunchInputs {
-			fmt.Fprintln(output, "Approval includes jailbox configuration or protection anchors. Changes to launch inputs take effect at the next launch.")
+			fmt.Fprintln(output, "Changes to launch inputs take effect after you merge them into the host checkout and relaunch the sandbox.")
 		}
-		fmt.Fprintln(output, "Approval brings in every listed file and runs the repository's Git hooks. Those hooks may use the approved files.")
+		fmt.Fprintln(output, "Approval lets the shown review-required changes through git fetch jailbox, jailbox-check and direct pushes.")
+		if len(p.Remote) == 0 {
+			fmt.Fprintln(output, "You can still record approval. Git fetch needs a usable review remote to deliver this branch.")
+		} else if string(p.Remote) != "jailbox" {
+			fmt.Fprintf(output, "Use the review remote %s for this worktree.\n", strconv.Quote(string(p.Remote)))
+		}
 		fmt.Fprint(output, "Type approve, view-review, view-all, or reject [reject] ")
 		if err := output.Flush(); err != nil {
 			return err
@@ -138,7 +138,13 @@ func run(ctx context.Context, cli, branch string, input io.Reader, stdout, diagn
 		}
 		switch answer {
 		case "approve":
-			return apply(ctx, cli, project, p, output, diagnostics)
+			if err := apply(ctx, cli, project, p, output, diagnostics); err != nil {
+				return err
+			}
+			if err := output.Flush(); err != nil {
+				return err
+			}
+			return offerIntegration(ctx, project, p, reader, stdout, diagnostics)
 		case "view-review", "view-all":
 			if err := display.show(ctx, p.Commits, answer == "view-review", true, input); err != nil {
 				fmt.Fprintln(diagnostics, "Viewer:", err)
@@ -171,7 +177,7 @@ func apply(ctx context.Context, cli, project string, p reviewprotocol.Prepared, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cmd := reviewCommand(ctx, cli, project, "review-apply", string(p.Branch), p.Candidate, p.Expected, p.Token)
+	cmd := reviewCommand(ctx, cli, project, "review-apply", string(p.Branch), p.Candidate, p.Token)
 	cmd.Stderr = diagnostics
 	data, err := cmd.Output()
 	var result reviewprotocol.Result
@@ -179,18 +185,15 @@ func apply(ctx context.Context, cli, project string, p reviewprotocol.Prepared, 
 		switch result.Result {
 		case reviewprotocol.Applied:
 			if err == nil {
-				fmt.Fprintf(output, "Applied %s to %s. Publish from the host with Git when ready.\n", p.Candidate, strconv.Quote(string(p.Branch)))
+				fmt.Fprintf(output, "Recorded approval for %s on sandbox branch %s.\n", p.Candidate, strconv.Quote(string(p.Branch)))
 				return nil
 			}
 		case reviewprotocol.ReviewAgain:
 			return fmt.Errorf("review again: %s", result.Message)
-		case reviewprotocol.MergeByHand:
-			return fmt.Errorf("merge by hand: %s", result.Message)
-		case reviewprotocol.FixCheckout:
-			return fmt.Errorf("fix the checkout: %s", result.Message)
+
 		}
 	}
-	return errors.New("the review did not report a successful application; check the host branch")
+	return errors.New("the review did not confirm that approval was recorded")
 }
 
 func reviewCommand(ctx context.Context, cli, project string, args ...string) *exec.Cmd {

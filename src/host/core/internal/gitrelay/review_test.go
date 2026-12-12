@@ -107,38 +107,29 @@ func TestReviewRequiredBranches(t *testing.T) {
 	if err := CreateBareRepository(ctx, f.git, Checkout{Root: f.repo, Commit: base}, served, ""); err != nil {
 		t.Fatal(err)
 	}
-	var reported HistoryResult
-	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, nil, policy, func(ref string, comparisons HistoryResult) {
-		if ref != "refs/heads/review" {
-			t.Errorf("reported %s", ref)
+	ordinaryChild := f.commit(map[string]string{"locked": "original", "policy": "updated", "config": "replaced", "notes": "child"}, review)
+	f.run("", "update-ref", "refs/heads/child", ordinaryChild)
+	approvals := approvalIndex{policy.Identity(): {{review, base}: {}}}
+	for _, approved := range []approvalIndex{nil, approvals} {
+		rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, nil, policy, approved)
+		wantRejected := []RejectedBranch{
+			{"refs/heads/bad", HistoryResult{{Commit: bad, Parent: base, Violations: []Violation{{"locked", pathpolicy.ReadOnly}, {"policy", pathpolicy.Review}}}}},
+			{"refs/heads/hidden", HistoryResult{{Commit: hidden, Parent: base, Violations: []Violation{{"private", pathpolicy.Hidden}}}}},
 		}
-		reported = append(reported, comparisons...)
-	})
-	wantRejected := []RejectedBranch{
-		{"refs/heads/bad", HistoryResult{{Commit: bad, Parent: base, Violations: []Violation{{"locked", pathpolicy.ReadOnly}}}}},
-		{"refs/heads/hidden", HistoryResult{{Commit: hidden, Parent: base, Violations: []Violation{{"private", pathpolicy.Hidden}}}}},
-	}
-	if err != nil || !reflect.DeepEqual(rejected, wantRejected) {
-		t.Fatalf("review fetch: %v %v", rejected, err)
-	}
-	if !reflect.DeepEqual(reported, HistoryResult{
-		{Commit: review, Parent: base, Violations: []Violation{{"config", pathpolicy.Review}, {"policy", pathpolicy.Review}}},
-	}) {
-		t.Fatalf("review hits: %v", reported)
-	}
-	tips, err := branchTips(ctx, f.git, served)
-	if err != nil || !reflect.DeepEqual(tips, map[string]string{"refs/heads/review": review, "refs/heads/ordinary": ordinary}) {
-		t.Fatalf("served: %v %v", tips, err)
-	}
-	f.check(review, []string{base}, policy, ReviewFetch,
-		CommitComparison{Commit: review, Parent: base, Violations: []Violation{{"config", pathpolicy.Review}, {"policy", pathpolicy.Review}}})
-	f.check(review, []string{review}, policy, ReviewFetch)
-	for _, tc := range []struct{ tip, reason string }{
-		{ordinary, ""}, {review, "review-required path"}, {bad, "read-only path"}, {hidden, "read-only path"},
-	} {
-		reason, _ := checkProposed(ctx, f.git, f.repo, pushCommand{New: tc.tip, Old: strings.Repeat("0", len(base))}, []string{base}, policy)
-		if (tc.reason == "" && reason != "") || !strings.Contains(reason, tc.reason) {
-			t.Fatalf("push %s: reason %q, want %q", tc.tip, reason, tc.reason)
+		wantTips := map[string]string{"refs/heads/ordinary": ordinary}
+		if approved == nil {
+			needsApproval := HistoryResult{{Commit: review, Parent: base, Violations: []Violation{{"config", pathpolicy.Review}, {"policy", pathpolicy.Review}}}}
+			wantRejected = append(wantRejected[:1], RejectedBranch{"refs/heads/child", needsApproval}, wantRejected[1], RejectedBranch{"refs/heads/review", needsApproval})
+		} else {
+			wantTips["refs/heads/review"] = review
+			wantTips["refs/heads/child"] = ordinaryChild
+		}
+		if err != nil || !reflect.DeepEqual(rejected, wantRejected) {
+			t.Fatalf("review fetch: %#v, %v; want %#v", rejected, err, wantRejected)
+		}
+		tips, err := branchTips(ctx, f.git, served)
+		if err != nil || !reflect.DeepEqual(tips, wantTips) {
+			t.Fatalf("served: %v, %v; want %v", tips, err, wantTips)
 		}
 	}
 }
@@ -160,29 +151,19 @@ func TestReviewFetchReportsSelectedMergeComparison(t *testing.T) {
 	if err := CreateBareRepository(ctx, f.git, Checkout{Root: f.repo, Commit: base}, served, ""); err != nil {
 		t.Fatal(err)
 	}
-	reported := make(map[string]HistoryResult)
-	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{upstream}, nil, policy, func(ref string, comparisons HistoryResult) {
-		reported[ref] = comparisons
-	})
-	wantRejected := []RejectedBranch{{"refs/heads/refused", HistoryResult{
-		{Commit: refused, Parent: review, Violations: []Violation{{"locked", pathpolicy.ReadOnly}}, merge: true},
-	}}}
+	// Approving the earlier commit allows the clean merge. The second merge
+	// still needs approval of its own comparison against upstream.
+	approvals := approvalIndex{policy.Identity(): {{review, base}: {}}}
+	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{upstream}, nil, policy, approvals)
+	wantRejected := []RejectedBranch{
+		{"refs/heads/refused", HistoryResult{{Commit: refused, Parent: review, Violations: []Violation{{"locked", pathpolicy.ReadOnly}}, merge: true}}},
+		{"refs/heads/review", HistoryResult{{Commit: needsReview, Parent: upstream, Violations: []Violation{{"policy", pathpolicy.Review}}, merge: true}}},
+	}
 	if err != nil || !reflect.DeepEqual(rejected, wantRejected) {
 		t.Fatalf("review fetch: %#v, %v; want %#v", rejected, err, wantRejected)
 	}
-	earlier := CommitComparison{Commit: review, Parent: base, Violations: []Violation{{"policy", pathpolicy.Review}}}
-	wantReported := map[string]HistoryResult{
-		"refs/heads/clean": {earlier},
-		"refs/heads/review": {
-			{Commit: needsReview, Parent: upstream, Violations: []Violation{{"policy", pathpolicy.Review}}, merge: true},
-			earlier,
-		},
-	}
-	if !reflect.DeepEqual(reported, wantReported) {
-		t.Fatalf("reviewed comparisons: %#v; want %#v", reported, wantReported)
-	}
 	tips, err := branchTips(ctx, f.git, served)
-	if err != nil || !reflect.DeepEqual(tips, map[string]string{"refs/heads/clean": clean, "refs/heads/review": needsReview}) {
+	if err != nil || !reflect.DeepEqual(tips, map[string]string{"refs/heads/clean": clean}) {
 		t.Fatalf("served tips: %v, %v", tips, err)
 	}
 }

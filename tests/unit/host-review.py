@@ -90,50 +90,79 @@ def exercise(root):
     run(git, "commit", "-qm", "candidate", cwd=clone)
     candidate = oid("HEAD", cwd=clone)
 
-    def prepare(branch, expected):
-        raw = run(CLI, "review-prepare", branch)
+    helper = root / "git-remote-jailbox"
+    helper.symlink_to(CORE)
+
+    def prepare(*branch):
+        raw = run(CLI, "review-prepare", *branch)
         assert raw.endswith(b"\n") and raw.count(b"\n") == 1
         result = json.loads(raw)
-        assert base64.b64decode(result["branch"]).decode() == branch
-        assert base64.b64decode(result["sandbox_branch"]) == b"sandbox"
-        assert (result["candidate"], result["expected"]) == (candidate, expected)
-        assert base64.b64decode(result["checkout"]) == (
-            os.fsencode(project) if branch == "main" else b""
-        )
-        assert result["launch_inputs"] and result["token"]
-        assert result["omitted_blobs"] == {}
-        [commit] = result["commits"]
-        assert (commit["id"], commit["parent"]) == (candidate, base)
-        [change] = commit["changes"]
-        assert change["review_required"] and change["status"] == "A"
-        assert change["before"] == {"mode": "000000", "id": "0" * len(candidate)}
-        assert base64.b64decode(change["path"]) == b"jailbox.conf"
-        assert (
-            base64.b64decode(result["blobs"][change["after"]["id"]]) == b"candidate configuration\n"
-        )
-        return result["token"]
+        assert base64.b64decode(result["branch"]) == b"sandbox"
+        assert base64.b64decode(result["remote"]) == b"jailbox"
+        assert result["candidate"] == candidate
+        assert {"expected", "checkout", "sandbox_branch"}.isdisjoint(result)
+        return result
 
-    def apply(branch, expected, token, result, cause="", status=1):
-        raw = run(CLI, "review-apply", branch, candidate, expected, token, status=status)
+    def apply(token):
+        raw = run(CLI, "review-apply", "sandbox", candidate, token)
         assert raw.endswith(b"\n") and raw.count(b"\n") == 1
         reply = json.loads(raw)
-        assert reply["result"] == result and cause in reply["message"], reply
+        assert reply["result"] == "applied", reply
 
-    new = prepare("new", "")
-    checked_out = prepare("main", base)
-    reject = run(CLI, "review", "main", stdin=b"reject\n")
+    run(CLI, "review-prepare", "a", "b", status=2)
+    run(CLI, "review", "a", "b", status=2)
+    run(CLI, "review-apply", "sandbox", candidate, "", "old-token", status=2)
+    assert not run(git, "ls-remote", "jailbox", "refs/heads/sandbox")
+    result = prepare()
+    assert result["launch_inputs"] and result["token"]
+    assert result["omitted_blobs"] == {}
+    [commit] = result["commits"]
+    assert (commit["id"], commit["parent"]) == (candidate, base)
+    [change] = commit["changes"]
+    assert change["review_required"] and change["status"] == "A"
+    assert change["before"] == {"mode": "000000", "id": "0" * len(candidate)}
+    assert base64.b64decode(change["path"]) == b"jailbox.conf"
+    assert base64.b64decode(result["blobs"][change["after"]["id"]]) == b"candidate configuration\n"
+    assert result["files"] == [{"path": change["path"], "status": "touched"}]
+
+    run(git, "switch", "--detach", cwd=clone)
+    run(CLI, "review-prepare", status=1)
+    run(CLI, "review-prepare", "absent", status=1)
+    token = prepare("sandbox")["token"]
+    reject = run(CLI, "review", "sandbox", stdin=b"reject\n")
     assert b"Review rejected." in reject and oid("HEAD") == base
-    (project / "jailbox.conf").write_text("untracked host content\n")
-    apply("main", base, checked_out, "fix-checkout", "jailbox.conf")
-    assert (project / "jailbox.conf").read_text() == "untracked host content\n"
-    (project / "jailbox.conf").unlink()
-    apply("new", "", new, "applied", status=0)
-    apply("new", "", new, "review-again", "moved")
-    assert oid("new") == candidate and oid("HEAD") == base
-    run(git, "commit", "--allow-empty", "-qm", "diverged")
-    diverged = oid("HEAD")
-    token = json.loads(run(CLI, "review-prepare", "main"))["token"]
-    apply("main", diverged, token, "merge-by-hand", "fast-forward")
+    assert not (relay / "approvals").exists()
+
+    run(git, "switch", "sandbox", cwd=clone)
+    before = run(git, "for-each-ref")
+    index = (project / ".git/index").read_bytes()
+    decline = run(CLI, "review", stdin=b"approve\nn\n")
+    assert b"Recorded approval" in decline and b"git branch -- 'sandbox'" in decline
+    assert run(git, "for-each-ref") == before and (project / ".git/index").read_bytes() == index
+    assert not (project / "jailbox.conf").exists()
+
+    # Yes creates a host branch at the exact candidate, leaving HEAD alone.
+    approval = run(CLI, "review", "sandbox", stdin=b"approve\ny\n")
+    assert b"[y/N]" in approval and oid("sandbox") == candidate and oid("HEAD") == base
+    assert not (project / "jailbox.conf").exists()
+    assert prepare()["commits"] == []
+    helper.unlink()
+    without_remote = json.loads(run(CLI, "review-prepare"))
+    assert without_remote["remote"] == ""
+    recorded = run(CLI, "review", stdin=b"approve\n")
+    assert b"no usable review remote" in recorded and b"[y/N]" not in recorded
+    helper.symlink_to(CORE)
+
+    # Core accepts an earlier pending review even after the sandbox stops.
+    # It retains the result independently of Git's review object store.
+    config.unlink()
+    before = run(git, "for-each-ref")
+    apply(token)
+    assert run(git, "for-each-ref") == before
+    shutil.rmtree(relay / "retained-reviews")
+    apply(token)
+    run(git, "fetch", "jailbox")
+    assert oid("refs/remotes/jailbox/sandbox") == candidate
 
 
 if __name__ == "__main__":

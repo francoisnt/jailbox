@@ -237,17 +237,20 @@ func checkPushedHistory(ctx context.Context, state StateLayout, m LaunchManifest
 		}
 		return results
 	}
+	approvals := state.approvals(len(m.Commit))
 	ctx = withObjectDirectories(ctx, toStrings(history.Objects))
 	ctx = context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: 16 << 20, commandsLeft: 4096})
 	for i, command := range commands {
 		if zeroID(command.New) {
 			continue
 		}
-		checked, err := CheckHistory(ctx, string(m.Git), incoming, command.New, history.Tips, m.policy(), ReviewFetch)
+		checked, err := CheckHistory(ctx, string(m.Git), incoming, command.New, history.Tips, m.policy(), approvals)
 		if err != nil {
 			results[i] = "the relay could not check the pushed history"
-		} else if refused := checked.withOutcome(ReviewFetch, historyRefused); len(refused) != 0 {
+		} else if refused := checked.withOutcome(historyRefused); len(refused) != 0 {
 			results[i] = forwardproto.CheckRefusal + protectionReason(refused)
+		} else if needsApproval := checked.withOutcome(historyReviewRequired); len(needsApproval) != 0 {
+			results[i] = forwardproto.CheckNeedsApproval + protectionReason(needsApproval)
 		}
 	}
 	return results

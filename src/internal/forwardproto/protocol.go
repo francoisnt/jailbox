@@ -17,18 +17,19 @@ func RelayURL(version, remote string) string {
 }
 
 const (
-	Socket           = "/run/jailbox-forward.sock"
-	Project          = "/home/jailbox/project"
-	ContainerHelper  = "/usr/local/lib/jailbox/jailbox-container"
-	RelayRemotesFile = "git-relay-remotes"
-	CheckRemote      = "jailbox-check"
-	CheckRefusal     = "jailbox check refused: "
-	CheckHaveLimit   = 60 // SHA-256 IDs and request metadata fit in DirectoryLimit.
-	CheckTipEnv      = "JAILBOX_CHECK_NEGOTIATION_TIP"
-	Chunk            = 65536
-	DirectoryLimit   = 4096
-	TunnelReady      = "ready\n"
-	Unavailable      = "service unavailable and may be reconnecting. If it does not recover, run 'jailbox stop' followed by 'jailbox up' on the host."
+	Socket             = "/run/jailbox-forward.sock"
+	Project            = "/home/jailbox/project"
+	ContainerHelper    = "/usr/local/lib/jailbox/jailbox-container"
+	RelayRemotesFile   = "git-relay-remotes"
+	CheckRemote        = "jailbox-check"
+	CheckRefusal       = "jailbox check refused: "
+	CheckNeedsApproval = "jailbox check needs host review: "
+	CheckHaveLimit     = 60 // SHA-256 IDs and request metadata fit in DirectoryLimit.
+	CheckTipEnv        = "JAILBOX_CHECK_NEGOTIATION_TIP"
+	Chunk              = 65536
+	DirectoryLimit     = 4096
+	TunnelReady        = "ready\n"
+	Unavailable        = "service unavailable and may be reconnecting. If it does not recover, run 'jailbox stop' followed by 'jailbox up' on the host."
 )
 
 // D and A carry request metadata. C grants credit for one I chunk.

@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
-	"golang.org/x/sys/unix"
 )
 
 type reviewProject struct {
@@ -38,11 +39,11 @@ func openHostReview(ctx context.Context, relayDir, project string) (StateLayout,
 	return state, m, ctx.Err()
 }
 
-func hostReviewRef(ctx context.Context, m LaunchManifest, branch string) (string, error) {
+func sandboxReviewRef(ctx context.Context, m LaunchManifest, branch string) (string, error) {
 	ref := "refs/heads/" + branch
 	if branch == "" || strings.HasPrefix(branch, "-") || branch == "HEAD" ||
 		gitCommand(ctx, string(m.Git), string(m.Project), "", "check-ref-format", ref).Run() != nil {
-		return "", fmt.Errorf("invalid host branch name %s", strconv.QuoteToASCII(branch))
+		return "", fmt.Errorf("invalid sandbox branch name %s", strconv.QuoteToASCII(branch))
 	}
 	return ref, nil
 }
@@ -112,30 +113,33 @@ func (state StateLayout) refreshReviewMirror(ctx context.Context, m LaunchManife
 	return err
 }
 
-func sandboxReviewHead(ctx context.Context, m LaunchManifest, repository string) (ref, id string, err error) {
+func sandboxReviewTip(ctx context.Context, m LaunchManifest, repository, name string) (ref, id string, err error) {
 	url, err := sandboxReviewURL(m)
 	if err != nil {
 		return "", "", err
 	}
 	output, err := gitCommand(ctx, string(m.Git), repository, "ext", "-c", "protocol.ext.allow=always",
-		"ls-remote", "--symref", "--", url, "HEAD").Output()
+		"ls-remote", "--symref", "--", url, name).Output()
 	if err != nil {
 		return "", "", errors.New("cannot reach the sandbox for review; check that it is running")
 	}
+	if name != "HEAD" {
+		ref = name
+	}
 	for line := range strings.Lines(string(output)) {
-		left, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
-		if !ok || name != "HEAD" {
+		left, reported, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
+		if !ok || reported != name {
 			continue
 		}
-		if branch, ok := strings.CutPrefix(left, "ref: refs/heads/"); ok && branch != "" {
+		if branch, ok := strings.CutPrefix(left, "ref: refs/heads/"); name == "HEAD" && ok && branch != "" {
 			ref = "refs/heads/" + branch
 		}
 		if len(left) == len(m.Commit) && validObjectID(left) {
 			id = left
 		}
 	}
-	if ref == "" || id == "" {
-		return "", "", errors.New("the sandbox has no checked-out named branch with a commit; switch from detached HEAD or commit the branch first")
+	if name == "HEAD" && (ref == "" || id == "") {
+		return "", "", errors.New("the sandbox has no checked-out named branch with a commit; name a sandbox branch explicitly or switch from detached HEAD")
 	}
 	return ref, id, nil
 }
@@ -161,9 +165,12 @@ func (project reviewProject) prepare(ctx context.Context, branch string, diagnos
 	if err := state.checkOtherReviewWorktrees(ctx, m); err != nil {
 		return prepared, err
 	}
-	target, err := hostReviewRef(ctx, m, branch)
-	if err != nil {
-		return prepared, err
+	ref := ""
+	if branch != "" {
+		ref, err = sandboxReviewRef(ctx, m, branch)
+		if err != nil {
+			return prepared, err
+		}
 	}
 	if err := state.refreshReviewMirrors(ctx, m, diagnostics); err != nil {
 		return prepared, err
@@ -173,13 +180,16 @@ func (project reviewProject) prepare(ctx context.Context, branch string, diagnos
 		return prepared, err
 	}
 	defer lock.Close()
-	return state.prepareCheckedReview(superviseTransfers(ctx, lock), m, branch, target, diagnostics)
+	return state.prepareCheckedReview(superviseTransfers(ctx, lock), m, ref, diagnostics)
 }
 
-func (state StateLayout) prepareCheckedReview(ctx context.Context, m LaunchManifest, branch, target string, diagnostics io.Writer) (reviewprotocol.Prepared, error) {
+func (state StateLayout) prepareCheckedReview(ctx context.Context, m LaunchManifest, ref string, diagnostics io.Writer) (reviewprotocol.Prepared, error) {
 	var prepared reviewprotocol.Prepared
 	git := string(m.Git)
-	incoming, served, err := state.reviewRepositories(ctx, m)
+	if err := state.ensureCache(ctx, git, m.checkout(), IncomingCache, ""); err != nil {
+		return prepared, err
+	}
+	incoming, err := state.CachePath(IncomingCache, "")
 	if err != nil {
 		return prepared, err
 	}
@@ -188,22 +198,30 @@ func (state StateLayout) prepareCheckedReview(ctx context.Context, m LaunchManif
 		return prepared, err
 	}
 	defer maintainPinnedCache(ctx, git, incoming, diagnostics)
-	defer maintainCache(ctx, git, served, diagnostics)
 	defer maintainCache(ctx, git, retained, diagnostics)
 	if err := state.refreshReviewIncoming(ctx, m, incoming); err != nil {
-		return prepared, err
-	}
-	ref, candidate, err := sandboxReviewHead(ctx, m, incoming)
-	if err != nil {
 		return prepared, err
 	}
 	tips, err := branchTips(ctx, git, incoming)
 	if err != nil {
 		return prepared, err
 	}
-	if tips[ref] != candidate {
-		return prepared, errors.New("the sandbox branch moved during preparation; run review again")
+	var candidate string
+	if ref == "" {
+		ref, candidate, err = sandboxReviewTip(ctx, m, incoming, "HEAD")
+		if err != nil {
+			return prepared, err
+		}
+		if tips[ref] != candidate {
+			return prepared, errors.New("the sandbox branch moved during preparation; run review again")
+		}
+	} else {
+		candidate = tips[ref]
+		if candidate == "" {
+			return prepared, fmt.Errorf("sandbox branch %s does not exist", strconv.QuoteToASCII(strings.TrimPrefix(ref, "refs/heads/")))
+		}
 	}
+
 	mirrors, release, err := state.pinMirrorObjects(ctx, m)
 	if err != nil {
 		return prepared, err
@@ -213,64 +231,56 @@ func (state StateLayout) prepareCheckedReview(ctx context.Context, m LaunchManif
 	if err != nil {
 		return prepared, err
 	}
-	var history HistoryResult
-	observe := func(checkedRef string, result HistoryResult) {
-		if checkedRef == ref {
-			history = result
-		}
-	}
-	if _, err := state.publishReviewSnapshot(ctx, m, incoming, served, trusted, objects, nil, observe); err != nil {
+	policy := m.policy()
+	inspect := withObjectDirectories(ctx, objects)
+	history, err := CheckHistory(inspect, git, incoming, candidate, trusted, policy, state.approvals(len(m.Commit)))
+	if err != nil {
 		return prepared, err
 	}
-	if refused := history.withOutcome(ReviewFetch, historyRefused); len(refused) != 0 {
-		return prepared, fmt.Errorf("sandbox branch %s was refused: %s", strconv.QuoteToASCII(strings.TrimPrefix(ref, "refs/heads/")), protectionReason(refused))
+	branch := strings.TrimPrefix(ref, "refs/heads/")
+	if refused := history.withOutcome(historyRefused); len(refused) != 0 {
+		return prepared, fmt.Errorf("sandbox branch %s was refused: %s", strconv.QuoteToASCII(branch), protectionReason(refused))
 	}
 
-	expected, err := hostBranchCommit(ctx, string(m.Git), string(m.Project), target)
-	if err != nil {
-		return prepared, err
-	}
-	checkout, err := state.checkoutForReview(ctx, git, string(m.Project), target)
-	if err != nil {
-		return prepared, err
-	}
+	history = slices.DeleteFunc(history, func(comparison CommitComparison) bool { return comparison.approved })
 	prepared = reviewprotocol.Prepared{
-		Branch: []byte(branch), SandboxBranch: []byte(strings.TrimPrefix(ref, "refs/heads/")),
-		Candidate: candidate, Expected: expected, Checkout: []byte(checkout),
+		Branch: []byte(branch), Candidate: candidate, Remote: state.usableReviewRemote(ctx, m, diagnostics),
 	}
-	inspect := withObjectDirectories(ctx, objects)
-	bases, err := reviewBases(inspect, git, served, candidate, trusted, history)
-	if err != nil {
-		return prepared, err
-	}
-	if err := describeReview(inspect, git, served, m.policy(), history, &prepared); err != nil {
+	if err := describeReview(inspect, git, incoming, policy, history, &prepared); err != nil {
 		return prepared, err
 	}
 	release()
-	if err := copyReviewObjects(ctx, git, served, retained, candidate); err != nil {
+	if err := copyReviewObjects(ctx, git, incoming, retained, candidate); err != nil {
 		return prepared, err
 	}
-	prepared.Token, err = saveReview(ctx, git, retained, prepared, bases, time.Now())
+	selection := reviewSelection{Policy: policy.Identity(), Comparisons: make([]reviewComparison, 0, len(history))}
+	for _, comparison := range history {
+		selection.Comparisons = append(selection.Comparisons, reviewComparison{comparison.Commit, comparison.Parent})
+	}
+	prepared.Token, err = saveReview(ctx, git, retained, prepared, selection, time.Now())
 	return prepared, err
 }
 
-func reviewBases(ctx context.Context, git, repository, candidate string, trusted []string, history HistoryResult) ([]string, error) {
-	if len(history) == 0 {
-		return []string{candidate}, nil
+func (state StateLayout) usableReviewRemote(ctx context.Context, m LaunchManifest, diagnostics io.Writer) []byte {
+	receipt, err := state.ReadReviewReceipt()
+	if err != nil || receipt == nil || string(receipt.Project) != string(m.Project) {
+		fmt.Fprintln(diagnostics, "jailbox: no usable review remote registration for this checkout.")
+		return []byte{}
 	}
-	boundary, err := historyRevisions(ctx, git, repository, []string{candidate}, trusted, "--boundary")
-	if err != nil {
-		return nil, err
+	git, project, remote := string(m.Git), string(m.Project), receipt.Remote()
+	owned, err := ownsRemote(ctx, git, project, remote)
+	if err != nil || !owned {
+		fmt.Fprintln(diagnostics, "jailbox: the registered review remote is missing or its Git settings have changed.")
+		return []byte{}
 	}
-	var bases []string
-	for line := range strings.Lines(string(boundary)) {
-		if id, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "-"); ok {
-			bases = append(bases, id)
-		}
+	url, err := registrationGit(ctx, git, project, "remote", "get-url", "--", remote.Name).Output()
+	if err != nil || string(url) != remote.Address+"\n" {
+		fmt.Fprintln(diagnostics, "jailbox: Git's effective review remote address does not match the registration.")
+		return []byte{}
 	}
-	return bases, nil
-}
-
-func (state StateLayout) reviewApplyLock(ctx context.Context) (*os.File, error) {
-	return acquireLock(ctx, filepath.Join(state.root, "review-apply.lock"), unix.LOCK_EX, nil, nil)
+	if _, err := exec.LookPath("git-remote-jailbox"); err != nil {
+		fmt.Fprintln(diagnostics, "jailbox: git-remote-jailbox is missing from PATH.")
+		return []byte{}
+	}
+	return []byte(remote.Name)
 }

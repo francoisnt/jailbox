@@ -37,8 +37,8 @@ func reviewFrontendFixture(t *testing.T) (cli, calls, viewer string) {
 	safePath := []byte("protected\npath\x1b")
 	const reviewedContent = "reviewed content\x1b[2J\r\u202e\n"
 	p := reviewprotocol.Prepared{
-		Branch: []byte("target"), SandboxBranch: []byte("sandbox"),
-		Candidate: "checked-candidate", Expected: "", Token: "retained-token", LaunchInputs: true,
+		Branch:    []byte("target"),
+		Candidate: "checked-candidate", Token: "retained-token", LaunchInputs: true,
 		Commits: []reviewprotocol.Commit{
 			{ID: "introduce", Parent: "base", Changes: []reviewprotocol.Change{{
 				File:   reviewprotocol.File{Path: safePath, Status: "A"},
@@ -140,12 +140,13 @@ func TestReviewFrontendDisplaysSelectedDiffsAndDelegates(t *testing.T) {
 		t.Fatalf("review: %v, %s, %s", err, &out, &diagnostics)
 	}
 	output := out.String()
-	terminal, _, found := strings.Cut(output, "Files included by approval")
+	terminal, _, found := strings.Cut(output, "Files touched by the shown commits")
 	if !found || !strings.Contains(terminal, "+reviewed content\\x1b[2J\\x0d\\u{202e}") ||
 		!strings.Contains(terminal, "-reviewed content") || strings.Contains(terminal, "full-view content") ||
 		strings.ContainsAny(terminal, "\x1b\r\u202e") ||
-		!strings.Contains(output, "No working files change") ||
-		!strings.Contains(output, "take effect at the next launch") || !strings.Contains(output, "runs the repository's Git hooks") {
+		!strings.Contains(output, "merge them into the host checkout and relaunch") ||
+		!strings.Contains(output, "through git fetch jailbox, jailbox-check and direct pushes") ||
+		!strings.Contains(output, "no usable review remote") || strings.Contains(output, "[y/N]") {
 		t.Fatalf("incorrect terminal view or prompt: %s", output)
 	}
 	viewed, err := os.ReadFile(viewer)
@@ -157,7 +158,7 @@ func TestReviewFrontendDisplaysSelectedDiffsAndDelegates(t *testing.T) {
 		t.Fatalf("viewer scopes: %q (%v), diagnostics: %s", viewed, err, &diagnostics)
 	}
 	trace, err := os.ReadFile(calls)
-	if err != nil || string(trace) != "<review-prepare> <target> \n<review-apply> <target> <checked-candidate> <> <retained-token> \n" {
+	if err != nil || string(trace) != "<review-prepare> <target> \n<review-apply> <target> <checked-candidate> <retained-token> \n" {
 		t.Fatalf("public delegation: %q, %v", trace, err)
 	}
 	if _, err := os.Stat(os.Getenv("REVIEW_TEST_FORBIDDEN")); !os.IsNotExist(err) {
@@ -176,8 +177,8 @@ func TestReviewFrontendDisplaysSelectedDiffsAndDelegates(t *testing.T) {
 		omissions := screen[at:]
 		if !strings.Contains(omissions, `"asset\narchive" in revert (16777218 bytes before, 16777217 bytes after)`) ||
 			!strings.Contains(omissions, `"other-asset" in revert (16777217 bytes after)`) ||
-			!strings.Contains(omissions, "`git fetch jailbox`") {
-			t.Fatalf("approval prompt did not list every omission and how to inspect it: %s", screen)
+			strings.Contains(omissions, "`git fetch jailbox`") {
+			t.Fatalf("approval prompt did not describe omitted contents correctly: %s", screen)
 		}
 	}
 	reviewViewer, _, _ := strings.Cut(prompts[1], "\nCommit introduce")
@@ -302,40 +303,18 @@ func TestReviewViewerRejectsConfigurationIncludedFromCheckout(t *testing.T) {
 	}
 }
 
-func TestReviewFrontendNamesCheckoutBeforeApproval(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		expected string
-		checkout string
-		notice   string
-	}{
-		{"checked out", "base", "/path/to/work\ntree\x1b", `Approval will fast-forward "target" in "/path/to/work\ntree\x1b" and update its working files.`},
-		{"unchecked existing branch", "base", "", "No working files change."},
-		{"checked out without a commit", "", "/path/to/work tree", `"target" is checked out without a commit in "/path/to/work tree". Switch that worktree to another branch before approving.`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			cli, _, _ := reviewFrontendFixture(t)
-			p := reviewprotocol.Prepared{
-				Branch: []byte("target"), SandboxBranch: []byte("sandbox"), Candidate: "candidate", Token: "token",
-				Expected: test.expected, Checkout: []byte(test.checkout),
-			}
-			data, err := json.Marshal(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(os.Getenv("REVIEW_TEST_DATA"), data, 0600); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			if err := run(context.Background(), cli, "target", strings.NewReader("reject\n"), &out, io.Discard); err != nil {
-				t.Fatal(err)
-			}
-			screen, _, prompt := strings.Cut(out.String(), "Type approve")
-			if !prompt || !strings.Contains(screen, test.notice+"\n") || strings.ContainsRune(screen, '\x1b') ||
-				(test.checkout != "" && strings.Contains(screen, "No working files change.")) {
-				t.Fatalf("incorrect checkout notice before approval: %q", out.String())
-			}
-		})
+func TestReviewFrontendUsesDefaultSandboxBranch(t *testing.T) {
+	cli, calls, _ := reviewFrontendFixture(t)
+	var out bytes.Buffer
+	if err := run(t.Context(), cli, "", strings.NewReader("approve\n"), &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(calls)
+	if err != nil || string(data) != "<review-prepare> \n<review-apply> <target> <checked-candidate> <retained-token> \n" {
+		t.Fatalf("wrong default branch delegation: %q, %v", data, err)
+	}
+	if !strings.Contains(out.String(), `Sandbox branch "target"`) {
+		t.Fatal(out.String())
 	}
 }
 
