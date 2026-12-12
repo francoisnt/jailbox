@@ -434,6 +434,17 @@ relaying them with host credentials needs a list of allowed addresses taken
 from host state, not from the sandbox. Public submodules already work through
 the sandbox's normal network access.
 
+### Relay transfers beside a relay-off worktree
+
+With `GIT_RELAY_PROJECT_CONFIG=true`, relay transfers run host Git with the
+repository's configuration. A sandbox launched without the relay in another
+worktree of the same repository can edit that shared configuration, so a
+relayed fetch or push from the first sandbox could run programs it names.
+Host review refuses while such a sandbox runs, but only checks once, so a
+sandbox launched just after the check is missed; relay transfers do not
+check at all. Consider coordination across the shared repository, or
+document the combination as unsupported.
+
 ### Relayed Git LFS
 
 Consider relaying Git LFS transfers, which bypass Git's own transfer protocol
