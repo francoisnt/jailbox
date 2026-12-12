@@ -3,8 +3,6 @@
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lifecycle-contracts.sh"
 # shellcheck source=tests/lib/lifecycle-assertions.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lifecycle-assertions.sh"
-# shellcheck source=tests/lib/fixture-ports.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fixture-ports.sh"
 # shellcheck source=scripts/lib/worker-resources.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/lib/worker-resources.sh"
 

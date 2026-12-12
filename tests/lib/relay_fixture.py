@@ -14,6 +14,7 @@ import signal
 import socket
 import ssl
 import subprocess
+import tempfile
 import time
 
 
@@ -267,7 +268,6 @@ class RelayFixture:
             "bin",
             "git-template",
             "agent",
-            "port-claims",
         ):
             directory(self.root / name)
         directory(self.root / "home/.ssh")
@@ -688,24 +688,7 @@ class RelayFixture:
             raise FixtureError("checkout installation did not install the dev programs")
 
     def allocate_project(self, name):
-        # The product derives its SSH port from the project path. Reuse the
-        # headless fixture allocator so a later case cannot borrow a port
-        # needed by another fixture or an unrelated listener.
-        result = self.run(
-            "bash",
-            "-c",
-            'source "$1" && source "$2" && test_fixture_project "$3" "$4" test_fixture_port_available',
-            "relay-port",
-            ROOT / "src/host/core/project/hash.sh",
-            ROOT / "tests/lib/fixture-ports.sh",
-            self.root / name,
-            self.root / "port-claims",
-        )
-        project = Path(result.stdout.strip())
-        if project.parent != self.root or not project.is_dir():
-            raise FixtureError("fixture port allocator did not return an owned project")
-        project.chmod(0o700)
-        return project
+        return Path(tempfile.mkdtemp(prefix=f"{name}.", dir=self.root))
 
     def new_project(self, name):
         project = self.allocate_project(name)

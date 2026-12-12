@@ -220,7 +220,7 @@ echo 'PASS: unsafe directory metadata names a manual correction that preserves t
         : > "$CONVERGENCE_LOG"
         if (
             export CONVERGENCE_BAD_PROPERTY=$property
-            refresh_compatibility_observation && validate_ssh_resume && validate_sandbox_structure
+            refresh_compatibility_observation && inspect_sandbox_compatibility
         ) > "$FIXTURE/output" 2>&1; then exit 1; fi
         grep -q 'incompatible\|unsafe authentication' "$FIXTURE/output"
         assert_no_mutation
@@ -398,4 +398,77 @@ JAILBOX_CONFIG_DEV_IMAGE="" CONVERGENCE_IMAGE_MISSING=true expect_failure 'just-
 if grep -q '^pull ' "$CONVERGENCE_LOG"; then exit 1; fi
 echo 'PASS: new-container readiness errors report convergence failure; missing built images never pull'
 
-echo 'Convergence tests passed'
+# Model a compatible container that was created with the old path-derived
+# port. Its mapping and SSH files take precedence over a stale preference.
+port_record="${GENERATION%/*}/ssh-port"
+legacy_offset=$(jailbox_project_hash_port_offset "$HASH")
+legacy_port=$((49152 + legacy_offset))
+CONVERGENCE_PORT="$legacy_port" expect_success
+[[ $(cat "$port_record") = "$legacy_port" ]]
+grep -Fxq "    Port $legacy_port" "$GENERATION/ssh_config"
+grep -Eq "^\\[localhost\\]:$legacy_port " "$GENERATION/known_hosts"
+grep -Fq -- "-p 127.0.0.1:$legacy_port:2222" "$CONVERGENCE_LOG"
+record_before=$(ls -i "$port_record")
+expect_success
+[[ "$(ls -i "$port_record")" = "$record_before" ]]
+printf '1024\n' > "$port_record"
+podman stop "$PREFIX"
+expect_success
+[[ $(cat "$port_record") = "$legacy_port" ]]
+grep -Fxq "    Port $legacy_port" "$GENERATION/ssh_config"
+
+# Refuse a held resume port before rebuilding the absent proxy. A failure
+# during start, after the check passed, keeps all existing resources.
+podman stop "$PREFIX"
+rm "$CONVERGENCE_ENGINE/container.$PREFIX-proxy"
+before=$(snapshot); : > "$CONVERGENCE_LOG"
+CONVERGENCE_PORT_FREE=false expect_failure "local SSH port $legacy_port is in use"
+grep -Fq "Free the port and launch again to resume this container. Run 'jailbox stop' then 'jailbox up'." "$FIXTURE/output"
+grep -Fq 'it preserves the persistent home' "$FIXTURE/output"
+assert_no_mutation
+[[ ! -s "$CONVERGENCE_LOG" ]]
+expect_success
+podman stop "$PREFIX"
+before=$(snapshot); : > "$CONVERGENCE_LOG"
+CONVERGENCE_FAIL_START="$PREFIX" expect_failure 'could not start development container'
+[[ "$before" = "$(snapshot)" ]]
+[[ $(cat "$CONVERGENCE_LOG") = "start $PREFIX" ]]
+
+# Simulate an engine rejecting publication after the probe passed, and an
+# engine publishing the wrong port. Both fail without connecting over SSH.
+launch stop >/dev/null
+[[ $(cat "$port_record") = "$legacy_port" ]]
+: > "$CONVERGENCE_LOG"
+CONVERGENCE_COLLIDE_PORT=true CONVERGENCE_SSH_CALLS="$FIXTURE/port-ssh" expect_failure 'address already in use'
+[[ ! -e "$GENERATION" && ! -s "$FIXTURE/port-ssh" ]]
+[[ $(cat "$port_record") = "$legacy_port" ]]
+[[ $(grep -c '^run .* --cidfile ' "$CONVERGENCE_LOG") = 1 ]]
+CONVERGENCE_BAD_PROPERTY=DifferentPort CONVERGENCE_SSH_CALLS="$FIXTURE/port-ssh" \
+    expect_failure 'publishes SSH port 50223; expected 50222'
+[[ ! -e "$GENERATION" && ! -s "$FIXTURE/port-ssh" ]]
+[[ $(cat "$port_record") = "$legacy_port" ]]
+
+# A directory at the record path blocks atomic replacement. Launch still
+# succeeds, and attachment and recovery do not need to read the record.
+rm "$port_record"
+mkdir "$port_record"
+expect_success
+grep -Fq 'Warning: could not store local SSH port 50222' "$FIXTURE/output"
+launch connection-info > "$FIXTURE/connection" 2> "$FIXTURE/error"
+[[ -s "$FIXTURE/connection" && ! -s "$FIXTURE/error" ]]
+launch stop >/dev/null
+[[ -d "$port_record" && ! -e "$GENERATION" ]]
+rmdir "$port_record"
+expect_success
+rm "$port_record"
+launch connection-info > "$FIXTURE/connection"
+[[ -s "$FIXTURE/connection" ]]
+printf '50222\n' > "$port_record"
+chmod 000 "$port_record"
+launch connection-info > "$FIXTURE/connection" 2> "$FIXTURE/error"
+[[ -s "$FIXTURE/connection" && ! -s "$FIXTURE/error" ]]
+launch --clean >/dev/null
+[[ ! -e "$port_record" && ! -e "$GENERATION" ]]
+launch --clean >/dev/null
+
+echo 'PASS: SSH port persistence, resume, mapping validation, and recovery'

@@ -73,11 +73,7 @@ done
 JAILBOX_CONFIG_HIDDEN_PATHS_0=provider expect_exit 1 'conflicts with HIDDEN_PATHS' up
 JAILBOX_CONFIG_HOME_SETUP_SCRIPT='' expect_exit 1 'SETUP_INPUT_SCRIPT requires HOME_SETUP_SCRIPT' up
 runtime="$FIXTURE/runtime"
-mkdir -p "$runtime/libexec"
-cp -p "$ROOT/src/jailbox" "$runtime/jailbox"
-for asset in host container public-api.sh; do ln -s "$ROOT/src/$asset" "$runtime/$asset"; done
-export CONVERGENCE_REAL_CORE="$ROOT/src/libexec/jailbox-core"
-cp -p "$ROOT/tests/fixtures/exec/encoder.sh" "$runtime/libexec/jailbox-core"
+make_convergence_runtime "$runtime" "$ROOT/tests/fixtures/exec/encoder.sh"
 CONVERGENCE_CLI="$runtime/jailbox" expect_exit 1 'could not encode jailbox up home setup arguments' up
 [[ ! -e "$CONVERGENCE_LOG" && ! -e "$FIXTURE/calls" ]]
 
@@ -212,7 +208,7 @@ launch --clean
 
 interrupt_launch_at() {
     local marker=$1 pid attempt
-    (cd "$SETUP_TEST_PROJECT" && exec "$ROOT/src/jailbox" up) > "$FIXTURE/stdout" 2> "$FIXTURE/stderr" &
+    (cd "$SETUP_TEST_PROJECT" && exec "$CONVERGENCE_RUNTIME/jailbox" up) > "$FIXTURE/stdout" 2> "$FIXTURE/stderr" &
     pid=$!
     for ((attempt=0; attempt<100; attempt++)); do
         [[ ! -s "$marker" ]] || break

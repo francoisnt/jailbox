@@ -315,11 +315,11 @@ and mounts. It confirms each omitted resource with a Podman existence
 check, and uses a fresh observation after launch changes resources.
 Recovery observes survivors separately before removing anything.
 
-When containers are missing, core prepares the images they need. These builds
-can change the image store even though sandbox container/network mutation has
-not begun. Existing running services undergo required health checks; a needed
-host port must also be available. A compatible running container's own validated
-listener is not treated as a collision.
+A stopped development container must be able to use its published port before
+core builds images or starts resources. Existing running services undergo their
+required health checks. For a fresh container, core selects the host SSH port
+after preparing the images and before generating SSH files. Image builds can
+change the image store before container or network mutation begins.
 
 ### Creation, resume, and readiness
 
@@ -338,8 +338,9 @@ The wrapper's startup program validates its immutable authentication files and
 mounts, checks writable daemon runtime storage, and starts an unprivileged SSH
 daemon. It does not repair keys or invent replacement identities at startup.
 
-Core waits for pinned SSH authentication, validates the resulting structure and
-live development/proxy services, synchronizes jailbox-managed downloader settings,
+Core verifies the inspected SSH publication before connecting. It then waits
+for pinned SSH authentication, validates the resulting structure and live
+development/proxy services, synchronizes jailbox-managed downloader settings,
 and performs final readiness checks. With the relay, it establishes the forwarding
 service and synchronizes managed Git remotes on new container creation before
 declaring readiness. Allowed upstream website availability is
@@ -359,6 +360,10 @@ an unlinked file and waits for the provider to succeed. The setup command
 reads those bytes over the same authenticated SSH transport as `exec`.
 The configuration digest includes the selected paths. Script contents and
 provider output are outside the digest.
+
+Once the sandbox is ready, core updates an advisory SSH port record outside
+the SSH generation. Future fresh launches can reuse that port. Attachment
+uses the running container's validated mapping to check the SSH files.
 
 ### Editor attachment after up
 

@@ -1,6 +1,7 @@
 # SSH key/config generation and readiness waiting.
 
 SSH_DIR=""
+LOCAL_PORT=""
 SSH_CONFIG=""
 KNOWN_HOSTS=""
 KEY_FILE=""
@@ -107,12 +108,32 @@ validate_development_session() {
 initialize_ssh_state() {
     [[ -n "$PROJECT_STATE_ROOT" && -n "$PROJECT_HASH" ]] || \
         die "internal error: SSH state requires initialized project state"
+    LOCAL_PORT=""
     SSH_DIR="$PROJECT_STATE_ROOT/projects/$PROJECT_HASH"
     SSH_GENERATION_DIR="$SSH_DIR/ssh-generation"
     SSH_CONFIG="$SSH_GENERATION_DIR/ssh_config"
     KNOWN_HOSTS="$SSH_GENERATION_DIR/known_hosts"
     KEY_FILE="$SSH_GENERATION_DIR/key"
     SSHD_RUNTIME_DIR="$SSH_GENERATION_DIR/server"
+}
+
+select_ssh_port() {
+    LOCAL_PORT=$(core_tool select-ssh-port "$SSH_DIR")
+}
+
+require_resume_port_available() {
+    local free
+    free=$(core_tool check-ssh-port "$LOCAL_PORT") || return 1
+    case "$free" in
+        true) ;;
+        false) refuse_sandbox "local SSH port $LOCAL_PORT is in use. Free the port and launch again to resume this container" ;;
+        *) die 'invalid SSH port availability result' ;;
+    esac
+}
+
+remember_ssh_port() {
+    core_tool store-ssh-port "$SSH_DIR" "$LOCAL_PORT" ||
+        printf 'Warning: could not store local SSH port %s; the sandbox is ready.\n' "$LOCAL_PORT" >&2
 }
 
 assert_ssh_state_initialized() {

@@ -97,7 +97,7 @@ lifecycle_fault_event_applies() {
             ;;
         launch:resume) [[ "$event" = podman\ start\ * ]] ;;
         launch:plain-network) [[ "$event" = podman\ network\ create\ * && "$event" = *-net ]] ;;
-        launch:host-forwarding) [[ "$event" = jailbox-core\ dev\ * ]] ;;
+        launch:host-forwarding) [[ "$event" = jailbox-core\ dev\ * && "$event" != jailbox-core\ dev\ store-ssh-port\ * ]] ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
             [[ "$event" = jailbox-core\ dev\ git-clone\ * || "$event" = jailbox-core\ dev\ git-prepare\ * ||
                 "$event" = jailbox-core\ dev\ path-policy-file\ * ||
@@ -217,6 +217,7 @@ lifecycle_fault_requirements() {
                 'ssh-private-permissions|1|^chmod 600 .*/server/authorized_keys$'
                 'ssh-public-permissions|1|^chmod 644 .*/server/ssh_host_ed25519_key[.]pub$'
                 'rules-publication|1|^jailbox-core dev path-policy-file '
+                'stored-ssh-port|1|^jailbox-core dev store-ssh-port '
                 'ssh-publication|1|^mv .*/[.]ssh-generation[.].* /.*ssh-generation$'
                 'ssh-staging-cleanup|1|^rm .*/[.]ssh-generation[.][^ /]+$'
                 'launch-write-probes|1|^ssh .*jailbox-container.*readiness.*launch$'

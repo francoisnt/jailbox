@@ -15,6 +15,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	hostpathpolicy "github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/host/core/internal/readiness"
+	"github.com/francoisnt/jailbox/host/core/internal/sshport"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
@@ -54,9 +55,13 @@ func main() {
 	switch args[1] {
 	case "version":
 		return
-	case "observe-project", "network-policy", "container-policy", "ssh-container":
+	case "observe-project", "network-policy", "container-policy", "ssh-container", "ssh-publication":
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 		err = compatibility.Run(ctx, args[1], args[2:], os.Stdin, os.Stdout)
+		cancel()
+	case "select-ssh-port", "check-ssh-port", "store-ssh-port":
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		err = sshport.Run(ctx, args[1], args[2:], os.Stdout, os.Stderr)
 		cancel()
 	case "forwarding-lookup-script":
 		_, err = io.WriteString(os.Stdout, readinessprotocol.LookupShell)

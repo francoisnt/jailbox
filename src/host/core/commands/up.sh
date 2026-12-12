@@ -36,6 +36,7 @@ prepare_launch() {
 }
 
 bring_up_sandbox() {
+    local inspected_port
     local session_mode=full setup_mode=bind setup_generation='' setup_frame='' relay_config_status=0
     # Start a new operation before inspection; inspection cannot clear attempts.
     reset_launch_attempts
@@ -54,6 +55,9 @@ bring_up_sandbox() {
     compute_config_digest launch || return 1
     require_compatible_project_resources || return 1
     inspect_sandbox_compatibility launch readonly-validated || return 1
+    if [[ "$OBSERVED_DEV_STATE" != absent && "$OBSERVED_DEV_STATE" != running ]]; then
+        require_resume_port_available || return 1
+    fi
     if [[ "$OBSERVED_DEV_STATE" = running && ( -z "${EGRESS_ALLOW[*]-}" || "$OBSERVED_PROXY_STATE" = running ) ]]; then
         validate_forwarding_reuse defer-proof || return 1
     else
@@ -81,7 +85,9 @@ bring_up_sandbox() {
         build_current_proxy_image || return 1
     fi
     validate_existing_sandbox_health || return 1
-    check_local_port_available "$OBSERVED_DEV_STATE" || return 1
+    if [[ "$OBSERVED_DEV_STATE" = absent ]]; then
+        select_ssh_port || return 1
+    fi
     # Image preparation is complete. Record runtime resource attempts before
     # mutation so failures inside an engine operation enter dependency-safe rollback.
     trap 'rollback_launch_on_exit "$?" || true' EXIT
@@ -132,8 +138,11 @@ bring_up_sandbox() {
         session_mode=launch
         resume_jailbox_container || return 1
     fi
-    wait_for_ssh || return 1
     refresh_compatibility_observation structure || return 1
+    inspected_port=$(inspect_development_ssh_port) || return 1
+    [[ "$inspected_port" = "$LOCAL_PORT" ]] ||
+        fail_sandbox_readiness "development container publishes SSH port $inspected_port; expected $LOCAL_PORT"
+    wait_for_ssh || return 1
     validate_sandbox_structure || return 1
     # Healthy reuse must not create write probes that change project metadata.
     validate_development_session "$session_mode" || return 1
@@ -163,8 +172,11 @@ bring_up_sandbox() {
                 fail_sandbox_readiness 'host forwarding is unavailable after home setup'
         fi
     fi
-    echo '✅ Sandbox is ready'
+    # The sandbox has converged. Recording its port is advisory and must
+    # never trigger rollback, even if launch is interrupted during the write.
     trap - EXIT HUP INT TERM
+    remember_ssh_port || true
+    echo '✅ Sandbox is ready'
 }
 
 stage_home_setup() {

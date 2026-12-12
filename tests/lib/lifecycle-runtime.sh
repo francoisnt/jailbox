@@ -456,6 +456,13 @@ construct() {
     fi
     export JAILBOX_CONFIG_EPHEMERAL_HOME="$requested"
 }
+published_ssh_port() {
+    local mapping
+    mapping=$(podman port "$PREFIX" 2222/tcp) || return 1
+    [[ "$mapping" =~ ^127\.0\.0\.1:([1-9][0-9]{3,4})$ ]] || return 1
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
 assert_service() {
     local url subnet actual
     ssh -F "$GENERATION/ssh_config" -o ConnectTimeout=5 "$PREFIX" true || matrix_die 'strict SSH recovery failed'

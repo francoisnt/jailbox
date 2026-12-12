@@ -40,7 +40,6 @@ die() { echo "$*" >&2; exit 1; }
 PROJECT_STATE_ROOT="$GENERATION_FIXTURE/launch-state"
 PROJECT_HASH="$GENERATION_FAILURE"
 CONTAINER_NAME=jailbox-test
-LOCAL_PORT=50222
 MANAGED_USER=jailbox
 NETWORK_SSH_SESSION_ENV=()
 HOME_SETUP_SCRIPT=''
@@ -63,7 +62,8 @@ inspect_sandbox_compatibility() { OBSERVED_DEV_STATE=absent; }
 build_current_proxy_image() { :; }
 validate_existing_sandbox_health() { :; }
 validate_configured_readonly_paths() { :; }
-check_local_port_available() { :; }
+select_ssh_port() { LOCAL_PORT=50222; }
+inspect_development_ssh_port() { printf '50222\n'; }
 refresh_compatibility_observation() { :; }
 require_compatible_home() { :; }
 compute_config_digest() { :; }

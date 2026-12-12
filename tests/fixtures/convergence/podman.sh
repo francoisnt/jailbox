@@ -123,6 +123,10 @@ case "$kind $action" in
                     exit 0
                 fi
                 printf 'run %s\n' "$*" >> "$log"
+                if [[ ${CONVERGENCE_COLLIDE_PORT:-false} = true && " $* " = *' --cidfile '* ]]; then
+                    printf 'Error: address already in use\n' >&2
+                    exit 125
+                fi
                 if [[ ${CONVERGENCE_REJECT_MASK:-false} = true && " $* " = *' mask='* ]]; then exit 125; fi
                 argv=("$@")
                 label=""; receipt=""; name=""

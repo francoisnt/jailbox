@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 command=${!#}
+if [[ -n ${CONVERGENCE_SSH_CALLS:-} ]]; then printf '%s\n' "$command" >> "$CONVERGENCE_SSH_CALLS"; fi
 if [[ "$command" = '/usr/local/lib/jailbox/jailbox-container dev readiness '* ]]; then
     exec "$CONVERGENCE_PYTHON" -I -B "$CONVERGENCE_TOOLS/ssh-readiness.py" "$2"
 fi

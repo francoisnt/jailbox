@@ -66,7 +66,6 @@ CONTAINER_NAME=fixture
 MANAGED_USER=jailbox
 VOLUME_NAME="fixture-home"
 SSH_DIR=/state
-LOCAL_PORT=50222
 compatibility_result() { printf '%s\n' "$@" >> "$fixture/predicates"; }
 assert_mount_field() {
     local field=$1 actual=$2 expected=$3
@@ -81,12 +80,12 @@ assert_mount_field 'validation mode' "${observed[5]-}" development
 assert_mount_field 'project source' "${observed[6]-}" "$PROJECT_DIR"
 assert_mount_field 'project root writable with lanes' "${observed[10]-}" false
 # The writable src lane contains the selected Containerfile and declared policy.
-assert_mount_field 'read-only mount count' "${observed[16]-}" 2
-assert_mount_field 'first read-only mount' "${observed[17]-}" src/Containerfile
-assert_mount_field 'second read-only mount' "${observed[18]-}" src/policy
-assert_mount_field 'first writable mount' "${observed[19]-}" file
-assert_mount_field 'second writable mount' "${observed[20]-}" src
-assert_mount_field 'total argument count' "${#observed[@]}" 21
+assert_mount_field 'read-only mount count' "${observed[15]-}" 2
+assert_mount_field 'first read-only mount' "${observed[16]-}" src/Containerfile
+assert_mount_field 'second read-only mount' "${observed[17]-}" src/policy
+assert_mount_field 'first writable mount' "${observed[18]-}" file
+assert_mount_field 'second writable mount' "${observed[19]-}" src
+assert_mount_field 'total argument count' "${#observed[@]}" 20
 # An empty writable-path list keeps the project root writable.
 WRITABLE_PATHS=()
 finalize_project_path_policy

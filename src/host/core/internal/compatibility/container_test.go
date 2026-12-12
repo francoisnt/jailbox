@@ -154,3 +154,30 @@ func TestDevelopmentIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHPublication(t *testing.T) {
+	valid := podman.PortBinding{HostIP: "127.0.0.1", HostPort: "62000"}
+	for _, tc := range []struct {
+		name     string
+		bindings map[string][]podman.PortBinding
+		want     int
+	}{
+		{"valid", map[string][]podman.PortBinding{"2222/tcp": {valid}}, 62000},
+		{"missing", nil, 0},
+		{"wrong target", map[string][]podman.PortBinding{"2222/udp": {valid}}, 0},
+		{"two bindings", map[string][]podman.PortBinding{"2222/tcp": {valid, valid}}, 0},
+		{"extra target", map[string][]podman.PortBinding{"2222/tcp": {valid}, "80/tcp": {valid}}, 0},
+		{"wildcard address", map[string][]podman.PortBinding{"2222/tcp": {{HostIP: "0.0.0.0", HostPort: "62000"}}}, 0},
+		{"noncanonical port", map[string][]podman.PortBinding{"2222/tcp": {{HostIP: "127.0.0.1", HostPort: "062000"}}}, 0},
+		{"privileged port", map[string][]podman.PortBinding{"2222/tcp": {{HostIP: "127.0.0.1", HostPort: "22"}}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &podman.Container{Name: "development", HostConfig: &podman.HostConfig{}}
+			c.HostConfig.PortBindings.Value = tc.bindings
+			got, err := sshPublication(c)
+			if got != tc.want || (err != nil) != (tc.want == 0) {
+				t.Fatalf("port = %d, %v, want %d", got, err, tc.want)
+			}
+		})
+	}
+}

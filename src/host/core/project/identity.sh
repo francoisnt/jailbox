@@ -8,7 +8,6 @@ PROXY_NAME=""
 PROXY_IMAGE=""
 VOLUME_NAME=""
 NETWORK_NAME=""
-LOCAL_PORT=""
 MY_UID=""
 MANAGED_USER="jailbox"
 REMOTE_PATH="/home/jailbox/project"
@@ -35,10 +34,5 @@ initialize_project_names() {
 }
 
 initialize_runtime_ids() {
-    local offset
-
-    # Stable port derived from the full project path (49152-65534).
-    offset=$(jailbox_project_hash_port_offset "$PROJECT_HASH") || exit 1
-    LOCAL_PORT=$(( 49152 + offset ))
     MY_UID=$EUID
 }

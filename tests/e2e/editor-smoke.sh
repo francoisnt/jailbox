@@ -45,8 +45,6 @@ source "$JAILBOX_DIR/tests/lib/run-meta.sh"
 source "$JAILBOX_DIR/tests/lib/resource-ledger.sh"
 # shellcheck source=tests/lib/editor/workflows.sh
 source "$JAILBOX_DIR/tests/lib/editor/workflows.sh"
-# shellcheck source=tests/lib/fixture-ports.sh
-source "$JAILBOX_DIR/tests/lib/fixture-ports.sh"
 
 ALL_STAGES=(debian alpine fedora egress)
 VSCODE_STAGES=(debian fedora egress)
@@ -941,7 +939,7 @@ run_stage() {
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
     test_phase_begin fixture || return 1
-    project_dir=$(test_fixture_project "/tmp/jailbox-editor-$stage" "$LOG_DIR/ports") || return 1
+    project_dir=$(mktemp -d "/tmp/jailbox-editor-$stage.XXXXXX") || return 1
     export JAILBOX_TEST_EDITOR_LOG_DIR="$LOG_DIR/$stage.host-editor"
     # Before anything can create them, and outside the fixture directory.
     ledger_record_project_resources "$project_dir" || die "could not record this stage's resources"
@@ -1221,7 +1219,6 @@ main() {
     log_run "This test opens isolated editor windows and automates validation after launch."
     log_run ""
 
-    mkdir "$LOG_DIR/ports" || return 1
     local pool_result=0
     run_stage_pool editor "${JAILBOX_TEST_GATE:-editor}" "$LOG_DIR" run_editor_stage "${BASH_SOURCE[0]}" "${stages[@]}" || pool_result=1
     PASSED=$((PASSED + STAGE_PASSED))

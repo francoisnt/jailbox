@@ -288,6 +288,20 @@ func Run(ctx context.Context, operation string, args []string, in io.Reader, out
 		return writeResult(out, containerPolicy(state, args))
 	case "ssh-container":
 		return sshContainerResult(out, state, args)
+	case "ssh-publication":
+		if len(args) == 1 {
+			name := args[0]
+			c, err := podman.Decode[podman.Container](state.Containers[name])
+			if err != nil || c == nil {
+				return fmt.Errorf("could not inspect SSH port publication on '%s'", name)
+			}
+			port, err := sshPublication(c)
+			if err != nil {
+				return writeResult(out, err)
+			}
+			_, err = fmt.Fprintln(out, "ok", port)
+			return err
+		}
 	}
 	return errors.New("invalid project observation operation or arguments")
 }

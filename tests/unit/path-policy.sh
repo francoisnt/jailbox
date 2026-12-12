@@ -20,7 +20,7 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 # Both consumers must reject missing/failed preparation before any engine or
 # SSH work, while a successfully finalized empty policy remains valid.
 (
-    CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state LOCAL_PORT=50222
+    CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state
     SSH_CONFIG=/state/config
     core_tool() {
         case "$1" in

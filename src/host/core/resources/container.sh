@@ -176,8 +176,8 @@ assert_container_launch_state() {
         die "internal error: container launch requires initialized SSH runtime state"
     [[ -n "$KEY_FILE" && -f "$SSHD_RUNTIME_DIR/authorized_keys" ]] || \
         die "internal error: container launch requires initialized SSH credentials"
-    [[ "$LOCAL_PORT" =~ ^[0-9]+$ &&
-        "$LOCAL_PORT" -ge 1 && "$LOCAL_PORT" -le 65535 ]] || \
+    [[ "$LOCAL_PORT" =~ ^[1-9][0-9]{3,4}$ &&
+        "$LOCAL_PORT" -ge 1024 && "$LOCAL_PORT" -le 65535 ]] || \
         die "internal error: container launch requires a valid SSH port"
     [[ -n "$CONTAINER_NAME" && -n "$VOLUME_NAME" ]] || \
         die "internal error: container launch requires initialized resource names"
@@ -251,7 +251,7 @@ validate_development_mounts() {
     mask=$(build_hidden_mask_option) || return 1
     compatibility_result container-policy "$CONTAINER_NAME" "${1:-}" '' '' development \
         "$source" "$REMOTE_PATH" "/home/$MANAGED_USER" "$VOLUME_NAME" "$PROJECT_ROOT_WRITABLE" \
-        "$SSH_GENERATION_DIR" "$SSHD_RUNTIME_DIR" "${NETWORK_STATE[proxy_url]}" "$LOCAL_PORT" "$mask" \
+        "$SSH_GENERATION_DIR" "$SSHD_RUNTIME_DIR" "${NETWORK_STATE[proxy_url]}" "$mask" \
         "${#EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_WRITABLE_PATHS[@]}"
 }
 

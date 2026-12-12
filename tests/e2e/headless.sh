@@ -30,8 +30,6 @@ source "$JAILBOX_DIR/src/host/core/project/hash.sh"
 source "$JAILBOX_DIR/tests/lib/run-meta.sh"
 # shellcheck source=tests/lib/resource-ledger.sh
 source "$JAILBOX_DIR/tests/lib/resource-ledger.sh"
-# shellcheck source=tests/lib/fixture-ports.sh
-source "$JAILBOX_DIR/tests/lib/fixture-ports.sh"
 # shellcheck source=tests/lib/headless-policy.sh
 source "$JAILBOX_DIR/tests/lib/headless-policy.sh"
 
@@ -56,6 +54,20 @@ jailbox_ssh_config() {
 
     hash=$(jailbox_project_hash_for_path "$1")
     printf '%s/jailbox/projects/%s/ssh-generation/ssh_config\n' "${XDG_STATE_HOME:-$HOME/.local/state}" "$hash"
+}
+
+# Compare Podman's actual publication with every launch-time consumer.
+check_ssh_port_agreement() {
+    local config="$1" container="$2" generation mapping port
+    generation=${config%/*}
+    mapping=$(podman port "$container" 2222/tcp) || return 1
+    [[ "$mapping" =~ ^127\.0\.0\.1:([1-9][0-9]{3,4})$ ]] || return 1
+    port=${BASH_REMATCH[1]}
+    ((port >= 1024 && port <= 65535)) || return 1
+    [[ $(cat "${generation%/*}/ssh-port") = "$port" ]] || return 1
+    grep -Fxq "    Port $port" "$config" || return 1
+    [[ $(cat "$generation/known_hosts") = "[localhost]:$port $(cat "$generation/server/ssh_host_ed25519_key.pub")" ]] || return 1
+    printf '%s\n' "$port"
 }
 
 usage() {
@@ -220,7 +232,7 @@ run_e2e_case() {
     echo "── e2e: $stage (user: jailbox) ─────────────────────────────────────"
 
     test_phase_begin fixture || return 1
-    project_dir=$(test_fixture_project "/tmp/jailbox-e2e-$stage" "$stub_dir/ports" test_fixture_port_available) || return 1
+    project_dir=$(mktemp -d "/tmp/jailbox-e2e-$stage.XXXXXX") || return 1
     # Before anything can create them, and outside the fixture directory.
     ledger_record_project_resources "$project_dir" || return 1
     git -C "$project_dir" init -q
@@ -292,6 +304,13 @@ EOF
     ssh_cfg=$(jailbox_ssh_config "$project_dir")
     local ctr
     ctr=$(jailbox_container_name "$project_dir")
+    local initial_port
+    if [[ "$stage" = debian ]]; then
+        initial_port=$(check_ssh_port_agreement "$ssh_cfg" "$ctr") || {
+            fail 'fresh launch port disagrees across publication, SSH files and stored state'
+            return 1
+        }
+    fi
     assert_status "$project_dir" running
     local forward_port
     forward_port=$(stage_forward_port "$stage")
@@ -457,6 +476,9 @@ EOF
     fi
     assert_eq "resume preserves container identity" "$container_id" "$(podman container inspect "$ctr" --format "{{.Id}}")"
     assert_eq "resume preserves SSH generation" "$generation_before" "$(find "$generation_dir" -type f -exec cksum {} + | sort)"
+    if [[ "$stage" = debian ]]; then
+        assert_eq 'resume preserves port and its SSH configuration' "$initial_port" "$(check_ssh_port_agreement "$ssh_cfg" "$ctr")"
+    fi
     # shellcheck disable=SC2016
     assert_ssh "$ssh_cfg" "$ctr" "reuse and resume preserve home content" 'test "$(cat "$HOME/retention-marker")" = retained'
     if [[ "$stage" == egress ]]; then
@@ -527,18 +549,42 @@ EOF
     test_phase_begin frontend-relaunch || return 1
     # A bare launch after the explicit stop restores the positive editor-stub
     # coverage and proves that editor discovery changes only filtered policy.
-    if (
-        cd "$project_dir"
-        PATH="$stub_dir:$PATH" "$JAILBOX_DIR/src/jailbox" --config config/runtime.conf
-    ) 2>&1; then
+    local -a launch_command=("$JAILBOX_DIR/src/jailbox" --config config/runtime.conf)
+    if [[ "$stage" = debian ]]; then
+        local port_record="${generation_dir%/*}/ssh-port"
+        assert_eq 'stop retains the stored SSH port' "$initial_port" "$(cat "$port_record")"
+        launch_command=(python3 "$JAILBOX_DIR/tests/fixtures/hold-loopback-port.py" "$port_record" "${launch_command[@]}")
+    fi
+    if relaunch_output=$( (
+        cd "$project_dir" || exit 1
+        PATH="$stub_dir:$PATH" "${launch_command[@]}"
+    ) 2>&1); then
+        printf '%s\n' "$relaunch_output"
         pass "bare launch completes through the editor stub"
     else
-        fail "bare launch through the editor stub failed"
+        fail "bare launch through the editor stub failed: $relaunch_output"
         return 1
     fi
     # shellcheck disable=SC2016  # Expanded by the remote shell.
     assert_ssh "$ssh_cfg" "$ctr" "home content survives stop and relaunch" 'test "$(cat "$HOME/retention-marker")" = retained'
     if [[ "$stage" = debian ]]; then
+        local new_port held_port
+        new_port=$(check_ssh_port_agreement "$ssh_cfg" "$ctr") || {
+            fail 'replacement port disagrees across publication, SSH files and stored state'
+            return 1
+        }
+        held_port=${relaunch_output%%$'\n'*}
+        held_port=${held_port#"Busy-port fixture holds SSH port "}
+        if [[ ! "$held_port" =~ ^[0-9]+$ ]]; then
+            fail 'busy-port fixture did not report the held port'
+            return 1
+        fi
+        if [[ "$new_port" = "$held_port" ]] ||
+            ! grep -Fxq "Note: local SSH port $held_port is in use; using $new_port instead." <<< "$relaunch_output"; then
+            fail 'fresh launch did not report replacing the held port'
+            return 1
+        fi
+        pass 'fresh launch replaces a bound port and updates its SSH configuration'
         # shellcheck disable=SC2016  # Expanded by the remote shell.
         assert_ssh "$ssh_cfg" "$ctr" 'stop then launch incorporates copied build input' 'test "$(cat /rebuild-payload)" = changed'
         assert_eq 'stop then launch incorporates Containerfile changes' changed "$(podman exec "$ctr" printenv REBUILD_TEST)"
@@ -1026,7 +1072,6 @@ main() {
     mkdir -p "$log_dir"
     write_run_meta "$log_dir"
     stub_dir=$(mktemp -d)
-    mkdir "$stub_dir/ports"
 
     setup_stub_editor
 

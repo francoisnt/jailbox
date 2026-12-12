@@ -80,7 +80,7 @@ export LIFECYCLE_POOL_LEDGER="$LEDGER_FILE"
 ledger_prune_stale_runs
 
 declare -a fixtures=() worker_logs=()
-declare -A used_ports=() used_subnets=()
+declare -A used_subnets=()
 pool_cleanup() {
     local result=$? log child_ledger fixture safe=true
     trap - EXIT
@@ -122,7 +122,7 @@ pool_cleanup() {
 trap pool_cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-# Reserve distinct derived SSH ports and disjoint first/fallback subnet pairs
+# Reserve disjoint first/fallback subnet pairs
 # within this pool. Subnets already used on the host also count as taken: an
 # occupied first choice adds a fallback attempt to that worker's launch trace,
 # so pieces of a split sweep would record different operations.
@@ -136,17 +136,15 @@ if [[ -n "$host_network_names" ]]; then
 fi
 for ((slot=1; slot<=WORKERS; slot++)); do
     for ((attempt=1; ; attempt++)); do
-        [[ "$attempt" -le 100 ]] || die 'could not allocate distinct worker identities with free subnets and SSH ports outside the host ephemeral range'
+        [[ "$attempt" -le 100 ]] || die 'could not allocate distinct worker identities with free subnets'
         fixture=$(mktemp -d /tmp/jailbox-e2e-lifecycle.XXXXXXXX)
         fixture=$(cd "$fixture" && pwd -P)
         offset=$(jailbox_project_hash_port_offset "$(jailbox_project_hash_for_path "$fixture/project")")
         subnet=$((offset % 200))
         fallback=$(((subnet + 7) % 200))
-        if [[ -z ${used_ports[$offset]-} && -z ${used_subnets[$subnet]-} && -z ${used_subnets[$fallback]-} ]] &&
-            test_fixture_port_available "$((49152 + offset))"; then break; fi
+        if [[ -z ${used_subnets[$subnet]-} && -z ${used_subnets[$fallback]-} ]]; then break; fi
         rm -rf -- "$fixture"
     done
-    used_ports[$offset]=true
     used_subnets[$subnet]=true
     used_subnets[$fallback]=true
     fixtures+=("$fixture")

@@ -668,6 +668,12 @@ to target a proper development stage.
 
 ## Troubleshooting
 
+A fresh launch reuses the project's last SSH port when it is free. If the
+port is in use, jailbox picks a free one and prints both numbers. The SSH
+alias and configuration file path stay the same, so editor connections
+follow the change. A stopped container keeps its port when it resumes.
+The saved port survives `jailbox stop`, and `jailbox --clean` removes it.
+
 Follow the failing command’s diagnostic and recovery guidance.
 `jailbox --config jailbox.conf validate` checks file configuration and local launch inputs; `status`
 reports inventory, and `ssh-config` prints human connection instructions. None
@@ -681,7 +687,7 @@ of these certifies attachment health.
 | `managed group 'jailbox' already exists in the dev image` | Use a dev image without that reserved group; existing users with other names are preserved |
 | `refusing sandbox reuse` | Follow the stated recovery; `stop` preserves persistent homes and deletes ephemeral homes, while `--clean` permanently deletes the home, sandbox clone and runtime state |
 | `sandbox convergence failed` | Startup or synchronization began before failure; read the cleanup and retained-resource report before retrying or performing recovery |
-| `local port N is already in use` | Another process holds the project's derived SSH port; stop it and relaunch |
+| `local SSH port N is in use` during resume | Free the port and launch again to resume the container, or run `jailbox stop` then `jailbox up` to pick a new port. Stop keeps a persistent home and deletes an ephemeral home. |
 | `SSH generation is orphaned` | Credentials outlived their container; run `jailbox stop` (which removes them) then your original launch command |
 | `SSH state path ... is a symlink` / `is not a directory` | jailbox will not read or delete credentials through a substituted path; replace that path with a real directory, or point `XDG_STATE_HOME` at one, then relaunch |
 | A request from inside the container fails in egress mode | Check the proxy log: `podman logs <project>-proxy` (find the name with `podman ps`). Blocked hosts appear as `Proxying refused on filtered domain` — add the domain to `EGRESS_ALLOW`, then use `jailbox stop` followed by your original launch command |

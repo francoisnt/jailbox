@@ -70,6 +70,8 @@ def container(name, path):
             networks = {}
         elif DEFECT == "PortBindings":
             port_bindings = {}
+        elif DEFECT == "DifferentPort":
+            port_bindings["2222/tcp"][0]["HostPort"] = "50223"
         elif DEFECT == ".Config.Env":
             env = []
     ids = {"UidMap": ["1000:0:1"], "GidMap": ["1000:0:1"]}

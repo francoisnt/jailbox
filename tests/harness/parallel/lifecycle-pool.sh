@@ -228,7 +228,8 @@ piece_trace() {
         "chmod 644 /tmp/jailbox-e2e-lifecycle.$1/state/jailbox/projects/$3/tinyproxy-filter" \
         "chmod 644 /tmp/jailbox-e2e-lifecycle.$1/state/jailbox/projects/$3/tinyproxy.conf" \
         "mktemp -d /tmp/jailbox-e2e-lifecycle.$1/state/.ssh-generation.$4" \
-        "podman run -d --name jailbox-project-$3 -p 127.0.0.1:$5:2222 --label jailbox.config-digest=${3}${3}"
+        "podman run -d --name jailbox-project-$3 -p 127.0.0.1:$5:2222 --label jailbox.config-digest=${3}${3}" \
+        "jailbox-core dev store-ssh-port /tmp/jailbox-e2e-lifecycle.$1/state/jailbox/projects/$3 $5"
 }
 piece_trace AAAA1111 21 0123456789ab Xy12 63213 > "$run/worker-1/trace.up.false.p1/events"
 piece_trace BBBB2222 99 ba9876543210 Qr34 61901 > "$run/worker-2/trace.up.false.p2/events"
@@ -237,6 +238,11 @@ printf '%s\n' 'row.absent|row|absent|plain|none|false|success|absent|refuse|none
     'fault.up.false.p1|fault|up|false|1|2' 'fault.up.false.p2|fault|up|false|2|2' \
     'fault.up.none|fault|up|none' > "$run/catalog"
 lifecycle_check_piece_traces "$run"
+# Replays in the same fixture can pick a new port after state is wiped.
+piece_trace AAAA1111 21 0123456789ab Yo44 64001 > "$TEST_ROOT/replay"
+for point in 6 7; do
+    lifecycle_same_fault_event "$run/worker-1/trace.up.false.p1/events" "$TEST_ROOT/replay" "$point"
+done
 # Every piece in the catalog must have left exactly one trace.
 mv "$run/worker-2/trace.up.false.p2" "$run/missing-p2"
 if lifecycle_check_piece_traces "$run" 2> "$TEST_ROOT/piece-error"; then
@@ -528,16 +534,8 @@ mkdir -p "$tree/tests/lib" "$tree/tests/integration" "$tree/src/host" "$tree/bin
 mkdir -p "$tree/scripts/lib"
 cp "$ROOT/scripts/lib/"{process-pool,worker-resources}.sh "$tree/scripts/lib/"
 cp "$ROOT/tests/integration/lifecycle-state.sh" "$tree/tests/integration/"
-cp "$ROOT/tests/lib/"{logging,resource-ledger,lifecycle-matrix,lifecycle-jobs,lifecycle-contracts,lifecycle-assertions,fixture-ports}.sh "$tree/tests/lib/"
+cp "$ROOT/tests/lib/"{logging,resource-ledger,lifecycle-matrix,lifecycle-jobs,lifecycle-contracts,lifecycle-assertions}.sh "$tree/tests/lib/"
 cp -R "$ROOT/tests/lib/lifecycle" "$tree/tests/lib/"
-# The fake workers never bind sockets. Model their Linux socket tables instead
-# of reading the host's /proc, which is absent on macOS. Keep the real selector.
-mkdir -p "$tree/proc/sys/net/ipv4" "$tree/proc/net"
-printf '32768 60999\n' > "$tree/proc/sys/net/ipv4/ip_local_port_range"
-: > "$tree/proc/net/tcp"
-: > "$tree/proc/net/tcp6"
-sed "s|/proc}|$tree/proc}|" "$ROOT/tests/lib/fixture-ports.sh" > "$tree/tests/lib/fixture-ports.sh"
-grep -Fq "$tree/proc}" "$tree/tests/lib/fixture-ports.sh"
 mkdir -p "$tree/src/host/core"
 cp "$ROOT/src/public-api.sh" "$tree/src/"
 cp "$ROOT/src/host/api-support.sh" "$tree/src/host/"
@@ -856,28 +854,6 @@ TEST_CASE='automatic worker count obeys CPU, memory, reserve and bounds'
 [[ $(lifecycle_worker_budget 1 0) = 1 ]]
 [[ $(lifecycle_worker_budget 8 $((5 * 1048576 - 1))) = 1 ]]
 [[ $(lifecycle_worker_budget 8 $((9 * 1048576))) = 4 ]]
-pass
-
-TEST_CASE='fixture ports avoid outbound ephemeral allocation and existing IPv4/IPv6 sockets'
-port_proc="$TEST_ROOT/port-proc"
-mkdir -p "$port_proc/sys/net/ipv4" "$port_proc/net"
-printf '32768 60999\n' > "$port_proc/sys/net/ipv4/ip_local_port_range"
-: > "$port_proc/net/tcp"
-: > "$port_proc/net/tcp6"
-if test_fixture_port_available 56216 "$port_proc"; then exit 1; fi
-test_fixture_port_available 62000 "$port_proc"
-printf '0: 0100007F:F230 00000000:0000 0A\n' > "$port_proc/net/tcp"
-if test_fixture_port_available 62000 "$port_proc"; then exit 1; fi
-: > "$port_proc/net/tcp"
-printf '0: 00000000000000000000000000000000:F230 0:0000 0A\n' > "$port_proc/net/tcp6"
-if test_fixture_port_available 62000 "$port_proc"; then exit 1; fi
-rm "$port_proc/net/tcp6"
-test_fixture_port_available 62000 "$port_proc"
-for port in 65536 00001 bad; do
-    if test_fixture_port_available "$port" "$port_proc"; then exit 1; fi
-done
-printf 'bad range\n' > "$port_proc/sys/net/ipv4/ip_local_port_range"
-if test_fixture_port_available 62000 "$port_proc"; then exit 1; fi
 pass
 
 TEST_CASE='resource detection respects affinity and nested cgroup headroom'

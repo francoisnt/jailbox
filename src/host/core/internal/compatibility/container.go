@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/host/core/internal/sshport"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
@@ -241,7 +242,7 @@ func containerPolicy(state snapshot, args []string) error {
 		return containerProperty(name, "proxy user/port policy", c.Config != nil && c.Config.User == "tinyproxy" &&
 			c.HostConfig != nil && empty(c.HostConfig.PortBindings, len(c.HostConfig.PortBindings.Value)))
 	case "development":
-		if len(args) >= 11 {
+		if len(args) >= 10 {
 			if network != "" {
 				if err := hardening(c); err != nil {
 					return err
@@ -284,9 +285,9 @@ func developmentIdentity(c *podman.Container) error {
 }
 
 func development(c *podman.Container, args []string) error {
-	source, remote, home, volume, rw, generation, runtime, url, port, mask := args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9]
-	readonly, err := strconv.Atoi(args[10])
-	paths := args[11:]
+	source, remote, home, volume, rw, generation, runtime, url, mask := args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]
+	readonly, err := strconv.Atoi(args[9])
+	paths := args[10:]
 	if err != nil || readonly < 0 || readonly > len(paths) || (rw != "true" && rw != "false") {
 		return errors.New("invalid development mount policy")
 	}
@@ -333,7 +334,22 @@ func development(c *podman.Container, args []string) error {
 			return containerProperty(c.Name, "mount inventory", false)
 		}
 	}
+	return nil
+}
+
+func sshPublication(c *podman.Container) (int, error) {
+	problem := refused("SSH port publication on '%s' is incompatible", c.Name)
+	if c.HostConfig == nil {
+		return 0, problem
+	}
 	bindings := c.HostConfig.PortBindings.Value
 	ssh := bindings["2222/tcp"]
-	return containerProperty(c.Name, "SSH port publication", len(bindings) == 1 && len(ssh) == 1 && ssh[0].HostIP == "127.0.0.1" && ssh[0].HostPort == port)
+	if len(bindings) != 1 || len(ssh) != 1 || ssh[0].HostIP != "127.0.0.1" {
+		return 0, problem
+	}
+	port, err := sshport.Parse(ssh[0].HostPort)
+	if err != nil {
+		return 0, problem
+	}
+	return port, nil
 }

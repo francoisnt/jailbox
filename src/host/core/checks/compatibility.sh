@@ -57,6 +57,16 @@ compatibility_result() {
     esac
 }
 
+inspect_development_ssh_port() {
+    local result
+    result=$(core_tool ssh-publication "$CONTAINER_NAME" <<< "$RESOURCE_SNAPSHOT") || return 1
+    case "$result" in
+        'ok '*) printf '%s\n' "${result#ok }" ;;
+        'refuse '*) refuse_sandbox "${result#refuse }" ;;
+        *) die 'invalid SSH port publication result' ;;
+    esac
+}
+
 # Query the current compatibility snapshot; return 0 for present, 1 for absent.
 # No engine call, refresh, or launch-bookkeeping update occurs here.
 observed_resource_present() {
@@ -118,6 +128,7 @@ inspect_sandbox_compatibility() {
         require_ssh_generation_absent || { sandbox_stop_guidance >&2; return 1; }
     else
         observed_resource_present "volume:$VOLUME_NAME" || refuse_sandbox 'development container has no home volume'
+        LOCAL_PORT=$(inspect_development_ssh_port) || return 1
         validate_ssh_resume || { sandbox_stop_guidance >&2; return 1; }
     fi
     # Selection is needed before effective protected mounts can be inspected.

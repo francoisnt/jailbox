@@ -416,13 +416,17 @@ claims.
 **State**: host state lives under `${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/`.
 Core runtime state, including SSH keys/config, is under `projects/<project-id>/`;
 `--clean` removes that directory, and `stop` removes SSH credentials while
-retaining unrelated runtime files. Frontend profiles live separately under
+retaining the saved SSH port and unrelated runtime files. Frontend profiles live separately under
 `editor-profiles/<project-id>/` and remain after both commands. `init` writes
 only the new default `jailbox.conf`.
 
 Each development-container object owns one SSH generation, prepared on the host
 before creation. Its client private key, pinned server identity, and client
 configuration stay host-only under the project's `ssh-generation/` directory.
+Attachment validates the SSH files against the running container's IPv4
+loopback publication. A fresh launch can change the port while keeping the
+same alias and configuration path. [SSH port recovery](development.md#troubleshooting)
+
 Server keys, authorized keys and any staged home setup script enter the
 container through a read-only mount. Jailbox passes the proxy address through the container environment;
 startup validates it and configures SSH to supply session proxy variables even

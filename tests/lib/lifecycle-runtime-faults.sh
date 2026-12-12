@@ -68,6 +68,13 @@ fault_baseline() {
             ;;
         launch:false)
             construct home-false-false egress false false
+            # A sibling preference makes the previous port unavailable without
+            # claiming a real socket. A converged launch must replace the record.
+            local sibling="${STATE%/*}/000000000000"
+            [[ "$sibling" != "$STATE" ]] || sibling="${STATE%/*}/000000000001"
+            (umask 077; mkdir -p "$STATE" "$sibling"
+                printf '1024\n' > "$STATE/ssh-port"
+                printf '1024\n' > "$sibling/ssh-port")
             mkdir -p "$PROJECT/writable-lane/protected/generated"
             chmod 755 "$PROJECT/writable-lane" "$PROJECT/writable-lane/protected" "$PROJECT/writable-lane/protected/generated"
             export JAILBOX_CONFIG_WRITABLE_PATHS_0=writable-lane
@@ -169,7 +176,7 @@ interrupt_at_barrier() {
 run_mutation_faults() {
     local command="$1" policy="$2" piece="${3:-1}" pieces="${4:-1}" suffix=""
     local point fault result inventory recovery retained trace contract cases interruption
-    local dev_id proxy_id home_preexisting
+    local dev_id proxy_id home_preexisting event old_port port
     local -a interruptions=()
     # recovery holds the actual CLI command to execute, not a contract name.
     validate_lifecycle_contracts
@@ -213,6 +220,10 @@ run_mutation_faults() {
         [[ ! -e "$STATE/policy-matches.csv" ]] || matrix_die 'clean retained policy match log'
     fi
     lifecycle_require_fault_coverage "$trace" "$command" "$policy" || matrix_die 'persistent mutation coverage regressed'
+    if [[ "$contract:$policy" = launch:false || "$contract:$policy" = launch:none ]]; then
+        port=$(published_ssh_port) || matrix_die 'could not inspect the published SSH port'
+        cmp -s "$STATE/ssh-port" - <<< "$port" || matrix_die 'healthy launch did not store its published port'
+    fi
     cases=$(lifecycle_fault_cases "$trace" "$command" "$policy" "$piece" "$pieces") || matrix_die 'could not select interruption cases'
     if [[ -n "$cases" ]]; then printf '%s\n' "$cases" >> "$LOG/expected-faults"; fi
     matrix_case_pass
@@ -247,6 +258,33 @@ run_mutation_faults() {
         lifecycle_same_fault_event "$trace" "$LIFECYCLE_EVENTS" "$point" || matrix_die 'fault point reached a different operation'
         unset LIFECYCLE_EVENTS LIFECYCLE_FAULT_AT LIFECYCLE_FAULT_MODE
         inventory=$(fault_inventory) || matrix_die "could not observe interrupted inventory"
+        event=$(sed -n "${point}p" "$trace")
+        if [[ "$contract:$policy" = launch:false || "$contract:$policy" = launch:none ]]; then
+            old_port=''
+            if [[ "$policy" = false ]]; then old_port=1024; fi
+            if [[ "$event" = jailbox-core\ dev\ store-ssh-port\ * ]]; then
+                # This call follows convergence, so failed and interrupted
+                # writes both leave an attachable sandbox.
+                if [[ "$fault" != barrier ]]; then
+                    [[ "$result" = 0 ]] || matrix_die 'advisory record failure failed the launch'
+                    grep -Fq 'Warning: could not store local SSH port' "$LOG/$CASE_KEY/command" ||
+                        matrix_die 'record write failure lacked a warning'
+                fi
+                if [[ "$fault" != before ]]; then
+                    port=$(published_ssh_port) || matrix_die 'could not inspect the published SSH port'
+                    if [[ "$port" = "$old_port" ]] || ! cmp -s "$STATE/ssh-port" - <<< "$port"; then
+                        matrix_die 'record publication did not leave the complete new port'
+                    fi
+                fi
+            fi
+            if [[ "$event" != jailbox-core\ dev\ store-ssh-port\ * || "$fault" = before ]]; then
+                if [[ -n "$old_port" ]]; then
+                    cmp -s "$STATE/ssh-port" - <<< "$old_port" || matrix_die 'launch changed its previous port record before publication'
+                else
+                    [[ ! -e "$STATE/ssh-port" ]] || matrix_die 'launch wrote a port record before publication'
+                fi
+            fi
+        fi
         if [[ "$policy" = git-relay-resume ]]; then
             matrix_observe_fault interrupted readiness live-forwarding
         else
@@ -283,7 +321,7 @@ run_mutation_faults() {
                 cmp -s "$LOG/$CASE_KEY/generation-before" "$LOG/$CASE_KEY/generation-after" || matrix_die 'interrupted resume changed credentials'
                 if grep -Eq '^podman (stop|rm) ' "$LOG/$CASE_KEY/events"; then matrix_die 'interrupted resume removed or stopped survivors'; fi
                 [[ "$result" != 0 ]] || assert_service
-            elif [[ "$result" = 0 ]]; then
+            elif [[ "$result" = 0 || "$event" = jailbox-core\ dev\ store-ssh-port\ * ]]; then
                 # Some idempotent operations can confirm success even
                 # after a tool reports failure. Success still owes all
                 # readiness checks, not merely surviving resources.

@@ -92,7 +92,7 @@ HIDDEN_PATHS=(lane/hidden 'dir,comma')
 READONLY_PATHS=(lane lane/hidden/Containerfile)
 WRITABLE_PATHS=()
 finalize_project_path_policy
-CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state LOCAL_PORT=50222
+CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state
 compatibility_result() { printf '%s\n' "$@" >> "$fixture/predicates"; }
 validate_development_mounts
 mapfile -t observed < "$fixture/predicates"
@@ -106,8 +106,8 @@ assert_mount_field() {
 assert_mount_field 'validation mode' "${observed[5]-}" development
 assert_mount_field 'project source' "${observed[6]-}" "$PROJECT_DIR"
 # The path planner emits effective hidden paths in sorted order.
-assert_mount_field 'native mask' "${observed[15]-}" "mask=$REMOTE_PATH/dir,comma:$REMOTE_PATH/lane/hidden"
-assert_mount_field 'read-only mount count' "${observed[16]-}" 1
-assert_mount_field 'read-only mount path' "${observed[17]-}" lane
-assert_mount_field 'total argument count' "${#observed[@]}" 18
+assert_mount_field 'native mask' "${observed[14]-}" "mask=$REMOTE_PATH/dir,comma:$REMOTE_PATH/lane/hidden"
+assert_mount_field 'read-only mount count' "${observed[15]-}" 1
+assert_mount_field 'read-only mount path' "${observed[16]-}" lane
+assert_mount_field 'total argument count' "${#observed[@]}" 17
 printf 'PASS: hidden paths, literal options, overlap precedence, rechecks, frontend and exact mount inventory\n'

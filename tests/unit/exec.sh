@@ -125,10 +125,7 @@ fi
 [[ ! -s "$FIXTURE/output" ]] || fail 'command ran after cd failure'
 
 # Even a complete-looking encoded frame cannot mask producer failure.
-mkdir -p "$FIXTURE/encoder-tools/libexec"
-export CONVERGENCE_REAL_CORE="$ROOT/src/libexec/jailbox-core"
-cp "$ROOT/tests/fixtures/exec/encoder.sh" "$FIXTURE/encoder-tools/libexec/jailbox-core"
-chmod 755 "$FIXTURE/encoder-tools/libexec/jailbox-core"
+make_convergence_runtime "$FIXTURE/encoder-tools" "$ROOT/tests/fixtures/exec/encoder.sh"
 for interrupt in false true; do
     if SCRIPT_DIR="$FIXTURE/encoder-tools" EXEC_INTERRUPT_ENCODE="$interrupt" transport_exec printf should-not-run > "$FIXTURE/output" 2> "$FIXTURE/error"; then
         fail 'failed/interrupted encoder accepted'
