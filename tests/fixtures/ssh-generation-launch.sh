@@ -47,8 +47,9 @@ FORWARD_RECOVERY=false
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 initialize_ssh_state
 initialize_runtime_ids() { :; }
-detect_git_relay() { :; }
+detect_git_relay() { GIT_RELAY_ACTIVE=false; }
 validate_hidden_git_paths() { :; }
+validate_git_relay_remotes() { :; }
 capture_forwarding_policy() { :; }
 validate_forwarding_reuse() { :; }
 describe_forwarding_policy() { :; }

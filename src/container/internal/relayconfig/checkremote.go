@@ -12,6 +12,10 @@ import (
 
 const checkRemotePrefix = "remote." + forwardproto.CheckRemote + "."
 
+// ErrCheckRemoteCollision identifies an existing sandbox remote definition
+// that jailbox cannot manage.
+var ErrCheckRemoteCollision = errors.New("a sandbox Git remote already uses " + forwardproto.CheckRemote)
+
 var relayVersion = regexp.MustCompile(`^(dev|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$`)
 
 func checkRemoteSettings(url string) [][2]string {
@@ -66,7 +70,7 @@ func verifyCheckRemote(run func(...string) ([]byte, error)) error {
 	}
 	url := relayURL(forwardproto.CheckRemote)
 	if !matchesCheckRemote(settings, url) {
-		return checkRemoteCollision()
+		return ErrCheckRemoteCollision
 	}
 	pushURL, err := run("remote", "get-url", "--push", "--all", forwardproto.CheckRemote)
 	if err != nil {

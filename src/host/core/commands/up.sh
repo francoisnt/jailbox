@@ -7,6 +7,9 @@
 # anything and preserves dependencies when survivor inspection fails.
 LAUNCH_ATTEMPTED_RESOURCES=()
 LAUNCH_ATTEMPTED_HOST_PATHS=()
+# The EXIT trap reads these tags after the CLI's module-loading scope ends.
+declare -gA LAUNCH_IMAGE_TAGS=()
+LAUNCH_RESTORE_IMAGE_TAGS=false
 LAUNCH_CONVERGING=false
 LAUNCH_RETAIN_HOME=false
 LAUNCH_SETUP_ACTIVE=false
@@ -33,7 +36,7 @@ prepare_launch() {
 }
 
 bring_up_sandbox() {
-    local session_mode=full setup_mode=bind setup_generation='' setup_frame=''
+    local session_mode=full setup_mode=bind setup_generation='' setup_frame='' relay_config_status=0
     # Start a new operation before inspection; inspection cannot clear attempts.
     reset_launch_attempts
     initialize_runtime_ids || return 1
@@ -57,11 +60,13 @@ bring_up_sandbox() {
         validate_forwarding_reuse || return 1
     fi
     if [ "$OBSERVED_DEV_STATE" = absent ]; then
+        validate_git_relay_remotes || return 1
         describe_forwarding_policy || return 1
         if [[ -n "$HOME_SETUP_SCRIPT" ]] && ! observed_resource_present "volume:$VOLUME_NAME"; then
             setup_mode=initialize
             setup_frame=$(encode_ssh_command 'jailbox up home setup' /run/jailbox-sshd/home-setup) || return 1
         fi
+        snapshot_launch_image_tags || return 1
         build_or_select_dev_image || return 1
         validate_dev_image || return 1
         # Classify launch inputs before the wrapper build. Mount construction
@@ -77,9 +82,8 @@ bring_up_sandbox() {
     fi
     validate_existing_sandbox_health || return 1
     check_local_port_available "$OBSERVED_DEV_STATE" || return 1
-    # All refusals above are read-only with respect to sandbox resources.
-    # Record attempts before mutation so failures inside an engine operation
-    # also enter dependency-safe rollback.
+    # Image preparation is complete. Record runtime resource attempts before
+    # mutation so failures inside an engine operation enter dependency-safe rollback.
     trap 'rollback_launch_on_exit "$?" || true' EXIT
     trap interrupt_launch HUP INT TERM
     begin_launch_convergence
@@ -136,7 +140,13 @@ bring_up_sandbox() {
     fi
     if [[ "$LAUNCH_FORWARDING" = true ]]; then
         if [[ "$FORWARD_RECOVERY" != true ]]; then
-            sync_git_relay_config || return 1
+            sync_git_relay_config || relay_config_status=$?
+            if [[ "$relay_config_status" = "$GIT_RELAY_CONFIG_COLLISION_STATUS" ]]; then
+                LAUNCH_RESTORE_IMAGE_TAGS=true
+                return 1
+            elif [[ "$relay_config_status" != 0 ]]; then
+                die 'could not synchronize sandbox Git remotes; check the clone .git/config'
+            fi
         fi
         start_forwarding || return 1
     fi
@@ -338,6 +348,8 @@ initialize_convergence_state() {
 reset_launch_attempts() {
     LAUNCH_ATTEMPTED_RESOURCES=()
     LAUNCH_ATTEMPTED_HOST_PATHS=()
+    LAUNCH_IMAGE_TAGS=()
+    LAUNCH_RESTORE_IMAGE_TAGS=false
     LAUNCH_RETAIN_HOME=false
     LAUNCH_SETUP_ACTIVE=false
     LAUNCH_SETUP_TEMP=''
@@ -347,6 +359,43 @@ reset_launch_attempts() {
     LAUNCH_SETUP_INPUT_FD=''
     LAUNCH_SETUP_OUTPUT_FD=''
     LAUNCH_FORWARDING=false
+}
+
+# A new relay launch can discover a sandbox remote collision only after
+# startup. Save the tags that this launch is about to build.
+snapshot_launch_image_tags() {
+    [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
+    local name tag id
+    local -a images=("$JAILBOX_IMAGE")
+    [[ -n "$DEV_IMAGE" ]] || images+=("$PROJECT_DEV_IMAGE")
+    if [[ "$OBSERVED_PROXY_STATE" = absent && -n "${EGRESS_ALLOW[*]-}" ]]; then
+        images+=("$PROXY_IMAGE")
+    fi
+    for name in "${images[@]}"; do
+        tag="localhost/$name:latest"
+        id=$(image_tag_id "$tag") || die "could not inspect project image tag '$tag' before launch"
+        LAUNCH_IMAGE_TAGS[$tag]=$id
+    done
+}
+
+restore_launch_image_tags() {
+    local tag previous current failed=false
+    for tag in "${!LAUNCH_IMAGE_TAGS[@]}"; do
+        previous=${LAUNCH_IMAGE_TAGS[$tag]}
+        if ! current=$(image_tag_id "$tag"); then
+            printf "Error: rollback could not inspect project image tag '%s'.\n" "$tag" >&2
+            failed=true
+        elif [[ "$current" != "$previous" ]]; then
+            if [[ -n "$previous" ]]; then
+                podman image tag "$previous" "$tag" && continue
+            else
+                podman image untag "$current" "$tag" && continue
+            fi
+            printf "Error: rollback could not restore project image tag '%s'.\n" "$tag" >&2
+            failed=true
+        fi
+    done
+    [[ "$failed" = false ]]
 }
 
 # Record before attempting creation, excluding resources in the preflight
@@ -488,6 +537,10 @@ rollback_launch() {
             printf "Error: cleanup retained host material '%s'.\n" "$path" >&2
         fi
     done
+    if [[ "$LAUNCH_RESTORE_IMAGE_TAGS" = true ]]; then
+        restore_launch_image_tags || failed=true
+        report_check_remote_collision_recovery
+    fi
     if [[ "$LAUNCH_SETUP_ACTIVE" = true ]]; then
         if [[ "$home_removed" = false ]]; then
             printf '%s\n' "$(home_setup_recovery "$EPHEMERAL_HOME")" >&2
@@ -496,7 +549,7 @@ rollback_launch() {
         else
             printf 'Fix the setup error, then relaunch to create a new home.\n' >&2
         fi
-    else
+    elif [[ "$LAUNCH_RESTORE_IMAGE_TAGS" != true || "$failed" = true || "$dependent" = true ]]; then
         sandbox_stop_guidance >&2 || true
     fi
     [ "$failed" = false ]

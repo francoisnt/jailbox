@@ -31,18 +31,12 @@ type hostRemote struct {
 // review addresses, without an address, or with names Git could read as an
 // option are left out. Reading configuration runs no programs.
 func hostRemotes(ctx context.Context, git, root string, diagnostics io.Writer) ([]hostRemote, error) {
-	names, err := registrationGit(ctx, git, root, "remote").Output()
+	names, err := hostRemoteNames(ctx, git, root)
 	if err != nil {
-		return nil, errors.New("could not list host Git remotes")
+		return nil, err
 	}
 	var result []hostRemote
-	for _, name := range strings.Split(strings.TrimSuffix(string(names), "\n"), "\n") {
-		if name == "" {
-			continue
-		}
-		if name == forwardproto.CheckRemote {
-			return nil, fmt.Errorf("a host Git remote already uses %s; rename it and retry", name)
-		}
+	for _, name := range names {
 		urls, err := configValues(ctx, git, root, "remote."+name+".url")
 		if err != nil {
 			return nil, err
@@ -59,6 +53,23 @@ func hostRemotes(ctx context.Context, git, root string, diagnostics io.Writer) (
 			continue
 		}
 		result = append(result, hostRemote{name: name, urls: urls, pushURLs: pushURLs})
+	}
+	return result, nil
+}
+
+// hostRemoteNames also checks the reserved name during read-only preflight.
+// Preparation checks again in case host Git configuration changed meanwhile.
+func hostRemoteNames(ctx context.Context, git, root string) ([]string, error) {
+	names, err := registrationGit(ctx, git, root, "remote").Output()
+	if err != nil {
+		return nil, errors.New("could not list host Git remotes")
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	result := strings.Split(strings.TrimSuffix(string(names), "\n"), "\n")
+	if slices.Contains(result, forwardproto.CheckRemote) {
+		return nil, fmt.Errorf("a host Git remote already uses %s; rename it and retry", forwardproto.CheckRemote)
 	}
 	return result, nil
 }

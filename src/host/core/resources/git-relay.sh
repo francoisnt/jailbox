@@ -5,6 +5,8 @@ GIT_RELAY_ACTIVE=false
 GIT_RELAY_DIR=''
 GIT_RELAY_GIT=''
 RELAY_LAUNCH_COMMIT=''
+# Private jailbox-container git-config exit status.
+GIT_RELAY_CONFIG_COLLISION_STATUS=3
 
 initialize_git_relay_state() {
     GIT_RELAY_ACTIVE=false
@@ -61,6 +63,11 @@ validate_hidden_git_paths() {
     core_tool git-hidden "$PROJECT_DIR" "${GIT_RELAY_GIT:-}" "${HIDDEN_PATHS[@]}"
 }
 
+validate_git_relay_remotes() {
+    [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
+    core_tool git-validate-remotes "$PROJECT_DIR" "$GIT_RELAY_GIT"
+}
+
 # Launch-only preparation, while no sandbox container exists. Launch rollback
 # owns a relay directory or clone this launch created; an existing clone is
 # preserved with its uncommitted work.
@@ -96,8 +103,14 @@ sync_git_relay_config() {
     [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
     local helper
     helper=$(container_helper_command) || return 1
-    validation_ssh "$helper git-config" ||
-        die 'could not synchronize sandbox Git remotes; check the clone .git/config'
+    validation_ssh "$helper git-config"
+}
+
+report_check_remote_collision_recovery() {
+    printf "On the host, open '%s' in a text editor.\n" "$GIT_RELAY_DIR/clone/.git/config" >&2
+    printf '%s\n' \
+        'Rename or remove the [remote "jailbox-check"] section there, or in the included Git config file that defines it.' \
+        "Then run 'jailbox up' again." >&2
 }
 
 # Host Git finds the review remote's helper on its own PATH.

@@ -238,7 +238,12 @@ Objects left by a refused push to a real remote may be uploaded once more
 to the check remote.
 
 Keep `jailbox-check` free in both the host checkout and the sandbox's Git
-configuration. Rename an existing remote with that name before launching.
+configuration. Rename a conflicting host remote before launching. If launch
+reports a sandbox-side collision, it prints the path to the clone's Git
+configuration file. Use a text editor on the host to rename or remove the
+`[remote "jailbox-check"]` section in that file or the included file that defines
+it. Then run `jailbox up` again.
+
 `git fetch --all` skips the check remote, and an explicit
 `git fetch jailbox-check` succeeds with no refs. A plain check push leaves no
 remote-tracking branch. `git push -u jailbox-check` or choosing it in an

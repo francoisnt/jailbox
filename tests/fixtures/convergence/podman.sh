@@ -4,6 +4,15 @@ state=$CONVERGENCE_ENGINE
 log=$CONVERGENCE_LOG
 kind=${1:-}; action=${2:-}; name=${3:-}
 file="$state/$kind.$name"
+image_tag_file() {
+    local tag=${1#localhost/}
+    printf '%s/image.%s' "$state" "${tag%:latest}"
+}
+
+tracks_image_tag() {
+    [[ ${CONVERGENCE_TRACK_IMAGE_TAGS:-false} = true && "$1" =~ -(dev|image|proxy)(:latest)?$ ]]
+}
+
 case "$kind $action" in
     'network ls'|'volume ls')
         for resource in "$state/$kind."*; do
@@ -11,7 +20,13 @@ case "$kind $action" in
             printf '%s\n' "${resource##*/"$kind".}"
         done
         ;;
-    'image exists') [[ ${CONVERGENCE_IMAGE_MISSING:-false} != true ]] ;;
+    'image exists')
+        if tracks_image_tag "$name"; then
+            [[ -f "$(image_tag_file "$name")" ]]
+        else
+            [[ ${CONVERGENCE_IMAGE_MISSING:-false} != true ]]
+        fi
+        ;;
     'container exists'|'network exists'|'volume exists') [[ -f "$file" ]] ;;
     'container inspect'|'network inspect'|'volume inspect')
         if [[ " $* " != *' --format '* ]]; then
@@ -36,7 +51,24 @@ case "$kind $action" in
         ;;
     'image inspect')
         if [[ ${5:-} = '{{.Architecture}}' ]]; then printf 'amd64\n'; exit 0; fi
-        if [[ "$name" == *-proxy ]]; then echo "$CONVERGENCE_PROXY_IMAGE"; else echo "$CONVERGENCE_IMAGE"; fi
+        if tracks_image_tag "$name"; then
+            cat "$(image_tag_file "$name")"
+        elif [[ "$name" == *-proxy ]]; then
+            echo "$CONVERGENCE_PROXY_IMAGE"
+        else
+            echo "$CONVERGENCE_IMAGE"
+        fi
+        ;;
+    'image tag')
+        printf '%s\n' "$*" >> "$log"
+        [[ ${CONVERGENCE_FAIL_RESTORE_TAG:-} != "$4" ]] || exit 125
+        printf '%s\n' "$name" > "$(image_tag_file "$4")"
+        ;;
+    'image untag')
+        printf '%s\n' "$*" >> "$log"
+        tag_file=$(image_tag_file "$4")
+        [[ $(cat "$tag_file") = "$name" ]] || exit 125
+        rm "$tag_file"
         ;;
     'network create'|'volume create')
         printf '%s\n' "$*" >> "$log"
@@ -72,7 +104,14 @@ case "$kind $action" in
                     printf '[]\n'
                 fi
                 ;;
-            build) printf 'build %s\n' "$*" >> "$log" ;;
+            build)
+                printf 'build %s\n' "$*" >> "$log"
+                if [[ "$action" = -t ]] && tracks_image_tag "$name"; then
+                    image=$CONVERGENCE_IMAGE
+                    [[ "$name" != *-proxy ]] || image=$CONVERGENCE_PROXY_IMAGE
+                    printf '%s\n' "$image" > "$(image_tag_file "$name")"
+                fi
+                ;;
             pull) printf 'pull %s\n' "$action" >> "$log" ;;
             unshare) : ;;
             run)

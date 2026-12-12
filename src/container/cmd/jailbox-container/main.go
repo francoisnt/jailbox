@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,9 @@ import (
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
+
+// Private git-config status consumed by the host's relay launch code.
+const checkRemoteCollisionStatus = 3
 
 func main() {
 	args := os.Args[1:]
@@ -73,6 +77,9 @@ exec -- "$@"`
 		}
 		if err := relayconfig.Run(); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
+			if errors.Is(err, relayconfig.ErrCheckRemoteCollision) {
+				os.Exit(checkRemoteCollisionStatus)
+			}
 			os.Exit(1)
 		}
 	case "probe", "forward":

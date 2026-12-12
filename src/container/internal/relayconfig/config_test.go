@@ -2,6 +2,7 @@ package relayconfig
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -106,7 +107,7 @@ func TestCheckRemoteRejectsPushURLActivatedByPublication(t *testing.T) {
 	assertCheckRemotePushURL(t, git, project, relayURL("jailbox-check"))
 
 	names := []string{"origin", "future"}
-	if err := syncConfig(git, project, names, io.Discard); err == nil || !strings.Contains(err.Error(), "jailbox-check; rename it") {
+	if err := syncConfig(git, project, names, io.Discard); !errors.Is(err, ErrCheckRemoteCollision) {
 		t.Fatalf("push URL from a newly active include returned %v", err)
 	}
 	// The new relay URL is installed and Git applies the conditional include.
@@ -129,7 +130,8 @@ func TestCheckRemoteRejectsEffectivePushURLRewrite(t *testing.T) {
 			writeGitFixture(t, included,
 				"[url \""+relayURL("origin")+"\"]\n\t"+rewrite+" = "+relayURL("jailbox-check")+"\n")
 			names := []string{"origin"}
-			if err := syncConfig(git, project, names, io.Discard); err == nil || !strings.Contains(err.Error(), "does not push to the check endpoint") {
+			if err := syncConfig(git, project, names, io.Discard); err == nil ||
+				errors.Is(err, ErrCheckRemoteCollision) || !strings.Contains(err.Error(), "does not push to the check endpoint") {
 				t.Fatalf("rewrite returned %v", err)
 			}
 			assertCheckRemotePushURL(t, git, project, relayURL("origin"))
@@ -189,7 +191,7 @@ func assertCheckRemoteCollisionPreservesConfig(t *testing.T, git, project, confi
 		t.Fatal(err)
 	}
 	err = syncConfig(git, project, []string{"origin"}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "jailbox-check; rename it") {
+	if !errors.Is(err, ErrCheckRemoteCollision) || !strings.Contains(err.Error(), "a sandbox Git remote already uses jailbox-check") {
 		t.Fatalf("collision returned %v", err)
 	}
 	after, err := os.ReadFile(config)

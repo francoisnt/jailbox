@@ -16,14 +16,20 @@ def exercise_checks(fixture):
         case.host("add", "protected", "review", "ordinary")
         case.host("commit", "-qm", "path policy baseline")
         case.host("push", "origin", "main")
-        # Put a protected change only on the upstream. A raw URL avoids
-        # recording a host remote-tracking ref when pushing the fixture.
+        # Leave the protected change reachable only from the upstream.
+        # Git can update its tracking ref even when given the raw address.
         case.host("switch", "-qc", "upstream-policy")
         write_file(case.project / "protected", "verified upstream change\n", 0o644)
         case.host("commit", "-qam", "upstream policy change")
-        case.host("push", case.remote.url, "HEAD:refs/heads/upstream-policy")
+        upstream_policy = case.host("rev-parse", "HEAD").stdout.strip()
+        case.host("push", "origin", "HEAD:refs/heads/upstream-policy")
         case.host("switch", "-q", "main")
         case.host("branch", "-D", "upstream-policy")
+        case.host("update-ref", "-d", "refs/remotes/origin/upstream-policy")
+        require(
+            not case.host("for-each-ref", "--contains", upstream_policy).stdout,
+            "upstream-only commit is reachable from a host ref",
+        )
         case.env = fixture.project_config(
             DEV_IMAGE="jailbox-test-fedora",
             GIT_RELAY=mode,
@@ -187,6 +193,32 @@ def exercise_checks(fixture):
         require(case.review_tip("merge-work") == merged, "host review refused the trusted merge")
         case.absent_review("blocked-work")
         case.absent_review("hidden-work")
+        if mode == "direct":
+            case.git("remote", "remove", "jailbox-check")
+            case.git("remote", "add", "jailbox-check", "/tmp/personal-check.git")
+            case.cli("stop")
+            tag = f"localhost/{case.container}-image:latest"
+            fixture.podman("image", "tag", "jailbox-test-fedora", tag)
+            previous = fixture.podman("image", "inspect", tag, "--format", "{{.Id}}").stdout
+            result = case.refuse_launch("up", "a sandbox Git remote already uses jailbox-check")
+            project_hash = case.container.rsplit("-", 1)[1]
+            config = (
+                fixture.root
+                / "state/jailbox/projects"
+                / project_hash
+                / "git-relay/clone/.git/config"
+            )
+            require(f"open '{config}' in a text editor" in result.stderr, result.stderr)
+            require(
+                'Rename or remove the [remote "jailbox-check"] section' in result.stderr
+                and "included Git config file that defines it" in result.stderr
+                and "Then run 'jailbox up' again." in result.stderr,
+                result.stderr,
+            )
+            require(
+                fixture.podman("image", "inspect", tag, "--format", "{{.Id}}").stdout == previous,
+                "sandbox remote collision changed the project wrapper image tag",
+            )
         case.cli("--clean")
 
     off = seed_case(fixture, "check-off")

@@ -33,6 +33,15 @@ if [[ ${CONVERGENCE_DRAIN_STDIN:-false} = true ]]; then cat >/dev/null; fi
 if [[ -n ${CONVERGENCE_SSH_LOG:-} ]]; then printf '%s\n' "$command" >> "$CONVERGENCE_SSH_LOG"; fi
 if [[ ${CONVERGENCE_SSH_FAILURE:-} == true ]]; then exit 255; fi
 case "$command" in
+    '/usr/local/lib/jailbox/jailbox-container dev git-config')
+        if [[ -n ${CONVERGENCE_GIT_CONFIG_STATUS:-} ]]; then
+            printf 'git-config\n' >> "$CONVERGENCE_LOG"
+            if [[ "$CONVERGENCE_GIT_CONFIG_STATUS" = 3 ]]; then
+                printf 'Error: a sandbox Git remote already uses jailbox-check\n' >&2
+            fi
+            exit "$CONVERGENCE_GIT_CONFIG_STATUS"
+        fi
+        ;;
     *'jailbox-manage-proxy enable'*|*'jailbox-manage-proxy disable'*) echo sync >> "$CONVERGENCE_LOG" ;;
     *'sh -s'*) cat >/dev/null ;;
 esac

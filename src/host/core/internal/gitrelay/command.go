@@ -48,7 +48,7 @@ func Run(operation string, args []string) error {
 	defer cancel()
 	count := map[string]int{
 		"git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
-		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0,
+		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0, "git-validate-remotes": 2,
 	}
 	want, ok := count[operation]
 	if !ok || len(args) < want || (operation != "git-prepare" && operation != "git-clone" &&
@@ -65,6 +65,9 @@ func Run(operation string, args []string) error {
 		return err
 	case "git-hidden":
 		return ValidateHiddenPaths(ctx, args[1], args[0], "", args[2:])
+	case "git-validate-remotes":
+		_, err := hostRemoteNames(ctx, args[1], args[0])
+		return err
 	case "git-clone":
 		return PrepareSandboxClone(ctx, args[0], args[1], args[2], os.Stderr, args[3:]...)
 	case "git-prepare":

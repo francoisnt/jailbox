@@ -30,6 +30,20 @@ project_cleanup_images() {
         "${PROJECT_RESOURCE_PREFIX}-proxy" "${PROJECT_RESOURCE_PREFIX}-dev"
 }
 
+# Return the image ID, or an empty result when this exact local tag is absent.
+image_tag_id() {
+    local status=0 id
+    jailbox_resource_exists image "$1" || status=$?
+    case "$status" in
+        0) ;;
+        1) return 0 ;;
+        *) return 1 ;;
+    esac
+    id=$(podman image inspect "$1" --format '{{.Id}}') || return 1
+    [[ "$id" =~ ^(sha256:)?[0-9a-f]{64}$ ]] || return 1
+    printf '%s\n' "$id"
+}
+
 assert_dev_image_state_initialized() {
     [[ -n "$PROJECT_DEV_IMAGE" && -n "$JAILBOX_IMAGE" ]] || \
         die "internal error: development image state is not initialized"

@@ -163,13 +163,15 @@ class RelayCase:
 
     def refuse_launch(self, command, message):
         host, remote, inventory = self.host_state(), self.server_refs(), self.inventory()
-        refused(self.cli(command, check=False), message)
+        result = self.cli(command, check=False)
+        refused(result, message)
         same_host(host, self.host_state())
         require(self.server_refs() == remote, "refused launch changed server refs")
         require(
             self.inventory() == inventory,
             "refused launch changed the sandbox inventory or identity",
         )
+        return result
 
     def review_fetch(self, *options):
         host, remote, sandbox = (

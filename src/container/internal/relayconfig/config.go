@@ -71,7 +71,7 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 			return errors.New("invalid or duplicate relay remote name")
 		}
 		if name == forwardproto.CheckRemote {
-			return checkRemoteCollision()
+			return fmt.Errorf("host remote inventory uses reserved name %s", name)
 		}
 		desired[name] = true
 	}
@@ -157,14 +157,14 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 	}
 	if len(localCheck) != 0 {
 		if !checkManaged || !isManagedCheckRemote(localCheck) {
-			return checkRemoteCollision()
+			return ErrCheckRemoteCollision
 		}
 		effective, err := effectiveCheckSettings(currentGit)
 		if err != nil {
 			return err
 		}
 		if !isManagedCheckRemote(effective) {
-			return checkRemoteCollision()
+			return ErrCheckRemoteCollision
 		}
 	} else {
 		// Includes and user configuration can also define a sandbox remote.
@@ -174,7 +174,7 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 		}
 		for _, name := range strings.Split(string(effective), "\n") {
 			if name == forwardproto.CheckRemote {
-				return checkRemoteCollision()
+				return ErrCheckRemoteCollision
 			}
 		}
 	}
@@ -228,8 +228,4 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 	// New remote URLs can activate includes. Resolve the check destination
 	// in the real repository before launch makes the sandbox available.
 	return verifyCheckRemote(currentGit)
-}
-
-func checkRemoteCollision() error {
-	return errors.New("a sandbox Git remote already uses " + forwardproto.CheckRemote + "; rename it and retry")
 }

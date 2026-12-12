@@ -8,6 +8,7 @@ run_validate() {
     detect_git_relay || return 1
     validate_configured_readonly_paths || return 1
     validate_hidden_git_paths || return 1
+    validate_git_relay_remotes || return 1
     validate_local_build_inputs || return 1
     capture_forwarding_policy || return 1
     finalize_project_path_policy initialize readonly-validated || return 1
