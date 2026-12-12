@@ -10,8 +10,9 @@ def exercise_checks(fixture):
         case = seed_case(fixture, f"check-{mode}")
         for path in ("protected", "review", "ordinary"):
             write_file(case.project / path, "base\n", 0o644)
-        with (case.project / ".git/info/exclude").open("a") as excludes:
-            excludes.write("\nprivate\n")
+        exclude = case.project / case.host("rev-parse", "--git-path", "info/exclude").stdout.strip()
+        exclude.parent.mkdir(mode=0o700, exist_ok=True)
+        write_file(exclude, "/private\n")
         case.host("add", "protected", "review", "ordinary")
         case.host("commit", "-qm", "path policy baseline")
         case.host("push", "origin", "main")
