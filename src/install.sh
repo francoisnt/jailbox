@@ -177,7 +177,7 @@ release_platform() {
 
 validate_programs() {
     local path version=dev
-    for path in libexec/jailbox-core libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container; do
+    for path in libexec/jailbox-core libexec/jailbox-review libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container; do
         [ -f "$SOURCE_DIR/$path" ] && [ -x "$SOURCE_DIR/$path" ] ||
             die "missing jailbox program $path. Build checkout programs with scripts/build-programs.sh or reinstall from a release."
     done
@@ -234,7 +234,7 @@ copy_bundle() {
     # Checkout-only build inputs are never part of an installed runtime.
     rm -rf -- "$tmp_dir/go.mod" "$tmp_dir/go.sum" "$tmp_dir/internal" \
         "$tmp_dir/container/cmd" "$tmp_dir/container/internal" \
-        "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/libexec/native" \
+        "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/host/frontend/cmd" "$tmp_dir/libexec/native" \
         "$tmp_dir/libexec/.build-fingerprint" "$tmp_dir/libexec"/.build.*
     # Release bundles include these documents; checkouts keep them above src/.
     for document in README.md LICENSE; do

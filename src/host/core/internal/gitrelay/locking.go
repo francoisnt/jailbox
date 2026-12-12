@@ -45,7 +45,7 @@ func BeginTransfer(ctx context.Context, relayDir string) (*os.File, error) {
 func (state StateLayout) quiesce(ctx context.Context, diagnostics io.Writer) (*os.File, error) {
 	return acquireLock(ctx, filepath.Join(state.root, "transfers.lock"), unix.LOCK_EX, func(message string) {
 		if message == "" {
-			message = "jailbox: waiting for active Git relay transfers to stop"
+			message = "jailbox: waiting for active Git relay operations to finish"
 		}
 		fmt.Fprintln(diagnostics, message)
 	}, func(*os.File) (string, error) {

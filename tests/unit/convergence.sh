@@ -39,6 +39,17 @@ for partial in '' plausible; do
 done
 rm "$FIXTURE/bin/tr"
 
+# A direct mount over a project with retained relay state must pass the
+# relay drain even when launch has no forwarding policy.
+relay_state="${GENERATION%/*}/git-relay"
+(umask 077; mkdir -p "$relay_state/transfers.lock")
+: > "$CONVERGENCE_LOG"
+JAILBOX_CONFIG_GIT_RELAY=off expect_failure 'could not open Git relay cache lock'
+if grep -Eq '^(run|start|volume create)' "$CONVERGENCE_LOG"; then exit 1; fi
+[[ ! -e "$GENERATION" ]]
+rmdir "$relay_state/transfers.lock" "$relay_state"
+echo 'PASS: direct mount waits for the retained relay drain'
+
 # Invalid writable policies must refuse before builds or resource mutations.
 mkdir -p "$XDG_STATE_HOME" "$FIXTURE/project/writable/protected"
 for lane in ../outside missing-lane; do

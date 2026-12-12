@@ -96,16 +96,14 @@ In a Git project, create a branch in the editor's integrated terminal (for
 example, `git switch -c agent-work`), make changes or let your agent work, and
 commit them normally. The host working tree stays unchanged.
 
-In a terminal on the host, from your original checkout:
+In your original checkout on the host, run `jailbox review main`. Replace
+`main` with the host branch you want to update or create. Jailbox shows changes
+that require review and lists every file the approval brings in. Type
+`approve` to apply the exact commit you reviewed. Publish the host branch
+with Git when ready.
 
-```bash
-git fetch jailbox
-git diff HEAD...jailbox/agent-work
-```
-
-When satisfied, integrate the reviewed branch with `git merge jailbox/agent-work`
-and publish from the host as usual. You can also review branches using your
-local editor's Git tools.
+Use `git fetch jailbox` for manual review, including after the sandbox stops.
+See the [host review workflow](docs/development.md#review-and-publish-from-the-host).
 
 The default `GIT_RELAY=hold` allows fetching from your configured remotes but
 keeps publication on the host. Choose `GIT_RELAY=direct` to allow sandbox pushes
@@ -208,6 +206,11 @@ Git transfers through the relay use host networking, outside `EGRESS_ALLOW`.
 The relay checks commits new to each destination and excludes unauthorized
 changes to read-only and hidden paths from pushes and host review fetches.
 Merges can carry protected changes already in the destination's history.
+Interactive host review reads checked Git objects and quotes unapproved
+terminal output. The configured host diff viewer runs only when requested.
+Approval can update a host branch and its clean checkout, using ordinary host
+Git hooks that can run approved files. Publish separately with host Git.
+
 Host review and the sandbox's `jailbox-check` remote trust history from the
 host checkout and from host remotes as last fetched by the relay. That includes
 commits the sandbox placed on those remotes by other means, such as credentials

@@ -225,7 +225,7 @@ func TestNativeReviewRemote(t *testing.T) {
 		t.Errorf("review refs after prune: %q", refs)
 	}
 	// --clean removes the remote and its tracking refs.
-	if err := RemoveReview(ctx, r.state.root, r.git, os.Stderr); err != nil {
+	if err := RemoveReview(ctx, r.state.root, r.git, true, os.Stderr); err != nil {
 		t.Fatal(err)
 	}
 	if remotes := r.run(r.project, "remote"); strings.Contains(remotes, "jailbox") {

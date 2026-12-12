@@ -61,6 +61,7 @@ for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
         die 'packaged --version differs from selected version'
     fi
     verify_program "$tree/libexec/jailbox-core" "$platform"
+    verify_program "$tree/libexec/jailbox-review" "$platform"
     for arch in amd64 arm64; do
         verify_program "$tree/libexec/linux-$arch/jailbox-container" "linux-$arch"
     done

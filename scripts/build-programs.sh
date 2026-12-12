@@ -9,6 +9,7 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 # The compilation, receipt and publication all share the same targets.
 container_platforms=(linux-amd64 linux-arm64)
 core_platforms=("${container_platforms[@]}" darwin-amd64 darwin-arm64)
+host_programs=(jailbox-core jailbox-review)
 
 checkout_platform() {
     case "$(uname -s)/$(uname -m)" in
@@ -60,7 +61,7 @@ source_fingerprint() (
 # missing, replaced or non-executable program cannot count as a current build.
 checkout_receipt() {
     local fingerprint=$1 directory=$2 path digest
-    local -a programs=(jailbox-core)
+    local -a programs=("${host_programs[@]}")
     for path in "${container_platforms[@]}" native; do
         programs+=("$path/jailbox-container")
     done
@@ -76,7 +77,7 @@ checkout_receipt() {
 # Linux build container, uses this one implementation.
 compile_programs() (
     local platform=$1 destination=$2 version=$3 check_platforms=$4
-    local series installed patch target
+    local series installed patch target program
     local -a core_targets=("${core_platforms[@]}")
     command -v go >/dev/null || die 'Go is required in the development image or controlled build environment'
     export CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
@@ -103,6 +104,7 @@ compile_programs() (
     for target in "${core_targets[@]}"; do
         mkdir -p "$destination/core/$target" || return 1
         build "$target" "core/$target/jailbox-core" ./host/core/cmd/jailbox-core || return 1
+        build "$target" "core/$target/jailbox-review" ./host/frontend/cmd/jailbox-review || return 1
     done
     if [[ "$platform" != release ]]; then
         mkdir "$destination/native" || return 1
@@ -111,7 +113,9 @@ compile_programs() (
         else
             build "$platform" native/jailbox-container ./container/cmd/jailbox-container || return 1
         fi
-        mv -- "$destination/core/$platform/jailbox-core" "$destination/" || return 1
+        for program in "${host_programs[@]}"; do
+            mv -- "$destination/core/$platform/$program" "$destination/" || return 1
+        done
         rm -rf -- "$destination/core" || return 1
     fi
 )
@@ -155,7 +159,7 @@ build_in_container() {
 main() (
     local platform output version=dev option
     local local_build=false if_needed=false check_platforms=false
-    local stage fingerprint='' current receipt directory
+    local stage fingerprint='' current receipt directory program
 
     # Private worker entry point: the caller has already chosen the host
     # target and owns the unpublished output directory.
@@ -221,7 +225,9 @@ main() (
         rm -rf -- "$output/core" || return 1
         mv -- "$stage/programs/core" "$output/core" || return 1
     else
-        mv -f -- "$stage/programs/jailbox-core" "$output/" || return 1
+        for program in "${host_programs[@]}"; do
+            mv -f -- "$stage/programs/$program" "$output/" || return 1
+        done
         mv -f -- "$stage/fingerprint" "$output/.build-fingerprint" || return 1
     fi
 )

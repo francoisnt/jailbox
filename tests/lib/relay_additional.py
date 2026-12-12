@@ -1,6 +1,7 @@
 """Transport, remote, review and lifecycle contracts of the installed relay."""
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import shlex
 import sys
@@ -420,7 +421,7 @@ def exercise_remotes(fixture):
 
 def exercise_review(fixture):
     case = seed_case(fixture, "review")
-    case.env = fixture.project_config(GIT_RELAY="hold")
+    case.env = fixture.project_config(GIT_RELAY="hold", REVIEW_REQUIRED_PATHS_0="reviewed")
     case.cli("up", timeout=600)
     case.git("switch", "-c", "held-review")
     case.shell("printf reviewed > reviewed && git add reviewed && git commit -qm review")
@@ -460,7 +461,32 @@ def exercise_review(fixture):
         ordinary_refs == [line for line in host["refs"] if line.startswith("refs/remotes/origin/")],
         "review pull changed upstream tracking refs",
     )
+    # Review over the real sandbox SSH connection and apply after it stops.
+    # Retention keeps the inspected commit available after a later fetch.
+    case.shell("printf approved > reviewed && git commit -qam 'host approval'")
+    candidate = case.value("git", "rev-parse", "HEAD")
+    handoff_host, handoff_clone = case.host_state(), case.sandbox_state()
+    review = json.loads(case.cli("review-prepare", "delivered", audit=True).stdout)
+    require(
+        review["candidate"] == candidate and review["expected"] == "",
+        "preparation did not identify the exact candidate and absent host branch",
+    )
+    terminal = case.cli("review", "delivered", input_text="reject\n", audit=True).stdout
+    require("+approved" in terminal and "Review rejected." in terminal, terminal)
+    same_host(handoff_host, case.host_state())
+    require(case.sandbox_state() == handoff_clone, "host review changed the sandbox checkout")
+    case.git("reset", "--hard", held)
+    case.review_fetch()
     case.cli("stop")
+
+    result = case.cli("review-apply", "delivered", candidate, "", review["token"])
+    require(json.loads(result.stdout)["result"] == "applied", result.stdout)
+    require(
+        case.host("rev-parse", "delivered").stdout.strip() == candidate
+        and case.host("rev-parse", "HEAD").stdout.strip() == held,
+        "approval after stop changed the wrong branch",
+    )
+    require(case.server_refs() == server, "host review approval pushed to an upstream")
 
     registration = case.host("remote", "get-url", "jailbox").stdout
     main_review_refs = case.host(

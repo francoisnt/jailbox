@@ -130,11 +130,15 @@ func validObjectID(id string) bool {
 	return true
 }
 
-// localGit inspects only the caller's trusted, independent bare repository.
+// localGit inspects the caller's host-owned bare Git repository.
 // Inherited Git context, replace objects and transports must not affect the
 // history being checked, and no Git diagnostics are sent to a client.
 func localGit(ctx context.Context, git, repository, input string, args ...string) ([]byte, error) {
 	cmd := gitCommand(ctx, git, repository, "", append([]string{"--no-replace-objects", "--git-dir=" + repository}, args...)...)
+	return inspectGitOutput(ctx, cmd, input, args[0])
+}
+
+func inspectGitOutput(ctx context.Context, cmd *relayCommand, input, operation string) ([]byte, error) {
 	cmd.Stdin = strings.NewReader(input)
 	var output []byte
 	var err error
@@ -154,7 +158,7 @@ func localGit(ctx context.Context, git, repository, input string, args ...string
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("could not inspect Git history (%s)", args[0])
+		return nil, fmt.Errorf("could not inspect Git history (%s)", operation)
 	}
 	return output, nil
 }
@@ -179,14 +183,6 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 	if err := requireBareRepository(ctx, git, repository); err != nil {
 		return nil, err
 	}
-	var revisions strings.Builder
-	revisions.WriteString(proposed + "^{commit}\n")
-	for _, id := range destination {
-		if !validObjectID(id) || len(id) != len(proposed) {
-			return nil, errors.New("invalid destination commit ID")
-		}
-		revisions.WriteString("^" + id + "^{commit}\n")
-	}
 	shallow, err := localGit(ctx, git, repository, "", "rev-parse", "--is-shallow-repository")
 	if err != nil {
 		return nil, err
@@ -194,7 +190,7 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 	if string(shallow) != "false\n" {
 		return nil, errors.New("cannot check incomplete Git history")
 	}
-	commits, err := localGit(ctx, git, repository, revisions.String(), "rev-list", "--parents", "--stdin")
+	commits, err := historyRevisions(ctx, git, repository, []string{proposed}, destination, "--parents")
 	if err != nil {
 		return nil, err
 	}
@@ -233,13 +229,43 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 	return history, nil
 }
 
-func compareCommit(ctx context.Context, git, repository, parent, commit string, classifier pathpolicy.Classifier, operation HistoryOperation) ([]Violation, historyOutcome, error) {
-	args := []string{"diff-tree", "--root", "-r", "--no-commit-id", "--name-only", "-z",
+// historyRevisions partitions explicitly selected history without consulting
+// refs or replace objects from the repository holding the proposed commits.
+func historyRevisions(ctx context.Context, git, repository string, include, exclude []string, flags ...string) ([]byte, error) {
+	if len(include) == 0 {
+		return nil, errors.New("missing proposed commit ID")
+	}
+	var revisions strings.Builder
+	for _, id := range include {
+		if !validObjectID(id) || len(id) != len(include[0]) {
+			return nil, errors.New("invalid proposed commit ID")
+		}
+		revisions.WriteString(id + "^{commit}\n")
+	}
+	for _, id := range exclude {
+		if !validObjectID(id) || len(id) != len(include[0]) {
+			return nil, errors.New("invalid destination commit ID")
+		}
+		revisions.WriteString("^" + id + "^{commit}\n")
+	}
+	args := append([]string{"rev-list", "--stdin"}, flags...)
+	return localGit(ctx, git, repository, revisions.String(), args...)
+}
+
+// commitDiffArgs gives both policy inspection and rendering the same
+// pathname and parent comparison. Each caller chooses its output format.
+func commitDiffArgs(parent, commit string, format ...string) []string {
+	args := []string{"diff-tree", "--root", "-r", "--no-commit-id", "-z",
 		"--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"}
+	args = append(args, format...)
 	if parent != "" {
 		args = append(args, parent)
 	}
-	paths, err := localGit(ctx, git, repository, "", append(args, commit, "--")...)
+	return append(args, commit, "--")
+}
+
+func compareCommit(ctx context.Context, git, repository, parent, commit string, classifier pathpolicy.Classifier, operation HistoryOperation) ([]Violation, historyOutcome, error) {
+	paths, err := localGit(ctx, git, repository, "", commitDiffArgs(parent, commit, "--name-only")...)
 	if err != nil {
 		return nil, historyRefused, err
 	}

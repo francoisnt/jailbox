@@ -229,7 +229,7 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
             'jailbox-core dev republish /project /state/forwarding /state/server hash' \
             'podman start jailbox-project-abc' 'jailbox-core dev start /state/forwarding abc /ssh fixture' > "$FIXTURE/coverage"
     elif [[ "$policy" = git-relay ]]; then
-        printf '%s\n' 'jailbox-core dev git-clean /state/git-relay' \
+        printf '%s\n' 'jailbox-core dev git-clean /state/git-relay --retire-launch' \
             'rm -rf -- /state/jailbox/projects/abc' > "$FIXTURE/coverage"
     elif [[ "$policy" = resume ]]; then
         printf '%s\n' 'podman start jailbox-project-abc-proxy' 'podman start jailbox-project-abc' > "$FIXTURE/coverage"

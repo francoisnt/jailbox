@@ -99,45 +99,22 @@ func RunReviewHelper(ctx context.Context, args []string, directory, stateHome st
 func serveReview(ctx context.Context, git, project string, state StateLayout, m LaunchManifest, input io.Reader, output, diagnostics io.Writer) error {
 	// RunReviewHelper holds the review lock across the manifest read, refresh,
 	// publication and upload-pack.
-	checkout := m.checkout()
-	for _, kind := range []CacheKind{IncomingCache, ServedCache} {
-		if err := state.ensureCache(ctx, git, checkout, kind, ""); err != nil {
-			return err
-		}
-	}
-	incoming, err := state.CachePath(IncomingCache, "")
-	if err != nil {
-		return err
-	}
-	served, err := state.CachePath(ServedCache, "")
+	incoming, served, err := state.reviewRepositories(ctx, m)
 	if err != nil {
 		return err
 	}
 	defer maintainPinnedCache(ctx, git, incoming, diagnostics)
 	defer maintainCache(ctx, git, served, diagnostics)
 	note := ""
-	currentGeneration, generationErr := sshGeneration(string(m.SSHConfig))
-	if generationErr != nil && !os.IsNotExist(generationErr) {
-		return errors.New("could not inspect the sandbox's SSH generation")
+	running, err := reviewSandboxRunning(m)
+	if err != nil {
+		return err
 	}
-	if _, err := os.Lstat(string(m.SSHConfig)); os.IsNotExist(err) || os.IsNotExist(generationErr) ||
-		currentGeneration != m.SSHGeneration {
+	if !running {
 		note = "Sandbox stopped or Git relay inactive; serving its last checked branches, which may be older than its latest work."
-	} else if err != nil {
-		return errors.New("could not inspect the sandbox's SSH state")
 	} else {
-		err := refreshIncoming(ctx, git, incoming, m)
-		if err != nil && brokenHistory(ctx, git, incoming) {
-			err = state.ReplaceDamagedCache(ctx, git, checkout, IncomingCache, "")
-			if err == nil {
-				err = refreshIncoming(ctx, git, incoming, m)
-			}
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return errors.New("could not refresh the sandbox's branches; no new review state was published")
+		if err := state.refreshReviewIncoming(ctx, m, incoming); err != nil {
+			return err
 		}
 		mirrors, release, err := state.pinMirrorObjects(ctx, m)
 		if err != nil {
@@ -151,13 +128,7 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 		reportReview := func(ref string, comparisons HistoryResult) {
 			reportReviewChanges(diagnostics, ref, comparisons)
 		}
-		refused, err := PublishCheckedBranches(ctx, git, incoming, served, destination, objects, m.policy(), reportReview)
-		if err != nil && brokenHistory(ctx, git, served) {
-			err = state.ReplaceDamagedCache(ctx, git, checkout, ServedCache, "")
-			if err == nil {
-				refused, err = PublishCheckedBranches(ctx, git, incoming, served, destination, objects, m.policy(), reportReview)
-			}
-		}
+		refused, err := state.publishReviewSnapshot(ctx, m, incoming, served, destination, objects, reportReview, nil)
 		if err != nil {
 			return err
 		}
@@ -211,15 +182,70 @@ func reportReviewChanges(diagnostics io.Writer, ref string, comparisons HistoryR
 	}
 }
 
+var errReviewRelayInactive = errors.New("the sandbox is running without the recorded Git relay; stop it or relaunch with the relay before reviewing")
+
+// A newer SSH generation without a matching relay manifest can have the
+// host checkout mounted writable. Host review must refuse before using Git.
+func reviewSandboxState(m LaunchManifest) (bool, error) {
+	generation, err := sshGeneration(string(m.SSHConfig))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.New("could not inspect the sandbox's SSH generation")
+	}
+	if generation != m.SSHGeneration {
+		return false, errReviewRelayInactive
+	}
+	_, err = os.Lstat(string(m.SSHConfig))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.New("could not inspect the sandbox's SSH state")
+	}
+	return true, nil
+}
+
+func reviewSandboxRunning(m LaunchManifest) (bool, error) {
+	running, err := reviewSandboxState(m)
+	if errors.Is(err, errReviewRelayInactive) {
+		return false, nil // ordinary Git fetch can still serve its last snapshot
+	}
+	return running, err
+}
+
+func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchManifest, incoming string) error {
+	git := string(m.Git)
+	err := refreshIncoming(ctx, git, incoming, m)
+	if err != nil && brokenHistory(ctx, git, incoming) {
+		err = state.ReplaceDamagedCache(ctx, git, m.checkout(), IncomingCache, "")
+		if err == nil {
+			err = refreshIncoming(ctx, git, incoming, m)
+		}
+	}
+	if err == nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errors.New("could not refresh the sandbox's branches; no new review state was published")
+}
+
+func sandboxReviewURL(m LaunchManifest) (string, error) {
+	if m.Container == "" || strings.ContainsAny(m.Container, " %\x00") {
+		return "", errors.New("invalid sandbox SSH host name")
+	}
+	return "ext::ssh -F " + extArgument(string(m.SSHConfig)) + " -T -o BatchMode=yes -o ConnectTimeout=5 " +
+		m.Container + " git-upload-pack " + forwardproto.Project, nil
+}
+
 // refreshIncoming copies the sandbox clone's branches over jailbox SSH into
 // private incoming storage. Git upload-pack runs in the sandbox; host Git
 // never reads the clone or its configuration. A failed fetch changes nothing.
 func refreshIncoming(ctx context.Context, git, incoming string, m LaunchManifest) error {
-	if m.Container == "" || strings.ContainsAny(m.Container, " %\x00") {
-		return errors.New("invalid sandbox SSH host name")
+	url, err := sandboxReviewURL(m)
+	if err != nil {
+		return err
 	}
-	url := "ext::ssh -F " + extArgument(string(m.SSHConfig)) + " -T -o BatchMode=yes -o ConnectTimeout=5 " +
-		m.Container + " git-upload-pack " + forwardproto.Project
 	fetch := gitCommand(ctx, git, incoming, "ext", "-c", "protocol.ext.allow=always", "--git-dir="+incoming,
 		"fetch", "--quiet", "--atomic", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules",
 		url, "+refs/heads/*:refs/heads/*")

@@ -18,6 +18,7 @@ const (
 	MirrorCache   CacheKind = "mirror"
 	IncomingCache CacheKind = "incoming"
 	ServedCache   CacheKind = "served"
+	RetainedCache CacheKind = "retained-reviews"
 )
 
 // StateLayout is the private project-scoped relay directory. Only ClonePath
@@ -90,7 +91,7 @@ func (state StateLayout) CachePath(kind CacheKind, remote string) (string, error
 		}
 		digest := sha256.Sum256([]byte(remote))
 		name = "mirror-" + hex.EncodeToString(digest[:])
-	case IncomingCache, ServedCache:
+	case IncomingCache, ServedCache, RetainedCache:
 		if remote != "" {
 			return "", errors.New("review storage does not select a remote")
 		}

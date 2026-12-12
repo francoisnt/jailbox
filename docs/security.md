@@ -249,6 +249,26 @@ copy.
   Code the sandbox writes can run in CI or on your host after you integrate it.
   `direct` lets the sandbox publish under your identity, subject to the
   remote's own permissions and branch protection.
+- `jailbox review` reads host-owned, checked Git objects and displays
+  candidate filenames and contents as data. Git rendering disables external
+  diff and text conversion programs and escapes terminal controls. Only an
+  explicit viewer request opens a private directory comparison. It uses
+  system and global Git difftool settings and caller `GIT_CONFIG_*` settings
+  from outside the checkout. The frontend runs Git in private temporary
+  storage, isolated from repository-local and worktree configuration.
+  Candidate paths are checked before Git writes them, and symlink contents
+  are shown in regular files. Choose a viewer that handles unapproved input
+  as data.
+- Approval creates or fast-forwards a host branch to the commit shown, after
+  checking the host branch and the continued trust of its reviewed bases. A
+  checked-out target must have clean tracked files and a clean index.
+  Approval can run ordinary repository Git hooks and use approved files.
+  Any later publication is an ordinary host Git operation.
+- Pending approvals keep checked objects in private host storage. A later
+  preparation expires reviews older than seven days. Retained commits do
+  not establish trusted history or appear in the branches served by the
+  review remote. `jailbox --clean` removes
+  the retained reviews with the rest of the project state.
 - Host review and `jailbox-check` trust history in the host repository and
   the last completed refresh of each relay copy. A check does not contact
   upstream servers. Relaunch discards copies whose effective addresses change.
@@ -263,7 +283,20 @@ copy.
 - Check uploads and inspection have per-operation limits. Unreferenced relay
   objects become eligible for cleanup after two days. Reachable history
   remains in use, and these limits do not cap total disk use.
-- With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the
+- A direct-mount launch publishes its new SSH generation before waiting for
+  admitted review preparation and application to finish. The generation
+  blocks new reviews before and while that sandbox uses the writable mount.
+  Force-killing a review command's core process (for example, with
+  `SIGKILL`) can release the relay lock while Git is still running, so wait
+  for Git and its subprocesses to exit before launching that project
+  without the relay.
+  A sandbox running without the relay on another worktree of the same
+  repository can change shared Git data and hooks, so review refuses if it
+  finds one during its initial check, and another sandbox can still start
+  during approval.
+  Review also refuses worktrees inside the project's relay state, including
+  its sandbox clone.
+  With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the
   project can run programs the sandbox planted. Protecting `.git/hooks` and
   `.git/config` with `READONLY_PATHS` mitigates accidents only. Host `.git`
   changes from earlier `off` sessions can still run during host-side

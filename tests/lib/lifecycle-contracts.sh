@@ -179,7 +179,7 @@ lifecycle_fault_requirements() {
             ;;
         clean:git-relay)
             requirements=(
-                'review-remote-removal|1|^jailbox-core dev git-clean '
+                'review-remote-removal|1|^jailbox-core dev git-clean .* --retire-launch$'
                 'clone-and-cache-removal|1|^rm -rf -- .*/projects/[[:xdigit:]]+$'
             )
             ;;

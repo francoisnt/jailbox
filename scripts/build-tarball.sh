@@ -59,7 +59,7 @@ mkdir "$stage_dir"
 cp -R "$ROOT_DIR/src/." "$stage_dir/"
 rm -rf -- "$stage_dir/go.mod" "$stage_dir/go.sum" "$stage_dir/internal" "$stage_dir/libexec" \
     "$stage_dir/container/cmd" "$stage_dir/container/internal" \
-    "$stage_dir/host/core/cmd" "$stage_dir/host/core/internal"
+    "$stage_dir/host/core/cmd" "$stage_dir/host/core/internal" "$stage_dir/host/frontend/cmd"
 
 for path in "${RELEASE_PATHS[@]}"; do
     [ -e "$ROOT_DIR/$path" ] || die "missing release path: $path"
@@ -79,7 +79,7 @@ assets=()
 for platform in "${platforms[@]}"; do
     rm -rf -- "$stage_dir/libexec"
     mkdir -p "$stage_dir/libexec/linux-amd64" "$stage_dir/libexec/linux-arm64"
-    cp -p -- "$programs/core/$platform/jailbox-core" "$stage_dir/libexec/jailbox-core"
+    cp -p -- "$programs/core/$platform/"{jailbox-core,jailbox-review} "$stage_dir/libexec/"
     for arch in amd64 arm64; do
         cp -p -- "$programs/linux-$arch/jailbox-container" "$stage_dir/libexec/linux-$arch/jailbox-container"
     done

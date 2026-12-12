@@ -24,3 +24,16 @@ run_init() {
 run_validate() {
     validate_file_config "$SCRIPT_DIR/jailbox" "$PROJECT_DIR" "$CONFIG_PATH_ARG"
 }
+
+run_review() {
+    if [[ $# != 1 ]]; then
+        printf 'Usage: jailbox review BRANCH\n' >&2
+        return 2
+    fi
+    local program="$SCRIPT_DIR/libexec/jailbox-review"
+    if [[ ! -x "$program" ]]; then
+        printf 'Error: jailbox review helper is missing. Run scripts/build-programs.sh or reinstall jailbox.\n' >&2
+        return 1
+    fi
+    exec "$program" "$SCRIPT_DIR/jailbox" "$@"
+}

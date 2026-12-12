@@ -64,6 +64,9 @@ source "$SCRIPT_DIR/host/core/commands/exec.sh"
 # shellcheck source=src/host/core/commands/shell.sh
 source "$SCRIPT_DIR/host/core/commands/shell.sh"
 
+# shellcheck source=src/host/core/commands/review.sh
+source "$SCRIPT_DIR/host/core/commands/review.sh"
+
 apply_config_defaults
 
 initialize_launch_state() {

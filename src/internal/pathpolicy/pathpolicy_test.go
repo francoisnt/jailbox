@@ -379,3 +379,21 @@ func TestNormalizedPublicationRecordsKeepLiteralDeclarations(t *testing.T) {
 		t.Fatal("normalized restriction changed literal advisory access")
 	}
 }
+
+func TestTouchesAnchorUsesDeclaredCanonicalPaths(t *testing.T) {
+	classifier := (PathPolicy{
+		Anchors:  []string{"Launch/Café"},
+		ReadOnly: []string{"Launch"},
+	}).Classifier()
+	for path, want := range map[string]bool{
+		"Launch":                true,
+		"Launch/Café":           true,
+		"LAUNCH/cafe\u0301/sub": true,
+		"Launch/Café-other":     false,
+		"jailbox.conf":          false,
+	} {
+		if got := classifier.TouchesAnchor(path); got != want {
+			t.Errorf("TouchesAnchor(%q) = %v, want %v", path, got, want)
+		}
+	}
+}

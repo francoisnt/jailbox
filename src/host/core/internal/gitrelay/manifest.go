@@ -17,6 +17,8 @@ import (
 
 const manifestFile = "manifest.json"
 
+var errNoLaunchManifest = errors.New("the Git relay has not been prepared by a launch")
+
 // LaunchManifest records the host decisions of the launch that created the
 // running sandbox. Relay operations read it instead of the sandbox or the
 // host project configuration. Paths and remote names are bytes so JSON keeps
@@ -183,7 +185,7 @@ func (state StateLayout) readManifest() (LaunchManifest, error) {
 		return m, err
 	}
 	if data == nil {
-		return m, errors.New("the Git relay has not been prepared by a launch")
+		return m, errNoLaunchManifest
 	}
 	if err := json.Unmarshal(data, &m); err != nil || !m.valid() {
 		return LaunchManifest{}, errors.New("invalid Git relay launch manifest")

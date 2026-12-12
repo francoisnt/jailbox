@@ -16,6 +16,13 @@ initialize_git_relay_state() {
     [[ -z "${SSH_DIR:-}" ]] || GIT_RELAY_DIR="$SSH_DIR/git-relay"
 }
 
+quiesce_git_relay() {
+    local relay="$SSH_DIR/git-relay"
+    if [[ -e "$relay" || -L "$relay" ]]; then
+        core_tool git-quiesce "$relay" || return 1
+    fi
+}
+
 # Decide whether the relay applies. Off keeps the project mount; a project
 # outside any Git checkout has nothing to relay. Layout errors fail here.
 detect_git_relay() {
@@ -143,10 +150,11 @@ project_root_mount_source() {
     fi
 }
 
-# --clean removes the host review remote before deleting relay state.
+# --clean removes the host review remote and retires the launch before
+# deleting relay state.
 remove_git_relay_review() {
     local relay="$SSH_DIR/git-relay"
     [[ -e "$relay" || -L "$relay" ]] || return 0
     printf 'Warning: --clean also deletes the sandbox Git clone, including uncommitted work and unpublished commits in it.\n' >&2
-    core_tool git-clean "$relay"
+    core_tool git-clean "$relay" --retire-launch
 }

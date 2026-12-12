@@ -81,6 +81,33 @@ func branchTips(ctx context.Context, git, repository string) (map[string]string,
 	return tips, nil
 }
 
+func (state StateLayout) reviewRepositories(ctx context.Context, m LaunchManifest) (incoming, served string, err error) {
+	for _, kind := range []CacheKind{IncomingCache, ServedCache} {
+		if err := state.ensureCache(ctx, string(m.Git), m.checkout(), kind, ""); err != nil {
+			return "", "", err
+		}
+	}
+	incoming, _ = state.CachePath(IncomingCache, "")
+	served, _ = state.CachePath(ServedCache, "")
+	return incoming, served, nil
+}
+
+func (state StateLayout) publishReviewSnapshot(ctx context.Context, m LaunchManifest, incoming, served string,
+	trusted, objects []string, report, observe func(string, HistoryResult)) ([]RejectedBranch, error) {
+	git := string(m.Git)
+	publish := func() ([]RejectedBranch, error) {
+		return publishCheckedBranches(ctx, git, incoming, served, trusted, objects, m.policy(), report, observe)
+	}
+	refused, err := publish()
+	if err == nil || !brokenHistory(ctx, git, served) {
+		return refused, err
+	}
+	if err := state.ReplaceDamagedCache(ctx, git, m.checkout(), ServedCache, ""); err != nil {
+		return nil, err
+	}
+	return publish()
+}
+
 func sortedRefs(tips map[string]string) []string {
 	var refs []string
 	for ref := range tips {
@@ -101,6 +128,11 @@ func sortedRefs(tips map[string]string) []string {
 // the entire operation, including the incoming refresh and any subsequent
 // read of served. Neither repository may be the sandbox working copy.
 func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination, objects []string, policy pathpolicy.PathPolicy, reportReview func(string, HistoryResult)) ([]RejectedBranch, error) {
+	return publishCheckedBranches(ctx, git, incoming, served, destination, objects, policy, reportReview, nil)
+}
+
+func publishCheckedBranches(ctx context.Context, git, incoming, served string, destination, objects []string,
+	policy pathpolicy.PathPolicy, reportReview, observe func(string, HistoryResult)) ([]RejectedBranch, error) {
 	if !filepath.IsAbs(git) || !filepath.IsAbs(incoming) || !filepath.IsAbs(served) {
 		return nil, errors.New("invalid Git review repository paths")
 	}
@@ -133,6 +165,9 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 		history, err := CheckHistory(historyContext, git, incoming, tip, destination, policy, ReviewFetch)
 		if err != nil {
 			return nil, err
+		}
+		if observe != nil {
+			observe(ref, history)
 		}
 		if refused := history.withOutcome(ReviewFetch, historyRefused); len(refused) != 0 {
 			rejected = append(rejected, RejectedBranch{Ref: ref, Comparisons: refused})

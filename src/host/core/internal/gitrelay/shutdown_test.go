@@ -86,7 +86,7 @@ func TestShutdownStatusVisibleToLifecycleAndMirrorWaiters(t *testing.T) {
 		select {
 		case message := <-notices:
 			// The general wait notice precedes advisory status lookup.
-			if message == "" || strings.Contains(message, "waiting for active Git relay transfers") {
+			if message == "" || strings.Contains(message, "waiting for active Git relay operations") {
 				continue
 			}
 			if !strings.Contains(message, "process group 1234 to stop") {

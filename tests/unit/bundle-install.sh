@@ -50,7 +50,8 @@ grep -Fq 'could not build the checkout programs' "$tmp/install.log"
 [[ $("$JAILBOX_BIN_DIR/jailbox" --version) == 'jailbox 9.8.7' ]]
 [[ ! -e "$tmp/source/src/libexec/jailbox-core" ]]
 SHELL=/bin/bash PATH="$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
-[[ -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
+[[ -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" && -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-review" ]]
+[[ ! -e "$JAILBOX_INSTALL_DIR/host/frontend/cmd" ]]
 [[ -f "$tmp/source/src/libexec/.build-fingerprint" && ! -e "$JAILBOX_INSTALL_DIR/libexec/.build-fingerprint" ]]
 # A changed source invalidates a checkout build even when the old binaries
 # exist. The failed rebuild must not replace the previous installation.

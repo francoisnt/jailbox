@@ -395,6 +395,11 @@ func (u *upstream) nativePushProtocol(ctx context.Context, address string) (stri
 	return protocol, nil
 }
 
+// upstreamUnavailable distinguishes a failed transport from failures to
+// establish its settings or to publish the local mirror view.
+type upstreamUnavailable struct{ error }
+type upstreamFetchFailed struct{ error }
+
 const noDefaultBranch = "refs/jailbox/no-default-branch"
 
 // refresh makes the mirror's branches, tags and HEAD match the remote. It is
@@ -412,7 +417,10 @@ func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("could not fetch from host remote %s", u.remote)
+		if errors.Is(err, syscall.E2BIG) {
+			return u.replayLimitError()
+		}
+		return upstreamFetchFailed{fmt.Errorf("could not fetch from host remote %s", u.remote)}
 	}
 	head, _, err := pinned.listRemote(ctx, name, true, config)
 	if err != nil {
@@ -439,7 +447,7 @@ func (u *upstream) listRemote(ctx context.Context, address string, headOnly bool
 		if ctx.Err() != nil {
 			return "", nil, ctx.Err()
 		}
-		return "", nil, fmt.Errorf("could not list host remote %s", u.remote)
+		return "", nil, upstreamUnavailable{fmt.Errorf("could not list host remote %s", u.remote)}
 	}
 	head, refs := "", make(map[string]string)
 	for _, line := range strings.Split(strings.TrimSuffix(string(output), "\n"), "\n") {

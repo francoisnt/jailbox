@@ -127,12 +127,8 @@ func (policy Classifier) classAt(path string) PathClass {
 			class, specificity = rule.Class, n
 		}
 	}
-	if class == Writable {
-		for _, anchor := range policy.anchors {
-			if atOrBelow(path, anchor) {
-				return Review
-			}
-		}
+	if class == Writable && policy.hasAnchor(path, false) {
+		return Review
 	}
 	return class
 }
@@ -173,4 +169,21 @@ func ValidPath(path string) bool {
 		}
 	}
 	return true
+}
+
+// TouchesAnchor reports whether a path is at, under, or replaces an
+// ancestor of a declared launch anchor. It uses the classifier's anchor
+// lists independently of the effective publication class at that path.
+func (policy Classifier) TouchesAnchor(path string) bool {
+	if policy.hasAnchor(path, true) {
+		return true
+	}
+	key, ok := CanonicalPath(path)
+	return ok && policy.normalized != nil && policy.normalized.hasAnchor(key, true)
+}
+
+func (policy Classifier) hasAnchor(path string, includeDescendants bool) bool {
+	return slices.ContainsFunc(policy.anchors, func(anchor string) bool {
+		return atOrBelow(path, anchor) || includeDescendants && atOrBelow(anchor, path)
+	})
 }

@@ -418,9 +418,9 @@ func writeSandboxRemoteNames(serverDir string, remotes []string) error {
 	return writePrivateFile(serverDir, forwardproto.RelayRemotesFile, data, 0644)
 }
 
-// RemoveReview removes the host review remote recorded in relay state. A
-// host repository that no longer exists is reported, not treated as failure.
-func RemoveReview(ctx context.Context, relayDir, git string, diagnostics io.Writer) error {
+// RemoveReview removes the recorded review remote. Explicit project cleanup
+// also retires the launch before deleting its relay state.
+func RemoveReview(ctx context.Context, relayDir, git string, retireLaunch bool, diagnostics io.Writer) error {
 	state, err := OpenStateLayout(relayDir)
 	if err != nil {
 		return err
@@ -436,13 +436,25 @@ func RemoveReview(ctx context.Context, relayDir, git string, diagnostics io.Writ
 	}
 	defer lock.Close()
 	receipt, err := state.ReadReviewReceipt()
-	if err != nil || receipt == nil {
+	if err != nil {
 		return err
 	}
-	if err := removeReceiptRemote(ctx, git, *receipt, diagnostics); err != nil {
-		return err
+	if receipt != nil {
+		if err := removeReceiptRemote(ctx, git, *receipt, diagnostics); err != nil {
+			return err
+		}
+		if err := state.forgetReviewRegistration(); err != nil {
+			return err
+		}
 	}
-	return state.forgetReviewRegistration()
+	if !retireLaunch {
+		return nil
+	}
+	// Prevent new reviews from entering before the shell deletes relay state.
+	if err := os.Remove(filepath.Join(state.root, manifestFile)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("could not remove Git relay launch manifest: %w", err)
+	}
+	return nil
 }
 
 func removeReceiptRemote(ctx context.Context, git string, receipt ReviewReceipt, diagnostics io.Writer) error {

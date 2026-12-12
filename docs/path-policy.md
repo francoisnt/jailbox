@@ -199,6 +199,13 @@ commits still have to pass their own checks. If any comparison cannot be
 completed, the check fails.
 
 The sandbox can check its commits in either relay mode before handoff.
+On the host, `jailbox review BRANCH` shows review-required changes in each
+new commit against the same parent the relay selected. The summary covers
+every file approval changes on the target branch. Approval of launch inputs,
+including automatic protection anchors, affects the next launch. A
+read-only or hidden violation excludes the candidate. See the
+[host review workflow](development.md#review-and-publish-from-the-host).
+
 `git push jailbox-check HEAD` uses the host review decision, including its
 merge rule. A pass covers committed history only and publishes nothing.
 Review and check operations trust the host checkout's existing history

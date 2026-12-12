@@ -14,6 +14,8 @@ source "$GENERATION_REPO/src/host/core/configuration/load.sh"
 source "$GENERATION_REPO/src/host/core/project/identity.sh"
 # shellcheck source=src/host/core/resources/ssh.sh
 source "$GENERATION_REPO/src/host/core/resources/ssh.sh"
+# shellcheck source=src/host/core/resources/git-relay.sh
+source "$GENERATION_REPO/src/host/core/resources/git-relay.sh"
 # shellcheck source=src/host/core/resources/container.sh
 source "$GENERATION_REPO/src/host/core/resources/container.sh"
 # shellcheck source=src/host/core/commands/status.sh

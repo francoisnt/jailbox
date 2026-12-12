@@ -89,40 +89,10 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	if err != nil {
 		return refuseTransfer(output, err)
 	}
-	view, err := readMirrorView(mirror)
-	if err != nil {
-		return refuseTransfer(output, err)
-	}
 	push := service == "git-receive-pack"
 	fetchURL, pushURL, network, err := up.addresses(ctx, m, push)
-	address := ""
 	if err == nil {
-		address, err = up.addressFingerprint(ctx, fetchURL, pushURL)
-	}
-	if err == nil && view != nil && view.Address != address {
-		err = state.recoverMirror(ctx, m, remote, mirror)
-		if err == nil {
-			view = nil
-		}
-	}
-	if err == nil {
-		err = up.refresh(ctx, mirror, fetchURL)
-		if err != nil && brokenHistory(ctx, string(m.Git), mirror) {
-			// A damaged local object graph, not an ordinary network failure,
-			// warrants rebuilding the disposable mirror and retrying once.
-			err = state.recoverMirror(ctx, m, remote, mirror)
-			if err == nil {
-				view = nil
-				err = up.refresh(ctx, mirror, fetchURL)
-			}
-		}
-	}
-	if err == nil {
-		if view == nil {
-			err = state.activateMirrorView(ctx, m, mirror, address)
-		} else {
-			err = recordMirrorView(ctx, string(m.Git), mirror, address)
-		}
+		err = state.refreshMirror(ctx, m, up, mirror, fetchURL, pushURL)
 	}
 	if err == nil && push && pushURL != fetchURL {
 		err = up.verifyPushDestination(ctx, mirror, pushURL)
@@ -161,6 +131,41 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 		return ExitStatus(1)
 	}
 	return nil
+}
+
+// refreshMirror publishes only finished views. The caller holds the
+// mirror lock and has resolved the transport using the launch settings.
+func (state StateLayout) refreshMirror(ctx context.Context, m LaunchManifest, up *upstream, mirror, fetchURL, pushURL string) error {
+	view, err := readMirrorView(mirror)
+	if err != nil {
+		return err
+	}
+	address, err := up.addressFingerprint(ctx, fetchURL, pushURL)
+	if err != nil {
+		return err
+	}
+	if view != nil && view.Address != address {
+		if err := state.recoverMirror(ctx, m, up.remote, mirror); err != nil {
+			return err
+		}
+		view = nil
+	}
+	err = up.refresh(ctx, mirror, fetchURL)
+	if err != nil && brokenHistory(ctx, string(m.Git), mirror) {
+		// Recover only when the local object graph is damaged.
+		if err = state.recoverMirror(ctx, m, up.remote, mirror); err != nil {
+			return err
+		}
+		view = nil
+		err = up.refresh(ctx, mirror, fetchURL)
+	}
+	if err != nil {
+		return err
+	}
+	if view == nil {
+		return state.activateMirrorView(ctx, m, mirror, address)
+	}
+	return recordMirrorView(ctx, string(m.Git), mirror, address)
 }
 
 // hookUpstream is the private configuration prepared before advertising the

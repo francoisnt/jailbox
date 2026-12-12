@@ -99,6 +99,11 @@ bring_up_sandbox() {
         session_mode=launch
         configure_runtime_mounts || return 1
         create_ssh_generation || return 1
+        # A direct mount uses the new generation to refuse new host reviews.
+        # Drain reviews already admitted before giving the sandbox that mount.
+        if [[ "$GIT_RELAY_ACTIVE" != true ]]; then
+            quiesce_git_relay || return 1
+        fi
         if [[ -n "$setup_frame" ]]; then
             stage_home_setup || return 1
         fi

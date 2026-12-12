@@ -155,6 +155,9 @@ jailbox --clean         # Permanently delete this project's containers, networks
 jailbox --no-editor     # Launch from the config file without opening an editor
 jailbox exec            # Run a command: exec [--] CMD [ARG...]
 jailbox shell           # Open an interactive login shell in a running sandbox
+jailbox review          # Review sandbox commits for host approval: review BRANCH
+jailbox review-prepare  # Prepare checked sandbox commits: review-prepare BRANCH
+jailbox review-apply    # Apply an approved commit: review-apply BRANCH CANDIDATE EXPECTED TOKEN
 jailbox init            # Create the default project jailbox.conf
 jailbox config-schema   # Print machine configuration key names and types
 jailbox status          # Print this project's resource inventory state
@@ -445,6 +448,74 @@ when container removal fails. Diagnostics report retained objects, observed
 states, cleanup failures, and explicit recovery. Forced termination may leave
 partial state for the same inspection and recovery rules. Stop retains or
 deletes the home according to its recorded policy.
+
+## Host review
+
+From the host project directory, call `jailbox review-prepare BRANCH` to
+refresh the relay copies of host remotes and check the committed tip of the
+sandbox's current named branch. The sandbox must be running with the relay.
+Preparation leaves both working trees and staging areas in place. A
+successful command writes one newline-terminated UTF-8 JSON object to
+stdout. Diagnostics, including fallback to a cached remote, go to stderr.
+
+| Field | Meaning |
+| --- | --- |
+| `branch`, `sandbox_branch` | Host target and checked-out sandbox branch names. |
+| `candidate` | Full commit ID of the candidate shown for approval. |
+| `expected` | Full current host commit ID, or the empty string for an absent branch. |
+| `checkout` | Base64-encoded absolute path of the host worktree where `branch` is checked out at preparation, or the empty string when no worktree has it checked out. |
+| `token` | Opaque review token identifying the candidate and its reviewed bases. Pass it back unchanged. |
+| `commits` | An array of introduced commits, with predecessors before their descendants. Each has `id`, `parent` (empty for a root) and `changes` for the selected comparison. |
+| `files` | All paths included in approval, as objects with `path` and `status`. For an existing branch, status is the Git change code (`A`, `M`, `D` or `T`) from the expected commit to the candidate. For a new branch, it is `touched` for each path in the introduced comparisons. |
+| `launch_inputs` | Boolean indicating that the review touches configuration or another protection anchor. |
+| `blobs` | Included file contents, keyed by blob ID. |
+| `omitted_blobs` | Byte sizes of omitted ordinary file contents, keyed by blob ID. |
+
+Each entry in `changes` has `path`, `status`, `review_required` (boolean),
+`before` and `after`. Each side has a Git `mode` and an object `id`. An
+absent side has mode `000000` and an all-zero ID. A gitlink has mode
+`160000` and a commit ID. Other IDs refer to entries in either `blobs` or
+`omitted_blobs`. The branch names, paths and included blob contents use
+base64 to preserve arbitrary bytes. Treat all candidate filenames and
+contents as data. Allow additional JSON fields.
+
+Preparation includes every review-required blob within a 16 MiB total
+content budget. It refuses if those blobs alone exceed the budget. Ordinary
+blobs use the remaining space. Omitting a blob leaves its paths, object IDs,
+and change statuses in the response. Join `omitted_blobs` to the `before` and
+`after` IDs in `commits` to identify the affected paths and byte sizes.
+Show which contents were omitted before each approval prompt and in viewer
+output. To inspect them with Git, fetch the host review remote using
+`git fetch jailbox` or the linked worktree's review remote name.
+
+After explicit host approval, call
+`jailbox review-apply BRANCH CANDIDATE EXPECTED TOKEN` with the prepared
+values. Use `checkout` to tell the user which folder's working files approval
+will update. Application looks up the worktree again. Pass `""` as `EXPECTED`
+for an absent branch. The sandbox can stop before application. If the target
+is checked out without a commit, switch that worktree to another branch before
+creating the target. The token records the trusted bases used during review.
+A later preparation removes reviews older than seven
+days, and cleaning the project removes them all. If the private retention
+repository is damaged, a new preparation can replace it and reports that
+pending approvals were discarded. Applying one review does not expire
+another token for the same candidate.
+
+The command writes one newline-terminated JSON object with string fields
+`result` and `message` for an applied update or a recognized refusal.
+Diagnostics, including notice that the sandbox has since moved, go to stderr.
+
+| Result | Exit status | Caller action |
+| --- | --- | --- |
+| `applied` | 0 | The target holds the exact candidate. |
+| `review-again` | 1 | Prepare a fresh review. The target moved, a reviewed base is no longer trusted, or the reviewed candidate is unavailable. |
+| `merge-by-hand` | 1 | The candidate cannot fast-forward the host branch. Integrate the changes with Git on the host. |
+| `fix-checkout` | 1 | Make the target worktree and index clean, or move the named untracked or ignored file, then retry. |
+
+Treat an unrecognized result, a missing result, or a nonzero exit as a
+refusal. Before approval, warn that the update brings in every listed file
+and may run the repository's Git hooks using approved files. Review and
+application leave pushing to the host caller.
 
 ## Configuration and version compatibility
 

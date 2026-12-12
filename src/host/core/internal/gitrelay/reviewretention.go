@@ -1,0 +1,184 @@
+package gitrelay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/francoisnt/jailbox/internal/gitendpoint"
+	"github.com/francoisnt/jailbox/internal/reviewprotocol"
+)
+
+const (
+	retainedRefPrefix = "refs/jailbox/reviews/"
+	reviewLifetime    = 7 * 24 * time.Hour
+)
+
+type retainedReview struct {
+	Branch        []byte
+	SandboxBranch []byte
+	Expected      string
+	Bases         []string
+}
+
+func (state StateLayout) retainedReviews() string {
+	return filepath.Join(state.root, string(RetainedCache))
+}
+
+// Keep retention out of incoming and served storage. Neither the review
+// remote nor the check remote can advertise these refs, and recovery of
+// either review cache cannot discard a pending approval.
+func (state StateLayout) pruneReviews(ctx context.Context, m LaunchManifest, now time.Time, diagnostics io.Writer) error {
+	repository := state.retainedReviews()
+	git := string(m.Git)
+	if _, err := os.Lstat(repository); os.IsNotExist(err) {
+		return CreateBareRepository(ctx, git, m.checkout(), repository, "")
+	}
+	recoverStorage := func(cause error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := state.ReplaceDamagedCache(ctx, git, m.checkout(), RetainedCache, ""); err != nil {
+			return errors.Join(cause, err)
+		}
+		fmt.Fprintln(diagnostics, "jailbox: replaced damaged retained review storage; pending approvals were discarded.")
+		return nil
+	}
+	if err := requireBareRepository(ctx, git, repository); err != nil {
+		return recoverStorage(err)
+	}
+	cmd := gitCommand(ctx, git, repository, "", "--no-replace-objects", "--git-dir="+repository,
+		"for-each-ref", "--format=%(objectname) %(refname)", retainedRefPrefix)
+	var warnings bytes.Buffer
+	cmd.Stderr = &warnings
+	output, err := cmd.Output()
+	if err != nil {
+		return recoverStorage(errors.New("could not read retained review references"))
+	}
+	if warnings.Len() != 0 {
+		fmt.Fprintln(diagnostics, "jailbox: ignored unreadable retained review references.")
+	}
+	var deletions strings.Builder
+	for line := range strings.Lines(string(output)) {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			fmt.Fprintln(diagnostics, "jailbox: ignored a malformed retained review reference.")
+			continue
+		}
+		token, ok := strings.CutPrefix(fields[1], retainedRefPrefix)
+		timestamp, tag, valid := parseReviewToken(token, len(m.Commit))
+		if !ok || !valid || tag != fields[0] {
+			fmt.Fprintln(diagnostics, "jailbox: ignored a malformed retained review reference.")
+			continue
+		}
+		if now.Sub(timestamp) > reviewLifetime {
+			fmt.Fprintf(&deletions, "delete %s %s\n", fields[1], fields[0])
+		}
+	}
+	if deletions.Len() != 0 {
+		_, err = localGit(ctx, git, repository, deletions.String(), "update-ref", "--stdin")
+	}
+	return err
+}
+
+func copyReviewObjects(ctx context.Context, git, source, destination, candidate string) error {
+	fetch := gitCommand(ctx, git, destination, "file")
+	alias, env, err := gitendpoint.Pin(fetch.Env, source)
+	if err != nil {
+		return err
+	}
+	fetch = gitCommand(ctx, git, destination, "file", "--no-replace-objects", "fetch", "--no-tags",
+		"--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "--", alias, candidate)
+	fetch.Env = env
+	if err := fetch.Run(); err == nil && reviewObjectsReadable(ctx, git, destination, candidate) {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	// A damaged unrelated retention ref can prevent fetch negotiation.
+	// Copy the exact object's graph without consulting any other ref.
+	pack := gitCommand(ctx, git, source, "", "--no-replace-objects", "pack-objects", "--stdout", "--revs")
+	pack.Stdin = strings.NewReader(candidate + "\n")
+	index := gitCommand(ctx, git, destination, "", "index-pack", "--stdin")
+	reader, writer := io.Pipe()
+	pack.Stdout, index.Stdin = writer, reader
+	packed := make(chan error, 1)
+	go func() {
+		err := pack.Run()
+		writer.CloseWithError(err)
+		packed <- err
+	}()
+	indexErr := index.Run()
+	reader.CloseWithError(indexErr)
+	packErr := <-packed
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if indexErr != nil || packErr != nil || !reviewObjectsReadable(ctx, git, destination, candidate) {
+		return errors.New("could not copy the checked Git review objects")
+	}
+	return nil
+}
+
+func reviewObjectsReadable(ctx context.Context, git, repository, candidate string) bool {
+	return gitCommand(ctx, git, repository, "", "--no-replace-objects", "rev-list", "--objects",
+		"--no-object-names", "--missing=error", candidate, "--").Run() == nil
+}
+
+// The tag points to the candidate, keeping its objects reachable. Its
+// message records the approval inputs and its timestamp gives the expiry.
+func saveReview(ctx context.Context, git, repository string, p reviewprotocol.Prepared, bases []string, now time.Time) (string, error) {
+	data, err := json.Marshal(retainedReview{p.Branch, p.SandboxBranch, p.Expected, bases})
+	if err != nil {
+		return "", err
+	}
+	tag := fmt.Sprintf("object %s\ntype commit\ntag jailbox-review\ntagger jailbox <review@localhost> %d +0000\n\n%s\n",
+		p.Candidate, now.Unix(), data)
+	out, err := localGit(ctx, git, repository, tag, "mktag")
+	id := strings.TrimSuffix(string(out), "\n")
+	if err != nil || !validObjectID(id) || len(id) != len(p.Candidate) {
+		return "", errors.New("could not record the checked Git review")
+	}
+	token := strconv.FormatInt(now.UnixNano(), 10) + "-" + id
+	if _, err := localGit(ctx, git, repository, "", "update-ref", retainedRefPrefix+token, id); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func parseReviewToken(token string, idLength int) (time.Time, string, bool) {
+	stamp, id, ok := strings.Cut(token, "-")
+	nanos, err := strconv.ParseInt(stamp, 10, 64)
+	return time.Unix(0, nanos), id, ok && err == nil && nanos > 0 &&
+		strconv.FormatInt(nanos, 10) == stamp && len(id) == idLength && validObjectID(id)
+}
+
+func loadReview(ctx context.Context, git, repository, branch, candidate, expected, token string) (retainedReview, error) {
+	var retained retainedReview
+	_, tag, valid := parseReviewToken(token, len(candidate))
+	if !valid {
+		return retained, errors.New("the review token is invalid")
+	}
+	ref := retainedRefPrefix + token
+	out, err := localGit(ctx, git, repository, "", "rev-parse", "--verify", ref)
+	if err != nil || string(out) != tag+"\n" {
+		return retained, errors.New("the reviewed candidate or its token is unavailable")
+	}
+	out, err = localGit(ctx, git, repository, "", "cat-file", "tag", tag)
+	header, data, ok := strings.Cut(string(out), "\n\n")
+	if err != nil || !ok || !strings.HasPrefix(header, "object "+candidate+"\ntype commit\n") ||
+		json.Unmarshal([]byte(data), &retained) != nil || string(retained.Branch) != branch || retained.Expected != expected {
+		return retained, errors.New("the reviewed candidate does not match the approval or its record is damaged")
+	}
+	return retained, nil
+}

@@ -91,6 +91,9 @@ CLI_OTHER_COMMANDS=(
     --no-editor
     exec
     shell
+    review
+    review-prepare
+    review-apply
     init
     config-schema
     status
@@ -102,11 +105,14 @@ CLI_OTHER_COMMANDS=(
     --help
 )
 
-CLI_ARGUMENT_COMMANDS=(exec)
+CLI_ARGUMENT_COMMANDS=(exec review review-prepare review-apply)
 
 CLI_HELP=(
     "exec=Run a command: exec [--] CMD [ARG...]"
     "shell=Open an interactive login shell in a running sandbox"
+    "review=Review sandbox commits for host approval: review BRANCH"
+    "review-prepare=Prepare checked sandbox commits: review-prepare BRANCH"
+    "review-apply=Apply an approved commit: review-apply BRANCH CANDIDATE EXPECTED TOKEN"
     "--version=Show the build version without reading configuration"
     "--config=Load configuration from PATH instead of project jailbox.conf"
     "init=Create the default project jailbox.conf"

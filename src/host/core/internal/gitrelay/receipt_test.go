@@ -126,7 +126,7 @@ func TestReviewRegistrationIntentBeforeMutation(t *testing.T) {
 		t.Fatalf("registration intent: %t, %v", called, err)
 	}
 	// Do not perform the post-registration receipt write.
-	if err := RemoveReview(ctx, state.root, f.git, io.Discard); err != nil {
+	if err := RemoveReview(ctx, state.root, f.git, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	exists, _, err := remoteInventory(ctx, f.git, f.project, remote.Name)

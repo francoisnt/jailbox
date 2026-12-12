@@ -250,25 +250,64 @@ remote-tracking branch. `git push -u jailbox-check` or choosing it in an
 editor's Publish Branch picker records it as the upstream and still publishes
 nothing.
 
-On the host, fetch the sandbox's branches from the `jailbox` remote that
-launch registers (`jailbox-<worktree>` for a linked worktree):
+### Review and publish from the host
+
+Make sure the sandbox is running with the Git relay and has a named branch
+checked out. Commit the work in the sandbox, then run this from the original
+host checkout:
 
 ```bash
-git fetch origin
-git fetch jailbox
-git log origin/main..jailbox/agent-work
-git diff origin/main jailbox/agent-work
+jailbox review main
 ```
 
-Replace `agent-work` and `origin/main` with the sandbox branch and intended
-destination (or intended base for a new branch). Inspect the exact candidate
-commit without checking it out, using the host's Git or your editor's Source
-Control Graph branch comparison where supported. Publish the reviewed commit
-with ordinary host Git. You can merge in the sandbox and keep protected files
-as they appear in the destination's history. For example, after merging an
-upstream branch into your work, you can push a new branch to that same remote
-if the merge differs from the upstream parent only on writable paths and the
-other new commits pass their own checks.
+Here `main` is the host branch to update. You can also give a new branch name.
+Review shows committed changes that require approval, including changes
+reverted in later commits. It lists every file the host branch will gain or
+change, including changes from trusted upstream commits that branch lacks.
+A new branch leaves working files alone. Jailbox refreshes the relay's copies
+of host remotes first. If a remote is unavailable, it reports the fallback
+to the last available copy.
+
+Type `view-review` or `view-all` to open each commit's view with Git's
+directory difftool. Choose a viewer that supports directory comparisons.
+Jailbox uses your global and system Git difftool settings and caller
+`GIT_CONFIG_*` settings from outside the checkout. The viewer runs in a
+private temporary repository, isolated from the project's local and
+worktree configuration. Both views use the same commit and parent
+comparisons as the terminal and show the original paths.
+
+Before every approval prompt, jailbox lists the ordinary file contents it
+could not show, with each path and omitted byte size. The viewer reports
+these omissions too. Use `git fetch jailbox` on the host to inspect the
+listed commits with Git. In a linked worktree, use its
+`jailbox-<worktree>` review remote.
+
+The approval prompt names the folder whose working files will change if the
+target branch is checked out. Otherwise it says that no working files change.
+Jailbox checks where the branch is checked out again when it applies the review.
+Type `approve` to update the host branch to the reviewed commit, or press
+Enter to reject. Approval runs ordinary host Git hooks, which may use approved
+files. Changes to jailbox configuration and protection anchors take effect at
+the next launch.
+
+The host branch must be new or able to fast-forward to the reviewed commit.
+If it is checked out, including in a linked worktree, make sure the checkout
+and index are clean. Move any untracked or ignored file that blocks the update,
+or merge by hand. Publish with ordinary host Git when ready.
+
+For manual review, run `git fetch jailbox` and inspect the fetched branches
+with Git or your local editor. The remote is named `jailbox-<worktree>` for
+a linked worktree. For example:
+
+```bash
+git fetch jailbox
+git log main..jailbox/agent-work
+git diff main jailbox/agent-work
+```
+
+A sandbox merge can keep protected files as they appear in trusted upstream
+history when its selected parent comparison passes the relay checks. All
+other new commits still receive their own checks.
 
 Git can update protected paths in the same sandbox. Jailbox restores
 advisory file permissions at launch and after common Git operations when
@@ -641,7 +680,7 @@ of these certifies attachment health.
 | VS Code cannot connect to an Alpine-based container | VS Code Remote SSH does not support Alpine hosts; set `EDITOR=codium` |
 | Editor preflight reports missing binary or Remote SSH extension | Install the named requirement; select `EDITOR=codium` or `EDITOR=code` in `jailbox.conf` |
 | Git changes made on the host are absent in the sandbox | The default relay uses an independent clone. The first launch copies only committed work; later updates arrive through your configured Git remotes. See [Git in the sandbox](#use-git-in-the-sandbox). |
-| Git push reports hold mode | Commit inside the sandbox, fetch `jailbox` on the host, review and publish from the host. |
+| Git push reports hold mode | Commit inside the sandbox, run `jailbox review BRANCH` on the host, then publish with host Git. |
 | Git transfer fails through the relay | Check that the corresponding host remote works without prompting, and that credentials were available when jailbox launched. If the host uses repository-specific connection settings, see `GIT_RELAY_PROJECT_CONFIG` in [Git in the sandbox](#use-git-in-the-sandbox). |
 | VSCodium's commit graph is empty after publishing a branch although Git history is present | Try **Developer: Reload Window**. This restored the graph in a manual Git relay check without restarting the sandbox; the cause was not established. |
 | `sshd did not become ready in time` | Inspect the container log: `podman logs <container-name>` (printed in the error) |

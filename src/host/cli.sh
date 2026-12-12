@@ -5,6 +5,7 @@ CONFIG_PATH_ARG=${CONFIG_PATH_ARG:-}
 # validate_cli_implementation rejects missing or undeclared handlers.
 declare -A CLI_COMMAND_HANDLERS=(
     [--no-editor]=run_headless [exec]=run_exec [shell]=run_shell [init]=run_init [up]=run_up [stop]=run_stop
+    [review]=run_review [review-prepare]=run_review_prepare [review-apply]=run_review_apply
     [config-schema]=run_config_schema [status]=run_status
     [connection-info]=run_connection_info [validate]=run_validate [ssh-config]=run_ssh_config [--clean]=run_clean
     [--uninstall]=run_uninstall [--version]=run_version [--help]=usage

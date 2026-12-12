@@ -2,6 +2,7 @@ package gitrelay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 
 	"golang.org/x/sys/unix"
 )
@@ -48,11 +50,12 @@ func Run(operation string, args []string) error {
 	defer cancel()
 	count := map[string]int{
 		"git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
+		"git-review-prepare": 3, "git-review-apply": 6,
 		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0, "git-validate-remotes": 2,
 	}
 	want, ok := count[operation]
 	if !ok || len(args) < want || (operation != "git-prepare" && operation != "git-clone" &&
-		operation != "git-hidden" && operation != "git-transfer" && len(args) != want) {
+		operation != "git-hidden" && operation != "git-transfer" && operation != "git-clean" && len(args) != want) {
 		return errors.New("invalid Git relay operation or arguments")
 	}
 	switch operation {
@@ -119,8 +122,36 @@ func Run(operation string, args []string) error {
 		return ProcReceive(ctx, os.Stdin, os.Stdout)
 	case "git-quiesce":
 		return Quiesce(ctx, args[0], os.Stderr)
+	case "git-review-prepare":
+		project := reviewProject{relayDir: args[0], root: args[1]}
+		prepared, err := project.prepare(ctx, args[2], os.Stderr)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(prepared)
+	case "git-review-apply":
+		project := reviewProject{relayDir: args[0], root: args[1]}
+		err := project.apply(ctx, args[2], args[3], args[4], args[5], os.Stderr)
+		result := reviewprotocol.Result{Result: reviewprotocol.Applied, Message: "approved commit applied"}
+		var refusal reviewRefusal
+		if errors.As(err, &refusal) {
+			result = reviewprotocol.Result{Result: refusal.result, Message: refusal.message}
+		} else if err != nil {
+			return err
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			return err
+		}
+		if refusal.result != "" {
+			return ExitStatus(1)
+		}
+		return nil
 	case "git-clean":
-		return RemoveReview(ctx, args[0], hostGit(), os.Stderr)
+		retireLaunch := len(args) == 2 && args[1] == "--retire-launch"
+		if len(args) != 1 && !retireLaunch {
+			return errors.New("invalid Git relay cleanup arguments")
+		}
+		return RemoveReview(ctx, args[0], hostGit(), retireLaunch, os.Stderr)
 	case "git-review-uninstall":
 		stateHome, err := StateHome()
 		if err != nil {

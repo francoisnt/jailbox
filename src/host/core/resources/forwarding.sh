@@ -88,10 +88,7 @@ retire_forwarding() {
     esac
     # Retired workers may have left a Git supervisor draining its children.
     # The admission lock survives the worker, but is never inherited by Git.
-    local relay="$SSH_DIR/git-relay"
-    if [[ -e "$relay" || -L "$relay" ]]; then
-        core_tool git-quiesce "$relay" || return 1
-    fi
+    quiesce_git_relay
 }
 
 publish_forwarding_policy() {
