@@ -61,6 +61,10 @@ marker: make that command the whole background task, so its exit is the
 notification. Run it under `setsid -w` so it survives a restart of your own
 session.
 
+Every message that tells the implementer what to do or how to do it must also
+ask it to push back, with reasons, when it sees a better way, instead of
+following the instruction as written.
+
 The first message must contain:
 
 - the plan's path, and an instruction to read `AGENTS.md`, the umbrella plan
