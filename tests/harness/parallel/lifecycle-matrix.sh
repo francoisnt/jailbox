@@ -133,6 +133,29 @@ done
 unset -f construct matrix_die
 pass
 
+TEST_CASE='port record fixtures leave state creation to fresh launch and seed a stale resume preference'
+# shellcheck disable=SC2030 # Independent fixture scope.
+(
+    PROJECT="$FIXTURE/port-project" STATE="$FIXTURE/port-state"
+    construct() {
+        case "$1" in
+            home-false-false) ;;
+            stopped-egress)
+                mkdir -m 700 "$STATE"
+                printf '65535\n' > "$STATE/ssh-port"
+                chmod 600 "$STATE/ssh-port"
+                ;;
+            *) exit 1 ;;
+        esac
+    }
+    matrix_die() { printf '%s\n' "$*" >&2; exit 1; }
+    fault_baseline up false
+    [[ ! -e "$STATE" ]]
+    fault_baseline up resume
+    grep -Fxq '65534' "$STATE/ssh-port"
+)
+pass
+
 TEST_CASE='fault inventory counts a home without a container'
 # shellcheck disable=SC2030 # Independent fixture scope.
 (

@@ -19,6 +19,12 @@ fault_baseline() {
             ;;
         launch:resume)
             construct stopped-egress egress false false
+            # Resume already has a state directory. Give it a stale port
+            # preference so startup faults can verify the previous record stays.
+            local recorded_port stale_port=65535
+            recorded_port=$(cat "$STATE/ssh-port") || matrix_die 'could not read the stopped sandbox port record'
+            if [[ "$recorded_port" = "$stale_port" ]]; then stale_port=65534; fi
+            printf '%s\n' "$stale_port" > "$STATE/ssh-port" || matrix_die 'could not seed the stale SSH port record'
             ;;
         launch:plain-network)
             construct home-false-false plain false false
@@ -68,13 +74,7 @@ fault_baseline() {
             ;;
         launch:false)
             construct home-false-false egress false false
-            # A sibling preference makes the previous port unavailable without
-            # claiming a real socket. A converged launch must replace the record.
-            local sibling="${STATE%/*}/000000000000"
-            [[ "$sibling" != "$STATE" ]] || sibling="${STATE%/*}/000000000001"
-            (umask 077; mkdir -p "$STATE" "$sibling"
-                printf '1024\n' > "$STATE/ssh-port"
-                printf '1024\n' > "$sibling/ssh-port")
+            # Launch must create its own state directory in this sweep.
             mkdir -p "$PROJECT/writable-lane/protected/generated"
             chmod 755 "$PROJECT/writable-lane" "$PROJECT/writable-lane/protected" "$PROJECT/writable-lane/protected/generated"
             export JAILBOX_CONFIG_WRITABLE_PATHS_0=writable-lane
@@ -176,11 +176,14 @@ interrupt_at_barrier() {
 run_mutation_faults() {
     local command="$1" policy="$2" piece="${3:-1}" pieces="${4:-1}" suffix=""
     local point fault result inventory recovery retained trace contract cases interruption
-    local dev_id proxy_id home_preexisting event old_port port
+    local dev_id proxy_id home_preexisting event old_port port check_port_record=false
     local -a interruptions=()
     # recovery holds the actual CLI command to execute, not a contract name.
     validate_lifecycle_contracts
     contract=${LIFECYCLE_COMMAND_CONTRACTS[$command]}
+    case "$contract:$policy" in
+        launch:false|launch:none|launch:resume) check_port_record=true ;;
+    esac
     if [[ "$pieces" != 1 ]]; then suffix=".p$piece"; fi
     # New-home and pre-existing-home launches exercise distinct rollback
     # ownership. Cleanup exercises stored persistent and ephemeral policy.
@@ -220,7 +223,7 @@ run_mutation_faults() {
         [[ ! -e "$STATE/policy-matches.csv" ]] || matrix_die 'clean retained policy match log'
     fi
     lifecycle_require_fault_coverage "$trace" "$command" "$policy" || matrix_die 'persistent mutation coverage regressed'
-    if [[ "$contract:$policy" = launch:false || "$contract:$policy" = launch:none ]]; then
+    if [[ "$check_port_record" = true ]]; then
         port=$(published_ssh_port) || matrix_die 'could not inspect the published SSH port'
         cmp -s "$STATE/ssh-port" - <<< "$port" || matrix_die 'healthy launch did not store its published port'
     fi
@@ -236,6 +239,10 @@ run_mutation_faults() {
         point=${point##*.}
         matrix_case_begin "$interruption"
         fault_baseline "$command" "$policy"
+        old_port=''
+        if [[ "$policy" = resume ]]; then
+            old_port=$(cat "$STATE/ssh-port") || matrix_die 'could not read the previous SSH port record'
+        fi
         home_preexisting=false
         if exists volume "$HOME_VOLUME"; then home_preexisting=true; fi
         if [[ "$policy" = resume || "$policy" = git-relay-resume ]]; then
@@ -259,9 +266,7 @@ run_mutation_faults() {
         unset LIFECYCLE_EVENTS LIFECYCLE_FAULT_AT LIFECYCLE_FAULT_MODE
         inventory=$(fault_inventory) || matrix_die "could not observe interrupted inventory"
         event=$(sed -n "${point}p" "$trace")
-        if [[ "$contract:$policy" = launch:false || "$contract:$policy" = launch:none ]]; then
-            old_port=''
-            if [[ "$policy" = false ]]; then old_port=1024; fi
+        if [[ "$check_port_record" = true ]]; then
             if [[ "$event" = jailbox-core\ dev\ store-ssh-port\ * ]]; then
                 # This call follows convergence, so failed and interrupted
                 # writes both leave an attachable sandbox.
