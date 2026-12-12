@@ -81,6 +81,20 @@ func (f integrationFixture) offer(answer string) (string, error) {
 	return captured.String(), err
 }
 
+func (f integrationFixture) wrapGit(script string) {
+	f.t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	bin := f.t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+script+"\nexec \"$REVIEW_TEST_GIT\" \"$@\"\n"), 0700); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Setenv("REVIEW_TEST_GIT", git)
+	f.t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func TestIntegrationUsesExactApprovedCommit(t *testing.T) {
 	for _, name := range []string{"create", "fast-forward unchecked", "merge here"} {
 		t.Run(name, func(t *testing.T) {
@@ -109,8 +123,51 @@ func TestIntegrationUsesExactApprovedCommit(t *testing.T) {
 				if got := f.git(f.project, "rev-parse", "target^2"); got != f.candidate || !strings.Contains(output, "host hook ran") {
 					t.Fatalf("host Git did not merge the exact approved commit or show hook output: %s: %s", got, output)
 				}
-			} else if got := f.git(f.project, "rev-parse", "target"); got != f.candidate {
-				t.Fatalf("target = %s; want %s even though remote serves %s", got, f.candidate, f.latest)
+				return
+			}
+			want := f.candidate
+			if name == "fast-forward unchecked" && strings.HasPrefix(f.git(f.project, "--version"), "git version 2.34.") {
+				want = f.base
+				if !strings.Contains(output, "requires Git 2.35") || !strings.Contains(output, "git switch -- 'target' && git merge") {
+					t.Fatalf("Git 2.34 did not offer manual integration: %s", output)
+				}
+			}
+			if got := f.git(f.project, "rev-parse", "target"); got != want {
+				t.Fatalf("target = %s; want %s even though remote serves %s: %s", got, want, f.latest, output)
+			}
+		})
+	}
+}
+
+func TestIntegrationFastForwardVersionCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, version string
+		fastForward   bool
+	}{
+		{name: "old", version: "git version 2.34.99"},
+		{name: "minimum", version: "git version 2.35.0", fastForward: true},
+		{name: "unrecognized", version: "git version 2.35unknown"},
+		{name: "could not run git version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIntegrationFixture(t)
+			f.git(f.project, "branch", "target")
+			t.Setenv("REVIEW_TEST_VERSION", tc.version)
+			f.wrapGit(`if [ "$1" = --version ]; then
+    [ -n "$REVIEW_TEST_VERSION" ] || exit 1
+    printf '%s\n' "$REVIEW_TEST_VERSION"
+    exit 0
+fi`)
+			output, err := f.offer("y\n")
+			want := f.candidate
+			if !tc.fastForward {
+				want = f.base
+				if !strings.Contains(output, "requires Git 2.35") || !strings.Contains(output, "git switch -- 'target' && git merge") {
+					t.Fatalf("expected manual integration: %s", output)
+				}
+			}
+			if got := f.git(f.project, "rev-parse", "target"); err != nil || got != want {
+				t.Fatalf("target = %s; want %s: %v: %s", got, want, err, output)
 			}
 		})
 	}
@@ -132,8 +189,13 @@ func TestIntegrationRequiresFreshlyServedBranch(t *testing.T) {
 				want = "does not contain approved commit"
 			}
 			output, err := f.offer("y\n")
-			if err == nil || !strings.Contains(err.Error(), want) || f.git(f.project, "branch", "--list", "target") != "" {
+			if err != nil || !strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, want) ||
+				!strings.Contains(output, "Run jailbox review again to retry") ||
+				f.git(f.project, "branch", "--list", "target") != "" {
 				t.Fatalf("integration used the old local objects: %v: %s", err, output)
+			}
+			if name == "withheld" && !strings.Contains(output, "couldn't find remote ref refs/heads/target") {
+				t.Fatalf("expected fetch diagnostics: %s", output)
 			}
 		})
 	}
@@ -178,7 +240,7 @@ func TestIntegrationRefusesSymbolicHostBranch(t *testing.T) {
 			f.git(f.project, "symbolic-ref", "refs/heads/target", "refs/heads/"+referent)
 			before := f.git(f.project, "for-each-ref")
 			output, err := f.offer("y\n")
-			if err == nil || !strings.Contains(err.Error(), "symbolic reference") ||
+			if err != nil || !strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, "symbolic reference") ||
 				f.git(f.project, "for-each-ref") != before {
 				t.Fatalf("integration did not reject a target pointing to a different branch: %v: %s", err, output)
 			}
@@ -209,16 +271,79 @@ func TestIntegrationUsesReviewProjectDespiteInheritedGitContext(t *testing.T) {
 }
 
 func TestIntegrationReportsGitConflict(t *testing.T) {
+	for _, name := range []string{"merge commit", "squash"} {
+		t.Run(name, func(t *testing.T) {
+			f := newIntegrationFixture(t)
+			f.git(f.project, "switch", "-qc", "target")
+			f.write(f.project, "file", "different host change")
+			f.git(f.project, "commit", "-qam", "diverged")
+			if name == "squash" {
+				f.git(f.project, "config", "branch.target.mergeOptions", "--squash")
+			}
+			before := f.git(f.project, "rev-parse", "target")
+			output, err := f.offer("y\n")
+			if err != nil || !strings.Contains(output, "CONFLICT") ||
+				!strings.Contains(output, "Approval is recorded. Resolve the merge conflicts, stage the fixes, and run git commit") ||
+				f.git(f.project, "rev-parse", "target") != before || f.git(f.project, "ls-files", "--unmerged") == "" {
+				t.Fatalf("Git's ordinary conflict workflow was lost: %v: %s", err, output)
+			}
+			if name == "merge commit" && f.git(f.project, "rev-parse", "MERGE_HEAD") != f.candidate {
+				t.Fatal("Git did not leave the exact approved commit in MERGE_HEAD")
+			}
+		})
+	}
+}
+
+func TestIntegrationReportsHookRefusal(t *testing.T) {
 	f := newIntegrationFixture(t)
 	f.git(f.project, "switch", "-qc", "target")
-	f.write(f.project, "file", "different host change")
-	f.git(f.project, "commit", "-qam", "diverged")
+	f.write(f.project, "host-only", "host work")
+	f.git(f.project, "add", "host-only")
+	f.git(f.project, "commit", "-qm", "host work")
 	before := f.git(f.project, "rev-parse", "target")
+	hook := filepath.Join(f.project, ".git", "hooks", "pre-merge-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nprintf 'host hook refused\\n' >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	output, err := f.offer("y\n")
-	if err == nil || !strings.Contains(output, "CONFLICT") ||
-		f.git(f.project, "rev-parse", "target") != before ||
-		f.git(f.project, "rev-parse", "MERGE_HEAD") != f.candidate {
-		t.Fatalf("Git's ordinary conflict workflow was lost: %v: %s", err, output)
+	if err != nil || !strings.Contains(output, "host hook refused") ||
+		!strings.Contains(output, "Approval is recorded. Integration stopped because git merge failed") ||
+		!strings.Contains(output, "Run jailbox review again to retry") ||
+		f.git(f.project, "rev-parse", "target") != before {
+		t.Fatalf("approval or hook refusal was reported incorrectly: %v: %s", err, output)
+	}
+}
+
+func TestIntegrationReportsBranchUpdateFailure(t *testing.T) {
+	for _, exists := range []bool{false, true} {
+		name := "create"
+		if exists {
+			name = "fast-forward"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newIntegrationFixture(t)
+			want := "could not be created"
+			if exists {
+				f.git(f.project, "branch", "target")
+				// Exercise a failed local fetch even in the minimum-Git CI job.
+				f.wrapGit(`if [ "$1" = --version ]; then
+    printf 'git version 2.35.0\n'
+    exit 0
+fi`)
+				want = "the fast-forward of host branch"
+			}
+			f.write(f.project, ".git/refs/heads/target.lock", "")
+			before := f.git(f.project, "for-each-ref", "refs/heads/target")
+			output, err := f.offer("y\n")
+			if err != nil || !strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, want) ||
+				!strings.Contains(output, "target.lock") || !strings.Contains(output, "Run jailbox review again to retry") ||
+				f.git(f.project, "for-each-ref", "refs/heads/target") != before {
+				t.Fatalf("approval or branch update failure was reported incorrectly: %v: %s", err, output)
+			}
+		})
 	}
 }
 

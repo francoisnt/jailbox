@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,17 @@ import (
 )
 
 func offerIntegration(ctx context.Context, project string, p reviewprotocol.Prepared, input *bufio.Reader, output, diagnostics io.Writer) error {
+	// The approval has already been recorded. Integration is optional.
+	if err := integrateApprovedCommit(ctx, project, p, input, output, diagnostics); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		fmt.Fprintf(output, "Approval is recorded. Integration stopped because %v. Run jailbox review again to retry integration.\n", err)
+	}
+	return nil
+}
+
+func integrateApprovedCommit(ctx context.Context, project string, p reviewprotocol.Prepared, input *bufio.Reader, output, diagnostics io.Writer) error {
 	if len(p.Remote) == 0 {
 		fmt.Fprintln(output, "Delivery is unavailable because this project has no usable review remote. Make sure git-remote-jailbox is on PATH, resolve any conflict with the reserved review remote name, then stop and relaunch with the relay to register the remote.")
 		return nil
@@ -77,9 +89,17 @@ func offerIntegration(ctx context.Context, project string, p reviewprotocol.Prep
 	}
 	switch {
 	case !exists:
-		return git.run(ctx, output, diagnostics, "branch", "--", branch, p.Candidate)
+		if err := git.run(ctx, output, diagnostics, "branch", "--", branch, p.Candidate); err != nil {
+			return fmt.Errorf("host branch %s could not be created: %w", strconv.QuoteToASCII(branch), err)
+		}
+		return nil
 	case checkout == project:
-		return git.run(ctx, output, diagnostics, "merge", "--", p.Candidate)
+		err := git.run(ctx, output, diagnostics, "merge", "--", p.Candidate)
+		if git.mergeConflicted(ctx, err) {
+			fmt.Fprintln(output, "Approval is recorded. Resolve the merge conflicts, stage the fixes, and run git commit to finish the merge.")
+			return nil
+		}
+		return err
 	case checkout != "":
 		printIntegrationCommands(output, project, checkout, remote, branch, p.Candidate, true)
 		return nil
@@ -92,10 +112,18 @@ func offerIntegration(ctx context.Context, project string, p reviewprotocol.Prep
 			printIntegrationCommands(output, project, "", remote, branch, p.Candidate, true)
 			return nil
 		}
-		// Update the unchecked-out branch through Git. The inspection
-		// above covers linked worktrees, which Git 2.34 fetch does not.
-		return git.run(ctx, output, diagnostics, "fetch", "--no-tags", "--no-recurse-submodules",
-			"--no-write-fetch-head", "--refmap=", "--", ".", p.Candidate+":"+ref)
+		// The branch may be checked out after our inspection. Git 2.35+
+		// checks linked worktrees during fetch before updating the branch.
+		if !git.fetchChecksLinkedWorktrees(ctx) {
+			fmt.Fprintln(output, "Automatically fast-forwarding an unchecked-out branch requires Git 2.35 or newer.")
+			printIntegrationCommands(output, project, "", remote, branch, p.Candidate, true)
+			return nil
+		}
+		if err := git.run(ctx, output, diagnostics, "fetch", "--no-tags", "--no-recurse-submodules",
+			"--no-write-fetch-head", "--refmap=", "--", ".", p.Candidate+":"+ref); err != nil {
+			return fmt.Errorf("the fast-forward of host branch %s failed: %w", strconv.QuoteToASCII(branch), err)
+		}
+		return nil
 	}
 }
 
@@ -135,6 +163,33 @@ func (git integrationGit) run(ctx context.Context, output, diagnostics io.Writer
 		return fmt.Errorf("git %s failed: %w", args[0], err)
 	}
 	return nil
+}
+
+var integrationGitVersion = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)(\.|\s|$)`)
+
+func (git integrationGit) fetchChecksLinkedWorktrees(ctx context.Context) bool {
+	version, err := git.command(ctx, "--version").Output()
+	if err != nil {
+		return false
+	}
+	match := integrationGitVersion.FindSubmatch(version)
+	if match == nil {
+		return false
+	}
+	major, majorErr := strconv.Atoi(string(match[1]))
+	minor, minorErr := strconv.Atoi(string(match[2]))
+	return majorErr == nil && minorErr == nil && (major > 2 || major == 2 && minor >= 35)
+}
+
+func (git integrationGit) mergeConflicted(ctx context.Context, mergeErr error) bool {
+	// Git reports conflicts from this merge with status 1. Check the index
+	// because other failures can return 1 too and squash merges omit MERGE_HEAD.
+	var exit *exec.ExitError
+	if !errors.As(mergeErr, &exit) || exit.ExitCode() != 1 {
+		return false
+	}
+	entries, err := git.command(ctx, "ls-files", "--unmerged").Output()
+	return err == nil && len(entries) != 0
 }
 
 func (git integrationGit) ancestor(ctx context.Context, ancestor, tip string, diagnostics io.Writer) (bool, error) {

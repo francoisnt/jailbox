@@ -287,10 +287,14 @@ launch inputs, merge them into the host checkout and relaunch the sandbox.
 After approval, jailbox offers to fetch and bring the exact approved commit
 into the host branch of the same name. It checks that the branch served by
 that fetch contains the commit. It can create the host branch, merge into a
-checkout here, or fast-forward an unchecked-out branch. Ordinary Git hooks,
-conflicts and refusals apply. If you decline or Git needs a merge in a different
-checkout, jailbox prints the commands to use. A failed fetch or merge leaves
-the approval in effect.
+checkout here, or fast-forward an unchecked-out branch with Git 2.35 or newer.
+If you decline, Git is too old for the fast-forward, or Git needs a merge in a
+different checkout, jailbox prints the commands to use.
+
+Ordinary Git hooks, conflicts and refusals apply. If integration fails after
+approval, jailbox shows Git's output and exits with status 0 because the
+approval is recorded. Resolve and commit a conflicted merge. For other
+failures, address the reported problem and run `jailbox review` again.
 
 You can also fetch and merge from the host yourself. Use the
 `jailbox-<worktree>` remote in a linked worktree.
