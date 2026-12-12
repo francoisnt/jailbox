@@ -173,10 +173,44 @@ interrupt_at_barrier() {
     exec {ready}>&-
 }
 
+assert_published_ssh_port_record() {
+    local previous_port="${1:-}" port
+    port=$(published_ssh_port) || matrix_die 'could not inspect the published SSH port'
+    if [[ "$port" = "$previous_port" ]] || ! cmp -s "$STATE/ssh-port" - <<< "$port"; then
+        matrix_die "launch did not store its published SSH port $port"
+    fi
+}
+
+assert_fault_ssh_port_record() {
+    local event="$1" fault="$2" result="$3" old_port="$4"
+    if [[ "$event" = jailbox-core\ dev\ store-ssh-port\ * ]]; then
+        # This fault point follows convergence. The before fault skips the
+        # write. The after and barrier faults run the write first.
+        if [[ "$fault" != barrier ]]; then
+            [[ "$result" = 0 ]] || matrix_die 'advisory record failure failed the launch'
+            grep -Fq 'Warning: could not store local SSH port' "$LOG/$CASE_KEY/command" ||
+                matrix_die 'record write failure lacked a warning'
+        fi
+        if [[ "$fault" != before ]]; then
+            assert_published_ssh_port_record "$old_port"
+            return
+        fi
+    elif [[ "$result" = 0 ]]; then
+        # A launch can recover from a failed operation, such as a busy subnet.
+        assert_published_ssh_port_record
+        return
+    fi
+    if [[ -n "$old_port" ]]; then
+        cmp -s "$STATE/ssh-port" - <<< "$old_port" || matrix_die 'launch changed its previous port record before publication'
+    else
+        [[ ! -e "$STATE/ssh-port" ]] || matrix_die 'launch wrote a port record before publication'
+    fi
+}
+
 run_mutation_faults() {
     local command="$1" policy="$2" piece="${3:-1}" pieces="${4:-1}" suffix=""
     local point fault result inventory recovery retained trace contract cases interruption
-    local dev_id proxy_id home_preexisting event old_port port check_port_record=false
+    local dev_id proxy_id home_preexisting event old_port check_port_record=false
     local -a interruptions=()
     # recovery holds the actual CLI command to execute, not a contract name.
     validate_lifecycle_contracts
@@ -224,8 +258,7 @@ run_mutation_faults() {
     fi
     lifecycle_require_fault_coverage "$trace" "$command" "$policy" || matrix_die 'persistent mutation coverage regressed'
     if [[ "$check_port_record" = true ]]; then
-        port=$(published_ssh_port) || matrix_die 'could not inspect the published SSH port'
-        cmp -s "$STATE/ssh-port" - <<< "$port" || matrix_die 'healthy launch did not store its published port'
+        assert_published_ssh_port_record
     fi
     cases=$(lifecycle_fault_cases "$trace" "$command" "$policy" "$piece" "$pieces") || matrix_die 'could not select interruption cases'
     if [[ -n "$cases" ]]; then printf '%s\n' "$cases" >> "$LOG/expected-faults"; fi
@@ -267,28 +300,7 @@ run_mutation_faults() {
         inventory=$(fault_inventory) || matrix_die "could not observe interrupted inventory"
         event=$(sed -n "${point}p" "$trace")
         if [[ "$check_port_record" = true ]]; then
-            if [[ "$event" = jailbox-core\ dev\ store-ssh-port\ * ]]; then
-                # This call follows convergence, so failed and interrupted
-                # writes both leave an attachable sandbox.
-                if [[ "$fault" != barrier ]]; then
-                    [[ "$result" = 0 ]] || matrix_die 'advisory record failure failed the launch'
-                    grep -Fq 'Warning: could not store local SSH port' "$LOG/$CASE_KEY/command" ||
-                        matrix_die 'record write failure lacked a warning'
-                fi
-                if [[ "$fault" != before ]]; then
-                    port=$(published_ssh_port) || matrix_die 'could not inspect the published SSH port'
-                    if [[ "$port" = "$old_port" ]] || ! cmp -s "$STATE/ssh-port" - <<< "$port"; then
-                        matrix_die 'record publication did not leave the complete new port'
-                    fi
-                fi
-            fi
-            if [[ "$event" != jailbox-core\ dev\ store-ssh-port\ * || "$fault" = before ]]; then
-                if [[ -n "$old_port" ]]; then
-                    cmp -s "$STATE/ssh-port" - <<< "$old_port" || matrix_die 'launch changed its previous port record before publication'
-                else
-                    [[ ! -e "$STATE/ssh-port" ]] || matrix_die 'launch wrote a port record before publication'
-                fi
-            fi
+            assert_fault_ssh_port_record "$event" "$fault" "$result" "$old_port"
         fi
         if [[ "$policy" = git-relay-resume ]]; then
             matrix_observe_fault interrupted readiness live-forwarding

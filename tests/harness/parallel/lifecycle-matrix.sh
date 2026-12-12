@@ -156,6 +156,35 @@ TEST_CASE='port record fixtures leave state creation to fresh launch and seed a 
 )
 pass
 
+TEST_CASE='port record follows the launch result and the record write boundary'
+# shellcheck disable=SC2030 # Independent fixture scope.
+(
+    STATE="$FIXTURE/port-result-state" LOG="$FIXTURE/port-result-log" CASE_KEY=write
+    mkdir -p "$STATE" "$LOG/$CASE_KEY"
+    published_ssh_port() { printf '61357\n'; }
+    matrix_die() { printf '%s\n' "$*" >&2; exit 1; }
+    network_event='podman network create --internal --subnet 10.240.200.0/24 fixture-net-internal'
+    write_event='jailbox-core dev store-ssh-port /state 61357'
+
+    assert_fault_ssh_port_record "$network_event" before 125 ''
+    if (assert_fault_ssh_port_record "$network_event" before 0 '') > "$FIXTURE/port-error" 2>&1; then exit 1; fi
+    grep -Fq 'launch did not store its published SSH port' "$FIXTURE/port-error"
+    printf '61357\n' > "$STATE/ssh-port"
+    assert_fault_ssh_port_record "$network_event" before 0 ''
+    if (assert_fault_ssh_port_record "$network_event" barrier 137 '') > "$FIXTURE/port-error" 2>&1; then exit 1; fi
+    grep -Fq 'launch wrote a port record before publication' "$FIXTURE/port-error"
+
+    printf 'Warning: could not store local SSH port 61357\n' > "$LOG/$CASE_KEY/command"
+    printf '65535\n' > "$STATE/ssh-port"
+    assert_fault_ssh_port_record "$network_event" barrier 137 65535
+    assert_fault_ssh_port_record "$write_event" before 0 65535
+    printf '61357\n' > "$STATE/ssh-port"
+    assert_fault_ssh_port_record "$write_event" after 0 65535
+    : > "$LOG/$CASE_KEY/command"
+    assert_fault_ssh_port_record "$write_event" barrier 137 65535
+)
+pass
+
 TEST_CASE='fault inventory counts a home without a container'
 # shellcheck disable=SC2030 # Independent fixture scope.
 (
