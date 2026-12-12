@@ -3,7 +3,6 @@ package gitrelay
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/francoisnt/jailbox/internal/gitendpoint"
 )
 
 // Upstream operations run host Git on a mirror in the developer's launch
@@ -400,20 +401,20 @@ const noDefaultBranch = "refs/jailbox/no-default-branch"
 // the only writer of mirror refs. Git output may contain the remote's address
 // or credentials and is never forwarded.
 func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string) error {
-	name, config, err := u.target(ctx, fetchURL)
+	pinned, name, config, err := u.exactTarget(ctx, fetchURL)
 	if err != nil {
 		return err
 	}
 	fetchArgs := append(config, "fetch", "--quiet", "--atomic", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--refmap=",
 		name, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
-	fetch := u.command(ctx, fetchArgs...)
+	fetch := pinned.command(ctx, fetchArgs...)
 	if err := fetch.Run(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return fmt.Errorf("could not fetch from host remote %s", u.remote)
 	}
-	head, _, err := u.listRemote(ctx, name, true, config)
+	head, _, err := pinned.listRemote(ctx, name, true, config)
 	if err != nil {
 		return err
 	}
@@ -457,44 +458,46 @@ func (u *upstream) listRemote(ctx context.Context, address string, headOnly bool
 	return head, refs, nil
 }
 
-// exactTarget creates a command-local alias for an address Git has already
-// interpreted. A fresh exact rewrite prevents a second user rewrite, while
-// the original remote URLs remain available for conditional configuration.
-func (u *upstream) exactTarget(ctx context.Context, address string) (string, []string, error) {
+// exactTarget keeps the original remote URLs available for conditional
+// configuration and carries the original remote's transport settings over.
+func (u *upstream) exactTarget(ctx context.Context, address string) (*upstream, string, []string, error) {
 	address = absoluteLocalURL(u.project, address)
-	alias := "jailbox-verify-" + rand.Text()
-	config := []string{"-c", "url." + address + ".insteadOf=" + alias, "-c", "remote." + alias + ".url=" + alias, "-c", "remote." + alias + ".pushurl=" + alias}
-	for _, key := range []string{"proxy", "proxyAuthMethod", "vcs", "uploadpack", "receivepack", "serverOption"} {
-		values, err := u.remoteSetting(ctx, key)
-		if err != nil {
-			return "", nil, err
-		}
-		for _, value := range values {
-			config = append(config, "-c", "remote."+alias+"."+key+"="+value)
+	alias, env, err := gitendpoint.Pin(u.env, address)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	// Config keys are lowercase outside the subsection. Query the transport
+	// settings together so resolving an endpoint adds only one local lookup.
+	prefix := "remote." + u.remote + "."
+	pattern := "^" + regexp.QuoteMeta(prefix) + `(proxy|proxyauthmethod|vcs|uploadpack|receivepack|serveroption)$`
+	output, err := u.command(ctx, "config", "--null", "--get-regexp", pattern).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || ctx.Err() != nil || len(output) != 0 {
+			return nil, "", nil, fmt.Errorf("could not read the transport settings for host remote %s", u.remote)
 		}
 	}
-	return alias, config, nil
-}
-
-// Raw URL aliases must remain unchanged until Git applies its rewrite rules.
-// If the resulting address is a relative local path, use its interpretation
-// in the host checkout, not in the isolated mirror directory.
-func (u *upstream) target(ctx context.Context, address string) (string, []string, error) {
-	if absoluteLocalURL(u.project, address) != address {
-		return u.exactTarget(ctx, address)
+	var config []string
+	for record := range bytes.SplitSeq(bytes.TrimSuffix(output, []byte{0}), []byte{0}) {
+		if len(record) != 0 {
+			key, value, _ := strings.Cut(string(record), "\n")
+			config = append(config, "-c", "remote."+alias+"."+strings.TrimPrefix(key, prefix)+"="+value)
+		}
 	}
-	return u.remote, nil, nil
+	pinned := *u
+	pinned.env = env
+	return &pinned, alias, config, nil
 }
 
 // verifyPushDestination accepts a separate push address only when it shows
 // exactly the refreshed mirror: protection, leases and the default branch
 // refusal all rely on the mirror reflecting the destination.
 func (u *upstream) verifyPushDestination(ctx context.Context, mirror, pushURL string) error {
-	alias, config, err := u.exactTarget(ctx, pushURL)
+	pinned, alias, config, err := u.exactTarget(ctx, pushURL)
 	if err != nil {
 		return err
 	}
-	head, refs, err := u.listRemote(ctx, alias, false, config)
+	head, refs, err := pinned.listRemote(ctx, alias, false, config)
 	if err != nil {
 		return fmt.Errorf("could not list the push address of host remote %s", u.remote)
 	}

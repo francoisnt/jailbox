@@ -106,6 +106,54 @@ func (op *fixtureOperation) wait(t *testing.T, ctx context.Context) {
 	}
 }
 
+func TestRefreshUsesResolvedAddressAfterRewriteChanges(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	original := filepath.Join(r.root, "original=upstream.git")
+	if err := os.Rename(r.upstream, original); err != nil {
+		t.Fatal(err)
+	}
+	r.upstream = original
+	r.run(r.project, "remote", "set-url", "origin", original)
+	r.relaunch(ModeHold, false, PushAllow{})
+	originalTip := r.advance(original, "main", "history from the resolved address")
+	replacementTip := r.advance(r.fork, "main", "history from the replacement address")
+	m, err := r.state.readManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	global := filepath.Join(r.root, "changed-gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	up, err := newUpstream(ctx, m, r.state.hooksPath(), mirror, "origin", os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := up.effectiveURL(ctx, false)
+	if err != nil || resolved != original {
+		t.Fatalf("expected original address, got %q: %v", resolved, err)
+	}
+	address, err := up.addressFingerprint(ctx, resolved, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.run(r.root, "config", "--file", global, "url."+r.fork+".insteadOf", original)
+	if got, err := up.effectiveURL(ctx, false); err != nil || got != r.fork {
+		t.Fatalf("fixture did not change the effective address: %q, %v", got, err)
+	}
+	if err := up.refresh(ctx, mirror, resolved); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordMirrorView(ctx, r.git, mirror, address); err != nil {
+		t.Fatal(err)
+	}
+	view, err := readMirrorView(mirror)
+	if err != nil || view == nil || view.Address != address ||
+		len(view.Tips) != 1 || view.Tips[0] != originalTip {
+		t.Fatalf("view for original tip %s contains the wrong history (replacement tip %s): %+v, %v", originalTip, replacementTip, view, err)
+	}
+}
+
 func TestConcurrentRelayPushAndFetch(t *testing.T) {
 	r := newRelayFixture(t, ModeDirect, false)
 	clone := r.state.ClonePath()
@@ -124,6 +172,14 @@ func TestConcurrentRelayPushAndFetch(t *testing.T) {
 		_, err := os.Stat(ready)
 		return err == nil
 	})
+	// A negotiated check must finish before the real push releases the
+	// mirror operation lock at its destination.
+	checkCtx, finishCheck := context.WithTimeout(ctx, 5*time.Second)
+	defer finishCheck()
+	output, err := r.tryContext(checkCtx, clone, "-c", "push.negotiate=true", "push", "jailbox-check", "HEAD")
+	if err != nil || !strings.Contains(output, "pushed commits only") {
+		t.Fatalf("check waited for or failed during a real push: %v: %s", err, output)
+	}
 	// Use a separate destination ref for the fetch to avoid testing native
 	// client ref-file contention instead of the relay's shared mirror.
 	fetch := startFixtureOperation(t, r, gitCommand(ctx, r.git, clone, "ext", "fetch", "--no-write-fetch-head", "--refmap=", "origin",

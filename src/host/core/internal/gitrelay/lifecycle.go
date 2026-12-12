@@ -108,6 +108,17 @@ func (state StateLayout) CachePath(kind CacheKind, remote string) (string, error
 // A recreated review cache has no previously checked state; a seeded mirror
 // still needs a successful upstream refresh before it can be served.
 func (state StateLayout) ReplaceDamagedCache(ctx context.Context, git string, checkout Checkout, kind CacheKind, remote string) error {
+	if kind == IncomingCache {
+		incoming, err := state.CachePath(kind, remote)
+		if err != nil {
+			return err
+		}
+		lock, err := acquireLock(ctx, incoming+".view.lock", unix.LOCK_EX, nil, nil)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+	}
 	return state.replaceDamagedCache(ctx, git, checkout, kind, remote, remote)
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -112,7 +113,7 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 	if err != nil {
 		return err
 	}
-	defer maintainCache(ctx, git, incoming, diagnostics)
+	defer maintainPinnedCache(ctx, git, incoming, diagnostics)
 	defer maintainCache(ctx, git, served, diagnostics)
 	note := ""
 	currentGeneration, generationErr := sshGeneration(string(m.SSHConfig))
@@ -138,23 +139,29 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 			}
 			return errors.New("could not refresh the sandbox's branches; no new review state was published")
 		}
-		destination, err := hostHistory(ctx, git, project, incoming, string(m.Review))
+		mirrors, release, err := state.pinMirrorObjects(ctx, m)
+		if err != nil {
+			return err
+		}
+		defer release()
+		destination, objects, err := trustedReviewHistory(ctx, git, project, string(m.Review), mirrors)
 		if err != nil {
 			return err
 		}
 		reportReview := func(ref string, comparisons HistoryResult) {
 			reportReviewChanges(diagnostics, ref, comparisons)
 		}
-		refused, err := PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy(), reportReview)
+		refused, err := PublishCheckedBranches(ctx, git, incoming, served, destination, objects, m.policy(), reportReview)
 		if err != nil && brokenHistory(ctx, git, served) {
 			err = state.ReplaceDamagedCache(ctx, git, checkout, ServedCache, "")
 			if err == nil {
-				refused, err = PublishCheckedBranches(ctx, git, incoming, served, destination, m.policy(), reportReview)
+				refused, err = PublishCheckedBranches(ctx, git, incoming, served, destination, objects, m.policy(), reportReview)
 			}
 		}
 		if err != nil {
 			return err
 		}
+		release()
 		for _, branch := range refused {
 			fmt.Fprintf(diagnostics, "jailbox: not serving branch %s: %s\n",
 				strconv.Quote(strings.TrimPrefix(branch.Ref, "refs/heads/")), protectionReason(branch.Comparisons))
@@ -219,20 +226,35 @@ func refreshIncoming(ctx context.Context, git, incoming string, m LaunchManifest
 	return fetch.Run()
 }
 
-// hostHistory obtains the host's current destination tips, excluding this
-// review remote. A host tip may have advanced beyond the sandbox; excluding
-// only tips already present would recheck old shared history. Copy missing
-// trusted host tips into private incoming storage without publishing refs.
-func hostHistory(ctx context.Context, git, project, incoming, review string) ([]string, error) {
+// Only inspection Git processes borrow these objects. The incoming store
+// can then be used to negotiate without exposing the host's private history.
+func trustedReviewHistory(ctx context.Context, git, project, review string, mirrors []mirrorObjects) ([]string, []string, error) {
+	reviewPrefixes, err := reviewTrackingPrefixes(ctx, git, project, review)
+	if err != nil {
+		return nil, nil, err
+	}
 	output, err := gitCommand(ctx, git, project, "", "--no-replace-objects", "for-each-ref",
 		"--format=%(objectname) %(objecttype) %(*objectname) %(*objecttype) %(refname)", "refs/heads/", "refs/tags/", "refs/remotes/").Output()
 	if err != nil {
-		return nil, errors.New("could not list host repository history")
+		return nil, nil, errors.New("could not list host repository history")
 	}
 	var tips []string
+	seen := make(map[string]bool)
+	add := func(id string) {
+		if !seen[id] {
+			tips = append(tips, id)
+			seen[id] = true
+		}
+	}
 	for _, line := range strings.Split(strings.TrimSuffix(string(output), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
 		fields := strings.SplitN(line, " ", 5)
-		if len(fields) != 5 || review != "" && strings.HasPrefix(fields[4], "refs/remotes/"+review+"/") {
+		if len(fields) != 5 {
+			return nil, nil, errors.New("invalid host repository history")
+		}
+		if slices.ContainsFunc(reviewPrefixes, func(prefix string) bool { return strings.HasPrefix(fields[4], prefix) }) {
 			continue
 		}
 		id := ""
@@ -241,34 +263,50 @@ func hostHistory(ctx context.Context, git, project, incoming, review string) ([]
 		} else if fields[3] == "commit" {
 			id = fields[2]
 		}
-		if validObjectID(id) && !slices.Contains(tips, id) {
-			tips = append(tips, id)
+		if id != "" {
+			if !validObjectID(id) {
+				return nil, nil, errors.New("invalid host repository history")
+			}
+			add(id)
 		}
 	}
-	if len(tips) == 0 {
-		return nil, nil
+	output, err = gitCommand(ctx, git, project, "", "rev-parse", "--path-format=absolute", "--git-path", "objects").Output()
+	path := strings.TrimSuffix(string(output), "\n")
+	if err != nil || !filepath.IsAbs(path) {
+		return nil, nil, errors.New("could not locate the host repository's Git objects")
 	}
-	present, err := localGit(ctx, git, incoming, strings.Join(tips, "\n")+"\n", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	objects := []string{path}
+	for _, mirror := range mirrors {
+		objects = append(objects, mirror.objectDirectory())
+		for _, tip := range mirror.View.Tips {
+			add(tip)
+		}
+	}
+	return tips, objects, nil
+}
+
+func reviewTrackingPrefixes(ctx context.Context, git, project, review string) ([]string, error) {
+	var prefixes []string
+	if review != "" {
+		prefixes = append(prefixes, "refs/remotes/"+review+"/")
+	}
+	output, err := gitCommand(ctx, git, project, "", "config", "--null", "--includes", "--get-regexp", `^remote\..*\.url$`).Output()
 	if err != nil {
-		return nil, err
-	}
-	var missing []string
-	for _, line := range strings.Split(strings.TrimSuffix(string(present), "\n"), "\n") {
-		id, kind, ok := strings.Cut(line, " ")
-		if !ok || !validObjectID(id) || (kind != "commit" && kind != "missing") {
-			return nil, errors.New("could not establish the host's existing Git history")
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 && len(output) == 0 {
+			return prefixes, nil
 		}
-		if kind == "missing" {
-			missing = append(missing, id)
-		}
+		return nil, errors.New("could not identify host review tracking refs")
 	}
-	if len(missing) != 0 {
-		fetch := gitCommand(ctx, git, incoming, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
-			"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", project)
-		fetch.Stdin = strings.NewReader(strings.Join(missing, "\n") + "\n")
-		if err := fetch.Run(); err != nil {
-			return nil, errors.New("could not copy the host's existing Git history")
+	for _, record := range strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00") {
+		key, address, ok := strings.Cut(record, "\n")
+		if !ok {
+			return nil, errors.New("invalid host Git remote configuration")
+		}
+		if strings.HasPrefix(address, "jailbox::") {
+			remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".url")
+			prefixes = append(prefixes, "refs/remotes/"+remote+"/")
 		}
 	}
-	return tips, nil
+	return prefixes, nil
 }

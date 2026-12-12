@@ -93,13 +93,14 @@ func sortedRefs(tips map[string]string) []string {
 // PublishCheckedBranches checks a complete incoming branch snapshot before
 // copying any objects. It copies only approved commit tips into a separate
 // private served repository, then changes its refs in one native transaction.
-// Existing destination history must be supplied explicitly from trusted state
-// and be present in incoming. Previously checked objects may remain in served
+// Existing destination history must be supplied explicitly from trusted state.
+// Any extra object directories are used only for inspection. Previously
+// checked objects may remain in served
 // after a ref is pruned, but unchecked incoming objects are never copied.
 // The caller owns both repositories and holds the project review lock for
 // the entire operation, including the incoming refresh and any subsequent
 // read of served. Neither repository may be the sandbox working copy.
-func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination []string, policy pathpolicy.PathPolicy, reportReview func(string, HistoryResult)) ([]RejectedBranch, error) {
+func PublishCheckedBranches(ctx context.Context, git, incoming, served string, destination, objects []string, policy pathpolicy.PathPolicy, reportReview func(string, HistoryResult)) ([]RejectedBranch, error) {
 	if !filepath.IsAbs(git) || !filepath.IsAbs(incoming) || !filepath.IsAbs(served) {
 		return nil, errors.New("invalid Git review repository paths")
 	}
@@ -126,9 +127,10 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 	approved := make(map[string]string)
 	var rejected []RejectedBranch
 	reviewed := make(map[string]HistoryResult)
+	historyContext := withObjectDirectories(ctx, objects)
 	for _, ref := range sortedRefs(branches) {
 		tip := branches[ref]
-		history, err := CheckHistory(ctx, git, incoming, tip, destination, policy, ReviewFetch)
+		history, err := CheckHistory(historyContext, git, incoming, tip, destination, policy, ReviewFetch)
 		if err != nil {
 			return nil, err
 		}

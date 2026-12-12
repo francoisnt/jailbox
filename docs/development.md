@@ -221,6 +221,30 @@ its meaning. The sandbox sees each ref's result and a short reason; push from
 the host to see a provider's detailed explanation or links. A remote whose
 push address differs from its fetch address must reach the same repository.
 
+Before handing off work in either relay mode, run this in the sandbox.
+
+```bash
+git push jailbox-check HEAD
+```
+
+The check uses the same history rules as a host review fetch. It refuses
+read-only and hidden changes and accepts changes that require host review.
+A pass covers only the commits you push. It publishes nothing, and a real push
+or later review can still refuse the work. A plain check push looks for
+shared history using local and remote-tracking branches. Add
+`-c push.negotiate=true` before `push` to negotiate the exact commits,
+including tags or specific object IDs.
+Objects left by a refused push to a real remote may be uploaded once more
+to the check remote.
+
+Keep `jailbox-check` free in both the host checkout and the sandbox's Git
+configuration. Rename an existing remote with that name before launching.
+`git fetch --all` skips the check remote, and an explicit
+`git fetch jailbox-check` succeeds with no refs. A plain check push leaves no
+remote-tracking branch. `git push -u jailbox-check` or choosing it in an
+editor's Publish Branch picker records it as the upstream and still publishes
+nothing.
+
 On the host, fetch the sandbox's branches from the `jailbox` remote that
 launch registers (`jailbox-<worktree>` for a linked worktree):
 
@@ -243,7 +267,13 @@ other new commits pass their own checks.
 
 Git can update protected paths in the same sandbox. Jailbox restores
 advisory file permissions at launch and after common Git operations when
-the image has Git 2.54 or newer. VS Code and VSCodium show protected files
+the image has Git 2.54 or newer. That version also checks the staged content
+before a commit, including when you finish a merge with `git commit`.
+Automatic merge commits and older Git still need the manual check. A lost
+relay connection can temporarily block commits while the relay reconnects.
+If it stays unavailable, run `jailbox stop` followed by `jailbox up` on the
+host. Use `git commit --no-verify` to commit anyway or to repair a refused
+last commit by amending it. VS Code and VSCodium show protected files
 as read-only in the isolated jailbox profile. See
 [local file permissions and the launch rules](path-policy.md#filesystem-access).
 

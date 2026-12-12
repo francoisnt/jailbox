@@ -2,8 +2,12 @@ package gitrelay
 
 import (
 	"context"
+	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestIndependentBareRepositories(t *testing.T) {
@@ -62,6 +66,56 @@ func TestIndependentBareRepositories(t *testing.T) {
 	}
 	if got := f.run(f.project, "rev-parse", "HEAD"); got != checkout.Commit {
 		t.Error("host checkout changed during seed")
+	}
+}
+
+func TestRelayMaintenanceKeepsRecentAndReferencedObjects(t *testing.T) {
+	f := newCloneFixture(t)
+	ctx := context.Background()
+	repository := filepath.Join(f.root, "uploads")
+	if err := CreateBareRepository(ctx, f.git, f.checkout(f.project), repository, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.run(repository, "config", "gc.autoPackLimit", "1")
+	tree := f.run(f.project, "rev-parse", "HEAD^{tree}")
+	now := time.Now()
+	tips := make(map[string]string)
+	for _, item := range []struct {
+		name      string
+		age       time.Duration
+		reachable bool
+	}{
+		{"young", 24 * time.Hour, false},
+		{"expired", 72 * time.Hour, false},
+		{"reachable", 72 * time.Hour, true},
+	} {
+		tip := f.run(f.project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+			"commit-tree", tree, "-m", item.name)
+		packDir := filepath.Join(repository, "objects", "pack")
+		pack := gitCommand(ctx, f.git, f.project, "", "pack-objects", "--revs", filepath.Join(packDir, "pack"))
+		pack.Stdin = strings.NewReader(tip + "\n")
+		output, err := pack.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stamp := now.Add(-item.age)
+		for _, ext := range []string{".idx", ".pack"} {
+			path := filepath.Join(packDir, "pack-"+strings.TrimSpace(string(output))+ext)
+			if err := os.Chtimes(path, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if item.reachable {
+			f.run(repository, "update-ref", "refs/heads/candidate", tip)
+		}
+		tips[item.name] = tip
+	}
+	maintainCache(ctx, f.git, repository, io.Discard)
+	for name, tip := range tips {
+		_, err := localGit(ctx, f.git, repository, "", "cat-file", "-e", tip)
+		if (err != nil) != (name == "expired") {
+			t.Fatalf("maintenance retention for %s object: %v", name, err)
+		}
 	}
 }
 

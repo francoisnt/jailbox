@@ -10,6 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"golang.org/x/sys/unix"
 )
 
 // ExitStatus reports a completed relay operation's exit code. Its message has
@@ -39,7 +42,7 @@ func refuseTransfer(output io.Writer, err error) error {
 // selects only the service and a remote name the launch recorded. Everything
 // else comes from the launch manifest. The mirror lock covers the refresh,
 // the transfer, the push hook and its upstream push.
-func Transfer(ctx context.Context, relayDir, remote, service string, input io.Reader, output, diagnostics io.Writer) error {
+func Transfer(ctx context.Context, relayDir, remote, service string, input io.Reader, output, diagnostics io.Writer, haves ...string) error {
 	state, err := OpenStateLayout(relayDir)
 	if err != nil {
 		return refuseTransfer(output, err)
@@ -54,6 +57,9 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	}
 	if err != nil {
 		return refuseTransfer(output, err)
+	}
+	if remote == forwardproto.CheckRemote {
+		return state.checkTransfer(ctx, m, service, input, output, diagnostics, strings.Fields(strings.Join(haves, " ")))
 	}
 	lock, err := state.CacheLock(ctx, MirrorCache, remote, func(message string) {
 		if message == "" {
@@ -83,8 +89,22 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	if err != nil {
 		return refuseTransfer(output, err)
 	}
+	view, err := readMirrorView(mirror)
+	if err != nil {
+		return refuseTransfer(output, err)
+	}
 	push := service == "git-receive-pack"
 	fetchURL, pushURL, network, err := up.addresses(ctx, m, push)
+	address := ""
+	if err == nil {
+		address, err = up.addressFingerprint(ctx, fetchURL, pushURL)
+	}
+	if err == nil && view != nil && view.Address != address {
+		err = state.recoverMirror(ctx, m, remote, mirror)
+		if err == nil {
+			view = nil
+		}
+	}
 	if err == nil {
 		err = up.refresh(ctx, mirror, fetchURL)
 		if err != nil && brokenHistory(ctx, string(m.Git), mirror) {
@@ -92,8 +112,16 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 			// warrants rebuilding the disposable mirror and retrying once.
 			err = state.recoverMirror(ctx, m, remote, mirror)
 			if err == nil {
+				view = nil
 				err = up.refresh(ctx, mirror, fetchURL)
 			}
+		}
+	}
+	if err == nil {
+		if view == nil {
+			err = state.activateMirrorView(ctx, m, mirror, address)
+		} else {
+			err = recordMirrorView(ctx, string(m.Git), mirror, address)
 		}
 	}
 	if err == nil && push && pushURL != fetchURL {
@@ -102,7 +130,7 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	if err != nil {
 		return refuseTransfer(output, err)
 	}
-	defer maintainCache(ctx, string(m.Git), mirror, diagnostics)
+	defer maintainPinnedCache(ctx, string(m.Git), mirror, diagnostics)
 	// Protocol v0: the ext transport does not pass the client's version.
 	var cmd *relayCommand
 	if push {
@@ -185,6 +213,11 @@ func hookEnvironment(mirror string) (hookUpstream, error) {
 // Reinstall the immutable launch addresses after a cache recreation. A
 // preparation failure leaves no partially configured cache to reuse.
 func (state StateLayout) recoverMirror(ctx context.Context, m LaunchManifest, remote, mirror string) error {
+	pin, err := acquireLock(ctx, mirror+".view.lock", unix.LOCK_EX, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer pin.Close()
 	if err := state.replaceDamagedCache(ctx, string(m.Git), m.checkout(), MirrorCache, remote, ""); err != nil {
 		return err
 	}

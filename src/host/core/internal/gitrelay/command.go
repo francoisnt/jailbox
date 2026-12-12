@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 
 	"golang.org/x/sys/unix"
@@ -50,7 +51,8 @@ func Run(operation string, args []string) error {
 		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0,
 	}
 	want, ok := count[operation]
-	if !ok || len(args) < want || (operation != "git-prepare" && operation != "git-clone" && operation != "git-hidden" && len(args) != want) {
+	if !ok || len(args) < want || (operation != "git-prepare" && operation != "git-clone" &&
+		operation != "git-hidden" && operation != "git-transfer" && len(args) != want) {
 		return errors.New("invalid Git relay operation or arguments")
 	}
 	switch operation {
@@ -93,6 +95,9 @@ func Run(operation string, args []string) error {
 		_, err = fmt.Println(commit)
 		return err
 	case "git-transfer":
+		if len(args) > 4 || len(args) == 4 && (args[1] != forwardproto.CheckRemote || args[2] != "git-receive-pack") {
+			return errors.New("invalid Git check transfer arguments")
+		}
 		// Only the forwarding worker holds the write end. Its death or
 		// disconnect cancels the operation even during forced retirement.
 		unix.CloseOnExec(3)
@@ -106,7 +111,7 @@ func Run(operation string, args []string) error {
 			_, _ = lifetime.Read(unused[:])
 			cancel()
 		}()
-		return Transfer(ctx, args[0], args[1], args[2], os.Stdin, os.Stdout, os.Stderr)
+		return Transfer(ctx, args[0], args[1], args[2], os.Stdin, os.Stdout, os.Stderr, args[3:]...)
 	case "git-proc-receive":
 		return ProcReceive(ctx, os.Stdin, os.Stdout)
 	case "git-quiesce":

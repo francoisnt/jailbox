@@ -10,4 +10,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # jailbox adds SSH and mounts your project at launch; no COPY is needed.
 
 # Install Git 2.54 or newer in this image to reapply advisory file protection
-# after Git operations in the jailbox relay clone.
+# after Git operations and check staged content before commits in the relay clone.

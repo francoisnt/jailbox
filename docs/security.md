@@ -209,18 +209,20 @@ programs that detach can leave host processes running.
 
 With `GIT_RELAY=hold` (default) or `direct` in a Git project, the sandbox works
 in a clone in jailbox state. Host Git never runs in a directory the sandbox can
-write. It runs in the host repository only when you fetch from it, when launch
-creates the clone or a relay copy of a remote, and, with `GIT_RELAY_PROJECT_CONFIG=true`,
-as the working directory of upstream operations. Those transfers never read
-or change the host repository's refs, objects or files.
+write. Launch can read the host history to create the clone and seed relay
+copies. Check and review operations read trusted host refs and objects without
+running programs selected by host Git configuration. With
+`GIT_RELAY_PROJECT_CONFIG=true`, upstream Git uses the host checkout as the
+working directory while transferring objects and refs in its private relay
+copy.
 
 - The sandbox can read everything the host repository held when the clone was
   created, and every host remote's branches through the relay, with no
   separation between remotes.
 - Relayed transfers run on the host with its network access, separately from
   the sandbox's HTTP(S) filtering policy.
-- Sandbox requests select only a fetch or push and a remote the host repository
-  defines. They cannot choose host commands, arguments, repositories, hooks or
+- Sandbox requests select only a fetch or push and either a host-defined
+  remote or the separate `jailbox-check` endpoint. They cannot choose host commands, arguments, repositories, hooks or
   configuration, and are never retried in the sandbox. The relay refuses custom
   `HOST_COMMAND_POLICY` altogether.
 - A stopped relay-only container may resume only after retiring its previous
@@ -247,6 +249,20 @@ or change the host repository's refs, objects or files.
   Code the sandbox writes can run in CI or on your host after you integrate it.
   `direct` lets the sandbox publish under your identity, subject to the
   remote's own permissions and branch protection.
+- Host review and `jailbox-check` trust history in the host repository and
+  the last completed refresh of each relay copy. A check does not contact
+  upstream servers. Relaunch discards copies whose effective addresses change.
+  Unchecked uploads and review refs never establish trusted history.
+- The check remote publishes nothing. It uses a private upload store, separate
+  from the repository serving checked review branches. It can acknowledge
+  a commit from a relay copy or an object previously uploaded for a check or review, by
+  ID. It does not list refs, confirm host-only objects, or offer downloads.
+  Git 2.54 or newer runs this check before a commit. It sees the staged
+  content as it exists when the hook runs. Later project hooks can change
+  it, and `--no-verify` bypasses the hook. Publication checks still apply.
+- Check uploads and inspection have per-operation limits. Unreferenced relay
+  objects become eligible for cleanup after two days. Reachable history
+  remains in use, and these limits do not cap total disk use.
 - With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the
   project can run programs the sandbox planted. Protecting `.git/hooks` and
   `.git/config` with `READONLY_PATHS` mitigates accidents only. Host `.git`

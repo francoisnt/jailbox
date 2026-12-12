@@ -3,6 +3,7 @@ package gitrelay
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
@@ -40,7 +42,28 @@ func TestMain(m *testing.M) {
 				os.Exit(1)
 			}
 		}
-		err = Transfer(ctx, os.Getenv("RELAY_TEST_DIR"), os.Args[2], os.Args[3], os.Stdin, os.Stdout, os.Stderr)
+		var input io.Reader = os.Stdin
+		path := os.Getenv("RELAY_TEST_CHECK_BYTES")
+		counting := path != "" && os.Args[2] == "jailbox-check"
+		counter := &checkTransferCounter{reader: input}
+		if counting {
+			input = counter
+		}
+		start := time.Now()
+		haves := os.Getenv("RELAY_TEST_CHECK_HAVES")
+		err = Transfer(ctx, os.Getenv("RELAY_TEST_DIR"), os.Args[2], os.Args[3], input, os.Stdout, os.Stderr, haves)
+		if counting {
+			file, logErr := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+			if logErr != nil {
+				fmt.Fprintln(os.Stderr, logErr)
+				os.Exit(1)
+			}
+			_, logErr = fmt.Fprintln(file, os.Args[3], counter.bytes, time.Since(start).Microseconds())
+			if closeErr := file.Close(); logErr != nil || closeErr != nil {
+				fmt.Fprintln(os.Stderr, "could not record Git check transfer")
+				os.Exit(1)
+			}
+		}
 		if status, ok := err.(ExitStatus); ok {
 			os.Exit(int(status))
 		}
@@ -52,6 +75,17 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+type checkTransferCounter struct {
+	reader io.Reader
+	bytes  int
+}
+
+func (counter *checkTransferCounter) Read(data []byte) (int, error) {
+	n, err := counter.reader.Read(data)
+	counter.bytes += n
+	return n, err
 }
 
 // fakeSSH replaces ssh on PATH: it runs upload-pack in the disposable clone

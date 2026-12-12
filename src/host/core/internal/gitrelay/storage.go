@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // requireBareRepository establishes the local storage assumptions used by the
@@ -198,11 +200,22 @@ func brokenHistory(ctx context.Context, git, repository string) bool {
 
 // maintainCache runs foreground automatic gc while its operation lock is held.
 // An advisory maintenance failure never changes a completed transfer result.
+func maintainPinnedCache(ctx context.Context, git, repository string, diagnostics io.Writer) {
+	lock, err := openPrivateLock(repository+".view.lock", true)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil {
+		maintainCache(ctx, git, repository, diagnostics)
+	}
+}
+
 func maintainCache(ctx context.Context, git, repository string, diagnostics io.Writer) {
 	if ctx.Err() != nil {
 		return
 	}
-	cmd := gitCommand(ctx, git, repository, "", "-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
+	cmd := gitCommand(ctx, git, repository, "", "-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "-c", "gc.pruneExpire=2.days.ago",
 		"--git-dir="+repository, "gc", "--auto")
 	if err := cmd.Run(); err != nil && ctx.Err() == nil {
 		fmt.Fprintln(diagnostics, "jailbox: Git relay cache maintenance did not complete")

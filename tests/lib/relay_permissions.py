@@ -40,11 +40,11 @@ def exercise_permissions_hooks(fixture):
     case.git("switch", "-qc", "hook-topic")
     change("topic")
     case.git("add", "--", protected)
-    case.git("commit", "-qm", "topic change")
+    case.git("commit", "--no-verify", "-qm", "topic change")
     assert_protected()
     case.sandbox("test", "-f", ".git/project-hook-ran")
     case.sandbox("chmod", "u+w", protected)
-    case.git("commit", "-q", "--amend", "--no-edit")
+    case.git("commit", "--no-verify", "-q", "--amend", "--no-edit")
     assert_protected()
 
     case.git("switch", "-q", "main")
@@ -56,7 +56,7 @@ def exercise_permissions_hooks(fixture):
     case.git("switch", "-qc", "hook-conflict")
     change("opposite")
     case.git("add", "--", protected)
-    case.git("commit", "-qm", "opposite change")
+    case.git("commit", "--no-verify", "-qm", "opposite change")
     merge = case.git("merge", "hook-topic", check=False)
     require(
         merge.returncode == 1 and case.git("ls-files", "--unmerged", "--", protected).stdout,
@@ -65,7 +65,7 @@ def exercise_permissions_hooks(fixture):
     case.sandbox("test", "-w", protected)
     change("resolved")
     case.git("add", "--", protected)
-    case.git("commit", "-qm", "resolve merge")
+    case.git("commit", "--no-verify", "-qm", "resolve merge")
     assert_protected()
 
     case.git("switch", "-qc", "hook-rebase", "main")

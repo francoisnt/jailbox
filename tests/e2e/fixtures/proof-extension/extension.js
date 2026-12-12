@@ -142,7 +142,17 @@ async function validateGit(root, runId) {
         if (!repo) throw new Error('Git extension did not discover the workspace');
         await repo.status();
         const remotes = repo.state.remotes.map(remote => remote.name).sort();
-        if (remotes.join(',') !== 'fork,origin') throw new Error('unexpected Git remotes: ' + remotes);
+        if (remotes.join(',') !== 'fork,jailbox-check,origin') throw new Error('unexpected Git remotes: ' + remotes);
+        const checkBranch = async name => {
+            await repo.push('jailbox-check', name);
+            await repo.status();
+            if (repo.state.HEAD && repo.state.HEAD.upstream) {
+                throw new Error('a plain check push set the editor branch upstream');
+            }
+            if (repo.state.refs.some(ref => ref.remote === 'jailbox-check')) {
+                throw new Error('a check push created an editor tracking ref');
+            }
+        };
         if (mode === 'direct') {
             await repo.createBranch('editor-work', true);
             const file = path.join(root, 'editor-work.txt');
@@ -150,6 +160,7 @@ async function validateGit(root, runId) {
             await repo.add([file]);
             await repo.commit('Editor Git fixture');
             await validateEditorPermissions(root);
+            await checkBranch('editor-work');
             await repo.push('origin', 'editor-work', true);
             await repo.fetch('fork');
             await repo.status();
@@ -160,6 +171,7 @@ async function validateGit(root, runId) {
             await expectRefusal(() => repo.push('fork', 'editor-work'), 'rejected by host remote fork');
         } else if (mode === 'hold') {
             await repo.createBranch('editor-held', true);
+            await checkBranch('editor-held');
             await expectRefusal(() => repo.push('origin', 'editor-held', true), 'GIT_RELAY=hold refuses pushes');
         } else {
             throw new Error('invalid Git fixture mode');

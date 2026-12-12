@@ -6,14 +6,25 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"time"
 )
+
+// RelayURL builds the sandbox's native Git ext transport address.
+func RelayURL(version, remote string) string {
+	escaped := strings.NewReplacer("%", "%%", " ", "% ").Replace(remote)
+	return "ext::" + ContainerHelper + " " + version + " git " + escaped + " %S"
+}
 
 const (
 	Socket           = "/run/jailbox-forward.sock"
 	Project          = "/home/jailbox/project"
 	ContainerHelper  = "/usr/local/lib/jailbox/jailbox-container"
 	RelayRemotesFile = "git-relay-remotes"
+	CheckRemote      = "jailbox-check"
+	CheckRefusal     = "jailbox check refused: "
+	CheckHaveLimit   = 60 // SHA-256 IDs and request metadata fit in DirectoryLimit.
+	CheckTipEnv      = "JAILBOX_CHECK_NEGOTIATION_TIP"
 	Chunk            = 65536
 	DirectoryLimit   = 4096
 	TunnelReady      = "ready\n"
@@ -26,7 +37,8 @@ const (
 // signal by name, independently of stdin. X carries a single status byte or
 // a signal name. F refuses a request; L refuses with permission to run locally.
 // P is a readiness challenge or reply. R replaces D and A for a Git relay
-// transfer: the service name, a NUL byte and the host remote name.
+// transfer: the service name, a NUL byte and the remote name. Check pushes
+// may append a NUL byte and IDs acknowledged in client-side negotiation.
 func Receive(r io.Reader, limit uint32) (byte, []byte, error) {
 	var header [5]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {

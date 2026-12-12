@@ -1,0 +1,254 @@
+package gitrelay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	checkHistoryFile = "jailbox-check-history"
+	checkWaitLimit   = 10 * time.Second
+	checkWorkLimit   = 90 * time.Second
+	checkPackLimit   = 128 << 20
+)
+
+type checkHistory struct {
+	Tips    []string
+	Objects [][]byte
+}
+
+func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, service string, input io.Reader, output, diagnostics io.Writer, haves []string) error {
+	if service == "git-upload-pack" {
+		return state.negotiateCheckTransfer(ctx, m, input, output)
+	}
+	wait, cancelWait := context.WithTimeout(ctx, checkWaitLimit)
+	lock, err := state.CacheLock(wait, IncomingCache, "", nil)
+	cancelWait()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = errors.New("the Git relay is busy; retry the check")
+		}
+		return refuseTransfer(output, err)
+	}
+	defer lock.Close()
+	ctx, cancel := context.WithTimeout(superviseTransfers(ctx, lock), checkWorkLimit)
+	defer cancel()
+	if file, ok := input.(*os.File); ok {
+		stop := context.AfterFunc(ctx, func() { file.Close() })
+		defer stop()
+	}
+	git := string(m.Git)
+	if err := state.ensureCache(ctx, git, m.checkout(), IncomingCache, ""); err != nil {
+		return refuseTransfer(output, err)
+	}
+	incoming, err := state.CachePath(IncomingCache, "")
+	if err != nil {
+		return refuseTransfer(output, err)
+	}
+	mirrors, release, err := state.pinMirrorObjects(ctx, m)
+	if err != nil {
+		return refuseTransfer(output, err)
+	}
+	defer release()
+	defer maintainPinnedCache(ctx, git, incoming, diagnostics)
+	if len(haves) > forwardproto.CheckHaveLimit || slices.ContainsFunc(haves, func(id string) bool {
+		return len(id) != len(m.Commit) || !validObjectID(id)
+	}) {
+		return refuseTransfer(output, errors.New("invalid Git check negotiation IDs"))
+	}
+	common, err := checkHaves(ctx, git, incoming, mirrors, haves)
+	if err != nil {
+		return refuseTransfer(output, err)
+	}
+
+	tips, objects, err := trustedReviewHistory(ctx, git, string(m.Project), string(m.Review), mirrors)
+	if err != nil {
+		return refuseTransfer(output, err)
+	}
+	data, err := json.Marshal(checkHistory{Tips: tips, Objects: toBytes(objects)})
+	if err != nil {
+		return refuseTransfer(output, err)
+	}
+	if err := writePrivateFile(incoming, checkHistoryFile, data, 0600); err != nil {
+		return refuseTransfer(output, err)
+	}
+	defer func() {
+		if err := os.Remove(filepath.Join(incoming, checkHistoryFile)); err != nil && !os.IsNotExist(err) {
+			fmt.Fprintln(diagnostics, "jailbox: could not remove the private Git check history record")
+		}
+	}()
+
+	var remoteTips, remoteObjects []string
+	for _, mirror := range mirrors {
+		remoteTips = append(remoteTips, mirror.View.Tips...)
+		remoteObjects = append(remoteObjects, mirror.objectDirectory())
+	}
+	remoteTips = append(remoteTips, common...)
+	slices.Sort(remoteTips)
+	remoteTips = slices.Compact(remoteTips)
+	// Incoming's review branches must never appear in the receive-pack
+	// advertisement. Use an empty ref store over incoming's object store.
+	receiver, err := os.MkdirTemp(state.root, ".check-receiver-")
+	if err != nil {
+		return refuseTransfer(output, errors.New("could not create a private Git check receiver"))
+	}
+	defer func() {
+		if err := os.RemoveAll(receiver); err != nil {
+			fmt.Fprintln(diagnostics, "jailbox: could not remove the temporary Git check receiver")
+		}
+	}()
+	if err := gitCommand(ctx, git, receiver, "", "init", "--bare", "--template=", "--object-format="+gitObjectFormat(len(m.Commit))).Run(); err != nil {
+		return refuseTransfer(output, errors.New("could not prepare the Git check receiver"))
+	}
+	cmd := gitCommand(withObjectDirectories(ctx, remoteObjects), git, receiver, "",
+		"-c", "core.hooksPath="+state.hooksPath(), "-c", "core.alternateRefsCommand=:",
+		"-c", "receive.procReceiveRefs=refs/", "-c", "receive.advertisePushOptions=false", "-c", "receive.autogc=false",
+		// Loose-object unpacking skips objects already in an alternate.
+		// Keep the received pack in incoming so a resent object stays there.
+		"-c", "receive.unpackLimit=0",
+		"-c", fmt.Sprintf("receive.maxInputSize=%d", checkPackLimit), "receive-pack", receiver)
+	cmd.Env = append(cmd.Env, relayDirVariable+"="+state.root, relayRemoteVariable+"="+forwardproto.CheckRemote,
+		"GIT_OBJECT_DIRECTORY="+filepath.Join(incoming, "objects"))
+	cmd.Stdin = io.LimitReader(input, checkPackLimit+(1<<20))
+	cmd.Stdout, cmd.Stderr = &checkAdvertisement{output: output, tips: remoteTips}, io.Discard
+	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			fmt.Fprintln(diagnostics, "jailbox: the Git check exceeded its time limit")
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 0 {
+			return ExitStatus(exit.ExitCode())
+		}
+		return ExitStatus(1)
+	}
+	return nil
+}
+
+func (state StateLayout) negotiateCheckTransfer(ctx context.Context, m LaunchManifest, input io.Reader, output io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, checkWorkLimit)
+	defer cancel()
+	if file, ok := input.(*os.File); ok {
+		stop := context.AfterFunc(ctx, func() { file.Close() })
+		defer stop()
+	}
+	incoming, err := state.CachePath(IncomingCache, "")
+	if err != nil {
+		return refuseTransfer(output, err)
+	}
+	// Git opens receive-pack before it negotiates. Negotiation only reads
+	// objects, so pin their storage against GC and replacement without
+	// taking the review lock held by that receive-pack.
+	wait, cancelWait := context.WithTimeout(ctx, checkWaitLimit)
+	lock, err := acquireLock(wait, incoming+".view.lock", unix.LOCK_SH, nil, nil)
+	cancelWait()
+	if err != nil {
+		return refuseTransfer(output, errors.New("the Git relay is busy; retry the check"))
+	}
+	defer lock.Close()
+	if err := requireBareRepository(ctx, string(m.Git), incoming); err != nil {
+		return refuseTransfer(output, err)
+	}
+	mirrors, release, err := state.pinMirrorObjects(ctx, m)
+	if err != nil {
+		return refuseTransfer(output, err)
+	}
+	defer release()
+	return negotiateCheck(ctx, string(m.Git), incoming, len(m.Commit), mirrors, input, output)
+}
+
+// Receive-pack advertises no real refs. Its initial flush ends the
+// advertisement, where a .have can identify a public commit without
+// creating a ref. Never use alternate-repository refs for this.
+type checkAdvertisement struct {
+	output io.Writer
+	tips   []string
+	prefix bytes.Buffer
+	done   bool
+}
+
+func (ad *checkAdvertisement) Write(data []byte) (int, error) {
+	if ad.done {
+		return ad.output.Write(data)
+	}
+	ad.prefix.Write(data)
+	prefix := ad.prefix.Bytes()
+	// The check should have only the capability pseudo-ref and a flush.
+	reader := bytes.NewReader(prefix)
+	line, flush, err := (pktReader{reader}).read()
+	_, capabilities, empty := strings.Cut(line, " capabilities^{}\x00")
+	if err == nil && !flush && empty {
+		_, flush, err = (pktReader{reader}).read()
+		if err == nil && flush {
+			beforeFlush := len(prefix) - reader.Len() - 4
+			if len(ad.tips) == 0 {
+				if _, err := ad.output.Write(prefix[:beforeFlush]); err != nil {
+					return 0, err
+				}
+			} else {
+				if err := writePacket(ad.output, ad.tips[0]+" .have\x00"+capabilities); err != nil {
+					return 0, err
+				}
+				for _, tip := range ad.tips[1:] {
+					if err := writePacket(ad.output, tip+" .have"); err != nil {
+						return 0, err
+					}
+				}
+			}
+			if _, err := ad.output.Write(prefix[beforeFlush:]); err != nil {
+				return 0, err
+			}
+			ad.prefix = bytes.Buffer{}
+			ad.done = true
+			return len(data), nil
+		}
+	}
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		return len(data), nil
+	}
+	return 0, errors.New("invalid Git check advertisement")
+}
+
+func checkPushedHistory(ctx context.Context, state StateLayout, m LaunchManifest, commands []pushCommand) []string {
+	results := make([]string, len(commands))
+	incoming, err := state.CachePath(IncomingCache, "")
+	var history checkHistory
+	if err == nil {
+		data, readErr := readPrivateFile(filepath.Join(incoming, checkHistoryFile), 8<<20)
+		if readErr != nil || json.Unmarshal(data, &history) != nil {
+			err = errors.New("could not read the Git check's trusted history")
+		}
+	}
+	if err != nil {
+		for i := range results {
+			results[i] = "the relay could not establish trusted history for this check"
+		}
+		return results
+	}
+	ctx = withObjectDirectories(ctx, toStrings(history.Objects))
+	ctx = context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: 16 << 20, commandsLeft: 4096})
+	for i, command := range commands {
+		if zeroID(command.New) {
+			continue
+		}
+		checked, err := CheckHistory(ctx, string(m.Git), incoming, command.New, history.Tips, m.policy(), ReviewFetch)
+		if err != nil {
+			results[i] = "the relay could not check the pushed history"
+		} else if refused := checked.withOutcome(ReviewFetch, historyRefused); len(refused) != 0 {
+			results[i] = forwardproto.CheckRefusal + protectionReason(refused)
+		}
+	}
+	return results
+}

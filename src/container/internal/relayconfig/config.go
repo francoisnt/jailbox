@@ -45,8 +45,7 @@ func validName(name string) bool {
 }
 
 func relayURL(name string) string {
-	escaped := strings.NewReplacer("%", "%%", " ", "% ").Replace(name)
-	return "ext::" + forwardproto.ContainerHelper + " " + buildversion.Version + " git " + escaped + " %S"
+	return forwardproto.RelayURL(buildversion.Version, name)
 }
 
 // Stage edits with native Git, then publish the complete config at once.
@@ -71,8 +70,13 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 		if !validName(name) || desired[name] {
 			return errors.New("invalid or duplicate relay remote name")
 		}
+		if name == forwardproto.CheckRemote {
+			return checkRemoteCollision()
+		}
 		desired[name] = true
 	}
+	names = append(append([]string(nil), names...), forwardproto.CheckRemote)
+	desired[forwardproto.CheckRemote] = true
 	file, err := os.CreateTemp(dir, ".jailbox-config-")
 	if err != nil {
 		return fmt.Errorf("could not prepare writable sandbox .git/config: %w", err)
@@ -102,14 +106,19 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 		}
 		return nil
 	}
-	keys, err := run("--null", "--name-only", "--list")
+	settings, err := run("--null", "--list")
 	if err != nil {
 		return errors.New("could not parse sandbox .git/config")
 	}
 	sections := make(map[string]bool)
 	hasMarker := false
-	localKeys := strings.Split(string(keys), "\x00")
-	for _, key := range localKeys {
+	var localKeys, localCheck []string
+	for entry := range strings.SplitSeq(strings.TrimSuffix(string(settings), "\x00"), "\x00") {
+		key, _, _ := strings.Cut(entry, "\n")
+		localKeys = append(localKeys, key)
+		if strings.HasPrefix(key, checkRemotePrefix) {
+			localCheck = append(localCheck, entry)
+		}
 		if key == managedKey {
 			hasMarker = true
 		}
@@ -119,6 +128,7 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 			}
 		}
 	}
+	checkManaged := false
 	if hasMarker {
 		old, err := run("--null", "--get-all", managedKey)
 		if err != nil {
@@ -128,6 +138,7 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 			if !validName(name) {
 				return errors.New("invalid previous sandbox relay remote name")
 			}
+			checkManaged = checkManaged || name == forwardproto.CheckRemote
 			if !desired[name] && sections[name] {
 				if err := edit("--remove-section", "remote."+name); err != nil {
 					return err
@@ -139,6 +150,34 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 			return err
 		}
 	}
+	currentGit := func(args ...string) ([]byte, error) {
+		cmd := imagegit.Command(git, args...)
+		cmd.Dir = project
+		return cmd.Output()
+	}
+	if len(localCheck) != 0 {
+		if !checkManaged || !isManagedCheckRemote(localCheck) {
+			return checkRemoteCollision()
+		}
+		effective, err := effectiveCheckSettings(currentGit)
+		if err != nil {
+			return err
+		}
+		if !isManagedCheckRemote(effective) {
+			return checkRemoteCollision()
+		}
+	} else {
+		// Includes and user configuration can also define a sandbox remote.
+		effective, err := currentGit("remote")
+		if err != nil {
+			return fmt.Errorf("could not list effective sandbox Git remotes: %w", err)
+		}
+		for _, name := range strings.Split(string(effective), "\n") {
+			if name == forwardproto.CheckRemote {
+				return checkRemoteCollision()
+			}
+		}
+	}
 	for _, name := range names {
 		// Host-managed names are authoritative. Remove their old section,
 		// including stale push URLs, without removing refs or branch tracking.
@@ -147,20 +186,28 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 				return err
 			}
 		}
-		for _, pair := range [][2]string{
-			{"remote." + name + ".url", relayURL(name)},
-			{"remote." + name + ".fetch", "+refs/heads/*:refs/remotes/" + name + "/*"},
-			{managedKey, name},
-		} {
+		var remoteSettings [][2]string
+		if name == forwardproto.CheckRemote {
+			remoteSettings = checkRemoteSettings(relayURL(name))
+		} else {
+			remoteSettings = [][2]string{
+				{"remote." + name + ".url", relayURL(name)},
+				{"remote." + name + ".fetch", "+refs/heads/*:refs/remotes/" + name + "/*"},
+			}
+		}
+		for _, pair := range remoteSettings {
 			if err := edit("--add", pair[0], pair[1]); err != nil {
 				return err
 			}
+		}
+		if err := edit("--add", managedKey, name); err != nil {
+			return err
 		}
 	}
 	if err := edit("--replace-all", "protocol.ext.allow", "always"); err != nil {
 		return err
 	}
-	if err := syncPermissionsHook(git, project, names, localKeys, run, edit, diagnostics); err != nil {
+	if err := syncHooks(git, project, names, localKeys, run, edit, diagnostics); err != nil {
 		return err
 	}
 	if err := os.Chmod(staged, info.Mode().Perm()); err != nil {
@@ -178,5 +225,11 @@ func syncConfig(git, project string, names []string, diagnostics io.Writer) (err
 	if err := os.Rename(staged, config); err != nil {
 		return fmt.Errorf("could not publish writable sandbox .git/config: %w", err)
 	}
-	return nil
+	// New remote URLs can activate includes. Resolve the check destination
+	// in the real repository before launch makes the sandbox available.
+	return verifyCheckRemote(currentGit)
+}
+
+func checkRemoteCollision() error {
+	return errors.New("a sandbox Git remote already uses " + forwardproto.CheckRemote + "; rename it and retry")
 }

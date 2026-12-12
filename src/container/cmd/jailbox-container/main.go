@@ -58,6 +58,11 @@ exec -- "$@"`
 		}
 	case "git":
 		os.Exit(forwardclient.Relay(args[2:]))
+	case "check-commit":
+		if err := relayconfig.CheckCommit(os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
 	case "reconcile-permissions":
 		if err := projectpermissions.Run(os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "Warning: could not reconcile sandbox project file permissions:", err)

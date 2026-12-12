@@ -102,6 +102,9 @@ func (r relayFixture) relaunch(mode Mode, projectConfig bool, allow PushAllow) {
 		r.sandbox(clone, "config", "remote."+remote+".url", "ext::"+extArgument(self)+" relay-transfer "+extArgument(remote)+" %S")
 		r.sandbox(clone, "config", "remote."+remote+".fetch", "+refs/heads/*:refs/remotes/"+remote+"/*")
 	}
+	r.sandbox(clone, "config", "remote.jailbox-check.url", "ext::"+extArgument(self)+" relay-transfer jailbox-check %S")
+	r.sandbox(clone, "config", "remote.jailbox-check.fetch", "+refs/jailbox-none/*:refs/remotes/jailbox-check/*")
+	r.sandbox(clone, "config", "remote.jailbox-check.skipDefaultUpdate", "true")
 }
 
 // sandbox runs Git as the sandbox would, in the clone.
@@ -607,11 +610,11 @@ func TestReviewHistoryAfterHostAdvance(t *testing.T) {
 	f.write(f.project, "tracked", "new host work")
 	f.run(f.project, "add", "tracked")
 	f.commit(f.project)
-	history, err := hostHistory(ctx, f.git, f.project, incoming, "jailbox")
+	history, objects, err := trustedReviewHistory(ctx, f.git, f.project, "jailbox", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	comparisons, err := CheckHistory(ctx, f.git, incoming, previous, history, pathpolicy.PathPolicy{
+	comparisons, err := CheckHistory(withObjectDirectories(ctx, objects), f.git, incoming, previous, history, pathpolicy.PathPolicy{
 		RootWritable: true, ReadOnly: []string{"protected"},
 	}, ReviewFetch)
 	if err != nil || len(comparisons) != 0 {

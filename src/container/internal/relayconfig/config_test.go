@@ -8,18 +8,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
 func fixture(t *testing.T) (string, string, string) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	project := t.TempDir()
 	dir := filepath.Join(project, ".git")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
+	if output, err := exec.Command(git, "-C", project, "init", "--quiet", "--template=").CombinedOutput(); err != nil {
+		t.Fatalf("initialize sandbox Git: %v: %s", err, output)
 	}
 	config := filepath.Join(dir, "config")
 	text := `[core]
@@ -43,6 +47,157 @@ func fixture(t *testing.T) (string, string, string) {
 	return git, project, config
 }
 
+func TestCheckRemoteCollisionPreservesConfig(t *testing.T) {
+	git, project, config := fixture(t)
+	sandboxGit(t, git, project, "remote", "add", "jailbox-check", "private.git")
+	assertCheckRemoteCollisionPreservesConfig(t, git, project, config)
+}
+
+func TestChangedManagedCheckRemotePreservesConfig(t *testing.T) {
+	for _, scenario := range []struct {
+		name string
+		edit func(t *testing.T, git, project, config string)
+	}{
+		{"removed and recreated", func(t *testing.T, git, project, config string) {
+			sandboxGit(t, git, project, "remote", "remove", "jailbox-check")
+			sandboxGit(t, git, project, "remote", "add", "jailbox-check", "private.git")
+		}},
+		{"unexpected local key", func(t *testing.T, git, project, config string) {
+			sandboxGit(t, git, project, "config", "--add", "remote.jailbox-check.push", "HEAD:refs/heads/main")
+		}},
+		{"relative include adds push URL", func(t *testing.T, git, project, config string) {
+			writeGitFixture(t, filepath.Join(filepath.Dir(config), "unrelated-config"),
+				"[remote \"jailbox-check\"]\n\tpushurl = "+relayURL("origin")+"\n")
+		}},
+		{"outgoing URL activates an include", func(t *testing.T, git, project, config string) {
+			sandboxGit(t, git, project, "config", "remote.origin.url", "old-origin")
+			sandboxGit(t, git, project, "config", "--add",
+				"includeIf.hasconfig:remote.*.url:old-origin.path", "old-origin-config")
+			writeGitFixture(t, filepath.Join(filepath.Dir(config), "old-origin-config"),
+				"[remote \"jailbox-check\"]\n\tpushurl = "+relayURL("origin")+"\n")
+		}},
+		{"worktree include adds push URL", func(t *testing.T, git, project, config string) {
+			sandboxGit(t, git, project, "config", "--local", "extensions.worktreeConfig", "true")
+			sandboxGit(t, git, project, "config", "--worktree", "include.path", "worktree-config")
+			writeGitFixture(t, filepath.Join(filepath.Dir(config), "worktree-config"),
+				"[remote \"jailbox-check\"]\n\tpushurl = "+relayURL("origin")+"\n")
+		}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			git, project, config := fixture(t)
+			if err := syncConfig(git, project, []string{"origin"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			scenario.edit(t, git, project, config)
+			assertCheckRemoteCollisionPreservesConfig(t, git, project, config)
+		})
+	}
+}
+
+func TestCheckRemoteRejectsPushURLActivatedByPublication(t *testing.T) {
+	git, project, config := fixture(t)
+	if err := syncConfig(git, project, []string{"origin"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	sandboxGit(t, git, project, "config", "--add",
+		"includeIf.hasconfig:remote.*.url:"+relayURL("future")+".path", "future-config")
+	included := filepath.Join(filepath.Dir(config), "future-config")
+	writeGitFixture(t, included, "[remote \"jailbox-check\"]\n\tpushurl = "+relayURL("origin")+"\n")
+	assertCheckRemotePushURL(t, git, project, relayURL("jailbox-check"))
+
+	names := []string{"origin", "future"}
+	if err := syncConfig(git, project, names, io.Discard); err == nil || !strings.Contains(err.Error(), "jailbox-check; rename it") {
+		t.Fatalf("push URL from a newly active include returned %v", err)
+	}
+	// The new relay URL is installed and Git applies the conditional include.
+	assertCheckRemotePushURL(t, git, project, relayURL("origin"))
+	if err := os.Remove(included); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncConfig(git, project, names, io.Discard); err != nil {
+		t.Fatalf("retry after removing push URL: %v", err)
+	}
+	assertCheckRemotePushURL(t, git, project, relayURL("jailbox-check"))
+}
+
+func TestCheckRemoteRejectsEffectivePushURLRewrite(t *testing.T) {
+	for _, rewrite := range []string{"insteadOf", "pushInsteadOf"} {
+		t.Run(rewrite, func(t *testing.T) {
+			git, project, _ := fixture(t)
+			writeGitFixture(t, filepath.Join(os.Getenv("HOME"), ".gitconfig"), "[include]\n\tpath = included\n")
+			included := filepath.Join(os.Getenv("HOME"), "included")
+			writeGitFixture(t, included,
+				"[url \""+relayURL("origin")+"\"]\n\t"+rewrite+" = "+relayURL("jailbox-check")+"\n")
+			names := []string{"origin"}
+			if err := syncConfig(git, project, names, io.Discard); err == nil || !strings.Contains(err.Error(), "does not push to the check endpoint") {
+				t.Fatalf("rewrite returned %v", err)
+			}
+			assertCheckRemotePushURL(t, git, project, relayURL("origin"))
+			if err := os.Remove(included); err != nil {
+				t.Fatal(err)
+			}
+			if err := syncConfig(git, project, names, io.Discard); err != nil {
+				t.Fatalf("retry after removing rewrite: %v", err)
+			}
+			assertCheckRemotePushURL(t, git, project, relayURL("jailbox-check"))
+		})
+	}
+}
+
+func TestManagedCheckRemoteUpdatesOldHelperVersion(t *testing.T) {
+	git, project, _ := fixture(t)
+	if err := syncConfig(git, project, []string{"origin"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	oldURL := forwardproto.RelayURL("1.2.3", forwardproto.CheckRemote)
+	sandboxGit(t, git, project, "config", "remote.jailbox-check.url", oldURL)
+	if err := syncConfig(git, project, []string{"origin"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	assertCheckRemotePushURL(t, git, project, relayURL("jailbox-check"))
+}
+
+func assertCheckRemotePushURL(t *testing.T, git, project, want string) {
+	t.Helper()
+	url := sandboxGit(t, git, project, "remote", "get-url", "--push", "--all", "jailbox-check")
+	if url != want+"\n" {
+		t.Fatalf("check push URL = %q, want %q", url, want)
+	}
+}
+
+func sandboxGit(t *testing.T, git, project string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(git, append([]string{"-C", project}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %s (%v)", args, out, err)
+	}
+	return string(out)
+}
+
+func writeGitFixture(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertCheckRemoteCollisionPreservesConfig(t *testing.T, git, project, config string) {
+	t.Helper()
+	before, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = syncConfig(git, project, []string{"origin"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "jailbox-check; rename it") {
+		t.Fatalf("collision returned %v", err)
+	}
+	after, err := os.ReadFile(config)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("collision modified the sandbox Git configuration")
+	}
+}
+
 func TestSynchronizeLocalRemotes(t *testing.T) {
 	git, project, config := fixture(t)
 	read := func(key string) string {
@@ -61,18 +216,21 @@ func TestSynchronizeLocalRemotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]string{
-		"remote.origin.url":         relayURL("origin"),
-		"remote.origin.fetch":       "+refs/heads/*:refs/remotes/origin/*",
-		"remote.origin.pushurl":     "",
-		"remote.fork.team.url":      relayURL("fork.team"),
-		"remote.percent%remote.url": relayURL("percent%remote"),
-		"protocol.ext.allow":        "always",
-		"branch.main.remote":        "origin",
-		"branch.main.merge":         "refs/heads/main",
-		"core.hooksPath":            "custom-hooks",
-		"remote.personal.url":       "/private/personal.git",
-		"include.path":              "unrelated-config",
-		managedKey:                  "origin\nfork.team\npercent%remote",
+		"remote.origin.url":                 relayURL("origin"),
+		"remote.origin.fetch":               "+refs/heads/*:refs/remotes/origin/*",
+		"remote.origin.pushurl":             "",
+		"remote.fork.team.url":              relayURL("fork.team"),
+		"remote.percent%remote.url":         relayURL("percent%remote"),
+		"protocol.ext.allow":                "always",
+		"branch.main.remote":                "origin",
+		"branch.main.merge":                 "refs/heads/main",
+		"core.hooksPath":                    "custom-hooks",
+		"remote.personal.url":               "/private/personal.git",
+		"include.path":                      "unrelated-config",
+		"remote.jailbox-check.url":          relayURL("jailbox-check"),
+		"remote.jailbox-check.fetch":        "+refs/jailbox-none/*:refs/remotes/jailbox-check/*",
+		"remote.jailbox-check.skipfetchall": "true",
+		managedKey:                          "origin\nfork.team\npercent%remote\njailbox-check",
 	} {
 		if got := read(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -94,7 +252,7 @@ func TestSynchronizeLocalRemotes(t *testing.T) {
 		"remote.percent%remote.url": "",
 		"remote.personal.url":       "/private/personal.git",
 		"branch.main.remote":        "origin",
-		managedKey:                  "origin\nreplacement",
+		managedKey:                  "origin\nreplacement\njailbox-check",
 	} {
 		if got := read(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -103,7 +261,7 @@ func TestSynchronizeLocalRemotes(t *testing.T) {
 	if err := syncConfig(git, project, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if read("remote.origin.url") != "" || read(managedKey) != "" || read("remote.personal.url") != "/private/personal.git" {
+	if read("remote.origin.url") != "" || read(managedKey) != "jailbox-check" || read("remote.personal.url") != "/private/personal.git" {
 		t.Fatal("removing all host remotes must preserve unrelated remotes")
 	}
 }
@@ -133,9 +291,9 @@ func TestFailedSynchronizationPreservesConfig(t *testing.T) {
 }
 
 func TestPermissionsHookKeepsProjectHooks(t *testing.T) {
+	permissionsCommandKey := permissionsHook + ".command"
+	permissionsCommand := configuredHooks[0].commandLine
 	git, project, config := fixture(t)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if out, err := exec.Command(git, "-c", "init.templateDir=", "init", "-q", project).CombinedOutput(); err != nil {
 		t.Fatalf("initialize checkout for effective config lookup: %s %v", out, err)
 	}
@@ -146,7 +304,7 @@ if [ "$1" = --version ]; then
 	printf 'git version %s\n' "$RELAYCONFIG_TEST_VERSION"
 elif [ "$1" = config ] && [ "$2" = --file ] && [ "$4" = --no-includes ]; then
 	exec "$RELAYCONFIG_TEST_GIT" "$@"
-elif [ "$1 $2 $3 $4 $5" = 'config --includes --null --get-all hook.jailbox-path-permissions.command' ]; then
+elif [ "$1" = remote ] || [ "$1 $2 $3" = 'config --includes --null' ]; then
 	exec "$RELAYCONFIG_TEST_GIT" "$@"
 else
 	exit 2
@@ -187,6 +345,14 @@ fi
 		}
 		if read(permissionsHook+".command") != wantCommand || read(permissionsHook+".event") != wantEvents {
 			t.Fatalf("unexpected managed hook configuration for Git %s", version)
+		}
+		checkHook := configuredHooks[1]
+		wantCheck, wantCheckEvent := "", ""
+		if version == "2.54.0" {
+			wantCheck, wantCheckEvent = checkHook.commandLine(), "pre-commit"
+		}
+		if read(checkHook.section+".command") != wantCheck || read(checkHook.section+".event") != wantCheckEvent {
+			t.Fatalf("unexpected commit check configuration for Git %s", version)
 		}
 		if read("hook.lint.command") != "project-hook" ||
 			read("hook.lint.event") != "post-commit" || read("core.hooksPath") != "custom-hooks" {

@@ -40,6 +40,9 @@ func hostRemotes(ctx context.Context, git, root string, diagnostics io.Writer) (
 		if name == "" {
 			continue
 		}
+		if name == forwardproto.CheckRemote {
+			return nil, fmt.Errorf("a host Git remote already uses %s; rename it and retry", name)
+		}
 		urls, err := configValues(ctx, git, root, "remote."+name+".url")
 		if err != nil {
 			return nil, err
@@ -193,7 +196,7 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 		return "", err
 	}
 	defer lock.Close()
-	if err := state.prepareMirrors(ctx, git, *checkout, remotes); err != nil {
+	if err := state.prepareMirrors(ctx, git, *checkout, remotes, settings.ProjectConfig); err != nil {
 		return "", err
 	}
 	for _, kind := range []CacheKind{IncomingCache, ServedCache} {
@@ -246,7 +249,8 @@ func (state StateLayout) ensureCache(ctx context.Context, git string, checkout C
 	return state.ReplaceDamagedCache(ctx, git, checkout, kind, remote)
 }
 
-func (state StateLayout) prepareMirrors(ctx context.Context, git string, checkout Checkout, remotes []hostRemote) error {
+func (state StateLayout) prepareMirrors(ctx context.Context, git string, checkout Checkout, remotes []hostRemote, projectConfig bool) error {
+	m := LaunchManifest{Git: []byte(git), Project: []byte(checkout.Root), Commit: checkout.Commit, Addresses: remoteDefinitions(remotes), ProjectConfig: projectConfig}
 	current := make(map[string]bool)
 	for _, remote := range remotes {
 		if err := state.ensureCache(ctx, git, checkout, MirrorCache, remote.name); err != nil {
@@ -260,13 +264,25 @@ func (state StateLayout) prepareMirrors(ctx context.Context, git string, checkou
 		if err := configureMirror(ctx, git, path, remotes); err != nil {
 			return err
 		}
+		view, err := readMirrorView(path)
+		if err != nil {
+			return err
+		}
+		if view != nil {
+			address, err := mirrorAddress(ctx, m, state.hooksPath(), path, remote.name)
+			if err != nil || address != view.Address {
+				if err := state.recoverMirror(ctx, m, remote.name, path); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	entries, err := os.ReadDir(state.root)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		name := strings.TrimSuffix(entry.Name(), ".lock")
+		name := strings.TrimSuffix(strings.TrimSuffix(entry.Name(), ".lock"), ".view")
 		if strings.HasPrefix(name, "mirror-") && !current[name] {
 			if err := os.RemoveAll(filepath.Join(state.root, entry.Name())); err != nil {
 				return fmt.Errorf("could not remove the relay copy of a removed host remote: %w", err)

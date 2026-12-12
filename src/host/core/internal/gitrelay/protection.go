@@ -13,6 +13,26 @@ import (
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
+type checkInspectionKey struct{}
+
+type inspectionBudget struct {
+	outputLeft   int
+	commandsLeft int
+}
+
+type boundedInspection struct {
+	data   bytes.Buffer
+	budget *inspectionBudget
+}
+
+func (buffer *boundedInspection) Write(data []byte) (int, error) {
+	if len(data) > buffer.budget.outputLeft {
+		return 0, errors.New("Git check inspection exceeded its output limit")
+	}
+	buffer.budget.outputLeft -= len(data)
+	return buffer.data.Write(data)
+}
+
 func atOrBelow(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
 }
@@ -116,7 +136,20 @@ func validObjectID(id string) bool {
 func localGit(ctx context.Context, git, repository, input string, args ...string) ([]byte, error) {
 	cmd := gitCommand(ctx, git, repository, "", append([]string{"--no-replace-objects", "--git-dir=" + repository}, args...)...)
 	cmd.Stdin = strings.NewReader(input)
-	output, err := cmd.Output()
+	var output []byte
+	var err error
+	if budget, ok := ctx.Value(checkInspectionKey{}).(*inspectionBudget); ok {
+		if budget.commandsLeft <= 0 {
+			return nil, errors.New("Git check inspection exceeded its command limit")
+		}
+		budget.commandsLeft--
+		buffer := boundedInspection{budget: budget}
+		cmd.Stdout = &buffer
+		err = cmd.Run()
+		output = buffer.data.Bytes()
+	} else {
+		output, err = cmd.Output()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

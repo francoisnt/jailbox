@@ -148,8 +148,8 @@ replace files can write a new file at a protected name. Git can switch
 branches, pull, merge, rebase, and resolve conflicts in the same sandbox.
 Install Git 2.54 or newer in the image to have jailbox reapply permissions
 after checkouts, switches, merges, rewrites, and commits. Jailbox adds
-these hooks to the clone's local Git configuration alongside existing
-hooks. The next launch reapplies the rules after other operations, such
+these hooks and a pre-commit check to the clone's local Git configuration
+alongside existing hooks. The next launch reapplies the rules after other operations, such
 as reset, restore, or stash, and when older Git replaces protected files.
 
 Configured paths can be absent from the host, the clone, or both.
@@ -197,6 +197,13 @@ merge protected versions already in the destination's history. Changes
 across different parents cannot be combined to pass, and all earlier new
 commits still have to pass their own checks. If any comparison cannot be
 completed, the check fails.
+
+The sandbox can check its commits in either relay mode before handoff.
+`git push jailbox-check HEAD` uses the host review decision, including its
+merge rule. A pass covers committed history only and publishes nothing.
+Review and check operations trust the host checkout's existing history
+and the relay's copies of host remotes as last fetched. In `direct`, a
+push to a real remote still applies that destination's own rules and history.
 
 Other relay push rules and upstream permissions still apply. The developer
 can review the reported changes and publish from the host using ordinary Git.

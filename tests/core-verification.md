@@ -131,6 +131,11 @@ HTTPS Git servers with test credentials. Its cases cover:
 - Publication and review policy in direct and hold modes, including
   exact host-reviewed commits and refusal to publish them to another remote;
   ordinary Git operations and restored file permissions.
+- The check remote in hold and direct mode, including empty fetches,
+  check-only pushes, Fedora pre-commit refusals and recovery guidance when
+  a check cannot run. Relay-off projects have neither the remote nor the
+  hook. Host review excludes refused branches and accepts review-required
+  branches.
 - Large-transfer integrity, terminal cancellation and relay-client
   disconnection, with independent host-process termination checks.
 - Remote synchronization, reuse, resume, stop/relaunch, retained clone work,

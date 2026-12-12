@@ -27,7 +27,7 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	}
 	check := func(destination []string, want ...RejectedBranch) {
 		t.Helper()
-		got, err := PublishCheckedBranches(ctx, f.git, f.repo, served, destination, policy, nil)
+		got, err := PublishCheckedBranches(ctx, f.git, f.repo, served, destination, nil, policy, nil)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("checked publication: %#v, %v; want %#v", got, err, want)
 		}
@@ -55,7 +55,7 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	// A failed check cannot publish any refs or even copy candidate objects.
 	newGood := f.commit(map[string]string{"policy": "initial", "notes": "new branch"}, good)
 	f.run("", "update-ref", "refs/heads/new-good", newGood)
-	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{strings.Repeat("f", 40)}, policy, nil); err == nil {
+	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{strings.Repeat("f", 40)}, nil, policy, nil); err == nil {
 		t.Fatal("missing destination history was accepted")
 	}
 	assertTips(map[string]string{"refs/heads/good": good})
@@ -78,14 +78,14 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 	f.run("", "update-ref", "-d", "refs/heads/new-good")
 	check([]string{base, good, newGood})
 	assertTips(map[string]string{})
-	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, f.repo, []string{base}, policy, nil); err == nil {
+	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, f.repo, []string{base}, nil, policy, nil); err == nil {
 		t.Fatal("shared incoming and served storage accepted")
 	}
 	// Even a previously checked served state cannot borrow incoming storage.
 	if err := os.WriteFile(filepath.Join(served, "objects", "info", "alternates"), []byte(filepath.Join(f.repo, "objects")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, policy, nil); err == nil {
+	if _, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, nil, policy, nil); err == nil {
 		t.Fatal("alternate served storage accepted")
 	}
 }
@@ -108,7 +108,7 @@ func TestReviewRequiredBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reported HistoryResult
-	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, policy, func(ref string, comparisons HistoryResult) {
+	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, nil, policy, func(ref string, comparisons HistoryResult) {
 		if ref != "refs/heads/review" {
 			t.Errorf("reported %s", ref)
 		}
@@ -161,7 +161,7 @@ func TestReviewFetchReportsSelectedMergeComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	reported := make(map[string]HistoryResult)
-	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{upstream}, policy, func(ref string, comparisons HistoryResult) {
+	rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{upstream}, nil, policy, func(ref string, comparisons HistoryResult) {
 		reported[ref] = comparisons
 	})
 	wantRejected := []RejectedBranch{{"refs/heads/refused", HistoryResult{

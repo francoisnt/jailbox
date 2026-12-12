@@ -3,6 +3,8 @@ package gitrelay
 import (
 	"errors"
 	"fmt"
+
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
 type Mode string
@@ -41,7 +43,7 @@ func NewAuthorization(mode Mode, hostRemotes []string, review Registration) (Aut
 	}
 	result := Authorization{mode: mode, remotes: make(map[string]bool), review: review}
 	for _, name := range hostRemotes {
-		if name == "" || result.remotes[name] {
+		if name == "" || name == forwardproto.CheckRemote || result.remotes[name] {
 			return Authorization{}, errors.New("invalid host Git remote inventory")
 		}
 		result.remotes[name] = true
@@ -56,6 +58,14 @@ func NewAuthorization(mode Mode, hostRemotes []string, review Registration) (Aut
 func (authorization Authorization) Check(remote, service string) error {
 	if authorization.mode != ModeDirect && authorization.mode != ModeHold {
 		return errors.New("Git relay is disabled")
+	}
+	if remote == forwardproto.CheckRemote {
+		switch service {
+		case "git-upload-pack", "git-receive-pack":
+			return nil
+		default:
+			return errors.New("unsupported Git relay check service")
+		}
 	}
 	if !authorization.remotes[remote] {
 		return errors.New("unknown host Git remote")

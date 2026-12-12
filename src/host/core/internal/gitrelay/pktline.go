@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Git's pkt-line framing: four hexadecimal length digits that include
@@ -17,22 +18,30 @@ type pktReader struct{ r io.Reader }
 // read returns the packet without a trailing newline. flush is true for a
 // flush packet.
 func (p pktReader) read() (line string, flush bool, err error) {
+	line, size, err := p.readFrame()
+	if size == 1 {
+		err = errors.New("invalid Git protocol packet")
+	}
+	return line, size == 0 && err == nil, err
+}
+
+func (p pktReader) readFrame() (string, uint64, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(p.r, header[:]); err != nil {
-		return "", false, err
+		return "", 0, err
 	}
 	size, err := strconv.ParseUint(string(header[:]), 16, 16)
-	if err != nil || size == 1 || size == 2 || size == 3 || size > maxPacket {
-		return "", false, errors.New("invalid Git protocol packet")
+	if err != nil || size == 2 || size == 3 || size > maxPacket {
+		return "", 0, errors.New("invalid Git protocol packet")
 	}
-	if size == 0 {
-		return "", true, nil
+	if size < 2 {
+		return "", size, nil
 	}
 	data := make([]byte, size-4)
 	if _, err := io.ReadFull(p.r, data); err != nil {
-		return "", false, err
+		return "", 0, err
 	}
-	return strings.TrimSuffix(string(data), "\n"), false, nil
+	return strings.TrimSuffix(string(data), "\n"), size, nil
 }
 
 func writePacket(w io.Writer, line string) error {
@@ -57,7 +66,16 @@ func protocolMessage(message string) string {
 		return r
 	}, message)
 	if len(message) > 400 {
-		message = message[:400] + "..."
+		suffix := "..."
+		if reason, ok := strings.CutSuffix(message, protectionRulesReference); ok {
+			message = reason
+			suffix += protectionRulesReference
+		}
+		end := 400 - len(suffix)
+		for !utf8.RuneStart(message[end]) {
+			end--
+		}
+		message = message[:end] + suffix
 	}
 	return message
 }

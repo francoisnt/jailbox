@@ -7,6 +7,8 @@ import (
 	"io"
 	"regexp"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
 const (
@@ -45,7 +47,10 @@ Git relay: %s
 		return err
 	}
 	if relay {
-		if _, err := fmt.Fprint(out, `
+		if _, err := fmt.Fprintf(out, `
+Agents: Before handing off work, run git push %s HEAD.
+A pass covers committed history only. The check publishes nothing.
+
 The relay enforces publication. Local file permissions are advisory: tools
 and file owners can override them, and owners can remove the Git hooks.
 Git rewrites can leave files writable until the next launch. Ignored,
@@ -57,7 +62,7 @@ permissions. Local matching uses literal paths. Publication also checks
 canonical caseless Unicode aliases and changes to ancestors.
 
 Effective local file permissions (ro = owner write cleared, rw = owner write set)
-`); err != nil {
+`, forwardproto.CheckRemote); err != nil {
 			return err
 		}
 	} else if _, err := fmt.Fprint(out, `

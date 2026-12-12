@@ -148,13 +148,19 @@ func Relay(args []string) int {
 		_, err := fmt.Fprintf(os.Stdout, "%04x%s\n", len(line)+5, line)
 		return err
 	}
+	payload := args[1] + "\x00" + args[0]
+	if args[0] == forwardproto.CheckRemote && args[1] == "git-receive-pack" {
+		if haves := checkPushHaves(); haves != "" {
+			payload += "\x00" + haves
+		}
+	}
 	conn, err := net.DialTimeout("unix", forwardproto.Socket, time.Second)
 	if err != nil {
 		refuse([]byte(forwardproto.Unavailable))
 		return 128
 	}
 	request := func(send sender) error {
-		return send('R', []byte(args[1]+"\x00"+args[0]))
+		return send('R', []byte(payload))
 	}
 	status, err := forwardWith(conn, request, func() {}, refuse)
 	if err != nil {

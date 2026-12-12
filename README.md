@@ -208,12 +208,20 @@ Git transfers through the relay use host networking, outside `EGRESS_ALLOW`.
 The relay checks commits new to each destination and excludes unauthorized
 changes to read-only and hidden paths from pushes and host review fetches.
 Merges can carry protected changes already in the destination's history.
+Host review and the sandbox's `jailbox-check` remote trust history from the
+host checkout and from host remotes as last fetched by the relay. That includes
+commits the sandbox placed on those remotes by other means, such as credentials
+it can reach through allowed egress.
 Review-required paths can be edited and committed in the clone, and the host
 developer publishes those changes. Advisory file permissions help prevent
 accidental edits in the clone. The file owner can
 change them, and Git can replace protected files. The relay enforces
 publication independently. Code the sandbox writes can still run in CI or on
-your host after a merge.
+your host after a merge. The check remote accepts uploads for inspection and
+publishes nothing. It can confirm the ID of a commit from a relay copy or an
+object uploaded for a check or review. It serves no objects and reveals no
+host-only history. Per-check limits and cleanup of unreferenced objects
+eligible after two days leave total relay disk use uncapped.
 
 Read the [security guide](docs/security.md) for the full protections, path rules,
 and threat model.

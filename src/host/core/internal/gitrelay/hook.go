@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
@@ -59,7 +60,13 @@ func ProcReceive(ctx context.Context, input io.Reader, output io.Writer) error {
 		}
 		commands = append(commands, pushCommand{RefUpdate: RefUpdate{Old: fields[0], New: fields[1], Ref: fields[2]}})
 	}
-	results := relayPush(ctx, commands, atomic)
+	remote := os.Getenv(relayRemoteVariable)
+	var results []string
+	if remote == forwardproto.CheckRemote {
+		results = relayCheck(ctx, commands, atomic)
+	} else {
+		results = relayPush(ctx, commands, atomic)
+	}
 	for i, command := range commands {
 		line := "ok " + command.Ref
 		if results[i] != "" {
@@ -70,6 +77,35 @@ func ProcReceive(ctx context.Context, input io.Reader, output io.Writer) error {
 		}
 	}
 	return writeFlush(output)
+}
+
+func relayCheck(ctx context.Context, commands []pushCommand, atomic bool) []string {
+	state, err := OpenStateLayout(os.Getenv(relayDirVariable))
+	if err == nil {
+		var m LaunchManifest
+		m, err = state.readManifest()
+		if err == nil {
+			authorization, authErr := m.authorization()
+			if authErr == nil && authorization.Check(forwardproto.CheckRemote, "git-receive-pack") == nil {
+				results := checkPushedHistory(ctx, state, m, commands)
+				if !slices.ContainsFunc(results, func(result string) bool { return result != "" }) {
+					fmt.Fprintln(os.Stderr, "jailbox checks passed for the pushed commits only. Nothing was published. A real push or host review can still refuse these commits.")
+				} else if atomic {
+					for i, result := range results {
+						if result == "" {
+							results[i] = "another update failed the atomic check"
+						}
+					}
+				}
+				return results
+			}
+		}
+	}
+	results := make([]string, len(commands))
+	for i := range results {
+		results[i] = "the Git check is unavailable"
+	}
+	return results
 }
 
 // relayPush returns one refusal reason per command, or "" for accepted refs.
@@ -234,8 +270,10 @@ func protectionReason(refused HistoryResult) string {
 	if total > len(reasons) {
 		reasons = append(reasons, fmt.Sprintf("and %d more protected changes", total-len(reasons)))
 	}
-	return strings.Join(reasons, "; ") + ". See " + pathpolicy.RulesFile + " in the sandbox"
+	return strings.Join(reasons, "; ") + protectionRulesReference
 }
+
+const protectionRulesReference = ". See " + pathpolicy.RulesFile + " in the sandbox"
 
 // destinationTips lists the commits the mirror's refs point at, peeling tags.
 func destinationTips(ctx context.Context, git, repository string) ([]string, error) {
@@ -271,7 +309,7 @@ type pushOutcome struct {
 // a lease on the advertised value; atomicity is never downgraded. Results
 // come from the porcelain per-ref lines, never from Git's error output.
 func (u *upstream) publish(ctx context.Context, commands []pushCommand, atomic bool, network, pushURL string) (map[string]pushOutcome, bool) {
-	target, config, err := u.target(ctx, pushURL)
+	pinned, target, config, err := u.exactTarget(ctx, pushURL)
 	if err != nil {
 		return nil, false
 	}
@@ -292,7 +330,7 @@ func (u *upstream) publish(ctx context.Context, commands []pushCommand, atomic b
 			args = append(args, command.New+":"+command.Ref)
 		}
 	}
-	cmd := u.command(ctx, args...)
+	cmd := pinned.command(ctx, args...)
 	if network != "" {
 		// Do not mutate the reusable configuration slice.
 		cmd.Env = append(slices.DeleteFunc(slices.Clone(cmd.Env), func(entry string) bool {
