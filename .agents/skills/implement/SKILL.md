@@ -70,13 +70,34 @@ again. Never repeat a completed run.
 ## 2. Have the implementer write the code
 
 Write each message directly to `testlog/implement-PLAN/prompt.md`. Run this
-command in the background from the repository root and wait for its exit.
-If needed, add the Codex editor extension's CLI directory to PATH for this
-command.
+command in the background from the repository root. Monitor progress while
+waiting for the process to exit.
+The helper prefers `codex` on PATH, then checks the local and remote
+VSCodium and VS Code extension directories for a matching bundled CLI.
 
 ```bash
 setsid -w python3 .agents/skills/implement/run-implementer.py PLAN run
 ```
+
+### Keep the user informed
+
+Once the turn starts, follow its activity from the same checkout with
+`python3 .agents/skills/implement/run-implementer.py PLAN watch`. The viewer
+shows the latest turn. Times are local observation times. Earlier events
+are marked as replayed. Closing the viewer leaves the implementer running.
+
+The lead posts brief conversational updates at meaningful milestones such
+as implementation progress, review findings and fixes, verification,
+commit and CI results. Explain what changed for the user and flag important
+decisions or failures promptly. Verify claims against the diff or test
+results. A tool call alone establishes only that work was attempted.
+
+During long turns or CI waits, check progress at least every two minutes.
+Use bounded waits so you can report new activity even between milestones.
+If nothing changed, skip the repeated update. Summarize relevant tools and
+outcomes without raw arguments, private messages, output or guessed percentages.
+
+### Turn recovery
 
 The helper moves the prompt into a fresh numbered turn directory and keeps
 the reply, events, diagnostics, PID and original Codex exit status there.

@@ -5,10 +5,13 @@ import argparse
 import fcntl
 import json
 from pathlib import Path
+import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import time
 from uuid import UUID
 
 
@@ -65,14 +68,175 @@ def result(turn):
     return 0
 
 
+def find_codex():
+    installed = shutil.which("codex")
+    if installed:
+        return installed
+
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(machine, machine)
+    for editor in (".vscodium-server", ".vscode-server", ".vscodium", ".vscode"):
+        extensions = Path.home() / editor / "extensions"
+        candidates = []
+        for folder in extensions.glob("openai.chatgpt-*"):
+            match = re.fullmatch(r"openai[.]chatgpt-(\d+[.]\d+[.]\d+)(?:-.*)?", folder.name)
+            if match:
+                candidates.append((tuple(map(int, match[1].split("."))), folder))
+        for _, folder in sorted(candidates, reverse=True):
+            binary = folder / "bin" / f"{system}-{arch}" / "codex"
+            if shutil.which(str(binary)):
+                return str(binary)
+    raise ValueError("Codex CLI unavailable. Install Codex or add its directory to PATH.")
+
+
+def source_path(value):
+    """Only display recognizable project files inside this checkout."""
+    if not isinstance(value, str) or len(value) > 512:
+        return None
+    root = Path.cwd()
+    path = root / value
+    try:
+        relative = path.relative_to(root).as_posix()
+        if relative.startswith("testlog/") or not all(
+            re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", part) for part in relative.split("/")
+        ):
+            return None
+        if path.suffix not in (".sh", ".go", ".py", ".md") and relative not in (
+            "tests/run",
+            "src/jailbox",
+            "Containerfile",
+        ):
+            return None
+        if path.resolve() == path and path.is_file():
+            return relative
+    except (ValueError, OSError, RuntimeError):
+        pass
+    return None
+
+
+def command_label(command):
+    # Show only known operations, never general shell arguments or output.
+    try:
+        tokens = shlex.split(command)
+        if len(tokens) >= 3 and tokens[1] in ("-c", "-lc"):
+            command = tokens[2]
+            tokens = shlex.split(command)
+    except ValueError:
+        return "command"
+    if not tokens or any(c in command for c in ";&|<>\n"):
+        return "command"
+    name = tokens[0].removeprefix("./")
+    if name in ("cat", "head", "tail", "sed") and len(tokens) > 1:
+        path = source_path(tokens[-1])
+        if path:
+            return f"read {path}"
+    if tokens[:3] == ["git", "diff", "--stat"]:
+        return "git diff --stat"
+    operations = {
+        "git": ("diff", "status", "log", "show"),
+        "go": ("build", "test", "vet"),
+        "tests/run": ("dev",),
+        "ruff": ("check", "format"),
+    }
+    if name in operations:
+        if len(tokens) > 1 and tokens[1] in operations[name]:
+            return f"{name} {tokens[1]}"
+        return name
+    if name in ("rg", "grep", "find"):
+        return f"search ({name})"
+    if name in ("python3", "shellcheck", "ls", "head", "tail", "cat", "sed", "wc"):
+        return name
+    return "command"
+
+
+def activity(line):
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(event, dict):
+        return None
+    item = event.get("item")
+    phase = event.get("type")
+    if not isinstance(item, dict) or phase not in ("item.started", "item.completed"):
+        return None
+    kind = item.get("type")
+    if kind == "command_execution":
+        label = command_label(str(item.get("command", "")))
+    elif kind == "file_change":
+        label = "file edit"
+        changes = item.get("changes")
+        if isinstance(changes, list) and changes:
+            paths = [source_path(c.get("path")) for c in changes if isinstance(c, dict)]
+            visible = [path for path in paths if path]
+            if visible:
+                label += " " + ", ".join(visible[:3])
+            remaining = len(changes) - min(3, len(visible))
+            if remaining:
+                label += f" (+{remaining})"
+    elif kind == "mcp_tool_call":
+        label = "MCP tool"
+    elif kind == "web_search":
+        label = "web search"
+    elif kind == "agent_message" and phase == "item.completed":
+        return "Implementer sent an update"
+    else:
+        return None
+    if phase == "item.started":
+        return f"Started {label}"
+    failed = item.get("status") == "failed" or item.get("exit_code") not in (None, 0)
+    if failed:
+        return f"Failed {label}"
+    if (
+        label in ("tests/run dev", "go test", "ruff check", "shellcheck")
+        and item.get("exit_code") == 0
+    ):
+        return f"Passed {label}"
+    return f"Finished {label}"
+
+
+def latest(run):
+    return max((int(p.name[5:]) for p in run.glob("turn-[0-9]*")), default=0)
+
+
+def watch(run):
+    # Read the log independently so disconnecting never breaks Codex's stdout.
+    number = latest(run)
+    if not number:
+        raise ValueError("No turn started")
+    turn = run / f"turn-{number}"
+    print(f"Watching {turn}", flush=True)
+    with (run / "lock").open("rb") as lock, (turn / "events.jsonl").open("rb") as events:
+        replay = events.seek(0, 2)
+        events.seek(0)
+        pending = b""
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                done = True
+            except BlockingIOError:
+                done = latest(run) != number
+            for chunk in events:
+                replay -= len(chunk)
+                pending += chunk
+                if pending.endswith(b"\n"):
+                    message = activity(pending)
+                    if message:
+                        stamp = "replayed" if replay >= 0 else time.strftime("%H:%M:%S")
+                        print(f"{stamp}  {message}", flush=True)
+                    pending = b""
+            if done:
+                return result(turn)
+            time.sleep(0.5)
+
+
 def execute(run, turn, number, lock):
     model = (run / "model").read_text().strip()
     if not model or len(model.split()) != 1:
         raise ValueError("Missing or invalid saved model")
-    codex = shutil.which("codex")
-    if not codex:
-        raise ValueError("Codex CLI missing from PATH. Add its directory and retry.")
-    args = [codex, "exec"]
+    args = [find_codex(), "exec"]
     thread = first_thread(run, number)
     if thread:
         args.extend(["resume", thread])
@@ -120,7 +284,7 @@ def execute(run, turn, number, lock):
 def main():
     parser = Parser(description=__doc__)
     parser.add_argument("plan")
-    parser.add_argument("action", choices=["init", "run", "status"])
+    parser.add_argument("action", choices=["init", "run", "status", "watch"])
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", args.plan):
         parser.error("expected a numeric plan such as 10.9.2")
@@ -129,6 +293,9 @@ def main():
         initialize(run)
         return 0
 
+    if args.action == "watch":
+        return watch(run)
+
     with (run / "lock").open("a") as lock:
         try:
             mode = fcntl.LOCK_SH if args.action == "status" else fcntl.LOCK_EX
@@ -136,7 +303,7 @@ def main():
         except BlockingIOError:
             print(f"{run} has a live turn. Wait before continuing.")
             return 2
-        last = max((int(p.name[5:]) for p in run.glob("turn-[0-9]*")), default=0)
+        last = latest(run)
         if args.action == "status":
             if not last:
                 raise ValueError("No turn started")
@@ -149,5 +316,7 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
     except (OSError, ValueError) as error:
         sys.exit(str(error))

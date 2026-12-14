@@ -4,6 +4,8 @@
 import fcntl
 import json
 import os
+import platform
+import selectors
 from pathlib import Path
 import shutil
 import subprocess
@@ -24,7 +26,8 @@ class Turns(unittest.TestCase):
         codex = self.root / "codex"
         shutil.copyfile(ROOT / "tests/fixtures/implementer.py", codex)
         codex.chmod(0o700)
-        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}")
+        (self.root / "python3").symlink_to(sys.executable)
+        self.env = dict(os.environ, HOME=str(self.root), PATH=str(self.root))
         self.cmd = [sys.executable, HELPER, "1.2"]
         self.run_dir = self.root / "testlog/implement-1.2"
         self.prompt = self.run_dir / "prompt.md"
@@ -67,6 +70,138 @@ class Turns(unittest.TestCase):
         self.assertEqual(self.prompt.read_text(), "start")
         self.env["PATH"] = path
         self.call("run")
+
+    def test_extension_fallback_and_path_priority(self):
+        machine = platform.machine().lower()
+        arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(machine, machine)
+        target = f"{platform.system().lower()}-{arch}"
+        cli = self.root / "codex"
+        for editor in (".vscode", ".vscodium-server"):
+            with self.subTest(editor=editor):
+                extensions = self.root / editor / "extensions"
+                old = extensions / "openai.chatgpt-1.9.0/bin" / target / "codex"
+                new = extensions / "openai.chatgpt-1.10.0-linux-x64/bin" / target / "codex"
+                for binary in (old, new):
+                    binary.parent.mkdir(parents=True)
+                    binary.write_text("#!/missing-interpreter\n")
+                    binary.chmod(0o700)
+                self.prompt.write_text("prefer PATH")
+                self.call("run")
+                cli.replace(new)
+                self.prompt.write_text("use newest extension")
+                self.call("run")
+                new.replace(cli)
+                shutil.rmtree(extensions)
+
+    def test_watch_does_not_disclose_event_contents(self):
+        self.prompt.write_text("activity")
+        self.call("run")
+        output = self.call("watch")
+        for label in (
+            b"Started git diff",
+            b"Finished file edit",
+            b"Failed command",
+            b"Started MCP tool",
+            b"Implementer sent an update",
+        ):
+            self.assertIn(label, output)
+        self.assertNotIn(b"PRIVATE", output)
+        self.assertIn(b"PRIVATE", (self.first / "events.jsonl").read_bytes())
+
+    def test_replay_shows_safe_paths_and_outcomes(self):
+        self.prompt.write_text("start")
+        self.call("run")
+        source = self.root / "src/example.py"
+        source.parent.mkdir()
+        source.touch()
+        (self.root / "PRIVATE.md").symlink_to(source)
+        (self.root / ".PRIVATE.md").touch()
+        with (self.first / "events.jsonl").open("a") as events:
+
+            def emit(item):
+                print(json.dumps({"type": "item.completed", "item": item}), file=events)
+
+            emit(
+                {
+                    "type": "file_change",
+                    "changes": [
+                        {"path": str(source.resolve())},
+                        {"path": "../PRIVATE.md"},
+                        {"path": ".PRIVATE.md"},
+                        {"path": "PRIVATE.md"},
+                        {"path": "PRIVATE\x1b.md"},
+                        {"path": str(self.first / "prompt.md")},
+                    ],
+                }
+            )
+            for command, code in [
+                ("bash -lc 'cat src/example.py'", 0),
+                ("git diff --stat PRIVATE", 0),
+                ("./tests/run dev PRIVATE", 0),
+                ("go test PRIVATE", 1),
+                ("rg PRIVATE", 0),
+                ("go test || true", 0),
+            ]:
+                emit({"type": "command_execution", "command": command, "exit_code": code})
+        output = self.call("watch")
+        for label in (
+            b"Finished file edit src/example.py",
+            b"Finished read src/example.py",
+            b"Finished git diff --stat",
+            b"Passed tests/run dev",
+            b"Failed go test",
+            b"Finished search (rg)",
+        ):
+            self.assertIn(b"replayed  " + label, output)
+        self.assertNotIn(b"PRIVATE", output)
+        self.assertNotIn(b"prompt.md", output)
+        self.assertNotIn(b"Passed go test", output)
+        self.assertNotIn(str(self.root).encode(), output)
+
+    def test_closing_live_viewer_leaves_worker_running(self):
+        self.prompt.write_text("wait")
+        with subprocess.Popen(
+            [*self.cmd, "run"], cwd=self.root, env=self.env, stdout=subprocess.DEVNULL
+        ) as worker:
+            try:
+                deadline = time.monotonic() + 5
+                while not (self.first / "reply.md").exists():
+                    self.assertIsNone(worker.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                with subprocess.Popen(
+                    [*self.cmd, "watch"],
+                    cwd=self.root,
+                    env=self.env,
+                    stdout=subprocess.PIPE,
+                    bufsize=0,
+                ) as viewer:
+                    try:
+                        with selectors.DefaultSelector() as selector:
+                            selector.register(viewer.stdout, selectors.EVENT_READ)
+
+                            def read_until(label):
+                                output = b""
+                                while label not in output:
+                                    self.assertTrue(selector.select(3))
+                                    chunk = viewer.stdout.read(1024)
+                                    self.assertTrue(chunk)
+                                    output += chunk
+                                return output
+
+                            read_until(b"Started git diff")
+                            item = {"type": "command_execution", "command": "tests/run dev"}
+                            event = {"type": "item.started", "item": item}
+                            with (self.first / "events.jsonl").open("a") as events:
+                                print(json.dumps(event), file=events)
+                            live = read_until(b"Started tests/run dev")
+                            self.assertRegex(live, rb"\d{2}:\d{2}:\d{2}  Started tests/run dev")
+                    finally:
+                        viewer.terminate()
+                self.call("status", 2)
+            finally:
+                (self.root / "release").touch()
+            self.assertEqual(worker.wait(timeout=5), 0)
 
     def test_exec_failure_preserves_attempt_and_allows_retry(self):
         codex = self.root / "codex"
