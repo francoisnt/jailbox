@@ -178,7 +178,8 @@ verify_editor_git_relay() (
     done
     printf '#!/bin/sh\nexit 1\n' > "$log/fork.git/hooks/pre-receive" || return 1
     chmod 755 "$log/fork.git/hooks/pre-receive" || return 1
-    PATH="$JAILBOX_DIR/src:$PATH" editor_public_launch "$project" || return 1
+    # Approve direct pushes to the two fixture remotes for this launch.
+    PATH="$JAILBOX_DIR/src:$PATH" editor_public_launch "$project" <<< yes || return 1
     wait_for_remote_editor_ready "$project" "$ctr" "$EDITOR_TIMEOUT" || return 1
     ssh_config=$(jailbox_ssh_config "$project") || return 1
     clone="$(dirname "$(dirname "$ssh_config")")/git-relay/clone"
