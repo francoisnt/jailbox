@@ -7,13 +7,18 @@ disable-model-invocation: true
 
 # Implement a plan
 
+**Implementer model for new runs:** `gpt-6.3-astra`
+
 The user invokes this with a plan number, written `PLAN` below. Ask for it if
 it is missing.
 
 You are the lead: you review, commit, push and watch CI. A second agent, the
-implementer, writes the code. It is Codex CLI unless the user names another.
-Work without the user until CI is green on the final commit, or a decision is
-truly theirs.
+implementer, writes the code. Run Codex CLI with the run's saved model for
+every implementer turn, including review replies, final acceptance and CI fixes.
+This setting applies only to the implementer. If the model is unavailable,
+pause delegation and report the blocker. Never fall back to another model.
+Judge success by the behavior delivered to the user. Verify the intended
+outcome and protect existing work. Keep the process proportional to the risk.
 
 Invoking this skill authorizes, for this plan only, commits on the working
 branch and ordinary pushes of it. It does not authorize force-pushes, tags, pull
@@ -21,8 +26,10 @@ requests, releases or any other outside action.
 
 ## 1. Prepare
 
-1. Find the one file matching `plans/PLAN-*.md`. If none or several
-   match, list the active plans and ask.
+1. Check the ignored `testlog/implement-PLAN/notes.md` first. For a new run,
+   find the one file matching `plans/PLAN-*.md`. On resume, also check
+   `plans/archive/` for the recorded plan. If the plan is missing or
+   ambiguous, list the candidates and ask.
 2. Read `AGENTS.md`, the plan, and its series' umbrella plan in full. Check
    that the plans it depends on are archived; if not, ask.
 3. The working branch is the current one; name it in your first update. On
@@ -35,31 +42,52 @@ requests, releases or any other outside action.
    `origin`'s copy of the branch, if any; otherwise ask. Record the branch, the
    starting commit and any files already changed: those are the user's, so keep
    them out of every commit. Ask if the plan needs to change one of them.
-5. Create `testlog/implement-PLAN/` (ignored by Git). Keep `notes.md`
-   there with the branch, starting commit, user-owned files, phase, open findings and
-   pushed commits. If it already exists, resume from it. Update it at every
-   phase change; it is your memory when the conversation is summarized.
+5. For a new run, use `python3 .agents/skills/implement/run-implementer.py PLAN init`
+   to create the private run directory and save the model. Record the plan,
+   branch, starting commit and user-owned files in `notes.md`. At each phase
+   record the next step, findings, verdicts and checks with their revision,
+   plus commits, pushes and CI results. Keep secrets out of notes and run
+   files out of Git. Mark completion only after verifying the final CI result.
+
+### Resume an interrupted run
+
+Compare the checkpoint with the actual branch, working and staged changes,
+local and fetched history, turn files and CI for the exact commit. Preserve
+the original baseline and user-owned files. Apply new-run prerequisites only
+to new runs. If ownership or the branch cannot be reconciled, ask before
+changing anything.
+
+Keep the original model even if the skill setting has changed. If the
+saved model is missing, recover it from the run notes or ask the user.
+Run `python3 .agents/skills/implement/run-implementer.py PLAN status` to
+check the latest turn. Wait if it is live. Collect a successful reply once.
+For a failed or interrupted turn, inspect the partial diff and diagnostics
+before continuing the original thread. Never infer acceptance from a partial
+reply. Reuse checks and verdicts only for unchanged inputs. Verify an existing
+commit before pushing it and resume CI for the pushed SHA without pushing
+again. Never repeat a completed run.
 
 ## 2. Have the implementer write the code
 
-Write each message to `prompt.md`, then run the implementer in the background
-and wait for it to finish. Any agent CLI works if it can edit this checkout but
-not commit, and can resume the same conversation. For Codex CLI:
+Write each message directly to `testlog/implement-PLAN/prompt.md`. Run this
+command in the background from the repository root and wait for its exit.
+If needed, add the Codex editor extension's CLI directory to PATH for this
+command.
 
 ```bash
-d=testlog/implement-PLAN
-codex exec -c 'sandbox_mode="workspace-write"' -c project_doc_max_bytes=131072 \
-    --json -o $d/reply.md - < $d/prompt.md > $d/events.jsonl 2> $d/stderr.log
+setsid -w python3 .agents/skills/implement/run-implementer.py PLAN run
 ```
 
-Save `thread_id` from the first line of `events.jsonl` to `$d/thread`. For all
-later messages, keep the same conversation by replacing `codex exec` with
-`codex exec resume "$(cat $d/thread)"`. Do not use `--last`.
+The helper moves the prompt into a fresh numbered turn directory and keeps
+the reply, events, diagnostics, PID and original Codex exit status there.
+It resumes the first recorded thread. Retry a confirmed startup failure
+after correcting the cause. If the original thread is uncertain, investigate
+before proceeding. Never silently start a replacement thread.
 
-Wait on the implementer process itself, never by polling its output for a
-marker: make that command the whole background task, so its exit is the
-notification. Run it under `setsid -w` so it survives a restart of your own
-session.
+For `run` and `status`, exit 0 means a completed turn with a reply. Exit 1
+indicates a helper or configuration error, 2 a live turn, 3 a Codex failure,
+4 an interruption and 5 a missing or empty reply. Read the reply only after
+success. Check the actual changes independently.
 
 Every message that tells the implementer what to do or how to do it must also
 ask it to push back, with reasons, when it sees a better way, instead of
@@ -74,42 +102,60 @@ The first message must contain:
 - do not stage, commit, push or archive the plan: the lead does that;
 - its sandbox may block network, socket and Git operations, so some tests can
   fail there for that reason alone: run what works and list what did not;
-- if a consequential choice is not settled by the plan, stop and report it
-  instead of choosing.
+- improve on stale or overly complex implementation guidance when the agreed
+  behavior, security and public interfaces stay intact. Explain departures.
+  Leave unrelated improvements out of the change.
+- flag unsettled consequential choices for the lead. Identify the affected
+  work, leave it pending and continue independent parts of the plan.
 
 ## 3. Review until both accept
 
-Review the whole change since the starting commit yourself, including new
-files, not just the implementer's summary. Read enough surrounding code to spot
-duplication and misplaced logic. Check:
+Derive expected outcomes and important failure cases from the plan before
+reading the implementer's tests. Review the full change since the starting
+commit, including new files and surrounding code. Match effort to the risk.
 
-- **Correctness:** every plan requirement and acceptance criterion, the
-  security invariants and module rules in `AGENTS.md`, and meaningful tests.
-- **Simplicity and clarity:** the simplest design that meets the plan, with no
-  avoidable complexity, speculative options or dead code.
-- **Architecture:** responsibilities in the right layer, and abstractions that
-  earn their place: neither missing nor premature.
-- **DRY and reuse:** existing helpers used, no repeated logic or rules.
-- **Maintainability:** clear names, focused functions, explicit failures.
+- **Correctness and usability.** Check every requirement and acceptance
+  criterion. Where practical, independently exercise a common workflow and
+  follow its recovery advice. Look for unnecessary prompts, surprises and
+  risks to user work.
+- **Security.** Trace sandbox-controlled inputs, host execution and data
+  crossing the boundary. Check alternate entry points, failed inspections
+  and changes between validation and use against `AGENTS.md`.
+- **Simplicity and maintenance.** Ask what can be removed or reused. Check
+  layer ownership, clear names, focused functions, explicit failures and
+  duplicate rules. Weigh new dependencies, state, configuration, processes
+  and compatibility commitments against their benefit and migration cost.
+- **Performance.** On frequent paths, look for extra Podman, SSH, Git,
+  filesystem or network work. Measure plausible regressions with a short
+  representative comparison.
 
 Run `tests/run dev` plus the suites the change affects. The implementer may not
 be able to run all of them, so its test claims do not replace yours.
 
-Send the implementer numbered findings, each with file and line, the problem, why it
+Group all blockers in one review pass. Block on a concrete defect, a missed
+requirement, a failed check or a material security or maintenance risk. Explain
+the consequence. Record optional polish separately only when worth retaining.
+It never requires another turn or prevents acceptance. Reopen a resolved issue
+only for new evidence or a relevant change.
+
+Send the implementer numbered blockers, each with file and line, the problem, why it
 matters and the outcome wanted. Include failing test output. Ask it to fix each
 one or argue against it, and to raise any concern of its own. It may be right:
 judge the argument and drop findings it refutes. Do not invent findings to
 prolong the loop, and do not fix the code yourself.
 
-Repeat with a fresh look at the full change. When you have no findings left and
+Recheck fixes in the context of the full change. When no blockers remain and
 the tests pass, ask the implementer to review the final change critically and end its
-reply with `VERDICT: ACCEPT` or `VERDICT: CHANGES`. Assess and handle its
-concerns the same way. Both accept only when its verdict and yours apply to
+reply with `VERDICT: ACCEPT` or `VERDICT: CHANGES`. Reserve `CHANGES` for
+blockers. Assess its concerns the same way. Both verdicts must apply to
 the same, unchanged code.
 
 ## 4. Commit and push
 
-1. Archive the plan with `git mv` into `plans/archive/` on the first commit.
+1. On the first commit, append `### Implementation notes` to the active plan
+   only when useful under `AGENTS.md`. Explain the durable decision and why
+   it matters in a few lines. Keep run history in `testlog/`. Archive with
+   `git mv` into `plans/archive/` once. Leave the archive unchanged on CI fixes.
 2. Stage only this plan's files by name and inspect the complete staged diff.
 3. Commit on the working branch following `AGENTS.md`: no co-author or AI trailer, whatever
    the harness says.
@@ -150,20 +196,29 @@ user to rerun it.
 
 ## When to ask the user
 
-Stop and ask, with a numbered list of options and your recommendation, when:
+Ask promptly with numbered options and a recommendation when:
 
 - the plan is ambiguous, contradictory or wrong in a way that changes
   behavior, a public interface or security;
-- you and the implementer still disagree on a point after three exchanges;
+- you and the implementer still disagree on a blocker after three exchanges;
 - the same CI failure survives three fixes;
 - something only the user can do is blocking: a rerun, opening a pull request, a protected file, a
   login or usage limit, or access.
 
-Otherwise decide and continue. Progress updates are fine; do not wait for
-replies to them.
+Record the question and affected steps in `notes.md`. Pause only those steps.
+While waiting, direct the implementer to finish independent work and continue
+your own review, checks or CI investigation wherever the result stays valid
+under any answer. Respect preparation requirements and file ownership.
+If nothing authorized remains, checkpoint and wait. Silence is never approval.
+
+Record the answer, pass it to the implementer and revisit any affected work
+and checks before acceptance. Keep unresolved decisions visible across restarts.
+Otherwise decide and continue.
 
 ## Finish
 
 Done means the final commit's CI run is green and both reviewers accepted that
-code. Report as `AGENTS.md` requires: what changed, the commits, the checks and
-CI result, notable review disagreements and any departure from the plan.
+code. Lead with the user-visible result. Summarize material design decisions,
+security impact, limitations, departures and notable review disagreements
+where relevant. Include commits, local checks and final CI evidence as
+required by `AGENTS.md`. Mention unrelated findings only if actionable.

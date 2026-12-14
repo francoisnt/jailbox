@@ -577,7 +577,10 @@ it happens.
   construction steps the implementer will choose.
 - When you finish implementing a plan, move it into `plans/archive/` (with
   `git mv`) as part of the same work, without waiting to be asked. Archiving
-  does not authorize a commit.
+  does not authorize a commit. At archive time, add brief implementation
+  notes only when a significant departure from the proposed approach,
+  its rationale or a remaining limitation would help future maintainers.
+  Preserve the original plan and keep review transcripts and CI logs out.
 - Whenever the user gives a new standing instruction about how agents should
   work in this repository, update this `AGENTS.md` in the same change so later
   sessions inherit it.
@@ -599,6 +602,10 @@ it happens.
 
 ## User interaction
 
+- The `implement` skill sets the implementer model for new runs. Keep the
+  selected model throughout each run, including resumes and CI fixes.
+  Preserve the review history and resume interrupted work from verified
+  checkpoints. Only material findings should block acceptance.
 - When working through a list of decisions, start the next discussion in
   the same reply once a decision is settled. Do not wait for a separate
   request to continue.
@@ -640,8 +647,9 @@ it happens.
 - When proposing options or changes for approval, print a plain numbered list
   in the reply and let the user answer by number. Do not use interactive
   question menus or selection widgets. Keep each proposal self-contained
-  enough to approve or reject independently, and wait for the user's picks
-  before editing anything.
+  enough to approve or reject independently. Pause only the work that
+  depends on the user's answer. While waiting, continue authorized work
+  that remains valid under any answer. Never treat silence as approval.
 - Standing instructions from the user belong in this file, not in any
   tool-private memory or settings, so that every AI tool used on this
   repository inherits them. Likewise, keep skills in `.agents/skills/`, worded
