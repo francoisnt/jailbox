@@ -139,6 +139,10 @@ class Turns(unittest.TestCase):
                 ("git diff --stat PRIVATE", 0),
                 ("./tests/run dev PRIVATE", 0),
                 ("go test PRIVATE", 1),
+                ("grep -c 'tests/run dev' PRIVATE", 0),
+                ("/bin/bash -lc 'go test -c'", 0),
+                ("shellcheck --version", 0),
+                ("ruff check --help", 0),
                 ("rg PRIVATE", 0),
                 ("go test || true", 0),
             ]:
@@ -150,12 +154,16 @@ class Turns(unittest.TestCase):
             b"Finished git diff --stat",
             b"Passed tests/run dev",
             b"Failed go test",
+            b"Finished search (grep)",
+            b"Finished go test",
+            b"Finished shellcheck",
+            b"Finished ruff check",
             b"Finished search (rg)",
         ):
             self.assertIn(b"replayed  " + label, output)
         self.assertNotIn(b"PRIVATE", output)
         self.assertNotIn(b"prompt.md", output)
-        self.assertNotIn(b"Passed go test", output)
+        self.assertEqual(output.count(b"Passed "), 1)
         self.assertNotIn(str(self.root).encode(), output)
 
     def test_closing_live_viewer_leaves_worker_running(self):

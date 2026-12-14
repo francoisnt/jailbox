@@ -69,9 +69,10 @@ again. Never repeat a completed run.
 
 ## 2. Have the implementer write the code
 
-Write each message directly to `testlog/implement-PLAN/prompt.md`. Run this
-command in the background from the repository root. Monitor progress while
-waiting for the process to exit.
+Write each message directly to `testlog/implement-PLAN/prompt.md`. Before
+launching, note the next turn number (one above the highest existing
+`turn-N`, or 1 for the first turn). Run this command in the background
+from the repository root and keep its process handle.
 The helper prefers `codex` on PATH, then checks the local and remote
 VSCodium and VS Code extension directories for a matching bundled CLI.
 
@@ -81,10 +82,15 @@ setsid -w python3 .agents/skills/implement/run-implementer.py PLAN run
 
 ### Keep the user informed
 
-Once the turn starts, follow its activity from the same checkout with
-`python3 .agents/skills/implement/run-implementer.py PLAN watch`. The viewer
-shows the latest turn. Times are local observation times. Earlier events
-are marked as replayed. Closing the viewer leaves the implementer running.
+Wait for `testlog/implement-PLAN/turn-N/events.jsonl` for the expected turn
+or for `run` to exit, whichever comes first. If the log appears first, start
+`python3 .agents/skills/implement/run-implementer.py PLAN watch` in the same
+checkout. Starting earlier can replay the previous turn. Always wait for
+the original `run` process and use its exit status to decide how to proceed.
+
+The viewer follows the latest turn selected at startup. Times are local
+observation times. Earlier events are marked as replayed. Closing the
+viewer leaves the implementer running.
 
 The lead posts brief conversational updates at meaningful milestones such
 as implementation progress, review findings and fixes, verification,
@@ -105,9 +111,11 @@ It resumes the first recorded thread. Retry a confirmed startup failure
 after correcting the cause. If the original thread is uncertain, investigate
 before proceeding. Never silently start a replacement thread.
 
-For `run` and `status`, exit 0 means a completed turn with a reply. Exit 1
-indicates a helper or configuration error, 2 a live turn, 3 a Codex failure,
-4 an interruption and 5 a missing or empty reply. Read the reply only after
+For `run`, `status` and `watch`, exit 0 means a completed turn with a reply.
+Exit 1 indicates a helper or configuration error, 3 a Codex failure,
+4 an interrupted turn and 5 a missing or empty reply. When a turn is live,
+`run` and `status` return 2. `watch` waits for that turn to end and returns
+130 if you interrupt the viewer with Ctrl+C. Read the reply only after
 success. Check the actual changes independently.
 
 Every message that tells the implementer what to do or how to do it must also

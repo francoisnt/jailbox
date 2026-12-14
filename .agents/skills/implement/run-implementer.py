@@ -119,7 +119,11 @@ def command_label(command):
     # Show only known operations, never general shell arguments or output.
     try:
         tokens = shlex.split(command)
-        if len(tokens) >= 3 and tokens[1] in ("-c", "-lc"):
+        if (
+            len(tokens) >= 3
+            and Path(tokens[0]).name in ("sh", "bash", "zsh")
+            and tokens[1] in ("-c", "-lc")
+        ):
             command = tokens[2]
             tokens = shlex.split(command)
     except ValueError:
@@ -188,10 +192,8 @@ def activity(line):
     failed = item.get("status") == "failed" or item.get("exit_code") not in (None, 0)
     if failed:
         return f"Failed {label}"
-    if (
-        label in ("tests/run dev", "go test", "ruff check", "shellcheck")
-        and item.get("exit_code") == 0
-    ):
+    # General tools can also exit successfully for help, version or compile-only flags.
+    if label == "tests/run dev" and item.get("exit_code") == 0:
         return f"Passed {label}"
     return f"Finished {label}"
 
