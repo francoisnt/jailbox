@@ -10,9 +10,8 @@ clean_jailbox() {
 
     # Every target is probed before anything is removed.
     resolve_project_resources present "${images[@]}"
+    printf 'Warning: %s It also removes the three derived image names.\n' "$CLEAN_WARNING" >&2
     retire_forwarding || return 1
-
-    printf "Warning: --clean permanently deletes this project's home and runtime state, and removes its three derived image names.\n" >&2
     remove_git_relay_review || return 1
     echo "🧹 Cleaning up..."
     remove_project_resources "${present[@]}" || return 1

@@ -309,7 +309,7 @@ func (state StateLayout) prepareMirrors(ctx context.Context, git string, checkou
 func configureMirror(ctx context.Context, git, mirror string, remotes []hostRemote) error {
 	config := filepath.Join(mirror, "config")
 	run := func(args ...string) error {
-		return gitCommand(ctx, git, mirror, "", append([]string{"config", "--file", config}, args...)...).Run()
+		return gitCommand(ctx, git, mirror, "", append([]string{"config", "--file", config}, args...)...).runWrite()
 	}
 	sections, err := gitCommand(ctx, git, mirror, "", "config", "--file", config, "--null", "--name-only",
 		"--get-regexp", `^remote\.`).Output()
@@ -325,20 +325,20 @@ func configureMirror(ctx context.Context, git, mirror string, remotes []hostRemo
 		if section != "" && !removed[section] {
 			removed[section] = true
 			if err := run("--remove-section", section); err != nil {
-				return errors.New("could not update relay copy configuration")
+				return writeFailure("could not update relay copy configuration", err)
 			}
 		}
 	}
 	for _, setting := range [][2]string{{"gc.autoDetach", "false"}, {"maintenance.autoDetach", "false"}, {"core.logAllRefUpdates", "false"}} {
 		if err := run(setting[0], setting[1]); err != nil {
-			return errors.New("could not update relay copy configuration")
+			return writeFailure("could not update relay copy configuration", err)
 		}
 	}
 	for _, remote := range remotes {
 		for key, values := range map[string][]string{"url": remote.urls, "pushurl": remote.pushURLs} {
 			for _, value := range values {
 				if err := run("--add", "remote."+remote.name+"."+key, value); err != nil {
-					return errors.New("could not update relay copy configuration")
+					return writeFailure("could not update relay copy configuration", err)
 				}
 			}
 		}

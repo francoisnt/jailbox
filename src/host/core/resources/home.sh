@@ -28,15 +28,17 @@ home_retention_policy() {
     normalize_home_retention "$policy" "$volume"
 }
 
+CLEAN_WARNING="Save your work first. 'jailbox --clean' permanently deletes this project's home and runtime state and the sandbox Git clone, including uncommitted work and unpublished commits."
+
 home_clean_guidance() {
-    printf "Run 'jailbox --clean' and then 'jailbox up'; --clean permanently deletes this project's home and runtime state."
+    printf 'Replacing the home requires full cleanup. %s %s' "$CLEAN_WARNING" "$RELAUNCH_GUIDANCE"
 }
 
 home_setup_recovery() {
     if [[ "$1" = true ]]; then
-        printf "Run 'jailbox stop' to delete the recorded ephemeral home, then relaunch."
+        printf "Run 'jailbox stop' to delete the recorded ephemeral home. %s" "$RELAUNCH_GUIDANCE"
     else
-        printf "The persistent home is retained. Recover its contents before using 'jailbox --clean', which permanently deletes the home and runtime state."
+        printf "The persistent home is retained. Recover its contents before cleanup. %s" "$(home_clean_guidance)"
     fi
 }
 
@@ -58,7 +60,8 @@ require_completed_home_setup() {
 # Read-only launch/attachment policy check. Exits with recovery guidance for
 # incompatible or corrupt retention; stop uses the recorded policy separately.
 require_compatible_home() {
-    local policy generation
+    local policy generation check=""
+    if [[ ${1:-} = attach ]]; then check="$ATTACH_POLICY_GUIDANCE "; fi
     case "${RESOURCE_STATUS[volume:$VOLUME_NAME]-}" in
         absent) return 0 ;;
         present) ;;
@@ -75,19 +78,19 @@ require_compatible_home() {
         false)
             if [ "$EPHEMERAL_HOME" != false ]; then
                 if [ "$EPHEMERAL_HOME_INFERRED" = true ]; then
-                    die "home '$VOLUME_NAME' is persistent; setup defaults to an ephemeral home. Set EPHEMERAL_HOME=false (JAILBOX_CONFIG_EPHEMERAL_HOME=false for machine callers) to retain it. $(home_clean_guidance)"
+                    die "home '$VOLUME_NAME' is persistent; setup defaults to an ephemeral home. ${check}Set EPHEMERAL_HOME=false (JAILBOX_CONFIG_EPHEMERAL_HOME=false for machine callers) to retain it. $(home_clean_guidance)"
                 fi
-                die "home '$VOLUME_NAME' is persistent; refusing a change to ephemeral. $(home_clean_guidance)"
+                die "home '$VOLUME_NAME' is persistent; refusing a change to ephemeral. ${check}Keep EPHEMERAL_HOME=false to retain it. $(home_clean_guidance)"
             fi
             ;;
         true)
             case "${RESOURCE_STATUS[container:$CONTAINER_NAME]-}" in
                 present) ;;
-                absent) die "home '$VOLUME_NAME' is an orphaned ephemeral home; run 'jailbox stop' (deletes the recorded ephemeral home) and then 'jailbox up'" ;;
+                absent) die "home '$VOLUME_NAME' is an orphaned ephemeral home; run 'jailbox stop' (deletes the recorded ephemeral home). $RELAUNCH_GUIDANCE" ;;
                 *) die "could not determine whether container '$CONTAINER_NAME' exists with Podman" ;;
             esac
             [ "$EPHEMERAL_HOME" = true ] || \
-                die "home '$VOLUME_NAME' is ephemeral; run 'jailbox stop' (deletes the recorded ephemeral home) and then 'jailbox up' to change to persistent"
+                die "home '$VOLUME_NAME' is ephemeral. ${check}Keep EPHEMERAL_HOME=true to retain it or run 'jailbox stop' (deletes the recorded ephemeral home) to change to persistent. $RELAUNCH_GUIDANCE"
             ;;
     esac
     require_completed_home_setup "$policy" "$generation"

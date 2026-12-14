@@ -60,7 +60,7 @@ trap 'rm -rf -- "$tmp"' EXIT
         ) > "$tmp/out" 2> "$tmp/err" || status=$?
         [[ "$status" = 1 && ! -s "$tmp/out" ]] || fail 'context helper changed refusal status or allowed continuation'
         IFS= read -r first < "$tmp/err"
-        [[ "$first" = 'Error: refusing to reuse project resources'* && "$first" = *"Run 'jailbox stop' and then 'jailbox up'"* ]] || fail 'required refusal and recovery did not come first'
+        [[ "$first" = 'Error: refusing to reuse project resources'* && "$first" = *"First check"*"jailbox stop"*"original launch"*"--config"*"jailbox up"*"matching machine environment"* ]] || fail 'required refusal and recovery did not come first'
         [[ $(tail -n 1 "$tmp/err") = 'advisory context' ]] || fail 'context was not attempted after the refusal'
 done
 printf 'PASS: digest refusal precedes advisory context and survives its failure\n'

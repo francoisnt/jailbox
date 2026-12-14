@@ -32,7 +32,7 @@ func (state StateLayout) hooksPath() string { return filepath.Join(state.root, "
 // refuseTransfer answers a Git client with one protocol error, which Git
 // shows as "fatal: remote error: <message>".
 func refuseTransfer(output io.Writer, err error) error {
-	if writeErr := writePacket(output, "ERR "+protocolMessage(err.Error())); writeErr != nil {
+	if writeErr := writePacket(output, "ERR "+protocolMessage(storageError(err).Error())); writeErr != nil {
 		return writeErr
 	}
 	return ExitStatus(128)
@@ -122,8 +122,11 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	}
 	// Native protocol traffic carries Git's transfer results. Raw host
 	// process diagnostics are not a relay diagnostic channel.
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, io.Discard
-	if err := cmd.Run(); err != nil {
+	cmd.Stdin, cmd.Stdout = input, output
+	if err := cmd.runWrite(); err != nil {
+		if errors.Is(err, unix.ENOSPC) {
+			fmt.Fprintln(diagnostics, spaceAdvice)
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 {
 			return ExitStatus(exit.ExitCode())
@@ -185,7 +188,7 @@ type hookUpstream struct {
 func writeHookEnvironment(path string, snapshot hookUpstream) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return errors.New("could not prepare private Git relay hook environment")
+		return writeFailure("could not prepare private Git relay hook environment", err)
 	}
 	writeErr := json.NewEncoder(file).Encode(snapshot)
 	closeErr := file.Close()
@@ -193,7 +196,7 @@ func writeHookEnvironment(path string, snapshot hookUpstream) error {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return errors.New("could not write private Git relay hook environment; incomplete private data retained")
 		}
-		return errors.New("could not write private Git relay hook environment")
+		return writeFailure("could not write private Git relay hook environment", errors.Join(writeErr, closeErr))
 	}
 	return nil
 }

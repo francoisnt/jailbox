@@ -13,6 +13,56 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const spaceAdvice = "Free space on the affected filesystem, keeping the sandbox clone and relay data intact to preserve your work."
+
+// Keep only the tail of private Git stderr. Inspect it only on failure and
+// never include paths, credentials or other child output in the diagnostic.
+type gitDiagnostic []byte
+
+func (d *gitDiagnostic) Write(p []byte) (int, error) {
+	const limit = 4096
+	n := len(p)
+	if n >= limit {
+		*d = append((*d)[:0], p[n-limit:]...)
+	} else {
+		*d = append(*d, p...)
+		if len(*d) > limit {
+			*d = (*d)[len(*d)-limit:]
+		}
+	}
+	return n, nil
+}
+
+func (cmd *relayCommand) runWrite() error {
+	var diagnostic gitDiagnostic
+	cmd.Stderr = &diagnostic
+	err := cmd.Run()
+	if err != nil {
+		for line := range strings.Lines(string(diagnostic)) {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "remote:") && strings.HasSuffix(line, "No space left on device") {
+				return errors.Join(err, unix.ENOSPC)
+			}
+		}
+	}
+	return err
+}
+
+// Preserve wrapped filesystem errors from Go writes as well as Git failures.
+func storageError(err error) error {
+	if errors.Is(err, unix.ENOSPC) {
+		return fmt.Errorf("%w. %s", err, spaceAdvice)
+	}
+	return err
+}
+
+func writeFailure(message string, cause error) error {
+	if errors.Is(cause, unix.ENOSPC) {
+		return errors.New(message + ": no space left on device. " + spaceAdvice)
+	}
+	return errors.New(message)
+}
+
 // requireBareRepository establishes the local storage assumptions used by the
 // history checker and checked publication. A borrowed object store could
 // expose objects that were never checked for this repository.
@@ -107,11 +157,11 @@ func CreateBareRepository(ctx context.Context, git string, checkout Checkout, de
 		format = "sha256"
 	}
 	return prepareRepository(ctx, checkout.Root, destination, func(root, temporary string) error {
-		if err := gitCommand(ctx, git, temporary, "", "init", "--bare", "--template=", "--object-format="+format).Run(); err != nil {
-			return errors.New("could not initialize independent Git relay repository")
+		if err := gitCommand(ctx, git, temporary, "", "init", "--bare", "--template=", "--object-format="+format).runWrite(); err != nil {
+			return writeFailure("could not initialize independent Git relay repository", err)
 		}
-		if err := gitCommand(ctx, git, temporary, "", "config", "--local", "gc.autoDetach", "false").Run(); err != nil {
-			return errors.New("could not configure Git relay repository maintenance")
+		if err := gitCommand(ctx, git, temporary, "", "config", "--local", "gc.autoDetach", "false").runWrite(); err != nil {
+			return writeFailure("could not configure Git relay repository maintenance", err)
 		}
 		if seedRemote == "" {
 			return nil
@@ -173,11 +223,11 @@ func seedTrackingBranches(ctx context.Context, git, root, repository, remote, de
 	fetch := gitCommand(ctx, git, repository, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
 		"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", root)
 	fetch.Stdin = strings.NewReader(refspecs.String())
-	if err := fetch.Run(); err != nil {
+	if err := fetch.runWrite(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("could not seed independent Git relay repository")
+		return writeFailure("could not seed independent Git relay repository", err)
 	}
 	return nil
 }
@@ -217,7 +267,7 @@ func maintainCache(ctx context.Context, git, repository string, diagnostics io.W
 	}
 	cmd := gitCommand(ctx, git, repository, "", "-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "-c", "gc.pruneExpire=2.days.ago",
 		"--git-dir="+repository, "gc", "--auto")
-	if err := cmd.Run(); err != nil && ctx.Err() == nil {
-		fmt.Fprintln(diagnostics, "jailbox: Git relay cache maintenance did not complete")
+	if err := cmd.runWrite(); err != nil && ctx.Err() == nil {
+		fmt.Fprintln(diagnostics, writeFailure("jailbox: Git relay cache maintenance did not complete", err))
 	}
 }

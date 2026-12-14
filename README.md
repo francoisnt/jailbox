@@ -64,14 +64,24 @@ installation is needed. Inside jailbox it uses the development image's Go.
 ```bash
 cd /path/to/your/project
 jailbox init
-jailbox
 ```
 
 `init` creates a commented `jailbox.conf` with every setting and its default,
 without overwriting an existing path. If neither the project root nor
 `.devcontainer` contains a Containerfile or Dockerfile, it also creates a basic
 Debian `Containerfile` with Git, curl, and certificates. Add your project’s
-tools there before launching.
+tools there before launching. In a new Git repository, review and commit the
+intended files on a branch first.
+
+**Review project settings before launch.** `SETUP_INPUT_SCRIPT`,
+`HOST_COMMAND_POLICY` and `GIT_RELAY_PROJECT_CONFIG=true` can run programs
+on your host. `GIT_RELAY=direct` allows pushes with your credentials.
+See the [security guide](docs/security.md#git-relay).
+
+```bash
+jailbox
+```
+
 jailbox builds or selects your development image, starts the container, and
 opens the project through Remote SSH. Use the editor's integrated terminal to
 run your tools inside the container. Subsequent launches reuse a compatible,
@@ -98,10 +108,11 @@ commit them normally. The host working tree stays unchanged.
 
 In your original checkout on the host, run `jailbox review agent-work`.
 Omit the name to review the sandbox's checked-out branch. Jailbox shows
-changes that require review and lists the files touched by the shown commits.
+diffs for changes that require review and lists the files touched by the shown commits.
 Type `approve` to let those changes through the relay. Then accept the offer
 to bring the exact commit into the host branch of the same name, or fetch and
-merge it yourself with Git.
+merge it yourself with Git. Creating the host branch leaves your current
+checkout unchanged until you switch branches or merge.
 
 `git fetch jailbox` withholds branches with unapproved review-required
 changes. It rechecks the last branch snapshot when the sandbox is stopped.
@@ -109,8 +120,8 @@ See the [host review workflow](docs/development.md#review-and-publish-from-the-h
 
 The default `GIT_RELAY=hold` allows fetching from your configured remotes but
 keeps publication on the host. Choose `GIT_RELAY=direct` to allow sandbox pushes
-through the host, or `GIT_RELAY=off` to use a direct project mount instead of a
-clone. See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) for
+through the host. `GIT_RELAY=off` mounts the host checkout directly and
+can expose writable Git metadata. See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) for
 details and security implications.
 
 ## Choose what the sandbox can access
@@ -176,7 +187,7 @@ The sandbox's Git clone survives `stop` and relaunch, including uncommitted
 work. The home directory persists by default unless you select a
 `HOME_SETUP_SCRIPT`.
 `EPHEMERAL_HOME=true` makes the home
-created for that container generation disposable on stop. **`jailbox --clean`
+created for that container generation disposable on stop. Save your work first. **`jailbox --clean`
 permanently deletes the sandbox clone (including any unpublished commits and
 uncommitted work), home, runtime state, and derived images** as well as its
 containers and networks. The host's original checkout remains in place.
@@ -255,8 +266,20 @@ instead of public issues.
 Re-run the install command to update. It replaces the installed files without
 touching project configuration, containers, or images.
 
-Run `jailbox --uninstall` to remove the installation. Existing sandboxes remain;
-if you want to remove them too, run `jailbox --clean` in each project beforehand.
+**Upgrading from v0.5.2?** Git projects now default to a separate sandbox
+clone. Check the [Git requirements](docs/development.md#requirements) and
+[hidden-path rules](docs/path-policy.md#requirements-for-every-configured-path).
+The [first clone copies committed work](docs/development.md#use-git-in-the-sandbox).
+Later host changes reach it through remotes. [Review and publish sandbox
+work on the host](docs/development.md#review-and-publish-from-the-host).
+Older sandboxes may need `jailbox stop` followed by your original launch,
+including any `--config` selection. Stop deletes ephemeral homes and keeps
+persistent ones. See [cleanup and retention](docs/automation.md#lifecycle).
+
+Run `jailbox --uninstall` to remove the installation. Existing sandboxes remain.
+For full removal, save your work before running `jailbox --clean` in each project
+prior to uninstalling. It deletes the home, runtime state and sandbox clone,
+including uncommitted work and unpublished commits.
 See [uninstall details](docs/development.md#uninstalling), including the fallback
 for macOS system Bash.
 

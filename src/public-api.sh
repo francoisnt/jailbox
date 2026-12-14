@@ -115,7 +115,7 @@ CLI_HELP=(
     "review-apply=Record approval: review-apply BRANCH CANDIDATE TOKEN"
     "--version=Show the build version without reading configuration"
     "--config=Load configuration from PATH instead of project jailbox.conf"
-    "init=Create the default project jailbox.conf"
+    "init=Create jailbox.conf and a starter Containerfile if no build file is found"
     "config-schema=Print machine configuration key names and types"
     "status=Print this project's resource inventory state"
     "up=Launch the sandbox using environment configuration"
@@ -124,7 +124,7 @@ CLI_HELP=(
     "connection-info=Print validated NUL-delimited SSH connection metadata"
     "validate=Check environment configuration and local launch inputs"
     "ssh-config=Print manual SSH config instructions for this project"
-    "--clean=Permanently delete this project's containers, networks, home, runtime state, and derived images"
+    "--clean=Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits"
     "--uninstall=Remove this jailbox installation from the host"
     "--help=Show this help"
 )

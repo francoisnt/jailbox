@@ -423,8 +423,8 @@ podman stop "$PREFIX"
 rm "$CONVERGENCE_ENGINE/container.$PREFIX-proxy"
 before=$(snapshot); : > "$CONVERGENCE_LOG"
 CONVERGENCE_PORT_FREE=false expect_failure "local SSH port $legacy_port is in use"
-grep -Fq "Free the port and launch again to resume this container. Run 'jailbox stop' then 'jailbox up'." "$FIXTURE/output"
-grep -Fq 'it preserves the persistent home' "$FIXTURE/output"
+grep -Fq "Free the port and launch again to resume this container. Run 'jailbox stop'" "$FIXTURE/output"
+grep -Fq 'It preserves the persistent home' "$FIXTURE/output"
 assert_no_mutation
 [[ ! -s "$CONVERGENCE_LOG" ]]
 expect_success

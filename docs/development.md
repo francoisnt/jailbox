@@ -77,7 +77,8 @@ Run lifecycle commands one at a time for each project. Stopping or cleaning a
 sandbox disconnects its editor and terminal sessions.
 
 After changing configuration or updating jailbox, run `jailbox stop` followed
-by your original launch command. Use the same sequence to rebuild after editing
+by your original launch command, including any `--config` selection. Use
+`jailbox up` only with the matching machine environment. Use the same sequence to rebuild after editing
 your Containerfile: launching an existing sandbox alone does not rebuild it.
 If the new launch fails, the previous sandbox is already gone; fix the cause
 and launch again. Builds use local caches and do not guarantee fresh registry
@@ -88,6 +89,7 @@ and installed user tools. With `EPHEMERAL_HOME=true`, stop deletes the home.
 Stop follows the policy recorded when the home was created.
 
 The sandbox clone survives `stop` independently of the home retention policy.
+Save your work before full cleanup.
 `jailbox --clean` permanently deletes the project's home, sandbox clone
 (including unpublished commits and uncommitted work), runtime state,
 containers, networks, and derived images. Changing an existing persistent home
@@ -108,8 +110,9 @@ An omitted `EPHEMERAL_HOME` defaults to `true` with a setup script and `false`
 otherwise. An explicit `true` or `false` takes precedence. To keep an existing
 persistent home, set `EPHEMERAL_HOME=false`. Setup runs only for newly created
 homes, including when you stop and relaunch an ephemeral home. For a persistent
-home, back up any files and unpublished sandbox work you want to keep before
-using the destructive `jailbox --clean` and launching again.
+home, save your work before using `jailbox --clean` and repeating the original
+launch. Cleanup deletes the home, runtime state and sandbox clone, including
+uncommitted work and unpublished commits.
 
 With `HOME_SETUP_SCRIPT` set, you can add `SETUP_INPUT_SCRIPT=scripts/setup-input.sh`. Review this script
 before selecting or changing it. It runs on the host with your account's
@@ -160,39 +163,40 @@ host Git identity. The clone lives in jailbox state outside the project and is
 mounted at the project path; the host project and its `.git` are not mounted.
 A project outside any checkout keeps the plain project mount. A project root
 below a checkout's top level fails launch. These checks and the relay need
-host Git 2.34 or newer; `GIT_RELAY=off` keeps the plain project mount without
-a relay.
+host Git 2.34 or newer. For a new repository, review and commit the intended
+files on a branch before launching.
 
 The first launch creates the clone from the host's current branch, including
 unpublished commits. Only committed work is copied: staged, unstaged and
 untracked host changes are not. Launch inputs such as the home setup script
 still come from the host project, committed or not. Host commits made later
 reach the sandbox only through a host remote. The clone survives `stop` and
-`up`, including uncommitted work. `jailbox --clean` deletes it, with any
-uncommitted work and unpublished commits in it. With writable lanes, the
+relaunch, including uncommitted work. With writable lanes, the
 clone's private Git metadata remains writable so commits still work.
 Ordinary mount restrictions under `.git` still apply.
 
 If the forwarding connection drops while the sandbox is running, the host
 service reconnects in the background. New requests and attachments that
 require forwarding fail until the connection returns. If it does not recover,
-run `jailbox stop` followed by `jailbox up` on the host.
+run `jailbox stop` on the host and repeat the original launch, including any
+`--config` selection. Stop keeps persistent homes and deletes ephemeral homes.
 
 Interrupted transfers are never replayed. When the destination's confirmation
 is missing, the outcome is unknown. You can safely retry the Git transfer.
 An ordinary push reports each branch separately. A push with `--atomic`
 preserves Git's all-or-nothing behavior.
 
-If the container was stopped outside jailbox, `jailbox up` can resume it
+If the container was stopped outside jailbox, repeating the original launch can resume it
 when forwarding serves only the Git relay. Jailbox retires the old service,
 waits for transfers to stop and establishes a fresh connection. A stopped
-container using `HOST_COMMAND_POLICY` requires `jailbox stop` and a fresh launch.
+container using `HOST_COMMAND_POLICY` requires `jailbox stop` followed by the
+original launch command.
 
 The clone has the host repository's remotes, under the same names, in its
 local Git configuration. Jailbox refreshes their definitions on a new
 sandbox launch, preserving unrelated Git settings and removing obsolete
 relay-managed remotes. Resuming an existing container keeps its original
-remote definitions; run `jailbox stop` then `jailbox up` to apply host-side
+remote definitions; run `jailbox stop` then repeat the original launch to apply host-side
 remote additions, removals or URL changes. Host remote names take precedence
 over conflicting local definitions. The relay needs a writable clone
 `.git/config`; explicitly protecting it refuses launch rather than bypassing
@@ -205,7 +209,7 @@ the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
 - `direct`: pushes publish to the host remote with host credentials. The
   remote's permissions and branch protection apply. Pushes appear in the host
   repository after a normal `git fetch`.
-- `off`: the project, including `.git`, is mounted directly. See
+- `off`: the host checkout is mounted directly and Git metadata can be writable. See
   [the security implications](security.md#git-relay).
 
 Pushes refuse branch deletion, forced updates of the remote's default branch,
@@ -242,13 +246,29 @@ configuration. Rename a conflicting host remote before launching. If launch
 reports a sandbox-side collision, it prints the path to the clone's Git
 configuration file. Use a text editor on the host to rename or remove the
 `[remote "jailbox-check"]` section in that file or the included file that defines
-it. Then run `jailbox up` again.
+it. Then repeat the original launch, including any `--config` selection.
 
 `git fetch --all` skips the check remote, and an explicit
 `git fetch jailbox-check` succeeds with no refs. A plain check push leaves no
 remote-tracking branch. `git push -u jailbox-check` or choosing it in an
 editor's Publish Branch picker records it as the upstream and still publishes
 nothing.
+
+#### Relay disk use
+
+Under `${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/projects/<project-id>/git-relay/`,
+the sandbox clone, a mirror for each host remote and separate repositories
+for incoming, checked and retained review objects can each store copies of
+the same history. This keeps unchecked submissions separate from the history
+served to host Git. Fetches, pushes, checks and reviews can grow these stores.
+`stop` keeps them, including pending reviews and saved approvals.
+
+Automatic Git maintenance can reclaim unreferenced cache objects after two
+days. A later review preparation expires pending reviews older than seven
+days. Reachable history remains and approvals do not expire. There is no
+total size limit. If storage fills up, free space on the affected filesystem
+while keeping the clone and relay files intact. They may contain your only
+copy of unpublished work.
 
 ### Review and publish from the host
 
@@ -262,13 +282,15 @@ jailbox review agent-work
 Name any sandbox branch, or omit the name to review the branch checked out in
 the sandbox. If the sandbox has a detached HEAD, name a branch explicitly.
 Jailbox checks the new commits and skips ones already approved for the current
-path policy. It shows review-required diffs, including changes reverted in
-later commits, and lists paths touched in the shown comparisons. It refreshes
+path policy. The terminal initially shows diffs only for review-required
+changes, including changes reverted in later commits. It also lists the
+paths touched in the shown comparisons. It refreshes
 the relay's copies of host remotes first. If a remote is unavailable,
 jailbox reports that it is using its last copy.
 
-Type `view-review` or `view-all` to open each commit's view with Git's
-directory difftool. Choose a viewer that supports directory comparisons.
+Type `view-all` to inspect all changes in the shown comparisons or
+`view-review` for just the review-required changes. Both need a host Git
+difftool that supports directory comparisons.
 Jailbox uses your global and system Git difftool settings and caller
 `GIT_CONFIG_*` settings from outside the checkout. The viewer runs in a
 private temporary repository, isolated from the project's local and
@@ -286,8 +308,10 @@ launch inputs, merge them into the host checkout and relaunch the sandbox.
 
 After approval, jailbox offers to fetch and bring the exact approved commit
 into the host branch of the same name. It checks that the branch served by
-that fetch contains the commit. It can create the host branch, merge into a
-checkout here, or fast-forward an unchecked-out branch with Git 2.35 or newer.
+that fetch contains the commit. Creating a host branch does not switch
+to it, so your current files stay unchanged. Switch to that branch or merge
+it to see the changes. For an existing branch, jailbox can merge into the
+current checkout or fast-forward an unchecked-out branch with Git 2.35 or newer.
 If you decline, Git is too old for the fast-forward, or Git needs a merge in a
 different checkout, jailbox prints the commands to use.
 
@@ -319,8 +343,8 @@ before a commit, including when you finish a merge with `git commit`.
 The hook allows work that only needs approval so you can commit it for
 review. Automatic merge commits and older Git still need the manual check.
 A lost relay connection can temporarily block commits while the relay
-reconnects. If it stays unavailable, run `jailbox stop` followed by
-`jailbox up` on the host. Use `git commit --no-verify` to commit anyway or
+reconnects. If it stays unavailable, follow the
+[relay recovery steps](#use-git-in-the-sandbox). Use `git commit --no-verify` to commit anyway or
 to repair a refused last commit by amending it. VS Code and VSCodium show
 protected files as read-only in the isolated jailbox profile. See
 [local file permissions and the launch rules](path-policy.md#filesystem-access).
@@ -345,7 +369,9 @@ Credentials made available later, such as an SSH agent started afterwards,
 apply from the next launch. The host repository's own settings, such as
 `includeIf "gitdir:"` rules or project credential helpers, apply only with
 `GIT_RELAY_PROJECT_CONFIG=true`, which is also needed for addresses that run
-a program, such as `ext::` or `<helper>::`.
+a program, such as `ext::` or `<helper>::`. This setting is unsupported while
+another sandbox can write the host Git configuration. See the
+[worktree risks](security.md#git-relay).
 
 Hooks run in the sandbox as in any clone: hooks installed by project tooling
 or the home setup script apply there, hooks only in the host `.git/hooks` do
@@ -354,8 +380,10 @@ unavailable with the relay.
 
 ### Forward selected host commands
 
-Host command forwarding requires an inactive Git relay. Set
-`GIT_RELAY=off` for Git projects and `HOST_COMMAND_POLICY=jailbox.host-policy`
+Host command forwarding requires an inactive Git relay. To keep the relay,
+leave forwarding disabled. `GIT_RELAY=off` mounts the host checkout directly
+and can expose writable Git metadata. If you accept this risk, disable
+the relay for Git projects and set `HOST_COMMAND_POLICY=jailbox.host-policy`
 in `jailbox.conf`. Make each approved executable available on the host's `PATH`. This policy permits
 `notify-send "Build finished"` inside the sandbox.
 
@@ -452,9 +480,9 @@ jailbox --uninstall
 This removes the installed files, the `jailbox` command and the
 `git-remote-jailbox` link. It lists the `jailbox` Git remotes it registered in
 host repositories and removes them only if you agree. Project
-containers and images are left in place; remove them with `jailbox --clean`
-per project (or `podman rm` / `podman rmi`) beforehand if you no longer
-want them.
+containers and images remain. For full removal, save your work before running
+`jailbox --clean` per project before uninstalling. It deletes the home, runtime
+state and sandbox clone, including uncommitted work and unpublished commits.
 
 If modern Bash is unavailable, run the installed copy of
 `install.sh --uninstall` directly; the installer remains compatible with the
@@ -674,10 +702,19 @@ alias and configuration file path stay the same, so editor connections
 follow the change. A stopped container keeps its port when it resumes.
 The saved port survives `jailbox stop`, and `jailbox --clean` removes it.
 
-Follow the failing command’s diagnostic and recovery guidance.
-`jailbox --config jailbox.conf validate` checks file configuration and local launch inputs; `status`
-reports inventory, and `ssh-config` prints human connection instructions. None
-of these certifies attachment health.
+Follow the failing command’s diagnostic. Choose the check that fits your question.
+
+- Check file settings and local inputs with `jailbox --config jailbox.conf validate`. Substitute your selected file if needed.
+- Check environment settings and local inputs with `jailbox validate`.
+- List resource state with `jailbox status`.
+- Get manual SSH instructions with `jailbox ssh-config`.
+
+None of these proves attachment readiness. Machine callers can check it with
+[`jailbox connection-info`](automation.md#connection-metadata-and-local-validation).
+Like plain `jailbox exec` and `jailbox shell`, it needs environment settings
+matching the launch policy, including added protections and editor hosts.
+Check these before stopping anything. To relaunch, repeat your original
+command with the intended settings, including any `--config` selection.
 
 | Symptom | Cause / fix |
 |---|---|
@@ -685,9 +722,9 @@ of these certifies attachment health.
 | `dev image has no usable shell` / `no supported package manager` | The selected image/stage is production or distroless; set `DEV_TARGET_STAGE` to a dev stage or use `DEV_IMAGE` |
 | `managed user 'jailbox' already exists in the dev image` | Remove/rename that user in the dev image; jailbox manages its own user |
 | `managed group 'jailbox' already exists in the dev image` | Use a dev image without that reserved group; existing users with other names are preserved |
-| `refusing sandbox reuse` | Follow the stated recovery; `stop` preserves persistent homes and deletes ephemeral homes, while `--clean` permanently deletes the home, sandbox clone and runtime state |
+| `refusing sandbox reuse` | Follow the stated recovery; `stop` preserves persistent homes and deletes ephemeral homes. See [cleanup risks](#everyday-use). |
 | `sandbox convergence failed` | Startup or synchronization began before failure; read the cleanup and retained-resource report before retrying or performing recovery |
-| `local SSH port N is in use` during resume | Free the port and launch again to resume the container, or run `jailbox stop` then `jailbox up` to pick a new port. Stop keeps a persistent home and deletes an ephemeral home. |
+| `local SSH port N is in use` during resume | Free the port and launch again to resume the container, or run `jailbox stop` then repeat the original launch to pick a new port. Stop keeps a persistent home and deletes an ephemeral home. |
 | `SSH generation is orphaned` | Credentials outlived their container; run `jailbox stop` (which removes them) then your original launch command |
 | `SSH state path ... is a symlink` / `is not a directory` | jailbox will not read or delete credentials through a substituted path; replace that path with a real directory, or point `XDG_STATE_HOME` at one, then relaunch |
 | A request from inside the container fails in egress mode | Check the proxy log: `podman logs <project>-proxy` (find the name with `podman ps`). Blocked hosts appear as `Proxying refused on filtered domain` — add the domain to `EGRESS_ALLOW`, then use `jailbox stop` followed by your original launch command |

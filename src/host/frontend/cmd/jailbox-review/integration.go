@@ -32,7 +32,7 @@ func offerIntegration(ctx context.Context, project string, p reviewprotocol.Prep
 
 func integrateApprovedCommit(ctx context.Context, project string, p reviewprotocol.Prepared, input *bufio.Reader, output, diagnostics io.Writer) error {
 	if len(p.Remote) == 0 {
-		fmt.Fprintln(output, "Delivery is unavailable because this project has no usable review remote. Make sure git-remote-jailbox is on PATH, resolve any conflict with the reserved review remote name, then stop and relaunch with the relay to register the remote.")
+		fmt.Fprintln(output, "Delivery is unavailable because this project has no usable review remote. Make sure git-remote-jailbox is on PATH, resolve any conflict with the reserved review remote name, then run jailbox stop (keeps persistent homes and deletes ephemeral homes). Repeat your original relay launch with any --config selection or matching machine environment to register the remote.")
 		return nil
 	}
 

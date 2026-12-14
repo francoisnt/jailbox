@@ -306,6 +306,11 @@ copy.
   repository can change shared Git data and hooks, so review refuses if it
   finds one during its initial check. The check is a snapshot. It cannot
   detect a relay-off sandbox started in another worktree after the check.
+  Relay transfers do not perform this sibling worktree check.
+  `GIT_RELAY_PROJECT_CONFIG=true` is unsupported while another sandbox can
+  modify the host repository's Git configuration, including through a linked
+  worktree with `GIT_RELAY=off`. That direct mount can expose writable Git
+  metadata shared by the worktrees.
   Review also refuses worktrees inside the project's relay state, including
   its sandbox clone.
   With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the

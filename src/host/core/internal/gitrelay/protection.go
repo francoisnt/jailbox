@@ -125,12 +125,28 @@ func validObjectID(id string) bool {
 	return true
 }
 
-// localGit inspects the caller's host-owned bare Git repository.
 // Inherited Git context, replace objects and transports must not affect the
-// history being checked, and no Git diagnostics are sent to a client.
+// host-owned bare repository. Never send Git diagnostics to a client.
+func localGitCommand(ctx context.Context, git, repository string, args ...string) *relayCommand {
+	return gitCommand(ctx, git, repository, "", append([]string{"--no-replace-objects", "--git-dir=" + repository}, args...)...)
+}
+
 func localGit(ctx context.Context, git, repository, input string, args ...string) ([]byte, error) {
-	cmd := gitCommand(ctx, git, repository, "", append([]string{"--no-replace-objects", "--git-dir=" + repository}, args...)...)
-	return inspectGitOutput(ctx, cmd, input, args[0])
+	return inspectGitOutput(ctx, localGitCommand(ctx, git, repository, args...), input, args[0])
+}
+
+func writeLocalGit(ctx context.Context, git, repository, input string, args ...string) ([]byte, error) {
+	cmd := localGitCommand(ctx, git, repository, args...)
+	cmd.Stdin = strings.NewReader(input)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	if err := cmd.runWrite(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, writeFailure("could not write Git history ("+args[0]+")", err)
+	}
+	return output.Bytes(), nil
 }
 
 func inspectGitOutput(ctx context.Context, cmd *relayCommand, input, operation string) ([]byte, error) {

@@ -32,7 +32,9 @@ func supportedGitVersion(output string) bool {
 	return majorErr == nil && minorErr == nil && (major > 2 || major == 2 && minor >= 34)
 }
 
-const offSuggestion = "; set GIT_RELAY=off to use the project mount without a relay"
+const offSuggestion = ". Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata"
+
+const gitVersionAdvice = "Git relay requires host Git 2.34 or newer; install or upgrade Git and check PATH" + offSuggestion
 
 // checkoutMarkerRoot locates the nearest checkout marker without invoking Git.
 func checkoutMarkerRoot(project string) (string, error) {
@@ -67,28 +69,28 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 	}
 	marker, err := checkoutMarkerRoot(root)
 	if err != nil {
-		return nil, errors.New("could not inspect project Git checkout" + offSuggestion)
+		return nil, errors.New("could not inspect project Git checkout; check directory permissions and Git metadata" + offSuggestion)
 	}
 	if marker == "" {
 		return nil, nil
 	}
 	if !filepath.IsAbs(git) {
-		return nil, errors.New("Git relay requires host Git 2.34 or newer" + offSuggestion)
+		return nil, errors.New(gitVersionAdvice)
 	}
 	if atOrBelow(git, root) {
 		return nil, errors.New("host Git resolves inside the project; fix PATH" + offSuggestion)
 	}
 	version, err := gitCommand(ctx, git, root, "", "--version").Output()
 	if err != nil || !supportedGitVersion(string(version)) {
-		return nil, errors.New("Git relay requires host Git 2.34 or newer" + offSuggestion)
+		return nil, errors.New(gitVersionAdvice)
 	}
 	top, err := gitCommand(ctx, git, root, "", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		return nil, errors.New("could not determine the Git checkout top level" + offSuggestion)
+		return nil, errors.New("could not determine the Git checkout top level; check the checkout and permissions" + offSuggestion)
 	}
 	topLevel, err := filepath.EvalSymlinks(strings.TrimSuffix(string(top), "\n"))
 	if err != nil {
-		return nil, errors.New("could not resolve the Git checkout top level" + offSuggestion)
+		return nil, errors.New("could not resolve the Git checkout top level; check the checkout and permissions" + offSuggestion)
 	}
 	if topLevel != root {
 		return nil, errors.New("select the Git checkout's top level" + offSuggestion)
@@ -103,7 +105,7 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 	}
 	commit, err := gitCommand(ctx, git, root, "", "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").Output()
 	if err != nil || !validObjectID(strings.TrimSuffix(string(commit), "\n")) {
-		return nil, errors.New("Git relay requires a host checkout with at least one commit" + offSuggestion)
+		return nil, errors.New("cannot read the host HEAD commit. For a new repository, review and commit the intended files on a branch before launching. Otherwise check HEAD and repository access")
 	}
 	checkout.Commit = strings.TrimSuffix(string(commit), "\n")
 	return checkout, nil
@@ -140,11 +142,11 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 	clone := gitCommand(ctx, git, temporary, "file", "--no-replace-objects", "clone", "--no-local",
 		"--no-hardlinks", "--template=", "--no-recurse-submodules", "--origin="+cloneSource,
 		"--branch="+checkout.Branch, "--", root, temporary)
-	if err := clone.Run(); err != nil {
+	if err := clone.runWrite(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("could not create independent sandbox clone")
+		return writeFailure("could not create independent sandbox clone", err)
 	}
 	commit, err := gitCommand(ctx, git, temporary, "", "rev-parse", "--verify", "HEAD^{commit}").Output()
 	if err != nil || strings.TrimSuffix(string(commit), "\n") != checkout.Commit {
@@ -161,8 +163,8 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 	}
 	// The temporary remote points at the host checkout, not its upstream.
 	// Remove it before the sandbox can see or modify the clone.
-	if err := gitCommand(ctx, git, temporary, "", "remote", "remove", cloneSource).Run(); err != nil {
-		return errors.New("could not remove the temporary sandbox clone remote")
+	if err := gitCommand(ctx, git, temporary, "", "remote", "remove", cloneSource).runWrite(); err != nil {
+		return writeFailure("could not remove the temporary sandbox clone remote", err)
 	}
 	return copyBranchUpstream(ctx, git, root, temporary, checkout.Branch, remotes)
 }
@@ -181,8 +183,8 @@ func copyBranchUpstream(ctx context.Context, git, root, clone, branch string, re
 		return nil
 	}
 	for key, value := range map[string]string{"remote": remote, "merge": merge} {
-		if err := gitCommand(ctx, git, clone, "", "config", "--local", "branch."+branch+"."+key, value).Run(); err != nil {
-			return errors.New("could not record the sandbox clone branch upstream")
+		if err := gitCommand(ctx, git, clone, "", "config", "--local", "branch."+branch+"."+key, value).runWrite(); err != nil {
+			return writeFailure("could not record the sandbox clone branch upstream", err)
 		}
 	}
 	return nil

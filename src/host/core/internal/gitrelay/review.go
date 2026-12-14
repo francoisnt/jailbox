@@ -136,11 +136,11 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 		fetch := gitCommand(ctx, git, served, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
 			"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", incoming)
 		fetch.Stdin = strings.NewReader(wants.String())
-		if err := fetch.Run(); err != nil {
+		if err := fetch.runWrite(); err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, errors.New("could not copy checked Git review history")
+			return nil, writeFailure("could not copy checked Git review history", err)
 		}
 	}
 	var transaction strings.Builder
@@ -161,7 +161,7 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 		}
 	}
 	transaction.WriteString("prepare\ncommit\n")
-	if _, err := localGit(ctx, git, served, transaction.String(), "update-ref", "--stdin"); err != nil {
+	if _, err := writeLocalGit(ctx, git, served, transaction.String(), "update-ref", "--stdin"); err != nil {
 		return nil, err
 	}
 	return rejected, nil

@@ -25,6 +25,10 @@ if grep -Eq 'ARCHITECTURE\.md|CONTRIBUTING\.md' "$bundle/README.md"; then exit 1
 export JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin"
 installer_bash=bash
 if [[ $(uname -s) == Darwin ]]; then installer_bash=/bin/bash; fi
+bash "$ROOT/scripts/gen-public-api.sh" --check
+"$ROOT/src/jailbox" --help > "$tmp/help"
+grep -q 'init .*starter Containerfile' "$tmp/help"
+grep -q -- '--clean .*Save work first.*home.*runtime state.*sandbox Git clone.*uncommitted work.*unpublished commits' "$tmp/help"
 for mask in 0022 0002; do
     (umask "$mask"; "$installer_bash" "$bundle/install.sh" > "$tmp/install.log" 2>&1)
     [[ -L "$JAILBOX_BIN_DIR/git-remote-jailbox" && $(readlink "$JAILBOX_BIN_DIR/git-remote-jailbox") == "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
@@ -33,6 +37,8 @@ for mask in 0022 0002; do
     diff -r "$bundle/docs" "$JAILBOX_INSTALL_DIR/docs"
     cmp "$ROOT/LICENSE" "$JAILBOX_INSTALL_DIR/LICENSE"
     [[ ! -e "$JAILBOX_INSTALL_DIR/ARCHITECTURE.md" && ! -e "$JAILBOX_INSTALL_DIR/CONTRIBUTING.md" ]]
+    "$JAILBOX_BIN_DIR/jailbox" --help > "$tmp/installed-help"
+    cmp "$tmp/help" "$tmp/installed-help"
     mkdir "$tmp/project-$mask"
     (cd "$tmp/project-$mask"; umask "$mask"; "$JAILBOX_BIN_DIR/jailbox" init)
     cmp "$ROOT/src/host/frontend/jailbox.conf.template" "$tmp/project-$mask/jailbox.conf"

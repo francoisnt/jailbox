@@ -164,7 +164,10 @@ def exercise_checks(fixture):
         )
         refused(unavailable, "the jailbox commit check did not pass")
         require(
-            "jailbox stop followed by jailbox up" in unavailable.stderr
+            "jailbox stop" in unavailable.stderr
+            and "deletes ephemeral homes" in unavailable.stderr
+            and "--config" in unavailable.stderr
+            and "matching machine environment" in unavailable.stderr
             and "reconnects on its own" in unavailable.stderr
             and "--no-verify" in unavailable.stderr
             and case.value("git", "rev-parse", "HEAD") == merged,
@@ -235,7 +238,7 @@ def exercise_checks(fixture):
             require(
                 'Rename or remove the [remote "jailbox-check"] section' in result.stderr
                 and "included Git config file that defines it" in result.stderr
-                and "Then run 'jailbox up' again." in result.stderr,
+                and "Repeat your original launch" in result.stderr,
                 result.stderr,
             )
             require(

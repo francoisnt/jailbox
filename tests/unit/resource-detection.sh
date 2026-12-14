@@ -94,7 +94,7 @@ reject home_retention_policy
     if grep -q orphaned "$tmp/err"; then fail 'failed container inspection was treated as absence'; fi
     RESOURCE_STATUS[container:$CONTAINER_NAME]=absent
     reject require_compatible_home
-    grep -Fq "and then 'jailbox up'" "$tmp/err" || fail 'orphaned home omitted launch guidance'
+    grep -Fq "Repeat your original launch" "$tmp/err" || fail 'orphaned home omitted launch guidance'
 )
 # Negative control: a detector returning the wrong known state must fail the
 # independently specified expectation, not redefine the expected result.

@@ -103,15 +103,15 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 	// advertisement. Use an empty ref store over incoming's object store.
 	receiver, err := os.MkdirTemp(state.root, ".check-receiver-")
 	if err != nil {
-		return refuseTransfer(output, errors.New("could not create a private Git check receiver"))
+		return refuseTransfer(output, writeFailure("could not create a private Git check receiver", err))
 	}
 	defer func() {
 		if err := os.RemoveAll(receiver); err != nil {
 			fmt.Fprintln(diagnostics, "jailbox: could not remove the temporary Git check receiver")
 		}
 	}()
-	if err := gitCommand(ctx, git, receiver, "", "init", "--bare", "--template=", "--object-format="+gitObjectFormat(len(m.Commit))).Run(); err != nil {
-		return refuseTransfer(output, errors.New("could not prepare the Git check receiver"))
+	if err := gitCommand(ctx, git, receiver, "", "init", "--bare", "--template=", "--object-format="+gitObjectFormat(len(m.Commit))).runWrite(); err != nil {
+		return refuseTransfer(output, writeFailure("could not prepare the Git check receiver", err))
 	}
 	cmd := gitCommand(withObjectDirectories(ctx, remoteObjects), git, receiver, "",
 		"-c", "core.hooksPath="+state.hooksPath(), "-c", "core.alternateRefsCommand=:",
@@ -123,8 +123,11 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 	cmd.Env = append(cmd.Env, relayDirVariable+"="+state.root, relayRemoteVariable+"="+forwardproto.CheckRemote,
 		"GIT_OBJECT_DIRECTORY="+filepath.Join(incoming, "objects"))
 	cmd.Stdin = io.LimitReader(input, checkPackLimit+(1<<20))
-	cmd.Stdout, cmd.Stderr = &checkAdvertisement{output: output, tips: remoteTips}, io.Discard
-	if err := cmd.Run(); err != nil {
+	cmd.Stdout = &checkAdvertisement{output: output, tips: remoteTips}
+	if err := cmd.runWrite(); err != nil {
+		if errors.Is(err, unix.ENOSPC) {
+			fmt.Fprintln(diagnostics, spaceAdvice)
+		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			fmt.Fprintln(diagnostics, "jailbox: the Git check exceeded its time limit")
 		}

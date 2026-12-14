@@ -190,8 +190,8 @@ func registerReviewRemote(ctx context.Context, git, root string, remote ReviewRe
 			return result, err
 		}
 	}
-	if err := registrationGit(ctx, git, root, "remote", "add", remote.Name, remote.Address).Run(); err != nil {
-		return result, errors.New("could not register host Git review remote")
+	if err := registrationGit(ctx, git, root, "remote", "add", remote.Name, remote.Address).runWrite(); err != nil {
+		return result, writeFailure("could not register host Git review remote", err)
 	}
 	result.Created = true
 	result.Available, err = ownsRemote(ctx, git, root, remote)
@@ -216,8 +216,8 @@ func RemoveReviewRemote(ctx context.Context, git, root string, remote ReviewRemo
 	if err != nil || !owned {
 		return false, err
 	}
-	if err := registrationGit(ctx, git, root, "remote", "remove", remote.Name).Run(); err != nil {
-		return false, errors.New("could not remove host Git review remote")
+	if err := registrationGit(ctx, git, root, "remote", "remove", remote.Name).runWrite(); err != nil {
+		return false, writeFailure("could not remove host Git review remote", err)
 	}
 	return true, nil
 }

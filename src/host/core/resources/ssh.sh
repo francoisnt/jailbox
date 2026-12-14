@@ -142,8 +142,10 @@ assert_ssh_state_initialized() {
         die "internal error: SSH state is not initialized"
 }
 
+SSH_STOP_GUIDANCE="Run 'jailbox stop'. It keeps persistent homes and deletes ephemeral homes"
+
 ssh_state_error() {
-    printf "Error: SSH generation %s; run 'jailbox stop' then 'jailbox up'.\n" "$*" >&2
+    printf 'Error: SSH generation %s.%s\n' "$1" "${2:+ $2}" >&2
     return 1
 }
 
@@ -151,7 +153,7 @@ ssh_state_error() {
 # component and the manual fix is the only recovery a caller can act on.
 ssh_state_path_error() {
     printf "Error: SSH state path '%s' %s; jailbox will not read or remove credentials through it.\n" "$1" "$2" >&2
-    printf "Replace that path with a real directory, or point XDG_STATE_HOME at one, then run 'jailbox up'.\n" >&2
+    printf "Replace that path with a real directory, or point XDG_STATE_HOME at one. %s\n" "$RELAUNCH_GUIDANCE" >&2
     return 1
 }
 
@@ -221,7 +223,7 @@ create_ssh_generation() (
     stage=$(mktemp -d "$SSH_DIR/.ssh-generation.XXXXXXXX") || exit 1
     cleanup_ssh_stage() {
         if ! rm -rf -- "$stage"; then
-            echo "Error: SSH preparation cleanup failed; run jailbox stop then jailbox up." >&2
+            echo "Error: SSH preparation cleanup failed. $SSH_STOP_GUIDANCE. $RELAUNCH_GUIDANCE" >&2
             exit 1
         fi
     }

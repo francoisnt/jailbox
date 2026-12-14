@@ -41,6 +41,11 @@ for body in 'UNKNOWN=x' 'DEV_IMAGE=x,y' 'DEV_IMAGE=x y' 'DEV_IMAGE=$(id)' 'DEV_I
     printf '# header\n%s\n' "$body" > "$project/jailbox.conf"
     reject "invalid config '$project/jailbox.conf' line" load
 done
+for key in DEV_IMAGE HIDDEN_PATHS; do
+    printf '# header\n%s=private-one\n\n# comment\n%s=private-two\n' "$key" "$key" > "$project/jailbox.conf"
+    reject "line 5: duplicate setting '$key' (first set on line 2)" load
+    if grep -q private- "$TMP/err"; then fail 'duplicate exposed values'; fi
+done
 # All non-NUL controls in an atom, including DEL. LF splits the assignment and
 # is rejected as a malformed next line rather than accepted as part of a value.
 for ((byte=1; byte<=127; byte++)); do

@@ -100,14 +100,14 @@ func (state StateLayout) activateMirrorView(ctx context.Context, m LaunchManifes
 	}
 	fetch := gitCommand(ctx, git, clean, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
 		"--no-auto-gc", "--no-write-fetch-head", "--", mirror, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
-	if err := fetch.Run(); err != nil {
-		return errors.New("could not isolate the fetched Git relay mirror history")
+	if err := fetch.runWrite(); err != nil {
+		return writeFailure("could not isolate the fetched Git relay mirror history", err)
 	}
 	head, err := localGit(ctx, git, mirror, "", "symbolic-ref", "HEAD")
 	if err != nil {
 		return err
 	}
-	if _, err := localGit(ctx, git, clean, "", "symbolic-ref", "HEAD", strings.TrimSuffix(string(head), "\n")); err != nil {
+	if _, err := writeLocalGit(ctx, git, clean, "", "symbolic-ref", "HEAD", strings.TrimSuffix(string(head), "\n")); err != nil {
 		return err
 	}
 	if err := recordMirrorView(ctx, git, clean, address); err != nil {

@@ -52,7 +52,7 @@ compatibility_result() {
     case "$result" in
         ok) ;;
         'refuse '*) refuse_sandbox "${result#refuse }" ;;
-        'ssh '*) ssh_state_error "${result#ssh }" ;;
+        'ssh '*) ssh_state_error "${result#ssh }" "$SSH_STOP_GUIDANCE. $RELAUNCH_GUIDANCE" ;;
         *) die 'invalid project compatibility result' ;;
     esac
 }
@@ -77,6 +77,9 @@ observed_resource_present() {
     return 1
 }
 
+RELAUNCH_GUIDANCE="Repeat your original launch with the intended settings, including any --config selection. Use 'jailbox up' only with the matching machine environment."
+ATTACH_POLICY_GUIDANCE="First check that your settings match the launch policy. Plain 'jailbox exec' and 'jailbox shell' use the environment. Include any protections and editor hosts added at launch."
+
 sandbox_stop_guidance() {
     local policy=false probe=0
     jailbox_resource_exists volume "$VOLUME_NAME" || probe=$?
@@ -85,11 +88,12 @@ sandbox_stop_guidance() {
         1) ;;
         *) printf 'Could not inspect home retention; resolve the engine error before choosing recovery.\n' >&2; return 1 ;;
     esac
-    printf "Run 'jailbox stop' then 'jailbox up'. Stop removes containers, networks and SSH credentials; "
+    printf "Run 'jailbox stop' to remove containers, networks and SSH credentials. "
     case "$policy" in
-        true) printf 'it deletes the recorded ephemeral home.\n' ;;
-        *) printf 'it preserves the persistent home.\n' ;;
+        true) printf 'It deletes the recorded ephemeral home. ' ;;
+        *) printf 'It preserves the persistent home. ' ;;
     esac
+    printf '%s\n' "$RELAUNCH_GUIDANCE"
 }
 
 refuse_sandbox() {
@@ -234,7 +238,11 @@ require_compatible_project_resources() {
     for reason in "${incompatible[@]}"; do
         summary="${summary:+$summary; }$reason"
     done
-    guidance="Run 'jailbox stop' and then 'jailbox up' to recreate the containers and networks."
+    guidance=""
+    if [[ ${1:-} = attach ]]; then
+        guidance="$ATTACH_POLICY_GUIDANCE "
+    fi
+    guidance+="To recreate containers and networks, run 'jailbox stop'."
     if [[ ${RESOURCE_STATUS[volume:$VOLUME_NAME]-} = present ]]; then
         policy=${RESOURCE_DETAIL[volume:$VOLUME_NAME]}
         case "$policy" in
@@ -246,7 +254,7 @@ require_compatible_project_resources() {
     # must neither suppress this attempt nor change the refusal's exit status.
     # Keep the prefix consistent with die in host/core/common.sh; calling die here
     # would exit before the advisory context can be attempted.
-    printf 'Error: %s\n' "refusing to reuse project resources that do not match this configuration and jailbox version: $summary. $guidance" >&2 || true
+    printf 'Error: %s\n' "refusing to reuse project resources that do not match this configuration and jailbox version: $summary. $guidance $RELAUNCH_GUIDANCE" >&2 || true
     if [[ ${1:-} = attach ]]; then
         print_attachment_digest_context >&2 || true
     fi
@@ -289,5 +297,5 @@ refuse_local_validation() {
 
 refuse_downloader_sync() {
     if [ "$LAUNCH_CONVERGING" = true ]; then fail_sandbox_readiness "$@"; fi
-    die "$*; run 'jailbox up' before attaching"
+    die "$*. $RELAUNCH_GUIDANCE"
 }

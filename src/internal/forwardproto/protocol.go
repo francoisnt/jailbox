@@ -29,7 +29,8 @@ const (
 	Chunk              = 65536
 	DirectoryLimit     = 4096
 	TunnelReady        = "ready\n"
-	Unavailable        = "service unavailable and may be reconnecting. If it does not recover, run 'jailbox stop' followed by 'jailbox up' on the host."
+	Recovery           = "On the host, run 'jailbox stop' (keeps persistent homes and deletes ephemeral homes). Repeat your original launch with the intended settings, including any --config selection. Use 'jailbox up' only with the matching machine environment."
+	Unavailable        = "service unavailable and may be reconnecting. If it does not recover: " + Recovery
 )
 
 // D and A carry request metadata. C grants credit for one I chunk.

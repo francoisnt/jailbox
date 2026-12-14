@@ -86,7 +86,7 @@ func (state StateLayout) pruneReviews(ctx context.Context, m LaunchManifest, now
 		}
 	}
 	if deletions.Len() != 0 {
-		_, err = localGit(ctx, git, repository, deletions.String(), "update-ref", "--stdin")
+		_, err = writeLocalGit(ctx, git, repository, deletions.String(), "update-ref", "--stdin")
 	}
 	return err
 }
@@ -100,7 +100,8 @@ func copyReviewObjects(ctx context.Context, git, source, destination, candidate 
 	fetch = gitCommand(ctx, git, destination, "file", "--no-replace-objects", "fetch", "--no-tags",
 		"--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "--", alias, candidate)
 	fetch.Env = env
-	if err := fetch.Run(); err == nil && reviewObjectsReadable(ctx, git, destination, candidate) {
+	fetchErr := fetch.runWrite()
+	if fetchErr == nil && reviewObjectsReadable(ctx, git, destination, candidate) {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -120,14 +121,14 @@ func copyReviewObjects(ctx context.Context, git, source, destination, candidate 
 		writer.CloseWithError(err)
 		packed <- err
 	}()
-	indexErr := index.Run()
+	indexErr := index.runWrite()
 	reader.CloseWithError(indexErr)
 	packErr := <-packed
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if indexErr != nil || packErr != nil || !reviewObjectsReadable(ctx, git, destination, candidate) {
-		return errors.New("could not copy the checked Git review objects")
+		return writeFailure("could not copy the checked Git review objects", errors.Join(fetchErr, indexErr, packErr))
 	}
 	return nil
 }
@@ -198,13 +199,16 @@ func saveReview(ctx context.Context, git, repository string, p reviewprotocol.Pr
 	}
 	tag := fmt.Sprintf("object %s\ntype commit\ntag jailbox-review\ntagger jailbox <review@localhost> %d +0000\n\n%s\n",
 		p.Candidate, now.Unix(), data)
-	out, err := localGit(ctx, git, repository, tag, "mktag")
+	out, err := writeLocalGit(ctx, git, repository, tag, "mktag")
+	if err != nil {
+		return "", err
+	}
 	id := strings.TrimSuffix(string(out), "\n")
-	if err != nil || !validObjectID(id) || len(id) != len(p.Candidate) {
+	if !validObjectID(id) || len(id) != len(p.Candidate) {
 		return "", errors.New("could not record the checked Git review")
 	}
 	token := strconv.FormatInt(now.UnixNano(), 10) + "-" + id
-	if _, err := localGit(ctx, git, repository, "", "update-ref", retainedRefPrefix+token, id); err != nil {
+	if _, err := writeLocalGit(ctx, git, repository, "", "update-ref", retainedRefPrefix+token, id); err != nil {
 		return "", err
 	}
 	return token, nil

@@ -7,10 +7,19 @@ source "$ROOT/tests/lib/convergence-fixture.sh"
 project="$FIXTURE/project"
 export XDG_CONFIG_HOME="$FIXTURE/xdg"
 git -C "$project" init -q -b main
+expect_failure 'cannot read the host HEAD commit'
+grep -Fq 'review and commit the intended files on a branch' "$FIXTURE/output"
+[[ ! -s "$FIXTURE/stdout" && ! -e "$CONVERGENCE_LOG" ]]
 printf 'private\nabsent/\n' > "$project/.gitignore"
 printf fixture > "$project/tracked"
 git -C "$project" add tracked
 git -C "$project" commit -qm baseline
+branch="$project/.git/refs/heads/main"
+cp "$branch" "$FIXTURE/main"
+printf '%040d\n' 1 > "$branch"
+expect_failure 'Otherwise check HEAD and repository access'
+[[ ! -s "$FIXTURE/stdout" && ! -e "$CONVERGENCE_LOG" ]]
+cp "$FIXTURE/main" "$branch"
 printf host > "$project/private"
 export JAILBOX_CONFIG_GIT_RELAY=off JAILBOX_CONFIG_HIDDEN_PATHS_0=private
 printf '' > "$project/.gitignore"
@@ -45,7 +54,7 @@ printf 'private\nabsent/\n' > "$project/.gitignore"
 # The clone's metadata needs ordinary writable access regardless of hiding.
 for command in up validate; do
     if JAILBOX_CONFIG_HOST_COMMAND_POLICY=missing launch "$command" > "$FIXTURE/output" 2>&1; then exit 1; fi
-    grep -Fq 'HOST_COMMAND_POLICY requires an inactive Git relay' "$FIXTURE/output"
+    grep -q 'HOST_COMMAND_POLICY requires an inactive Git relay.*remove the policy.*Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata' "$FIXTURE/output"
 done
 # A new relay launch must refuse the reserved host remote before building
 # images or creating runtime resources.
@@ -74,7 +83,7 @@ git -C "$project" remote remove jailbox-check
     grep -Fxq "On the host, open '$XDG_STATE_HOME/jailbox/projects/$HASH/git-relay/clone/.git/config' in a text editor." "$FIXTURE/output"
     grep -Fq 'Rename or remove the [remote "jailbox-check"] section' "$FIXTURE/output"
     grep -Fq 'included Git config file that defines it' "$FIXTURE/output"
-    grep -Fxq "Then run 'jailbox up' again." "$FIXTURE/output"
+    grep -q "Repeat your original launch.*--config.*matching machine environment" "$FIXTURE/output"
     if grep -Fq "Run 'jailbox stop'" "$FIXTURE/output"; then exit 1; fi
     if ! grep -Fxq 'git-config' "$CONVERGENCE_LOG" ||
         ! grep -Fxq "image tag $old_wrapper localhost/$PREFIX-image:latest" "$CONVERGENCE_LOG" ||
@@ -98,12 +107,27 @@ git -C "$project" remote remove jailbox-check
     [[ $(cat "$CONVERGENCE_ENGINE/image.$PREFIX-dev") = "$CONVERGENCE_IMAGE" ]]
     if grep -Eq '^image (tag|untag) ' "$CONVERGENCE_LOG"; then exit 1; fi
 )
+# A retained clone can be the only copy of sandbox work even after stop.
+relay="${GENERATION%/*}/git-relay"
+mkdir -m 700 "$relay"
+"$CONVERGENCE_REAL_CORE" dev git-clone "$relay" "$(command -v git)" "$project"
+printf work > "$relay/clone/uncommitted"
+before=$(snapshot)
+: > "$CONVERGENCE_LOG"
+JAILBOX_CONFIG_EPHEMERAL_HOME=true expect_failure 'Keep EPHEMERAL_HOME=false'
+grep -q 'Save your work first.*jailbox --clean.*home and runtime state.*sandbox Git clone.*uncommitted work and unpublished commits.*original launch' "$FIXTURE/output"
+[[ ! -s "$FIXTURE/stdout" ]]
+assert_no_mutation
 # Empty lists skip the helper. Nonempty lists pass the project, selected
 # executable (if any), and unchanged paths to the Go inspection.
 (
     # shellcheck source=tests/lib/core.sh
     source "$ROOT/tests/lib/core.sh" "$ROOT/src"
     PROJECT_DIR="$project"
+    git_checkout_marker_exists() { return 2; }
+    if (GIT_RELAY=hold; detect_git_relay) > "$FIXTURE/stdout" 2> "$FIXTURE/output"; then exit 1; fi
+    [[ ! -s "$FIXTURE/stdout" ]]
+    grep -Fq 'check directory permissions and Git metadata. Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata' "$FIXTURE/output"
     core_tool() { return 42; }
     HIDDEN_PATHS=()
     validate_hidden_git_paths

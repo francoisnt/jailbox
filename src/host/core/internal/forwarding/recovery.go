@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
 type recoveryBehavior uint8
@@ -96,7 +97,7 @@ func recoveryDrains(saved manifest, policy []byte, hostPolicy bool, git, project
 		}
 	}
 	if hostPolicy || len(policy) != 0 || len(saved.Executables) != 0 {
-		return nil, errors.New("host command forwarding requires explicit stop and up")
+		return nil, errors.New("host command forwarding requires a restart. " + forwardproto.Recovery)
 	}
 	if !slices.Equal(saved.ActiveRequests, active) || len(active) == 0 ||
 		string(saved.Project) != project || string(saved.RelayGit) != git ||

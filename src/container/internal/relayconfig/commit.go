@@ -42,7 +42,7 @@ func reportCommitCheckFailure(diagnostics io.Writer, err error) {
 		fmt.Fprintln(diagnostics, "Use git commit --no-verify to commit anyway, including when fixing an earlier commit.")
 		return
 	}
-	fmt.Fprintln(diagnostics, "If the relay is unavailable, it reconnects on its own. If it stays unavailable, run jailbox stop followed by jailbox up on the host.")
+	fmt.Fprintln(diagnostics, "If the relay is unavailable, it reconnects on its own. If it stays unavailable:", forwardproto.Recovery)
 	fmt.Fprintln(diagnostics, "Use git commit --no-verify to commit anyway.")
 }
 

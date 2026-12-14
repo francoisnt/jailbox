@@ -46,6 +46,7 @@ trim() {
 
 parse_config_file() {
     local config_file line trimmed line_no key value
+    local -A first_line=()
     FRONTEND_VALUES=()
     local prefix rest LC_ALL=C
 
@@ -86,9 +87,10 @@ parse_config_file() {
             ! is_frontend_scalar_key "$key"; then
             config_die "$line_no" "unknown setting '$key'"
         fi
-        if config_key_seen "$key"; then
-            config_die "$line_no" "duplicate setting '$key'"
+        if [[ -v first_line[$key] ]]; then
+            config_die "$line_no" "duplicate setting '$key' (first set on line ${first_line[$key]})"
         fi
+        first_line[$key]=$line_no
 
         if is_config_array_key "$key"; then
             parse_config_array "$key" "$value" "$line_no" || return $?
@@ -96,13 +98,6 @@ parse_config_file() {
             parse_config_scalar "$key" "$value" "$line_no" || return $?
         fi
     done < "$config_file"
-}
-
-config_key_seen() {
-    local key
-
-    key="$1"
-    [[ -v FRONTEND_VALUES[$key] ]]
 }
 
 validate_config_value() {
@@ -342,7 +337,7 @@ compose_machine_environment() {
     if [[ -n "${ignored[*]-}" ]]; then
         printf 'Notice: ignoring inherited machine configuration:' >&2
         printf ' %q' "${ignored[@]}" >&2
-        printf '; use jailbox up for environment configuration.\n' >&2
+        printf '; use jailbox up only with the matching machine environment.\n' >&2
     fi
     FRONTEND_ENVIRONMENT=("${environment[@]}")
     FRONTEND_POLICY_READY=1

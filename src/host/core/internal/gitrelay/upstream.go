@@ -413,14 +413,14 @@ func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string) error {
 	fetchArgs := append(config, "fetch", "--quiet", "--atomic", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--refmap=",
 		name, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	fetch := pinned.command(ctx, fetchArgs...)
-	if err := fetch.Run(); err != nil {
+	if err := fetch.runWrite(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if errors.Is(err, syscall.E2BIG) {
 			return u.replayLimitError()
 		}
-		return upstreamFetchFailed{fmt.Errorf("could not fetch from host remote %s", u.remote)}
+		return upstreamFetchFailed{writeFailure("could not fetch from host remote "+u.remote, err)}
 	}
 	head, _, err := pinned.listRemote(ctx, name, true, config)
 	if err != nil {
@@ -429,8 +429,8 @@ func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string) error {
 	if head == "" {
 		head = noDefaultBranch
 	}
-	if _, err := localGit(ctx, u.git, mirror, "", "symbolic-ref", "HEAD", head); err != nil {
-		return fmt.Errorf("could not record the default branch of host remote %s", u.remote)
+	if _, err := writeLocalGit(ctx, u.git, mirror, "", "symbolic-ref", "HEAD", head); err != nil {
+		return fmt.Errorf("could not record the default branch of host remote %s: %w", u.remote, err)
 	}
 	return nil
 }

@@ -46,20 +46,20 @@ validate_attachment() {
     refresh_compatibility_observation || return 1
     case "${RESOURCE_STATUS[container:$CONTAINER_NAME]-}" in
         present) ;;
-        absent) die "development sandbox is absent; run 'jailbox up' before attaching" ;;
+        absent) die "development sandbox is absent. $RELAUNCH_GUIDANCE" ;;
         *) die "could not inspect existing sandbox" ;;
     esac
     validate_ssh_state_path || return 1
     detect_git_relay || return 1
     validate_configured_readonly_paths || return 1
-    require_compatible_home || return 1
+    require_compatible_home attach || return 1
     capture_forwarding_policy || return 1
     compute_config_digest attach || return 1
     require_compatible_project_resources attach || return 1
     inspect_sandbox_compatibility attach readonly-validated || return 1
-    [ "$OBSERVED_DEV_STATE" = running ] || die "development sandbox is $OBSERVED_DEV_STATE; run 'jailbox up' before attaching"
+    [ "$OBSERVED_DEV_STATE" = running ] || die "development sandbox is $OBSERVED_DEV_STATE. $RELAUNCH_GUIDANCE"
     if [ -n "${EGRESS_ALLOW[*]-}" ]; then
-        [ "$OBSERVED_PROXY_STATE" = running ] || die "proxy is $OBSERVED_PROXY_STATE; run 'jailbox up' before attaching"
+        [ "$OBSERVED_PROXY_STATE" = running ] || die "proxy is $OBSERVED_PROXY_STATE. $RELAUNCH_GUIDANCE"
     fi
     validate_forwarding_reuse defer-proof || return 1
     if [[ -n "${EGRESS_ALLOW[*]-}" ]]; then

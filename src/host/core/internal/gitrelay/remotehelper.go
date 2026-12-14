@@ -21,7 +21,8 @@ import (
 // for the host review remote. It never accepts a command or repository path
 // from Git's transfer stream. Each fetch refreshes the checked snapshot from
 // a running sandbox, or rechecks the last branch snapshot when it is stopped.
-func RunReviewHelper(ctx context.Context, args []string, directory, stateHome string, input io.Reader, output, diagnostics io.Writer) error {
+func RunReviewHelper(ctx context.Context, args []string, directory, stateHome string, input io.Reader, output, diagnostics io.Writer) (resultErr error) {
+	defer func() { resultErr = storageError(resultErr) }()
 	if len(args) != 2 || !filepath.IsAbs(directory) || !filepath.IsAbs(stateHome) {
 		return errors.New("invalid Git review remote invocation")
 	}
@@ -161,7 +162,9 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 	return nil
 }
 
-var errReviewRelayInactive = errors.New("the sandbox is running without the recorded Git relay; stop it or relaunch with the relay before reviewing")
+const stopHomeWarning = "(keeps persistent homes and deletes ephemeral homes)"
+
+var errReviewRelayInactive = errors.New("the sandbox is running without the recorded Git relay. Stop it before reviewing " + stopHomeWarning + ". To restore the relay, repeat the original relay launch, including any --config selection or matching machine environment.")
 
 // A newer SSH generation without a matching relay manifest can have the
 // host checkout mounted writable. Host review must refuse before using Git.
@@ -211,7 +214,7 @@ func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchMani
 	if err == nil {
 		return writePrivateFile(incoming, branchSnapshotFile, []byte("complete\n"), 0600)
 	}
-	return errors.New("could not refresh the sandbox's branches; no new review state was published")
+	return writeFailure("could not refresh the sandbox's branches; no new review state was published", err)
 }
 
 func sandboxReviewURL(m LaunchManifest) (string, error) {
@@ -233,7 +236,7 @@ func refreshIncoming(ctx context.Context, git, incoming string, m LaunchManifest
 	fetch := gitCommand(ctx, git, incoming, "ext", "-c", "protocol.ext.allow=always", "--git-dir="+incoming,
 		"fetch", "--quiet", "--atomic", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules",
 		url, "+refs/heads/*:refs/heads/*")
-	return fetch.Run()
+	return fetch.runWrite()
 }
 
 // Only inspection Git processes borrow these objects. The incoming store

@@ -140,10 +140,17 @@ class Reconnection:
 
     def disconnected(self, *args):
         response = self.sandbox(*args, success=False, timeout=8).stdout
-        for part in ("service unavailable", "may be reconnecting", "jailbox stop", "jailbox up"):
+        guidance = (
+            "may be reconnecting",
+            "jailbox stop",
+            "original launch",
+            "--config",
+            "matching machine environment",
+        )
+        for part in ("service unavailable", "deletes ephemeral homes", *guidance):
             require(part in response, f"missing disconnected request guidance: {part}")
         response = self.jailbox("exec", "true", success=False, timeout=8).stdout
-        for part in ("may be reconnecting", "jailbox stop", "jailbox up"):
+        for part in ("preserves the persistent home", *guidance):
             require(part in response, f"missing disconnected attachment guidance: {part}")
 
     def recover(self, old_pid, service, generation, container):

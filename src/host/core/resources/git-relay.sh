@@ -7,6 +7,7 @@ GIT_RELAY_GIT=''
 RELAY_LAUNCH_COMMIT=''
 # Private jailbox-container git-config exit status.
 GIT_RELAY_CONFIG_COLLISION_STATUS=3
+GIT_RELAY_OFF_SUGGESTION='Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata'
 
 initialize_git_relay_state() {
     GIT_RELAY_ACTIVE=false
@@ -34,7 +35,7 @@ detect_git_relay() {
     case "$probe" in
         0) ;;
         1) return 0 ;;
-        *) die 'could not inspect project Git checkout; set GIT_RELAY=off to use the project mount without a relay' ;;
+        *) die "could not inspect project Git checkout; check directory permissions and Git metadata. $GIT_RELAY_OFF_SUGGESTION" ;;
     esac
     if git=$(type -P git); then
         git=$(realpath -- "$git") || return 1
@@ -117,7 +118,7 @@ report_check_remote_collision_recovery() {
     printf "On the host, open '%s' in a text editor.\n" "$GIT_RELAY_DIR/clone/.git/config" >&2
     printf '%s\n' \
         'Rename or remove the [remote "jailbox-check"] section there, or in the included Git config file that defines it.' \
-        "Then run 'jailbox up' again." >&2
+        "$RELAUNCH_GUIDANCE" >&2
 }
 
 # Host Git finds the review remote's helper on its own PATH.
@@ -155,6 +156,5 @@ project_root_mount_source() {
 remove_git_relay_review() {
     local relay="$SSH_DIR/git-relay"
     [[ -e "$relay" || -L "$relay" ]] || return 0
-    printf 'Warning: --clean also deletes the sandbox Git clone, including uncommitted work and unpublished commits in it.\n' >&2
     core_tool git-clean "$relay" --retire-launch
 }

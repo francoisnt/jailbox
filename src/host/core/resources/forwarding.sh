@@ -41,7 +41,7 @@ capture_forwarding_policy() {
     FORWARD_RECOVERY=false
     FORWARD_RECOVERY_TYPES=''
     if [[ "${GIT_RELAY_ACTIVE:-false}" = true && -n "${HOST_COMMAND_POLICY:-}" ]]; then
-        die 'HOST_COMMAND_POLICY requires an inactive Git relay; remove the policy or set GIT_RELAY=off'
+        die "HOST_COMMAND_POLICY requires an inactive Git relay; remove the policy to keep the relay. $GIT_RELAY_OFF_SUGGESTION"
     fi
     forwarding_enabled || return 0
     # Unlike the core program's own check, this one also runs when an existing
@@ -220,7 +220,7 @@ validate_forwarding_reuse() {
 }
 
 refuse_forwarding_attachment() {
-    refuse_sandbox 'host forwarding is unavailable for the current container generation and may be reconnecting'
+    refuse_sandbox 'host forwarding is unavailable for the current container generation and may be reconnecting. Retry first. If it stays unavailable, recreate the sandbox'
 }
 
 # Eligibility was established read-only before launch convergence. Retire

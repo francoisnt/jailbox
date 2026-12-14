@@ -59,7 +59,7 @@ The frontend owns `jailbox.conf`: bare launch, `--no-editor`, and
 machine commands as child processes. These file workflows replace inherited
 `JAILBOX_CONFIG_*` entries, reporting ignored variable names on stderr without
 printing values. Unrelated environment entries remain available to children.
-Use `jailbox up` for environment-driven launches.
+Use `jailbox up` for machine launches with the intended environment settings.
 
 ## Environment configuration (`JAILBOX_CONFIG_*`)
 
@@ -126,8 +126,9 @@ Git relay settings use `JAILBOX_CONFIG_GIT_RELAY`,
 `JAILBOX_CONFIG_GIT_RELAY_ALLOW_0`… and `JAILBOX_CONFIG_GIT_RELAY_PROJECT_CONFIG`.
 The default `hold` mode creates an independent working tree for Git projects
 and permits fetches through configured host remotes, but not pushes. `direct`
-allows publication and `off` selects a direct host project mount. When the
-relay applies, use the checkout's top level and host Git 2.34 or newer.
+allows publication. `off` mounts the host checkout directly and can expose
+writable Git metadata. When the relay applies, use the checkout's top level
+and host Git 2.34 or newer.
 Whether the relay applies to the project, not only the configured mode, is
 part of the configuration digest: a project that becomes a Git checkout needs
 `stop` before the next launch. With the relay, `up` creates the clone on first
@@ -137,7 +138,9 @@ relay-only container can resume with `up` after retiring and draining its old
 forwarding service.
 While the original container is running, forwarding reconnects automatically.
 Attachments requiring forwarding refuse until the live check passes. If the
-connection does not recover, use `stop` followed by `up`. See
+connection does not recover, use `stop` and repeat the original launch.
+Stop deletes ephemeral homes and keeps persistent ones. Use `up` only with
+the matching machine environment. See
 [Git in the sandbox](development.md#use-git-in-the-sandbox).
 
 ## Command reference
@@ -151,14 +154,14 @@ and `init` belong to the [development workflow](development.md).
 jailbox --config PATH   # Load configuration from PATH instead of project jailbox.conf
 jailbox up              # Launch the sandbox using environment configuration
 jailbox stop            # Stop and remove this project's jailbox containers, networks, and ephemeral home
-jailbox --clean         # Permanently delete this project's containers, networks, home, runtime state, and derived images
+jailbox --clean         # Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
 jailbox --no-editor     # Launch from the config file without opening an editor
 jailbox exec            # Run a command: exec [--] CMD [ARG...]
 jailbox shell           # Open an interactive login shell in a running sandbox
 jailbox review          # Review sandbox commits for host approval: review [BRANCH]
 jailbox review-prepare  # Prepare checked sandbox commits: review-prepare [BRANCH]
 jailbox review-apply    # Record approval: review-apply BRANCH CANDIDATE TOKEN
-jailbox init            # Create the default project jailbox.conf
+jailbox init            # Create jailbox.conf and a starter Containerfile if no build file is found
 jailbox config-schema   # Print machine configuration key names and types
 jailbox status          # Print this project's resource inventory state
 jailbox connection-info # Print validated NUL-delimited SSH connection metadata
@@ -199,8 +202,9 @@ sandbox. It requires terminals on both stdin and stdout, accepts no arguments
 or `--config`, and uses only `JAILBOX_CONFIG_*` environment policy. Use the same
 effective policy as launch, including any editor-added policy. It performs the
 same attachment validation and digest diagnostics as `exec`; it never prompts
-to launch or repair resources. An absent compatible sandbox needs an explicit
-`jailbox up` before retrying. Other refusals explain the required recovery.
+to launch or repair resources. If the sandbox is absent, repeat your original
+launch, including any `--config` selection. Use `jailbox up` only with the
+matching machine environment. Other refusals explain the required recovery.
 
 The shell starts in `/home/jailbox/project` with the SSH session environment,
 including jailbox's proxy variables, before sandbox-local login startup files
@@ -312,7 +316,10 @@ without restarting them or rotating SSH credentials. Eligible partial states
 are completed in dependency order: for example, a missing proxy can be created
 on valid surviving networks. Missing networks beneath a surviving container,
 damaged SSH material, changed policy, and unhealthy running
-components refuse reuse without repair. Explicit replacement is:
+components refuse reuse without repair. Check the effective launch policy
+before replacing anything. Stop deletes ephemeral homes and keeps persistent
+ones. Repeat the original launch with any `--config` selection. This example
+assumes a machine launch with the matching environment.
 
 ```bash
 jailbox stop
@@ -356,9 +363,9 @@ when `jailbox.conf` is missing or malformed.
 
 Because nothing is kept alive as a fallback, a launch that fails after
 `jailbox stop` — a broken dev image build, for example — leaves no sandbox
-running. Run `jailbox` again once the build is fixed.
+running. Repeat the original launch once the build is fixed.
 
-`--clean` is the full teardown: containers, the home volume, all three
+Save your work first. `--clean` is the full teardown: containers, the home volume, all three
 project networks, the project's runtime state, and the exact derived dev,
 wrapper, and proxy image names. It also deletes the sandbox clone with any
 unpublished commits and uncommitted work, and removes the registered host review
@@ -378,13 +385,15 @@ reports an error and leaves a partially completed cleanup that can be retried.
 New homes record `jailbox.ephemeral-home=true|false` at creation. Stop follows
 that stored value, independently of current configuration. Unlabeled legacy
 homes remain unlabeled and persistent. A present invalid label (including an
-empty value) makes stop warn and preserve the home; launch refuses it with
-warned `--clean` then `up` guidance. A metadata inspection error never counts
+empty value) makes stop warn and preserve the home. Launch refuses it
+until full cleanup. A metadata inspection error never counts
 as a legacy or corrupt label.
 
-Changing persistent or legacy homes to ephemeral requires explicit `--clean`
-then `up`, permanently deleting the existing home, sandbox clone and runtime
-state. Changing ephemeral homes to persistent uses `stop` then `up`. An ephemeral home left
+Keep `JAILBOX_CONFIG_EPHEMERAL_HOME=false` to retain a persistent or legacy
+home. Changing it to ephemeral requires full cleanup and relaunch. Save
+your work first. `--clean` permanently deletes the home, runtime state and
+sandbox clone, including uncommitted work and unpublished commits.
+Changing ephemeral homes to persistent uses `stop` then relaunch. An ephemeral home left
 without its development-container object is never reused: run `stop` to remove
 it before `up`, even when requesting the same mode. These home refusals take
 precedence over a configuration digest mismatch; cleanup never runs
@@ -398,8 +407,9 @@ lives outside the project.
 Core runs setup after sandbox readiness checks and before `up` succeeds. A
 failed provider or setup command makes `up` fail. Normal launch and attachment
 refuse a surviving home whose required setup completion cannot be verified.
-Use `stop` to remove an incomplete ephemeral home. Recover any files you need
-from a persistent home before using `--clean` to recreate it. Status and
+Use `stop` to remove an incomplete ephemeral home. For an incomplete
+persistent home, recover your files and save your sandbox work before
+[full cleanup](#lifecycle) and relaunch. Status and
 recovery remain available with broken or missing setup inputs.
 
 The names are derived from the SHA-256 hash of the project's physical path, so
@@ -418,7 +428,8 @@ Core runtime state, including SSH keys/config, is under `projects/<project-id>/`
 `--clean` removes that directory, and `stop` removes SSH credentials while
 retaining the saved SSH port and unrelated runtime files. Frontend profiles live separately under
 `editor-profiles/<project-id>/` and remain after both commands. `init` writes
-only the new default `jailbox.conf`.
+a new default `jailbox.conf` and adds a starter `Containerfile` when neither the
+project root nor `.devcontainer` contains a Containerfile or Dockerfile.
 
 Each development-container object owns one SSH generation, prepared on the host
 before creation. Its client private key, pinned server identity, and client
@@ -438,7 +449,7 @@ lives separately on a private, managed-user-owned `/run` tmpfs. Startup validate
 authentication material and never repairs it or generates replacement keys.
 
 Restarting the same container retains its identities. Orphaned complete or
-partial SSH material blocks new creation: use `stop` then `up`. Compatibility
+partial SSH material blocks new creation: use `stop` then repeat the original launch. Compatibility
 refusal preserves existing sandbox resources and generation files. Failure
 after an allowed start is different: a surviving container is never
 automatically stopped or deleted, even if this invocation started it. It may
@@ -567,9 +578,10 @@ ephemeral homes according to their recorded retention policy.
 Builds can fetch missing base images and update the local image store and
 derived tags. Automatic registry refresh is not performed; rebuilding does
 not guarantee registry freshness or reproducibility. Persistent-to-ephemeral
-changes and corrupt home metadata require warned `--clean` then `up`, since
-stop preserves the blocking home. `--clean` permanently deletes the project's
-home, sandbox clone and runtime state.
+changes and corrupt home metadata require [full cleanup](#lifecycle) and
+relaunch because stop preserves the blocking home. Save your work first.
+`--clean` permanently deletes the project's home, runtime state and sandbox
+clone, including uncommitted work and unpublished commits.
 
 ## Versions and releases
 

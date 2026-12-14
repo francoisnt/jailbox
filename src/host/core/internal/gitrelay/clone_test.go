@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -194,6 +195,21 @@ func TestIndependentCloneKeepsCommittedBranch(t *testing.T) {
 	f.expectFile(f.project, "tracked", "unstaged modification")
 }
 
+func TestCheckoutGitVersionAdvice(t *testing.T) {
+	f := newCloneFixture(t)
+	const advice = "2.34 or newer; install or upgrade Git and check PATH. Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata"
+	if _, err := DetectCheckout(context.Background(), "", f.project); err == nil || !strings.Contains(err.Error(), advice) {
+		t.Fatalf("missing Git guidance: %v", err)
+	}
+	oldGit := filepath.Join(f.root, "old-git")
+	if err := os.WriteFile(oldGit, []byte("#!/bin/sh\nprintf 'git version 2.33.9\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DetectCheckout(context.Background(), oldGit, f.project); err == nil || !strings.Contains(err.Error(), advice) {
+		t.Fatalf("old Git guidance: %v", err)
+	}
+}
+
 func TestCheckoutLayoutAndLinkedWorktree(t *testing.T) {
 	f := newCloneFixture(t)
 	plain := filepath.Join(f.root, "plain")
@@ -209,16 +225,6 @@ func TestCheckoutLayoutAndLinkedWorktree(t *testing.T) {
 	}
 	if _, err := DetectCheckout(context.Background(), f.git, sub); err == nil || !strings.Contains(err.Error(), "top level") {
 		t.Fatalf("subdirectory accepted: %v", err)
-	}
-	if _, err := DetectCheckout(context.Background(), "", f.project); err == nil || !strings.Contains(err.Error(), "2.34") {
-		t.Fatalf("missing Git accepted: %v", err)
-	}
-	oldGit := filepath.Join(f.root, "old-git")
-	if err := os.WriteFile(oldGit, []byte("#!/bin/sh\nprintf 'git version 2.33.9\\n'\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := DetectCheckout(context.Background(), oldGit, f.project); err == nil || !strings.Contains(err.Error(), "2.34") {
-		t.Fatalf("old Git accepted: %v", err)
 	}
 	linked := filepath.Join(f.root, "linked worktree")
 	f.run(f.project, "worktree", "add", "-b", "linked", linked)
@@ -261,5 +267,62 @@ func TestClonePreparationFailureDoesNotPublish(t *testing.T) {
 	expectMissing(t, destination)
 	if temporary, err := filepath.Glob(filepath.Join(f.root, ".gitrelay-*")); err != nil || len(temporary) != 0 {
 		t.Errorf("failed preparation left staging directories: %v, %v", temporary, err)
+	}
+}
+
+func TestCloneWriteFailure(t *testing.T) {
+	f := newCloneFixture(t)
+	ctx := context.Background()
+	checkout, err := DetectCheckout(ctx, f.git, f.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(f.root, "fake-git")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"$TEST_DIAGNOSTIC\" >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		reason string
+		full   bool
+	}{
+		{"fatal: private-path: No space left on device", true},
+		{"fatal: private-path: Permission denied", false},
+		{"remote: private-path: No space left on device", false},
+	} {
+		t.Setenv("TEST_DIAGNOSTIC", tc.reason)
+		err := CreateClone(ctx, fake, *checkout, filepath.Join(f.root, "clone"), nil)
+		if err == nil {
+			t.Fatal("failed clone succeeded")
+		}
+		message := err.Error()
+		if strings.Contains(message, "private-path") || strings.Contains(message, "--clean") ||
+			strings.Contains(message, "Free space on the affected filesystem") != tc.full ||
+			strings.Contains(message, "preserve your work") != tc.full {
+			t.Errorf("unexpected guidance: %s", message)
+		}
+	}
+}
+
+func TestSymbolicRefWriteAdvice(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "git")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 'fatal: private-path: No space left on device' >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := localGit(ctx, fake, dir, "", "symbolic-ref", "HEAD"); err == nil || strings.Contains(err.Error(), spaceAdvice) || strings.Contains(err.Error(), "private-path") {
+		t.Errorf("unexpected read error: %v", err)
+	}
+	if _, err := writeLocalGit(ctx, fake, dir, "", "symbolic-ref", "HEAD", "refs/heads/main"); err == nil || !strings.Contains(err.Error(), spaceAdvice) || strings.Contains(err.Error(), "private-path") {
+		t.Errorf("unexpected write error: %v", err)
+	}
+}
+
+func TestStorageError(t *testing.T) {
+	for _, cause := range []error{syscall.ENOSPC, syscall.EACCES} {
+		err := storageError(&os.PathError{Op: "write", Path: "relay", Err: cause})
+		if !errors.Is(err, cause) || strings.Contains(err.Error(), spaceAdvice) != (cause == syscall.ENOSPC) {
+			t.Errorf("unexpected storage failure: %v", err)
+		}
 	}
 }

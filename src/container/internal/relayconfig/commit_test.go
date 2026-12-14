@@ -161,7 +161,9 @@ func TestCommitCheckDistinguishesRefusalFromFailure(t *testing.T) {
 				if strings.Count(message, pathpolicy.RulesFile) != 1 || !strings.Contains(message, "fixing an earlier commit") || strings.Contains(message, "reconnect") {
 					t.Fatalf("incorrect refusal guidance: %s", message)
 				}
-			} else if !strings.Contains(message, "reconnects on its own") || !strings.Contains(message, "jailbox stop followed by jailbox up") {
+			} else if !strings.Contains(message, "reconnects on its own") || !strings.Contains(message, "jailbox stop") ||
+				!strings.Contains(message, "deletes ephemeral homes") || !strings.Contains(message, "original launch") ||
+				!strings.Contains(message, "--config") || !strings.Contains(message, "matching machine environment") {
 				t.Fatalf("incorrect recovery guidance: %s", message)
 			}
 		})

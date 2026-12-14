@@ -562,9 +562,9 @@ rollback_launch() {
         if [[ "$home_removed" = false ]]; then
             printf '%s\n' "$(home_setup_recovery "$EPHEMERAL_HOME")" >&2
         elif [[ "$failed" = true ]]; then
-            printf "Run 'jailbox stop' to remove surviving sandbox resources, then relaunch.\n" >&2
+            printf "Run 'jailbox stop' to remove surviving sandbox resources. %s\n" "$RELAUNCH_GUIDANCE" >&2
         else
-            printf 'Fix the setup error, then relaunch to create a new home.\n' >&2
+            printf 'Fix the setup error, then relaunch to create a new home. %s\n' "$RELAUNCH_GUIDANCE" >&2
         fi
     elif [[ "$LAUNCH_RESTORE_IMAGE_TAGS" != true || "$failed" = true || "$dependent" = true ]]; then
         sandbox_stop_guidance >&2 || true

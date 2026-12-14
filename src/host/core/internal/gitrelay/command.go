@@ -44,7 +44,8 @@ func hostGit() string {
 }
 
 // Run dispatches the private Git relay operations of the jailbox-core program.
-func Run(operation string, args []string) error {
+func Run(operation string, args []string) (resultErr error) {
+	defer func() { resultErr = storageError(resultErr) }()
 	unix.Umask(0077)
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()

@@ -143,7 +143,7 @@ func checkWorktreeSandbox(projectState, project string) error {
 	sshConfig := filepath.Join(sshDir, "ssh_config")
 	for _, path := range []string{sshConfig, filepath.Join(sshDir, "key.pub")} {
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return errors.New("unreadable or incomplete SSH generation; run jailbox stop in that worktree")
+			return errors.New("unreadable or incomplete SSH generation; run jailbox stop in that worktree " + stopHomeWarning)
 		}
 	}
 	// A first relay-off launch has credentials but no relay manifest. An

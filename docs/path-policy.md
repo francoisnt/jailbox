@@ -221,7 +221,8 @@ General host command forwarding is unavailable with the relay.
 ## Without the Git relay
 
 With `GIT_RELAY=off`, or when the project is outside Git, the sandbox works
-directly in the host project. There is no independent clone and no relay
+directly in the host project. In Git projects this can expose writable Git
+metadata. There is no independent clone and no relay
 publication policy.
 
 Since the sandbox mounts the real host project, every explicit path must

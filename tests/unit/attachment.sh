@@ -70,6 +70,16 @@ check_foreign_network_member() {
 mkdir -p "$XDG_STATE_HOME"
 proxy=""
 ATTACH_PUBLIC=true observe refuse 'jailbox up'
+# A file launch adds protections that plain attachment cannot infer.
+mkdir "$FIXTURE/project/private"
+: > "$FIXTURE/project/jailbox.conf"
+printf 'DEV_IMAGE=localhost/convergence\nHIDDEN_PATHS=private\n' > "$FIXTURE/project/custom.conf"
+for attempt in first recreate; do
+    launch --config custom.conf --no-editor > "$FIXTURE/output"
+    tr '\0' '\n' < "$CONVERGENCE_ENGINE/container.$PREFIX.argv" | grep -Fx 'mask=/home/jailbox/project/private' || fail "missing hidden mask on $attempt"
+    ATTACH_PUBLIC=true observe refuse 'First check.*launch policy.*jailbox exec.*jailbox shell.*environment.*protections.*editor hosts.*jailbox stop.*original launch.*--config.*matching machine environment'
+    launch stop
+done
 expect_success
 ATTACH_PUBLIC=true observe allow
 # Both an early compatibility failure and a late live-health failure must stop
@@ -91,7 +101,7 @@ done
 CONVERGENCE_SSH_FAILURE=true observe refuse 'SSH validation command failed'
 CONVERGENCE_MANAGED_SETTINGS_FAILURE=true observe refuse 'jailbox up'
 # Home policy precedence beats digest and SSH damage; inspection is not damage.
-JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse 'permanently deletes'
+JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse 'First check.*EPHEMERAL_HOME=false.*Save your work first.*permanently deletes'
 CONVERGENCE_INSPECT_ERROR=volume observe refuse 'could not inspect'
 chmod 644 "$GENERATION/key"
 observe refuse 'SSH generation'
@@ -163,7 +173,7 @@ for suffix in $'\t' $'\n'; do
 done
 # Home retention diagnosis outranks simultaneous SSH and digest damage.
 chmod 644 "$GENERATION/key"
-JAILBOX_CONFIG_MEMORY_LIMIT=3g JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse 'permanently deletes'
+JAILBOX_CONFIG_MEMORY_LIMIT=3g JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse 'First check.*EPHEMERAL_HOME=false.*Save your work first.*permanently deletes'
 printf 'corrupt\n' > "$CONVERGENCE_ENGINE/volume.$PREFIX-home"
 JAILBOX_CONFIG_MEMORY_LIMIT=3g observe refuse 'permanently deletes'
 printf 'false\n' > "$CONVERGENCE_ENGINE/volume.$PREFIX-home"
@@ -171,6 +181,7 @@ chmod 600 "$GENERATION/key"
 launch --clean >/dev/null
 export JAILBOX_CONFIG_EPHEMERAL_HOME=true
 expect_success
+JAILBOX_CONFIG_MEMORY_LIMIT=3g ATTACH_PUBLIC=true observe refuse 'First check.*jailbox stop.*deletes the recorded ephemeral home.*jailbox up.*matching machine environment'
 echo exited > "$CONVERGENCE_ENGINE/container.$PREFIX.status"
 observe refuse 'jailbox up'
 if grep -q 'jailbox stop' "$FIXTURE/diagnostic"; then fail 'compatible stopped ephemeral generation requires stop'; fi
