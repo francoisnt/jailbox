@@ -245,6 +245,16 @@ descriptor-relative filesystem APIs, lifecycle locking, or another design can
 bind validation to the object ultimately mounted. Document residual host-side
 races if they cannot be eliminated.
 
+## Release and assurance
+
+### Release signatures and build provenance
+
+Consider signing the standalone installer and each platform archive. Bind the distributed bytes to the source revision and trusted builder, verify before publication and document independent verification before running the installer. Evaluate GitHub artifact attestations backed by Sigstore. Retain checksums and fixed-tag installation. Test altered files, missing evidence and unexpected source or builder identities without publishing a release.
+
+### Independent security assessment
+
+Revisit a professional audit once the Go migration has settled and adoption or organizational use warrants it. Prioritize host execution permissions, Git relay trust and lifecycle transitions. Use the findings and coverage gaps from 10.9.6 to scope the work.
+
 ## Runtime isolation
 
 ### Configurable symlink handling
@@ -390,6 +400,10 @@ inputs, not proof of full platform support.
 
 ## Host command forwarding
 
+### Shared child process exit detection
+
+Forwarding and the Git relay duplicate the Linux and macOS code for waiting until a child exits while keeping its process ID reserved. Share that operation in a private core package. Keep shutdown and cleanup specific to each caller. Verify that the caller can still reap the child after the wait.
+
 ### Command forwarding to an isolated container
 
 Consider executing forwarded commands in a separate isolated container
@@ -413,18 +427,16 @@ does not have. Until then, the `hold` mode of the Git relay
 
 With the Git relay (`10.3-git-clone-relay-plan.md`), host commits made after
 the sandbox clone exists reach the sandbox only through a shared remote.
-Consider a host command that sends host branches to a running sandbox, for
-projects without a remote.
+The preferred approach is a fetch-only `jailbox-host` remote in the sandbox
+that exposes all host branches and tags. Developers and agents could use
+`git fetch jailbox-host` or `git pull jailbox-host main` without publishing
+upstream. The host must refuse pushes to this remote even in `direct` mode.
+Keep it separate from `jailbox-check`, which serves no objects.
 
-Unconfirmed alternative: show the host's current branch and HEAD inside the
-sandbox so developers can compare host, sandbox and upstream progress. A
-fetch-only `host` remote could also let the sandbox incorporate unpublished
-host commits without publishing them upstream first. Compare this with a
-status-only indicator, which would not expose additional host commit history.
+This grants ongoing access to unpublished commits, including future work
+on unrelated branches. Uncommitted host edits stay out of the transfer.
 Hidden-path validation covers only the host index and current committed
-tree, so serving more host branches could expose hidden files from their
-history. Keep this separate from the 10.7.2 `jailbox-check` remote, which fetches
-nothing. No design or implementation is agreed.
+tree, so other branches, tags and earlier history may expose hidden files.
 
 ### Relayed Git submodules
 
@@ -495,6 +507,37 @@ project that have no host equivalent, and whether policy matching sees the
 original or rewritten argument. Pursue only for a concrete need.
 
 ## Developer experience
+
+### Everyday performance
+
+Defer formal benchmarks until usage reveals a bottleneck. Start with
+short, repeatable measurements of first launch with cached images, healthy
+reuse, review of a small commit, and stop followed by relaunch. Record the
+machine and project context before comparing results.
+
+### Repeated checks when reopening a healthy sandbox
+
+Measure how much time session checks take before and after `up` updates a running sandbox and during the subsequent `connection-info` call. Compare editor and headless launches. Only combine checks if measurements show a worthwhile saving and the checked state cannot have changed. Preserve independent attachment validation and recheck anything affected by a mutation.
+
+### Consolidated diagnostics
+
+After the Go migration, reconsider a human-facing `jailbox doctor` command
+if the troubleshooting checklist leaves common failures hard to diagnose.
+Reuse existing prerequisite, configuration and readiness checks. Distinguish
+editor-only requirements from blockers for terminal use.
+
+### Relay disk usage
+
+Measure space used by the sandbox clone, each remote mirror and review
+storage relative to the host checkout. Sample representative projects with
+one and multiple remotes after launch, repeated transfers and reviews, and
+ordinary maintenance. Distinguish working files from Git history and
+report filesystem sharing where measurable.
+
+Use the results to decide whether storage reporting, quotas or targeted
+cache cleanup are worthwhile. If duplicated history is costly, investigate
+filesystem-level sharing that preserves independent repositories, trust
+boundaries and recovery. Preserve unpublished work and pending reviews.
 
 ### Named-volume relay clone storage
 

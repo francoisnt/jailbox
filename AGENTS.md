@@ -465,6 +465,7 @@ it happens.
 
 ## Plan authoring
 
+- In new or revised plan text, keep each paragraph on one source line and let the editor wrap it for display. This includes paragraphs in list items and blockquotes. Preserve line breaks required by Markdown structure and code examples.
 - A request to write a plan authorizes recording the agreed design, not
   silently settling additional design choices. Before adding requirements for
   configuration locations, public interfaces, trust restrictions, execution
@@ -598,6 +599,9 @@ it happens.
 
 ## User interaction
 
+- When working through a list of decisions, start the next discussion in
+  the same reply once a decision is settled. Do not wait for a separate
+  request to continue.
 - Keep changes within what the user explicitly requested. If an additional
   improvement seems useful but was not requested, explain it and ask before
   implementing it. Do not bundle optional cleanup, logging, features, or other
