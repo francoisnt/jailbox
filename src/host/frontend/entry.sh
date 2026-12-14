@@ -7,14 +7,11 @@ source "$SCRIPT_DIR/host/frontend/init.sh"
 run_launch() {
     # shellcheck source=src/host/frontend/editor.sh
     source "$SCRIPT_DIR/host/frontend/editor.sh"
-    launch_file_editor "$SCRIPT_DIR/jailbox" "$PROJECT_DIR" "$CONFIG_PATH_ARG"
+    launch_file "$SCRIPT_DIR/jailbox" "$PROJECT_DIR" "$CONFIG_PATH_ARG" "${1:-editor}"
 }
 
 run_headless() {
-    load_file_policy "$PROJECT_DIR" "$CONFIG_PATH_ARG" || return $?
-    # shellcheck disable=SC2119 # Headless launch contributes no editor hosts.
-    compose_machine_environment || return $?
-    run_core_command "$SCRIPT_DIR/jailbox" up
+    run_launch headless
 }
 
 run_init() {
@@ -35,5 +32,5 @@ run_review() {
         printf 'Error: jailbox review helper is missing. Run scripts/build-programs.sh or reinstall jailbox.\n' >&2
         return 1
     fi
-    exec "$program" "$SCRIPT_DIR/jailbox" "$@"
+    exec "$program" review "$SCRIPT_DIR/jailbox" "$@"
 }

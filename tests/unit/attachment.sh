@@ -34,8 +34,8 @@ observe() {
     [[ "$before" = "$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)" && ! -s "$CONVERGENCE_LOG" ]] || fail 'attachment mutated resources, images, home, or credentials'
     if [[ "$expected" = allow ]]; then
         [[ "$result" = 0 ]] || { cat "$FIXTURE/diagnostic"; fail 'healthy attachment failed'; }
-        printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0' \
-            "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" > "$FIXTURE/expected"
+        printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0git_relay\toff\0ephemeral_home\t%s\0' \
+            "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" "${JAILBOX_CONFIG_EPHEMERAL_HOME:-false}" > "$FIXTURE/expected"
         cmp "$FIXTURE/expected" "$FIXTURE/records" || fail 'wrong connection bytes'
     else
         [[ "$result" != 0 && ! -s "$FIXTURE/records" ]] || fail 'refusal published connection records'

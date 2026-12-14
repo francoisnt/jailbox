@@ -1,4 +1,4 @@
-// jailbox-review is the terminal frontend for host review.
+// jailbox-review is the terminal frontend for host review and launch permissions.
 package main
 
 import (
@@ -21,36 +21,51 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 || len(os.Args) > 3 {
-		os.Exit(2)
-	}
-	cli := os.Args[1]
-	var branch string
-	if len(os.Args) == 3 {
-		branch = os.Args[2]
-		if branch == "" {
-			fmt.Fprintln(os.Stderr, "The sandbox branch name is empty.")
-			os.Exit(2)
-		}
-	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
-	if err := checkVersion(cli); err != nil {
+	if err := dispatch(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
-	}
-	if err := run(ctx, cli, branch, os.Stdin, os.Stdout, os.Stderr); err != nil {
-		if ctx.Err() != nil {
-			fmt.Fprintln(os.Stderr, "Review interrupted.")
-		} else {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-		}
 		os.Exit(1)
 	}
 }
 
-func checkVersion(cli string) error {
-	path := filepath.Join(filepath.Dir(cli), "VERSION")
+func dispatch(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("expected review or permissions subcommand")
+	}
+	if err := checkVersion(); err != nil {
+		return err
+	}
+	switch args[0] {
+	case "permissions":
+		return permissions(ctx, args[1:])
+	case "review":
+		if len(args) != 2 && len(args) != 3 || args[1] == "" {
+			return errors.New("usage: jailbox-review review CLI [BRANCH]")
+		}
+		var branch string
+		if len(args) == 3 {
+			branch = args[2]
+			if branch == "" {
+				return errors.New("the sandbox branch name is empty")
+			}
+		}
+		err := run(ctx, args[1], branch, os.Stdin, os.Stdout, os.Stderr)
+		if err != nil && ctx.Err() != nil {
+			return errors.New("Review interrupted.")
+		}
+		return err
+	default:
+		return errors.New("expected review or permissions subcommand")
+	}
+}
+
+func checkVersion() error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(filepath.Dir(executable), "..", "VERSION")
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return buildversion.Check("dev")
@@ -91,13 +106,16 @@ func run(ctx context.Context, cli, branch string, input io.Reader, stdout, diagn
 		return errors.New("invalid prepared review response")
 	}
 	fmt.Fprintf(output, "Sandbox branch %s at %s\n", strconv.Quote(string(p.Branch)), p.Candidate)
-	fmt.Fprintln(output, "\nCommits for review")
-	if len(p.Commits) == 0 {
-		fmt.Fprintln(output, "  None. The candidate's history is already trusted or approved.")
-	}
+	required, total := 0, 0
 	for _, commit := range p.Commits {
-		fmt.Fprintln(output, " ", commit.ID)
+		for _, change := range commit.Changes {
+			total++
+			if change.Review {
+				required++
+			}
+		}
 	}
+	fmt.Fprintf(output, "%d changes across %d files, %d requiring approval.\n", total, len(p.Files), required)
 
 	display, err := newReviewDisplay(ctx, project, p, output, stdout, diagnostics)
 	if err != nil {
@@ -108,52 +126,59 @@ func run(ctx context.Context, cli, branch string, input io.Reader, stdout, diagn
 	if err := display.show(ctx, p.Commits, true, false, nil); err != nil {
 		return err
 	}
-	fmt.Fprintln(output, "\nFiles touched by the shown commits")
-	if len(p.Files) == 0 {
-		fmt.Fprintln(output, "  None.")
-	}
-	for _, file := range p.Files {
-		fmt.Fprintf(output, "  %s %s\n", file.Status, strconv.Quote(string(file.Path)))
-	}
-
 	reader := bufio.NewReader(input)
-	for {
-		display.listOmissions(p.Commits)
-		if p.LaunchInputs {
-			fmt.Fprintln(output, "Changes to launch inputs take effect after you merge them into the host checkout and relaunch the sandbox.")
+	choose := func(prompt string) (string, error) {
+		for {
+			display.listOmissions(p.Commits)
+			if p.LaunchInputs {
+				fmt.Fprintln(output, "Changes to launch inputs take effect after you merge them into the host checkout and relaunch the sandbox.")
+			}
+			fmt.Fprintln(output, "(d) diff all in terminal, (v) view-review or (w) view-all in external viewer")
+			fmt.Fprint(output, prompt)
+			if err := output.Flush(); err != nil {
+				return "", err
+			}
+			answer, err := readAnswer(ctx, reader)
+			if err != nil {
+				return "", err
+			}
+			switch answer {
+			case "d", "diff":
+				if err := display.show(ctx, p.Commits, false, false, nil); err != nil {
+					return "", err
+				}
+			case "v", "w", "view-review", "view-all":
+				if err := display.show(ctx, p.Commits, answer == "v" || answer == "view-review", true, input); err != nil {
+					fmt.Fprintln(diagnostics, "Viewer:", err)
+				}
+			default:
+				return answer, nil
+			}
 		}
+	}
+	if required > 0 {
 		fmt.Fprintln(output, "Approval lets the shown review-required changes through git fetch jailbox, jailbox-check and direct pushes.")
 		if len(p.Remote) == 0 {
-			fmt.Fprintln(output, "You can still record approval. Git fetch needs a usable review remote to deliver this branch.")
-		} else if string(p.Remote) != "jailbox" {
-			fmt.Fprintf(output, "Use the review remote %s for this worktree.\n", strconv.Quote(string(p.Remote)))
+			fmt.Fprintln(output, "Git fetch needs a usable review remote to deliver this branch.")
 		}
-		fmt.Fprint(output, "Type approve, view-review, view-all, or reject [reject] ")
-		if err := output.Flush(); err != nil {
-			return err
-		}
-		answer, err := readAnswer(ctx, reader)
+		answer, err := choose("(a) approve or (r) reject [reject] ")
 		if err != nil {
 			return err
 		}
-		switch answer {
-		case "approve":
-			if err := apply(ctx, cli, project, p, output, diagnostics); err != nil {
-				return err
-			}
-			if err := output.Flush(); err != nil {
-				return err
-			}
-			return offerIntegration(ctx, project, p, reader, stdout, diagnostics)
-		case "view-review", "view-all":
-			if err := display.show(ctx, p.Commits, answer == "view-review", true, input); err != nil {
-				fmt.Fprintln(diagnostics, "Viewer:", err)
-			}
-		default:
+		if answer != "approve" && answer != "a" {
 			fmt.Fprintln(output, "Review rejected.")
 			return nil
 		}
+		if err := apply(ctx, cli, project, p, output, diagnostics); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintln(output, "No approval needed.")
 	}
+	if err := output.Flush(); err != nil {
+		return err
+	}
+	return offerIntegration(ctx, project, p, choose, stdout, diagnostics)
 }
 
 func readAnswer(ctx context.Context, reader *bufio.Reader) (string, error) {

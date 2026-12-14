@@ -36,7 +36,8 @@ prepare_launch() {
 }
 
 bring_up_sandbox() {
-    local inspected_port
+    local inspected_port launch_check=${_JAILBOX_LAUNCH_CHECK:-} inputs='' git_scope=''
+    unset _JAILBOX_LAUNCH_CHECK
     local session_mode=full setup_mode=bind setup_generation='' setup_frame='' relay_config_status=0
     # Start a new operation before inspection; inspection cannot clear attempts.
     reset_launch_attempts
@@ -63,12 +64,23 @@ bring_up_sandbox() {
     else
         validate_forwarding_reuse || return 1
     fi
+    if [[ "$GIT_RELAY_ACTIVE" = true && ( "$GIT_RELAY" = direct || "$GIT_RELAY_PROJECT_CONFIG" = true ) ]]; then
+        git_scope=$(inspect_git_launch_scope "$OBSERVED_DEV_STATE") || return 1
+        is_config_digest_value "$git_scope" || return 1
+    fi
+    if [[ -n "$launch_check" ]]; then
+        inputs=$(launch_input_digest "$git_scope") || return 1
+        [[ "$launch_check" = "$inputs" ]] || die 'host permission inputs changed before launch. Review them and launch again'
+    fi
     if [ "$OBSERVED_DEV_STATE" = absent ]; then
         validate_git_relay_remotes || return 1
         describe_forwarding_policy || return 1
         if [[ -n "$HOME_SETUP_SCRIPT" ]] && ! observed_resource_present "volume:$VOLUME_NAME"; then
             setup_mode=initialize
             setup_frame=$(encode_ssh_command 'jailbox up home setup' /run/jailbox-sshd/home-setup) || return 1
+        fi
+        if [[ "$setup_mode" = initialize && -n "$SETUP_INPUT_SCRIPT" && -z "$inputs" ]]; then
+            inputs=$(launch_input_digest "$git_scope") || return 1
         fi
         snapshot_launch_image_tags || return 1
         build_or_select_dev_image || return 1
@@ -113,7 +125,7 @@ bring_up_sandbox() {
         if [[ -n "$setup_frame" ]]; then
             stage_home_setup || return 1
         fi
-        prepare_git_relay || return 1
+        prepare_git_relay "$git_scope" || return 1
         build_project_mounts "$setup_mode" || return 1
         publish_runtime_path_policy || return 1
         if ! observed_resource_present "volume:$VOLUME_NAME"; then
@@ -123,6 +135,11 @@ bring_up_sandbox() {
                 setup_generation=$(config_digest_hash < "$KEY_FILE.pub") || return 1
                 is_config_digest_value "$setup_generation" || die 'could not derive home setup generation'
                 prepare_setup_provider || return 1
+                if [[ -n "$LAUNCH_SETUP_PROVIDER" ]]; then
+                    local staged
+                    staged=$(launch_input_digest "$git_scope" "$LAUNCH_SETUP_PROVIDER" "$SSHD_RUNTIME_DIR/home-setup") || return 1
+                    [[ "$staged" = "$inputs" ]] || die 'setup input or recipient changed during launch'
+                fi
             fi
             record_launch_resource_attempt "volume:$VOLUME_NAME"
             create_home_volume "${setup_generation:-plain}" || return $?
@@ -177,6 +194,14 @@ bring_up_sandbox() {
     trap - EXIT HUP INT TERM
     remember_ssh_port || true
     echo '✅ Sandbox is ready'
+}
+
+launch_input_digest() {
+    local IFS=, digest
+    digest=$(core_tool launch-inputs "$PROJECT_DIR" "$SETUP_INPUT_SCRIPT" "$HOME_SETUP_SCRIPT" "${2:-}" "${3:-}" \
+        "$HOST_COMMAND_POLICY" "$FORWARD_POLICY_DIGEST" "$1" "$GIT_RELAY" "$GIT_RELAY_PROJECT_CONFIG" "${GIT_RELAY_ALLOW[*]}") || return 1
+    is_config_digest_value "$digest" || return 1
+    printf '%s\n' "$digest"
 }
 
 stage_home_setup() {

@@ -83,7 +83,7 @@ func relayCheck(ctx context.Context, commands []pushCommand, atomic bool) []stri
 	state, err := OpenStateLayout(os.Getenv(relayDirVariable))
 	if err == nil {
 		var m LaunchManifest
-		m, err = state.readManifest()
+		m, err = state.readActiveManifest()
 		if err == nil {
 			authorization, authErr := m.authorization()
 			if authErr == nil && authorization.Check(forwardproto.CheckRemote, "git-receive-pack") == nil {
@@ -121,7 +121,7 @@ func relayPush(ctx context.Context, commands []pushCommand, atomic bool) []strin
 	if err != nil {
 		return fail("the Git relay state is unavailable")
 	}
-	m, err := state.readManifest()
+	m, err := state.readActiveManifest()
 	if err != nil || m.Mode != ModeDirect {
 		return fail("the Git relay does not allow pushes to host remotes")
 	}
@@ -159,7 +159,7 @@ func relayPush(ctx context.Context, commands []pushCommand, atomic bool) []strin
 	if len(allowed) == 0 {
 		return results
 	}
-	snapshot, err := hookEnvironment(mirror)
+	snapshot, err := hookEnvironment(m.hookPath(mirror))
 	if err != nil {
 		return fail("the Git relay state is unavailable")
 	}

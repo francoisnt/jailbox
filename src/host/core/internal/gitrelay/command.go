@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 
@@ -50,7 +51,7 @@ func Run(operation string, args []string) (resultErr error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	count := map[string]int{
-		"git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
+		"git-scope": 5, "git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
 		"git-review-prepare": 2, "git-review-apply": 5,
 		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0, "git-validate-remotes": 2,
 	}
@@ -60,6 +61,27 @@ func Run(operation string, args []string) (resultErr error) {
 		return errors.New("invalid Git relay operation or arguments")
 	}
 	switch operation {
+	case "git-scope":
+		inputs, err := hostinputs.InspectGit(ctx, args[1], args[0], args[2] == "true", args[3] == "direct")
+		if err != nil {
+			return err
+		}
+		digest := hostinputs.GitDigest(inputs)
+		if args[4] != "" {
+			state, err := OpenStateLayout(args[4])
+			if err != nil {
+				return err
+			}
+			m, err := state.readActiveManifest()
+			if err != nil {
+				return err
+			}
+			if m.Scope != digest || m.ProjectConfig != (args[2] == "true") || string(m.Mode) != args[3] {
+				return errScope
+			}
+		}
+		_, err = fmt.Println(digest)
+		return err
 	case "git-detect":
 		result, err := Detect(ctx, args[0], args[1])
 		if err != nil {
@@ -84,7 +106,7 @@ func Run(operation string, args []string) (resultErr error) {
 		if args[5] != "true" && args[5] != "false" {
 			return errors.New("invalid GIT_RELAY_PROJECT_CONFIG (expected exactly true or false)")
 		}
-		allow, err := ParseAllow(args[10:])
+		allow, err := hostinputs.ParseAllow(args[10:])
 		if err != nil {
 			return err
 		}
@@ -93,7 +115,7 @@ func Run(operation string, args []string) (resultErr error) {
 			return err
 		}
 		commit, err := PrepareLaunch(ctx, args[0], args[1], args[2], LaunchSettings{
-			Mode: mode, ProjectConfig: args[5] == "true", Allow: allow, ProjectID: args[3],
+			ExpectedScope: os.Getenv("JAILBOX_LAUNCH_GIT_SCOPE"), Mode: mode, ProjectConfig: args[5] == "true", Allow: allow, ProjectID: args[3],
 			Container: args[6], SSHConfig: args[7], ServerDir: args[8], Core: args[9], Policy: declarations.PathPolicy,
 		}, os.Stderr)
 		if err != nil {

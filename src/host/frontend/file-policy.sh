@@ -286,6 +286,7 @@ compose_machine_environment() {
             break
         fi
         case "$entry" in
+            _JAILBOX_LAUNCH_CHECK=*) continue ;;
             JAILBOX_CONFIG_*=*) ignored+=("${entry%%=*}") ;;
             *) environment+=("$entry") ;;
         esac

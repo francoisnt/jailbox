@@ -172,6 +172,9 @@ func (project reviewProject) prepare(ctx context.Context, branch string, diagnos
 			return prepared, err
 		}
 	}
+	if err := m.loadSession(); err != nil {
+		return prepared, err
+	}
 	if err := state.refreshReviewMirrors(ctx, m, diagnostics); err != nil {
 		return prepared, err
 	}

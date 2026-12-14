@@ -26,8 +26,18 @@ interface declarations in `src/public-api.sh`. Shared CLI implementation and
 declaration helpers live directly under `src/host/`. The declarations file
 contains data only; each consumer explicitly initializes its lookups.
 
-Bare launch uses file policy and invokes public `up` and `connection-info` child
-processes. `--no-editor` provides the file-driven headless workflow;
+Bare launch and `--no-editor` share file policy, host permission checks,
+public `up` and `connection-info` children, and the launch summary. The frontend
+keys grants by physical project ID before launch and checks that ID against
+the connection response. A private per-launch checksum constrains the exact
+inputs core may use. It cannot grant authority and stays outside the resource
+compatibility digest. Core verifies staged setup files and captured policy,
+and keeps Git addresses and scope checks in the host-only part of the SSH
+generation. Review refresh and relay transfers use the same checks. The
+retained manifest supports local approval and delivery after stop without
+retaining those addresses or checks.
+Only editor launches add bootstrap hosts and open the editor.
+
 `--config PATH validate` composes file policy for public machine validation.
 Machine commands consume environment configuration only. `init` creates a local
 configuration without Podman or sandbox-state inspection.
@@ -427,18 +437,10 @@ together inside the proxy.
 
 | Command | Result after validation |
 |---|---|
-| `connection-info` | Six connection records; no attachment |
+| `connection-info` | Returns [validated connection records](docs/automation.md#connection-metadata-and-local-validation) without attaching |
 | `exec [--] CMD [ARG...]` | Literal argv and binary stdin over SSH; no implicit login shell or PTY |
 | `shell` | Interactive login Bash with a remote PTY; local stdin/stdout must be terminals |
 | `ssh-config` | Human connection instructions; not a validated machine-data interface |
-
-Connection records have a field name, TAB, value, and terminating NUL. Required
-fields are `ssh_config`, `ssh_host`, `remote_path`, `project_id`, `proxy_url`, and `mode`
-in that order. Consumers check command success, framing, field names, uniqueness,
-and required value meanings. Valid future fields may follow and have opaque
-values. Bash command substitution cannot retain NUL bytes, so a parser must use
-a byte-preserving input path. See the [connection contract](docs/automation.md#connection-metadata-and-local-validation)
-for exact rules and exec/shell transport limits.
 
 An environment caller attaching after a frontend launch needs the same effective
 policy, including bootstrap hosts and file anchors. Core does not read the

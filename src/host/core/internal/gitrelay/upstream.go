@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/internal/gitendpoint"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 // Upstream operations run host Git on a mirror in the developer's launch
@@ -41,7 +42,20 @@ func upstreamEnvironment(environ []string, configSources bool) []string {
 	return result
 }
 
+var errScope = errors.New("Git permissions changed since launch. Run jailbox stop and launch again after checking the host settings")
+
+func (m LaunchManifest) remoteScope(name string) remoteDefinition {
+	for _, r := range m.Addresses {
+		if string(r.Name) == name {
+			return r
+		}
+	}
+	return remoteDefinition{}
+}
+
 type upstream struct {
+	session string
+	mirror  string
 	git     string
 	dir     string
 	project string
@@ -61,7 +75,7 @@ func relayOverrides(hooks string) [][2]string {
 }
 
 func newUpstream(ctx context.Context, m LaunchManifest, hooks, mirror, remote string, environ []string) (*upstream, error) {
-	u := &upstream{git: string(m.Git), dir: mirror, project: string(m.Project), remote: remote}
+	u := &upstream{session: m.sessionDir(), mirror: mirror, git: string(m.Git), dir: mirror, project: string(m.Project), remote: remote}
 	env := upstreamEnvironment(environ, !m.ProjectConfig)
 	env = append(env, "GIT_DIR="+mirror, "GIT_TERMINAL_PROMPT=0")
 	var config [][2]string
@@ -86,6 +100,7 @@ func newUpstream(ctx context.Context, m LaunchManifest, hooks, mirror, remote st
 		// Any URL form outside these transports runs a program the URL selects.
 		env = append(env, "GIT_ALLOW_PROTOCOL=file:git:http:https:ssh")
 	}
+	changed := m.ProjectConfig && hostinputs.SettingsDigest(config) != m.remoteScope(remote).Settings
 	config = append(config, relayOverrides(hooks)...)
 	env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(config)))
 	for i, entry := range config {
@@ -95,6 +110,9 @@ func newUpstream(ctx context.Context, m LaunchManifest, hooks, mirror, remote st
 			return nil, err
 		}
 		env = append(env, key, value)
+	}
+	if changed {
+		return nil, errScope
 	}
 	u.env = env
 	return u, nil
@@ -129,7 +147,7 @@ func (u *upstream) replayLimitError() error {
 	var names []string
 	for _, entry := range u.env {
 		key, setting, ok := strings.Cut(entry, "=")
-		if !ok || !strings.HasPrefix(key, "GIT_CONFIG_KEY_") || !connectionSetting(setting, u.remote) {
+		if !ok || !strings.HasPrefix(key, "GIT_CONFIG_KEY_") || !hostinputs.ConnectionSetting(setting, u.remote) {
 			continue
 		}
 		name := settingDisplayName(setting)
@@ -158,8 +176,10 @@ func (u *upstream) command(ctx context.Context, args ...string) *relayCommand {
 func projectSettings(ctx context.Context, git, project, remote string, environ []string) ([][2]string, error) {
 	cmd := newRelayCommand(ctx, git, "config", "--includes", "--list", "-z")
 	cmd.Dir, cmd.Env = project, append(upstreamEnvironment(environ, true), configEnvironment(environ)...)
+	var diagnostics bytes.Buffer
+	cmd.Stderr = &diagnostics
 	output, err := cmd.Output()
-	if err != nil {
+	if err != nil || diagnostics.Len() != 0 {
 		return nil, fmt.Errorf("could not read the host repository's Git settings for %s", remote)
 	}
 	return decodeConnectionSettings(output, remote, false)
@@ -214,7 +234,7 @@ func decodeConnectionSettings(output []byte, remote string, commandOnly bool) ([
 			}
 		}
 		key, value, hasValue := strings.Cut(string(fields[i]), "\n")
-		if key == "" || !connectionSetting(key, remote) {
+		if key == "" || !hostinputs.ConnectionSetting(key, remote) {
 			continue
 		}
 		if !hasValue {
@@ -223,31 +243,6 @@ func decodeConnectionSettings(output []byte, remote string, commandOnly bool) ([
 		result = append(result, [2]string{key, value})
 	}
 	return result, nil
-}
-
-// connectionSetting selects the replayed scope. Git lists section and
-// variable names in lowercase and keeps subsection case.
-func connectionSetting(key, remote string) bool {
-	section, rest, ok := strings.Cut(key, ".")
-	if !ok {
-		return false
-	}
-	subsection, variable := "", rest
-	if index := strings.LastIndexByte(rest, '.'); index >= 0 {
-		subsection, variable = rest[:index], rest[index+1:]
-	}
-	switch section {
-	case "http", "credential", "url", "ssh", "protocol":
-		return true
-	case "core":
-		return subsection == "" && slices.Contains([]string{"sshcommand", "askpass", "gitproxy"}, variable)
-	case "remote":
-		// The mirror's own configuration lists the remote addresses as
-		// written, so Git treats the remote as configured.
-		return subsection == remote && slices.Contains([]string{"proxy", "proxyauthmethod",
-			"vcs", "uploadpack", "receivepack", "serveroption"}, variable)
-	}
-	return false
 }
 
 type transportClass int
@@ -328,6 +323,9 @@ func (u *upstream) addresses(ctx context.Context, m LaunchManifest, push bool) (
 	}
 	if push {
 		pushURL, err = u.effectiveURL(ctx, true)
+		if err == nil && hostinputs.Digest(pushURL) != m.remoteScope(u.remote).Destination {
+			err = errScope
+		}
 		if err != nil {
 			return
 		}

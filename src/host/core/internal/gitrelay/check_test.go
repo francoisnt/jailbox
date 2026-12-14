@@ -396,6 +396,33 @@ func TestCheckMirrorTrustEndsWhenEffectiveAddressChanges(t *testing.T) {
 	r.sandbox(clone, "push", "jailbox-check", "HEAD")
 }
 
+func TestSensitiveMirrorTrustEndsWithSession(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	r.run(r.project, "remote", "set-url", "--push", "origin", "https://example.invalid/repo?token=PRIVATE")
+	r.relaunch(ModeDirect, false, PushAllow{})
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	fetch := func() string {
+		t.Helper()
+		r.sandbox(r.state.ClonePath(), "fetch", "origin")
+		view, err := readMirrorView(mirror)
+		if err != nil || view == nil {
+			t.Fatalf("missing completed mirror view: %v", err)
+		}
+		return view.Address
+	}
+	first := fetch()
+	if fetch() != first {
+		t.Fatal("unchanged destination lost its binding during the session")
+	}
+	r.relaunch(ModeDirect, false, PushAllow{})
+	if view, err := readMirrorView(mirror); err != nil || view != nil {
+		t.Fatalf("fresh launch retained a sensitive mirror view: %+v, %v", view, err)
+	}
+	if fetch() == first {
+		t.Fatal("sensitive mirror identifier survived across sessions")
+	}
+}
+
 func TestCheckWaitingForReviewReturnsBusy(t *testing.T) {
 	r := newRelayFixture(t, ModeHold, false)
 	ctx, cancel := context.WithTimeout(context.Background(), checkWaitLimit+5*time.Second)

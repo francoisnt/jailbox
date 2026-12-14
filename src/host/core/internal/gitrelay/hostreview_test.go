@@ -333,18 +333,11 @@ func TestHostReviewInterruptedRefreshPreservesCompletedCopy(t *testing.T) {
 	_ = r.advance(r.upstream, "main", "upstream change")
 	// Pause Git inside the upstream upload-pack. Cancellation must release
 	// the mirror lock without publishing a partial refresh.
-	m, err := r.state.readManifest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.ProjectConfig = true
-	if err := r.state.writeManifest(m); err != nil {
-		t.Fatal(err)
-	}
 	script := filepath.Join(r.root, "gate-upload-pack")
 	ready, release := gateScript(t, r, script, "exec git-upload-pack \"$@\"")
 	defer release()
 	r.run(r.project, "config", "remote.origin.uploadpack", script)
+	r.relaunch(ModeHold, true, PushAllow{})
 	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
 	opCtx, interrupt := context.WithCancel(ctx)
@@ -1027,5 +1020,88 @@ func TestRetainedObjectVerificationDetectsCorruptBlob(t *testing.T) {
 	}
 	if err := verifyRetainedObjects(t.Context(), f.git, f.repo, candidate); err == nil {
 		t.Fatal("corrupt retained blob passed verification")
+	}
+}
+
+func TestReviewEnforcesLaunchedGitPrograms(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, true)
+	marker := filepath.Join(r.root, "program-ran")
+	script := filepath.Join(r.root, "local-upload")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch '"+marker+"'\nexec git-upload-pack \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r.run(r.project, "config", "remote.origin.uploadpack", script)
+	prepareReviewForTest(t, r, "sandbox-work")
+	expectMissing(t, marker)
+	r.relaunch(ModeHold, true, PushAllow{})
+	prepareReviewForTest(t, r, "sandbox-work")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	r.run(r.project, "config", "remote.origin.uploadpack", script+" changed")
+	_, err := r.reviewProject().prepare(t.Context(), "sandbox-work", io.Discard)
+	if !errors.Is(err, errScope) {
+		t.Fatalf("review accepted replacement settings: %v", err)
+	}
+	expectMissing(t, marker)
+}
+
+func TestDirectPushRejectsCredentialOnlyRewrite(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	global := os.Getenv("RELAY_TEST_GLOBAL")
+	set := func(user string) {
+		r.run(r.root, "config", "--file", global, "url.https://"+user+"@example.invalid/repo?token=PRIVATE.pushInsteadOf", r.upstream)
+	}
+	set("before")
+	r.relaunch(ModeDirect, false, PushAllow{})
+	if err := os.WriteFile(global, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	set("after")
+	output, err := r.try(r.state.ClonePath(), "push", "origin", "HEAD:refs/heads/test")
+	r.expectRefused(output, err, "Git permissions changed")
+	for _, word := range []string{"PRIVATE", "before@", "after@", "example.invalid"} {
+		if strings.Contains(output, word) {
+			t.Fatal("sensitive address in push diagnostic")
+		}
+	}
+}
+
+func TestInitialCloneDirtyWarning(t *testing.T) {
+	for _, kind := range []string{"clean", "untracked", "staged", "unstaged"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newCloneFixture(t)
+			isolatedRegistrationConfig(t, f.root)
+			dir := filepath.Join(f.root, "relay")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "untracked":
+				f.write(f.project, "new", "untracked")
+			case "staged":
+				f.write(f.project, "new", "staged")
+				f.run(f.project, "-c", "core.fsmonitor=", "add", "new")
+			case "unstaged":
+				f.write(f.project, "tracked", "unstaged")
+			}
+			marker := filepath.Join(f.root, "ran")
+			f.run(f.project, "config", "core.fsmonitor", "touch "+marker)
+			f.run(f.project, "config", "filter.probe.clean", "touch "+marker+"; cat")
+			if err := os.MkdirAll(filepath.Join(f.project, ".git/info"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			f.write(f.project, ".git/info/attributes", "tracked filter=probe\n")
+			for i := range 2 {
+				var out bytes.Buffer
+				if err := PrepareSandboxClone(t.Context(), dir, f.git, f.project, &out); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(out.String(), "Only committed work") != (kind != "clean" && i == 0) {
+					t.Fatalf("wrong notice: %s", out.String())
+				}
+				expectMissing(t, marker)
+			}
+		})
 	}
 }

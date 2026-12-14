@@ -989,7 +989,7 @@ run_stage() {
             export JAILBOX_TEST_EDITOR_ATTEMPT_FILE="$LOG_DIR/$stage.editor-attempt"
             export JAILBOX_TEST_REQUIRE_HOME_SETUP=1
             # The negative setup case uses the default ephemeral home.
-            (unset JAILBOX_CONFIG_EPHEMERAL_HOME; "$JAILBOX_DIR/src/jailbox") > "$failure" 2>&1 || setup_status=$?
+            (unset JAILBOX_CONFIG_EPHEMERAL_HOME; "$JAILBOX_DIR/src/jailbox" <<< yes) > "$failure" 2>&1 || setup_status=$?
             if [[ "$setup_status" = 0 || -e "$JAILBOX_TEST_EDITOR_ATTEMPT_FILE" ]] ||
                 ! grep -Fq 'HOME_SETUP_SCRIPT failed (exit 37)' "$failure"; then
                 cat "$failure" >&2

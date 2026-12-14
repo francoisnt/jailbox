@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -73,7 +74,10 @@ func (f integrationFixture) offer(answer string) (string, error) {
 	var captured bytes.Buffer
 	p := reviewprotocol.Prepared{Branch: []byte("target"), Remote: []byte("jailbox-linked"), Candidate: f.candidate}
 	var diagnostics bytes.Buffer
-	err := offerIntegration(f.t.Context(), f.project, p, bufio.NewReader(strings.NewReader(answer)), &captured, &diagnostics)
+	err := offerIntegration(f.t.Context(), f.project, p, func(prompt string) (string, error) {
+		fmt.Fprint(&captured, prompt)
+		return readAnswer(f.t.Context(), bufio.NewReader(strings.NewReader(answer)))
+	}, &captured, &diagnostics)
 	captured.Write(diagnostics.Bytes())
 	if refs := f.git(f.project, "for-each-ref", "refs/jailbox/review-integration"); refs != "" {
 		f.t.Fatalf("temporary integration refs remain: %s", refs)
@@ -116,7 +120,7 @@ func TestIntegrationUsesExactApprovedCommit(t *testing.T) {
 				}
 			}
 			output, err := f.offer("yes\n")
-			if err != nil || !strings.Contains(output, `into host branch "target"? [y/N]`) || !strings.Contains(output, f.candidate) {
+			if err != nil || !strings.Contains(output, `into host branch "target"? (y) yes or (n) no [y/N]`) || !strings.Contains(output, f.candidate) {
 				t.Fatalf("integration: %v: %s", err, output)
 			}
 			if name == "merge here" {
@@ -186,10 +190,10 @@ func TestIntegrationRequiresFreshlyServedBranch(t *testing.T) {
 				want = "did not deliver branch"
 			} else {
 				f.git(f.source, "reset", "-q", "--hard", f.base)
-				want = "does not contain approved commit"
+				want = "does not contain reviewed commit"
 			}
 			output, err := f.offer("y\n")
-			if err != nil || !strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, want) ||
+			if err != nil || strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, want) ||
 				!strings.Contains(output, "Run jailbox review again to retry") ||
 				f.git(f.project, "branch", "--list", "target") != "" {
 				t.Fatalf("integration used the old local objects: %v: %s", err, output)
@@ -240,7 +244,7 @@ func TestIntegrationRefusesSymbolicHostBranch(t *testing.T) {
 			f.git(f.project, "symbolic-ref", "refs/heads/target", "refs/heads/"+referent)
 			before := f.git(f.project, "for-each-ref")
 			output, err := f.offer("y\n")
-			if err != nil || !strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, "symbolic reference") ||
+			if err != nil || strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, "symbolic reference") ||
 				f.git(f.project, "for-each-ref") != before {
 				t.Fatalf("integration did not reject a target pointing to a different branch: %v: %s", err, output)
 			}
@@ -283,7 +287,7 @@ func TestIntegrationReportsGitConflict(t *testing.T) {
 			before := f.git(f.project, "rev-parse", "target")
 			output, err := f.offer("y\n")
 			if err != nil || !strings.Contains(output, "CONFLICT") ||
-				!strings.Contains(output, "Approval is recorded. Resolve the merge conflicts, stage the fixes, and run git commit") ||
+				!strings.Contains(output, "Resolve the merge conflicts, stage the fixes, and run git commit") ||
 				f.git(f.project, "rev-parse", "target") != before || f.git(f.project, "ls-files", "--unmerged") == "" {
 				t.Fatalf("Git's ordinary conflict workflow was lost: %v: %s", err, output)
 			}
@@ -310,7 +314,7 @@ func TestIntegrationReportsHookRefusal(t *testing.T) {
 	}
 	output, err := f.offer("y\n")
 	if err != nil || !strings.Contains(output, "host hook refused") ||
-		!strings.Contains(output, "Approval is recorded. Integration stopped because git merge failed") ||
+		!strings.Contains(output, "Integration stopped because git merge failed") ||
 		!strings.Contains(output, "Run jailbox review again to retry") ||
 		f.git(f.project, "rev-parse", "target") != before {
 		t.Fatalf("approval or hook refusal was reported incorrectly: %v: %s", err, output)
@@ -338,12 +342,71 @@ fi`)
 			f.write(f.project, ".git/refs/heads/target.lock", "")
 			before := f.git(f.project, "for-each-ref", "refs/heads/target")
 			output, err := f.offer("y\n")
-			if err != nil || !strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, want) ||
+			if err != nil || strings.Contains(output, "Approval is recorded.") || !strings.Contains(output, want) ||
 				!strings.Contains(output, "target.lock") || !strings.Contains(output, "Run jailbox review again to retry") ||
 				f.git(f.project, "for-each-ref", "refs/heads/target") != before {
 				t.Fatalf("approval or branch update failure was reported incorrectly: %v: %s", err, output)
 			}
 		})
+	}
+}
+
+func (f integrationFixture) reviewCLI(required bool) string {
+	t, fixture := f.t, filepath.Dir(f.project)
+	p := reviewprotocol.Prepared{
+		Branch: []byte("target"), Remote: []byte("jailbox-linked"), Candidate: f.candidate, Token: "prepared-token",
+	}
+	p.Commits = []reviewprotocol.Commit{{ID: f.candidate, Parent: f.base, Changes: []reviewprotocol.Change{{
+		File:   reviewprotocol.File{Path: []byte("file"), Status: "M"},
+		Before: reviewprotocol.Object{Mode: "100644", ID: "before"}, After: reviewprotocol.Object{Mode: "100644", ID: "after"}, Review: required,
+	}}}}
+	p.Blobs = map[string][]byte{"before": []byte("base"), "after": []byte("approved")}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(fixture, "prepared.json", string(data))
+	t.Setenv("REVIEW_TEST_PREPARED", filepath.Join(fixture, "prepared.json"))
+	cli := filepath.Join(fixture, "review-cli")
+	if err := os.WriteFile(cli, []byte(`#!/bin/sh
+case "$1" in
+    review-prepare) cat "$REVIEW_TEST_PREPARED";;
+    review-apply) printf '%s\n' '{"result":"applied"}';;
+    *) exit 1;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	return cli
+}
+
+func TestReviewSurvivesIntegrationFailure(t *testing.T) {
+	for _, required := range []bool{false, true} {
+		for _, failure := range []string{"fetch", "conflict"} {
+			t.Run(fmt.Sprintf("%s/review=%t", failure, required), func(t *testing.T) {
+				f := newIntegrationFixture(t)
+				t.Chdir(f.project)
+				want := "Integration stopped"
+				if failure == "fetch" {
+					f.git(f.project, "remote", "remove", "jailbox-linked")
+				} else {
+					f.git(f.project, "switch", "-qc", "target")
+					f.write(f.project, "file", "host edit")
+					f.git(f.project, "commit", "-qam", "diverged")
+					want = "Resolve the merge conflicts"
+				}
+				answer := "y\n"
+				if required {
+					answer = "a\n" + answer
+				}
+				var out, diag bytes.Buffer
+				err := run(t.Context(), f.reviewCLI(required), "target", strings.NewReader(answer), &out, &diag)
+				if err != nil || !strings.Contains(out.String(), want) || strings.Contains(out.String(), "Recorded approval") != required {
+					t.Fatalf("review result: %v: %s %s", err, &out, &diag)
+				}
+			})
+		}
 	}
 }
 
@@ -370,31 +433,12 @@ printf 'merge editor finished\n'
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
-	p := reviewprotocol.Prepared{
-		Branch: []byte("target"), Remote: []byte("jailbox-linked"), Candidate: f.candidate, Token: "prepared-token",
-	}
-	data, err := json.Marshal(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.write(fixture, "prepared.json", string(data))
-	t.Setenv("REVIEW_TEST_PREPARED", filepath.Join(fixture, "prepared.json"))
-	cli := filepath.Join(fixture, "review-cli")
-	if err := os.WriteFile(cli, []byte(`#!/bin/sh
-case "$1" in
-    review-prepare) cat "$REVIEW_TEST_PREPARED";;
-    review-apply) printf '%s\n' '{"result":"applied"}';;
-    *) exit 1;;
-esac
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
-
+	cli := f.reviewCLI(false)
 	marker := filepath.Join(fixture, "prompt-seen")
 	t.Setenv("REVIEW_TEST_PROMPT_SEEN", marker)
 	out := &mergeEditorOutput{marker: marker}
 	var diagnostics bytes.Buffer
-	if err := run(t.Context(), cli, "target", strings.NewReader("approve\ny\n"), out, &diagnostics); err != nil {
+	if err := run(t.Context(), cli, "target", strings.NewReader("y\n"), out, &diagnostics); err != nil {
 		t.Fatalf("review: %v: %s: %s", err, out.captured.String(), diagnostics.String())
 	}
 	if !strings.Contains(out.captured.String(), "merge editor finished") {

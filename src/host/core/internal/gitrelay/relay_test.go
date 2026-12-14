@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
@@ -473,8 +474,8 @@ func TestConnectionSettingScope(t *testing.T) {
 		"remote.other.url": false, "remote.origin.tagopt": false, "push.followtags": false, "remote.team.origin.url": false,
 		"ssh.variant": true, "protocol.ext.allow": true, "http.fixture.unfamiliar": true,
 	} {
-		if got := connectionSetting(key, "origin"); got != want {
-			t.Errorf("connectionSetting(%q) = %t", key, got)
+		if got := hostinputs.ConnectionSetting(key, "origin"); got != want {
+			t.Errorf("hostinputs.ConnectionSetting(%q) = %t", key, got)
 		}
 	}
 	for url, want := range map[string]transportClass{
@@ -568,6 +569,7 @@ func TestPushWithoutReportCanHavePublished(t *testing.T) {
 	t.Setenv("PATH", r.root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("RELAY_TEST_GIT", r.git)
 	r.run(r.project, "config", "remote.origin.receivepack", "receive-without-report")
+	r.relaunch(ModeDirect, true, PushAllow{})
 	const ref = "refs/heads/applied"
 	output, err := r.try(r.state.ClonePath(), "push", "origin", "HEAD:"+ref)
 	r.expectRefused(output, err, "the push outcome for host remote origin is unknown")
@@ -740,7 +742,11 @@ func TestLargeLaunchEnvironmentPush(t *testing.T) {
 		t.Fatal("push with large launch environment did not publish")
 	}
 	mirror := testCachePath(t, r.state, MirrorCache, "origin")
-	snapshotPath := filepath.Join(mirror, hookEnvironmentFile)
+	m, err := r.state.readActiveManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotPath := m.hookPath(mirror)
 	expectMissing(t, snapshotPath)
 	r.sandbox(r.state.ClonePath(), "tag", "env-test")
 	output, err := r.try(r.state.ClonePath(), "push", "origin", "env-test")
@@ -806,7 +812,7 @@ func TestHookEnvironmentPreservesBytes(t *testing.T) {
 	if err := writeHookEnvironment(filepath.Join(mirror, hookEnvironmentFile), snapshot); err != nil {
 		t.Fatal(err)
 	}
-	read, err := hookEnvironment(mirror)
+	read, err := hookEnvironment(filepath.Join(mirror, hookEnvironmentFile))
 	if err != nil || string(read.Env[0]) != string(snapshot.Env[0]) ||
 		string(read.FetchURL) != string(snapshot.FetchURL) || string(read.PushURL) != string(snapshot.PushURL) {
 		t.Fatal("private hook snapshot changed configuration bytes")

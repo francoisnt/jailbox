@@ -6,15 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
-// PushAllow records the three fixed exceptions to the default push refusals.
-// It does not authorize publication or exempt any commit from path checks.
-type PushAllow struct {
-	Delete       bool
-	ForceDefault bool
-	Tags         bool
-}
+type PushAllow = hostinputs.PushAllow
 
 type RefUpdate struct {
 	Ref string

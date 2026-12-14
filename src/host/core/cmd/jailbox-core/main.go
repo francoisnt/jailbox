@@ -18,6 +18,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/sshport"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 	readinessprotocol "github.com/francoisnt/jailbox/internal/readiness"
 )
@@ -53,6 +54,22 @@ func main() {
 	}
 	var err error
 	switch args[1] {
+	case "launch-inputs":
+		if len(args) != 13 {
+			err = errors.New("invalid launch input arguments")
+			break
+		}
+		project, provider, recipient := args[2], args[3], args[4]
+		pair, readErr := hostinputs.SetupPair(project, provider, recipient, args[5], args[6])
+		if readErr != nil {
+			err = readErr
+			break
+		}
+		var forward string
+		if args[7] != "" {
+			forward = hostinputs.Digest(args[7], args[8])
+		}
+		_, err = fmt.Println(hostinputs.Digest(project, pair, forward, args[9], args[10], args[11], args[12]))
 	case "version":
 		return
 	case "observe-project", "network-policy", "container-policy", "ssh-container", "ssh-publication":

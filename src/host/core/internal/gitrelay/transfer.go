@@ -47,7 +47,7 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	if err != nil {
 		return refuseTransfer(output, err)
 	}
-	m, err := state.readManifest()
+	m, err := state.readActiveManifest()
 	if err != nil {
 		return refuseTransfer(output, err)
 	}
@@ -81,7 +81,7 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	}
 	// An interrupted prior push may have left private operation data.
 	// Only the mirror lock holder may remove or create this file.
-	snapshotPath := filepath.Join(mirror, hookEnvironmentFile)
+	snapshotPath := m.hookPath(mirror)
 	if err := os.Remove(snapshotPath); err != nil && !os.IsNotExist(err) {
 		return refuseTransfer(output, errors.New("could not clear the previous Git relay hook environment"))
 	}
@@ -201,11 +201,14 @@ func writeHookEnvironment(path string, snapshot hookUpstream) error {
 	return nil
 }
 
-func hookEnvironment(mirror string) (hookUpstream, error) {
+func (m LaunchManifest) hookPath(mirror string) string {
+	return filepath.Join(m.sessionDir(), filepath.Base(mirror)+"."+hookEnvironmentFile)
+}
+func hookEnvironment(path string) (hookUpstream, error) {
 	var snapshot hookUpstream
 	// Allow the entire executable environment, including JSON escaping.
 	// The file is owned by the host, not the client.
-	data, err := readPrivateFile(filepath.Join(mirror, hookEnvironmentFile), 64<<20)
+	data, err := readPrivateFile(path, 64<<20)
 	if err != nil || json.Unmarshal(data, &snapshot) != nil || !filepath.IsAbs(string(snapshot.Dir)) ||
 		len(snapshot.FetchURL) == 0 || len(snapshot.PushURL) == 0 {
 		return hookUpstream{}, errors.New("invalid Git relay hook environment")
@@ -229,7 +232,7 @@ func (state StateLayout) recoverMirror(ctx context.Context, m LaunchManifest, re
 	if err := state.replaceDamagedCache(ctx, string(m.Git), m.checkout(), MirrorCache, remote, ""); err != nil {
 		return err
 	}
-	if err := configureMirror(ctx, string(m.Git), mirror, m.hostRemotes()); err != nil {
+	if err := configureMirror(ctx, string(m.Git), mirror, m.sessionDir()); err != nil {
 		return errors.Join(err, os.RemoveAll(mirror))
 	}
 	return nil

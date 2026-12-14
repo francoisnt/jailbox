@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
@@ -46,19 +47,9 @@ func newReviewDisplay(ctx context.Context, project string, p reviewprotocol.Prep
 	if withinProject(project, resolvedGit) {
 		return reviewDisplay{}, errors.New("the Git executable for review must be outside the host checkout")
 	}
-	temp, err := filepath.EvalSymlinks(os.TempDir())
+	temp, err := hostinputs.TemporaryRoot(project)
 	if err != nil {
 		return reviewDisplay{}, err
-	}
-	temp, err = filepath.Abs(temp)
-	if err != nil {
-		return reviewDisplay{}, err
-	}
-	if withinProject(project, temp) {
-		temp, err = filepath.EvalSymlinks("/tmp")
-		if err != nil || withinProject(project, temp) {
-			return reviewDisplay{}, errors.New("review needs a temporary directory outside the host checkout")
-		}
 	}
 	dir, err := os.MkdirTemp(temp, "jailbox-review-")
 	if err != nil {
@@ -72,26 +63,7 @@ func newReviewDisplay(ctx context.Context, project string, p reviewprotocol.Prep
 }
 
 func withinProject(project, path string) bool {
-	relative, err := filepath.Rel(project, path)
-	if err == nil && filepath.IsLocal(relative) {
-		return true
-	}
-	root, err := os.Stat(project)
-	if err != nil {
-		return false
-	}
-	// Also cover filesystem aliases, including a different spelling on a
-	// case-insensitive volume or a temporary directory reached via a link.
-	for {
-		if candidate, err := os.Stat(path); err == nil && os.SameFile(root, candidate) {
-			return true
-		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return false
-		}
-		path = parent
-	}
+	return hostinputs.WithinProject(project, path)
 }
 
 func (d reviewDisplay) show(ctx context.Context, commits []reviewprotocol.Commit, required, viewer bool, input io.Reader) error {

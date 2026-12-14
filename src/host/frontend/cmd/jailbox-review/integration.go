@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -19,28 +18,34 @@ import (
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
-func offerIntegration(ctx context.Context, project string, p reviewprotocol.Prepared, input *bufio.Reader, output, diagnostics io.Writer) error {
-	// The approval has already been recorded. Integration is optional.
-	if err := integrateApprovedCommit(ctx, project, p, input, output, diagnostics); err != nil {
+func offerIntegration(ctx context.Context, project string, p reviewprotocol.Prepared, choose func(string) (string, error), output, diagnostics io.Writer) error {
+	// Review is complete. Integration is optional.
+	if err := integrateReviewedCommit(ctx, project, p, choose, output, diagnostics); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		fmt.Fprintf(output, "Approval is recorded. Integration stopped because %v. Run jailbox review again to retry integration.\n", err)
+		fmt.Fprintf(output, "Integration stopped because %v. Run jailbox review again to retry integration.\n", err)
 	}
 	return nil
 }
 
-func integrateApprovedCommit(ctx context.Context, project string, p reviewprotocol.Prepared, input *bufio.Reader, output, diagnostics io.Writer) error {
-	if len(p.Remote) == 0 {
+func integrateReviewedCommit(ctx context.Context, project string, p reviewprotocol.Prepared, choose func(string) (string, error), output, diagnostics io.Writer) error {
+	branch, remote := string(p.Branch), string(p.Remote)
+	if remote == "" {
 		fmt.Fprintln(output, "Delivery is unavailable because this project has no usable review remote. Make sure git-remote-jailbox is on PATH, resolve any conflict with the reserved review remote name, then run jailbox stop (keeps persistent homes and deletes ephemeral homes). Repeat your original relay launch with any --config selection or matching machine environment to register the remote.")
+		if len(p.Commits) > 0 {
+			_, err := choose("(q) quit [quit] ")
+			return err
+		}
 		return nil
 	}
-
+	if remote != "jailbox" {
+		fmt.Fprintf(output, "Use the review remote %s for this worktree.\n", strconv.QuoteToASCII(remote))
+	}
 	git, err := newIntegrationGit(ctx, project)
 	if err != nil {
 		return err
 	}
-	branch, remote := string(p.Branch), string(p.Remote)
 	ref := "refs/heads/" + branch
 	exists, checkout, err := git.branch(ctx, ref, diagnostics)
 	if err != nil {
@@ -48,12 +53,13 @@ func integrateApprovedCommit(ctx context.Context, project string, p reviewprotoc
 	}
 	if checkout != "" && checkout != project {
 		printIntegrationCommands(output, project, checkout, remote, branch, p.Candidate, exists)
+		if len(p.Commits) > 0 {
+			_, err := choose("(q) quit [quit] ")
+			return err
+		}
 		return nil
 	}
-	if _, err := fmt.Fprintf(output, "Bring %s into host branch %s? [y/N] ", p.Candidate, strconv.QuoteToASCII(branch)); err != nil {
-		return err
-	}
-	answer, err := readAnswer(ctx, input)
+	answer, err := choose(fmt.Sprintf("Bring %s into host branch %s? (y) yes or (n) no [y/N] ", p.Candidate, strconv.QuoteToASCII(branch)))
 	if err != nil {
 		return err
 	}
@@ -80,7 +86,7 @@ func integrateApprovedCommit(ctx context.Context, project string, p reviewprotoc
 		return err
 	}
 	if !contained {
-		return fmt.Errorf("the fetched branch %s does not contain approved commit %s", strconv.QuoteToASCII(branch), p.Candidate)
+		return fmt.Errorf("the fetched branch %s does not contain reviewed commit %s", strconv.QuoteToASCII(branch), p.Candidate)
 	}
 
 	exists, checkout, err = git.branch(ctx, ref, diagnostics)
@@ -96,7 +102,7 @@ func integrateApprovedCommit(ctx context.Context, project string, p reviewprotoc
 	case checkout == project:
 		err := git.run(ctx, output, diagnostics, "merge", "--", p.Candidate)
 		if git.mergeConflicted(ctx, err) {
-			fmt.Fprintln(output, "Approval is recorded. Resolve the merge conflicts, stage the fixes, and run git commit to finish the merge.")
+			fmt.Fprintln(output, "Resolve the merge conflicts, stage the fixes, and run git commit to finish the merge.")
 			return nil
 		}
 		return err
@@ -213,7 +219,7 @@ func (git integrationGit) branch(ctx context.Context, ref string, diagnostics io
 	symbolic.Stderr = diagnostics
 	target, err := symbolic.Output()
 	if err == nil {
-		return false, "", fmt.Errorf("host branch %s is a symbolic reference to %s; integrate the approved commit manually",
+		return false, "", fmt.Errorf("host branch %s is a symbolic reference to %s; integrate the reviewed commit manually",
 			strconv.QuoteToASCII(strings.TrimPrefix(ref, "refs/heads/")), strconv.QuoteToASCII(strings.TrimSuffix(string(target), "\n")))
 	}
 	var exit *exec.ExitError

@@ -140,7 +140,7 @@ func TestReviewFrontendDisplaysSelectedDiffsAndDelegates(t *testing.T) {
 		t.Fatalf("review: %v, %s, %s", err, &out, &diagnostics)
 	}
 	output := out.String()
-	terminal, _, found := strings.Cut(output, "Files touched by the shown commits")
+	terminal, _, found := strings.Cut(output, "(d) diff")
 	if !found || !strings.Contains(terminal, "+reviewed content\\x1b[2J\\x0d\\u{202e}") ||
 		!strings.Contains(terminal, "-reviewed content") || strings.Contains(terminal, "full-view content") ||
 		strings.ContainsAny(terminal, "\x1b\r\u202e") ||
@@ -165,7 +165,7 @@ func TestReviewFrontendDisplaysSelectedDiffsAndDelegates(t *testing.T) {
 		t.Fatal("review ran a repository-local viewer, external diff or text conversion program")
 	}
 
-	prompts := strings.Split(output, "Type approve, view-review, view-all, or reject [reject]")
+	prompts := strings.Split(output, "(a) approve or (r) reject [reject]")
 	if len(prompts) != 4 {
 		t.Fatalf("wanted three approval prompts: %s", output)
 	}
@@ -352,7 +352,7 @@ func TestReviewFrontendCancellationBeforeApproval(t *testing.T) {
 type cancelOnPrompt struct{ cancel context.CancelFunc }
 
 func (w *cancelOnPrompt) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte("Type approve")) {
+	if bytes.Contains(p, []byte("(a) approve")) {
 		w.cancel()
 	}
 	return len(p), nil

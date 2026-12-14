@@ -23,16 +23,24 @@ def exercise(root):
     relay = state / f"jailbox/projects/{project_id}/git-relay"
     relay.mkdir(parents=True, mode=0o700)
     relay.chmod(0o700)
-    server = root / "server"
+    generation = relay.parent / "ssh-generation"
+    generation.mkdir(mode=0o700)
+    server = generation / "server"
     server.mkdir()
-    config = root / "ssh_config"
+    config = generation / "ssh_config"
     config.write_text("Host fixture\n")
-    (root / "key.pub").write_text("fixture generation\n")
+    (generation / "key.pub").write_text("fixture generation\n")
+    engine = root / "engine"
+    engine.mkdir()
+    shutil.copyfile(ROOT / "tests/fixtures/convergence/podman.sh", root / "podman")
+    (root / "podman").chmod(0o700)
     git = pathlib.Path(shutil.which("git")).resolve()
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(
         XDG_STATE_HOME=str(state),
-        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_GLOBAL=str(root / "global"),
+        CONVERGENCE_ENGINE=str(engine),
+        CONVERGENCE_LOG=str(root / "actions"),
         GIT_CONFIG_NOSYSTEM="1",
         GIT_AUTHOR_NAME="Review Fixture",
         GIT_AUTHOR_EMAIL="review@example.invalid",
@@ -66,6 +74,41 @@ def exercise(root):
     run(git, "add", "tracked")
     run(git, "commit", "-qm", "initial")
     base = oid("HEAD")
+    # Fetch locally so review publishes real mirror views. Only the push
+    # address contains a credential, either explicit or from a global rewrite.
+    secrets = (b"embedded-PRIVATE", b"rewrite-PRIVATE")
+    forbidden = list(secrets)
+    destinations = []
+
+    def digest(*parts):
+        return (
+            hashlib.sha256(b"".join(str(len(v)).encode() + b":" + v for v in parts))
+            .hexdigest()
+            .encode()
+        )
+
+    for name, secret in zip(("embedded", "rewrite"), secrets, strict=True):
+        upstream = root / f"{name}.git"
+        run(git, "init", "-q", "--bare", "--template=", "--initial-branch=main", upstream)
+        run(git, "push", "-q", upstream, "main")
+        run(git, "remote", "add", name, upstream)
+        if name == "embedded":
+            address = b"https://user:" + secret + b"@example.invalid/repo"
+            run(git, "remote", "set-url", "--push", name, address)
+        else:
+            address = b"https://example.invalid/repo?token=" + secret
+            run(git, "config", "--global", f"url.{address.decode()}.pushInsteadOf", upstream)
+        destinations.append(digest(address))
+        forbidden.extend(
+            (base64.b64encode(address), digest(address), digest(os.fsencode(upstream), address))
+        )
+
+    def check_retained_state():
+        for path in state.rglob("*"):
+            if path.is_file() and not path.is_symlink() and session not in path.parents:
+                data = path.read_bytes()
+                assert not any(value in data for value in forbidden), path.relative_to(state)
+
     run(CORE, "dev", "git-clone", relay, git, project)
     run(
         CORE,
@@ -75,7 +118,7 @@ def exercise(root):
         git,
         project,
         project_id,
-        "hold",
+        "direct",
         "false",
         "fixture",
         config,
@@ -83,6 +126,18 @@ def exercise(root):
         CORE,
         stdin=b"root\ttrue\nanchor\tjailbox.conf\n",
     )
+    [session] = generation.glob("git-relay-*")
+    assert session.stat().st_mode & 0o777 == 0o700
+    for filename in ("scope.json", "remotes"):
+        assert (session / filename).stat().st_mode & 0o777 == 0o600
+    remotes = (session / "remotes").read_bytes()
+    assert secrets[0] in remotes and secrets[1] not in remotes
+    scope = run(CORE, "dev", "git-scope", project, git, "false", "direct", relay).strip()
+    assert len(scope) == 64
+    forbidden.append(scope)
+    private = (session / "scope.json").read_bytes()
+    assert scope in private and all(value in private for value in destinations)
+    check_retained_state()
     clone = relay / "clone"
     run(git, "switch", "-qc", "sandbox", cwd=clone)
     (clone / "jailbox.conf").write_text("candidate configuration\n")
@@ -142,8 +197,13 @@ def exercise(root):
     assert not (project / "jailbox.conf").exists()
 
     # Yes creates a host branch at the exact candidate, leaving HEAD alone.
-    approval = run(CLI, "review", "sandbox", stdin=b"approve\ny\n")
-    assert b"[y/N]" in approval and oid("sandbox") == candidate and oid("HEAD") == base
+    approval = run(CLI, "review", "sandbox", stdin=b"y\n")
+    assert (
+        b"Recorded approval" not in approval
+        and b"[y/N]" in approval
+        and oid("sandbox") == candidate
+        and oid("HEAD") == base
+    )
     assert not (project / "jailbox.conf").exists()
     assert prepare()["commits"] == []
     helper.unlink()
@@ -153,9 +213,27 @@ def exercise(root):
     assert b"no usable review remote" in recorded and b"[y/N]" not in recorded
     helper.symlink_to(CORE)
 
+    run(git, "switch", "-qc", "ordinary", cwd=clone)
+    for i in range(20):
+        (clone / f"ordinary-{i}").write_text("ordinary work\n")
+    run(git, "add", ".", cwd=clone)
+    run(git, "commit", "-qm", "ordinary changes", cwd=clone)
+    for answer in (b"", b"\n", b"y", b"d\nn\n"):
+        output = run(CLI, "review", "ordinary", stdin=answer)
+        summary, _, options = output.partition(b"(d) diff")
+        assert b"No approval needed." in output and b"(a) approve" not in output
+        assert b"20 changes" in summary and b"ordinary-19" not in summary
+        assert (b"ordinary-19" in options) == answer.startswith(b"d")
+        run(git, "show-ref", "--verify", "--quiet", "refs/heads/ordinary", status=1)
+
     # Core accepts an earlier pending review even after the sandbox stops.
     # It retains the result independently of Git's review object store.
-    config.unlink()
+    assert len(list(relay.glob("mirror-*/jailbox-upstream-view"))) == 2
+    check_retained_state()
+    run(CLI, "stop")
+    assert not generation.exists()
+    check_retained_state()
+    run(CORE, "dev", "git-scope", project, git, "false", "direct", relay, status=1)
     before = run(git, "for-each-ref")
     apply(token)
     assert run(git, "for-each-ref") == before

@@ -76,7 +76,8 @@ intended files on a branch first.
 **Review project settings before launch.** `SETUP_INPUT_SCRIPT`,
 `HOST_COMMAND_POLICY` and `GIT_RELAY_PROJECT_CONFIG=true` can run programs
 on your host. `GIT_RELAY=direct` allows pushes with your credentials.
-See the [security guide](docs/security.md#git-relay).
+Both editor and headless launches ask before granting these permissions.
+Check the [scope and duration of approval](docs/development.md#host-permissions).
 
 ```bash
 jailbox
@@ -96,7 +97,7 @@ unpublished commits, but not staged, unstaged or untracked changes. Launch
 configuration and build inputs still come from the host project. Projects
 outside Git use a direct mount of the host files instead.
 
-The container can write to its working tree and access the internet by default.
+By default, sandbox programs can write to their working tree and send data to the internet.
 Read-only files are still readable. Configure the restrictions below before
 launch when needed, and read the [security limits](#security-limits).
 
@@ -108,8 +109,8 @@ commit them normally. The host working tree stays unchanged.
 
 In your original checkout on the host, run `jailbox review agent-work`.
 Omit the name to review the sandbox's checked-out branch. Jailbox shows
-diffs for changes that require review and lists the files touched by the shown commits.
-Type `approve` to let those changes through the relay. Then accept the offer
+the changes that need approval. Type `d` to inspect all prepared changes.
+When asked, type `a` to approve. Separately, accept the offer
 to bring the exact commit into the host branch of the same name, or fetch and
 merge it yourself with Git. Creating the host branch leaves your current
 checkout unchanged until you switch branches or merge.

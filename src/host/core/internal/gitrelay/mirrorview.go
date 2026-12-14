@@ -2,6 +2,7 @@ package gitrelay
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"golang.org/x/sys/unix"
 )
 
@@ -44,7 +46,28 @@ func (u *upstream) addressFingerprint(ctx context.Context, fetch, push string) (
 		push = strings.TrimSuffix(string(output), "\n")
 	}
 	fmt.Fprintf(hash, "%d:%s", len(push), push)
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	digest := hex.EncodeToString(hash.Sum(nil))
+	_, safeFetch := hostinputs.Destination(fetch)
+	_, safePush := hostinputs.Destination(push)
+	if safeFetch && safePush {
+		return digest, nil
+	}
+
+	// Keep the address comparison inside this SSH generation. Only an
+	// independent random ID reaches the durable view. The mirror lock
+	// serializes this binding, and a new generation cannot reuse it.
+	name := filepath.Base(u.mirror) + ".binding"
+	data, err := readPrivateFile(filepath.Join(u.session, name), 128)
+	if err != nil {
+		return "", err
+	}
+	if len(data) == 128 && string(data[:64]) == digest && validObjectID(string(data[64:])) {
+		return string(data[64:]), nil
+	}
+	var nonce [32]byte
+	rand.Read(nonce[:])
+	id := hex.EncodeToString(nonce[:])
+	return id, writePrivateFile(u.session, name, []byte(digest+id), 0600)
 }
 
 func readMirrorView(mirror string) (*mirrorView, error) {
@@ -95,7 +118,7 @@ func (state StateLayout) activateMirrorView(ctx context.Context, m LaunchManifes
 	if err := CreateBareRepository(ctx, git, m.checkout(), clean, ""); err != nil {
 		return err
 	}
-	if err := configureMirror(ctx, git, clean, m.hostRemotes()); err != nil {
+	if err := configureMirror(ctx, git, clean, m.sessionDir()); err != nil {
 		return err
 	}
 	fetch := gitCommand(ctx, git, clean, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",

@@ -71,6 +71,12 @@ validate_hidden_git_paths() {
     core_tool git-hidden "$PROJECT_DIR" "${GIT_RELAY_GIT:-}" "${HIDDEN_PATHS[@]}"
 }
 
+inspect_git_launch_scope() {
+    local existing=''
+    [[ "$1" = absent ]] || existing=$GIT_RELAY_DIR
+    core_tool git-scope "$PROJECT_DIR" "$GIT_RELAY_GIT" "$GIT_RELAY_PROJECT_CONFIG" "$GIT_RELAY" "$existing"
+}
+
 validate_git_relay_remotes() {
     [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
     core_tool git-validate-remotes "$PROJECT_DIR" "$GIT_RELAY_GIT"
@@ -99,7 +105,7 @@ prepare_git_relay() {
         ! -L "$GIT_RELAY_DIR/review-registration" ]]; then
         record_launch_host_path_attempt "$GIT_RELAY_DIR/review-registration"
     fi
-    RELAY_LAUNCH_COMMIT=$(core_tool git-prepare "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" "$PROJECT_HASH" "$GIT_RELAY" \
+    RELAY_LAUNCH_COMMIT=$(JAILBOX_LAUNCH_GIT_SCOPE="${1:-}" core_tool git-prepare "$GIT_RELAY_DIR" "$GIT_RELAY_GIT" "$PROJECT_DIR" "$PROJECT_HASH" "$GIT_RELAY" \
         "$GIT_RELAY_PROJECT_CONFIG" "$CONTAINER_NAME" "$SSH_CONFIG" "$SSHD_RUNTIME_DIR" \
         "$SCRIPT_DIR/libexec/jailbox-core" "${GIT_RELAY_ALLOW[@]}" <<< "$RELAY_POLICY_RECORDS") || return 1
     warn_git_remote_helper_path

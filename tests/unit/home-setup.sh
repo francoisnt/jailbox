@@ -77,6 +77,13 @@ make_convergence_runtime "$runtime" "$ROOT/tests/fixtures/exec/encoder.sh"
 CONVERGENCE_CLI="$runtime/jailbox" expect_exit 1 'could not encode jailbox up home setup arguments' up
 [[ ! -e "$CONVERGENCE_LOG" && ! -e "$FIXTURE/calls" ]]
 
+for path in setup provider; do
+    CONVERGENCE_REPLACE_SETUP="$path" expect_exit 1 'setup input or recipient changed' up
+    [[ ! -e "$FIXTURE/calls" && ! -e "$volume" ]]
+    assert_private_cleanup
+    write_scripts
+done
+
 CONVERGENCE_SESSION_RESULT=hardening expect_exit 1 'live process hardening' up
 [[ ! -e "$FIXTURE/calls" && ! -e "$volume" ]]
 assert_private_cleanup
@@ -140,13 +147,15 @@ launch stop
 
 # File-driven launch composes the same paths, preserves omission, and
 # allows explicit policy to take precedence.
+printf 'yes\n' > "$FIXTURE/consent"
 for retention in omitted true false; do
     printf 'DEV_IMAGE=localhost/convergence\nHOME_SETUP_SCRIPT=setup\nSETUP_INPUT_SCRIPT=provider\n' > "$SETUP_TEST_PROJECT/jailbox.conf"
     if [[ "$retention" != omitted ]]; then
         printf 'EPHEMERAL_HOME=%s\n' "$retention" >> "$SETUP_TEST_PROJECT/jailbox.conf"
     fi
     : > "$CONVERGENCE_LOG"
-    (unset JAILBOX_CONFIG_DEV_IMAGE JAILBOX_CONFIG_HOME_SETUP_SCRIPT; launch --no-editor)
+    (unset JAILBOX_CONFIG_DEV_IMAGE JAILBOX_CONFIG_HOME_SETUP_SCRIPT; launch --no-editor < "$FIXTURE/consent")
+    : > "$FIXTURE/consent"
     for path in setup provider; do
         grep -Fq "/home/jailbox/project/$path:Z,ro,rprivate" "$CONVERGENCE_LOG"
     done
@@ -161,6 +170,7 @@ expect_exit 1 'Set EPHEMERAL_HOME=false' up
 JAILBOX_CONFIG_EPHEMERAL_HOME=false expect_success
 [[ $(cat "$FIXTURE/calls") = "$before" ]]
 launch --clean
+[[ -f "$XDG_STATE_HOME/jailbox/permissions/$HASH-setup" ]]
 
 # An unmarked persistent home predates setup support and is left alone.
 printf 'false\n' > "$volume"

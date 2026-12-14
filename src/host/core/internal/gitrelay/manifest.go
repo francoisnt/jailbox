@@ -24,49 +24,68 @@ var errNoLaunchManifest = errors.New("the Git relay has not been prepared by a l
 // host project configuration. Paths and remote names are bytes so JSON keeps
 // non-UTF-8 names unchanged.
 type LaunchManifest struct {
-	Mode          Mode               `json:"mode"`
-	Allow         PushAllow          `json:"allow"`
-	ProjectConfig bool               `json:"project_config"`
-	Project       []byte             `json:"project"`
-	Commit        string             `json:"commit"`
-	Git           []byte             `json:"git"`
-	RootWritable  bool               `json:"root_writable"`
-	ReadOnly      [][]byte           `json:"readonly"`
-	Writable      [][]byte           `json:"writable"`
-	ReviewPaths   [][]byte           `json:"review_paths"`
-	Anchors       [][]byte           `json:"anchors"`
-	Hidden        [][]byte           `json:"hidden"`
-	Remotes       [][]byte           `json:"remotes"`
-	Addresses     []remoteDefinition `json:"addresses"`
-	Review        []byte             `json:"review"`
-	ReviewAddress string             `json:"review_address"`
-	ReviewReady   bool               `json:"review_ready"`
-	Container     string             `json:"container"`
-	SSHGeneration string             `json:"ssh_generation"`
-	SSHConfig     []byte             `json:"ssh_config"`
+	launchSession `json:"-"`
+	Mode          Mode      `json:"mode"`
+	Allow         PushAllow `json:"allow"`
+	ProjectConfig bool      `json:"project_config"`
+	Project       []byte    `json:"project"`
+	Commit        string    `json:"commit"`
+	Git           []byte    `json:"git"`
+	RootWritable  bool      `json:"root_writable"`
+	ReadOnly      [][]byte  `json:"readonly"`
+	Writable      [][]byte  `json:"writable"`
+	ReviewPaths   [][]byte  `json:"review_paths"`
+	Anchors       [][]byte  `json:"anchors"`
+	Hidden        [][]byte  `json:"hidden"`
+	Remotes       [][]byte  `json:"remotes"`
+	Review        []byte    `json:"review"`
+	ReviewAddress string    `json:"review_address"`
+	ReviewReady   bool      `json:"review_ready"`
+	Container     string    `json:"container"`
+	SSHGeneration string    `json:"ssh_generation"`
+	SSHConfig     []byte    `json:"ssh_config"`
 }
 
-// remoteDefinition preserves the launch snapshot, including non-UTF-8 URLs.
+// Only the host side of the SSH generation contains connection data. The
+// retained manifest supports local review and delivery after stop.
+type launchSession struct {
+	Generation string
+	Scope      string
+	Addresses  []remoteDefinition
+}
+
 type remoteDefinition struct {
-	Name     []byte   `json:"name"`
-	URLs     [][]byte `json:"urls"`
-	PushURLs [][]byte `json:"push_urls"`
+	Name        []byte
+	Settings    string
+	Destination string
 }
 
-func remoteDefinitions(remotes []hostRemote) []remoteDefinition {
-	result := make([]remoteDefinition, 0, len(remotes))
-	for _, r := range remotes {
-		result = append(result, remoteDefinition{[]byte(r.name), toBytes(r.urls), toBytes(r.pushURLs)})
-	}
-	return result
+func (m LaunchManifest) sessionDir() string {
+	return filepath.Join(filepath.Dir(string(m.SSHConfig)), "git-relay-"+m.SSHGeneration)
 }
 
-func (m LaunchManifest) hostRemotes() []hostRemote {
-	result := make([]hostRemote, 0, len(m.Addresses))
-	for _, r := range m.Addresses {
-		result = append(result, hostRemote{string(r.Name), toStrings(r.URLs), toStrings(r.PushURLs)})
+func (m *LaunchManifest) loadSession() error {
+	data, err := readPrivateFile(filepath.Join(m.sessionDir(), "scope.json"), 1<<20)
+	var session launchSession
+	if err != nil || json.Unmarshal(data, &session) != nil || session.Generation != m.SSHGeneration ||
+		len(session.Addresses) != len(m.Remotes) || (m.ProjectConfig || m.Mode == ModeDirect) && len(session.Scope) != 64 {
+		return errScope
 	}
-	return result
+	for i, address := range session.Addresses {
+		if string(address.Name) != string(m.Remotes[i]) || m.ProjectConfig && len(address.Settings) != 64 || m.Mode == ModeDirect && len(address.Destination) != 64 {
+			return errScope
+		}
+	}
+	m.launchSession = session
+	return nil
+}
+
+func (state StateLayout) readActiveManifest() (LaunchManifest, error) {
+	m, err := state.readManifest()
+	if err == nil {
+		err = m.loadSession()
+	}
+	return m, err
 }
 
 func toBytes(values []string) [][]byte {
@@ -104,14 +123,6 @@ func (m LaunchManifest) authorization() (Authorization, error) {
 
 func (m LaunchManifest) valid() bool {
 	_, err := m.authorization()
-	if len(m.Addresses) != len(m.Remotes) {
-		return false
-	}
-	for i, address := range m.Addresses {
-		if string(address.Name) != string(m.Remotes[i]) || len(address.URLs) == 0 {
-			return false
-		}
-	}
 	return err == nil && m.Mode != ModeOff && filepath.IsAbs(string(m.Project)) &&
 		filepath.IsAbs(string(m.Git)) && validObjectID(m.Commit) && len(m.SSHGeneration) == 64 && validObjectID(m.SSHGeneration)
 }

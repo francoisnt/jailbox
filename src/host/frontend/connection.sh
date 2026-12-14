@@ -13,6 +13,8 @@ validate_connection_value() {
         ssh_config|remote_path) [[ "$value" == /* && "$value" != / ]] ;;
         ssh_host) [[ "$value" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] ;;
         project_id) [[ "$value" =~ ^[0-9a-f]{12}$ ]] ;;
+        git_relay) [[ "$value" =~ ^(hold|direct|off)$ ]] ;;
+        ephemeral_home) [[ "$value" =~ ^(true|false)$ ]] ;;
         proxy_url)
             [[ -n "$value" ]] || return 0
             [[ "$value" =~ ^http://([0-9]{1,3}\.){3}[0-9]{1,3}:8888$ ]] || return 1
@@ -31,7 +33,7 @@ validate_connection_value() {
 # Read NUL framing directly, publishing only a complete validated result.
 parse_connection_records() {
     local file=$1 record name value index=0 LC_ALL=C
-    local -a required=(ssh_config ssh_host remote_path project_id proxy_url)
+    local -a required=(ssh_config ssh_host remote_path project_id proxy_url git_relay ephemeral_home)
     local -A seen=() parsed=()
     EDITOR_CONNECTION=()
     while :; do

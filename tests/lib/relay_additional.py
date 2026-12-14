@@ -80,6 +80,21 @@ def check_auth_refusal(case, name, repo):
         )
 
 
+def check_transfer_cleanup(project_state):
+    # Check what remains, so renaming a temporary record cannot hide a leak.
+    sessions = list((project_state / "ssh-generation").glob("git-relay-*"))
+    require(len(sessions) == 1, "expected one active host relay session")
+    entries = {path.name for path in sessions[0].iterdir()}
+    required = {"scope.json", "remotes"}
+    bindings = {
+        f"{mirror.name}.binding"
+        for mirror in (project_state / "git-relay").glob("mirror-*")
+        if mirror.is_dir()
+    }
+    require(required <= entries, "incomplete host relay session")
+    require(entries <= required | bindings, "completed transfer left a private operation record")
+
+
 def check_isolation(case):
     fixture = case.fixture
     # These observations are deliberately limited to the disposable sandbox.
@@ -109,10 +124,7 @@ def check_isolation(case):
     require(bool(mirrors), "no private relay mirror was found")
     for path in mirrors:
         case.sandbox("test", "!", "-e", path)
-    require(
-        not list(state.rglob("jailbox-hook-environment")),
-        "completed transfer left its private operation record",
-    )
+    check_transfer_cleanup(state / case.container.rsplit("-", 1)[1])
     fixture.check_product_logs()
 
 
@@ -360,10 +372,14 @@ def exercise_remotes(fixture):
     case.host("remote", "remove", "removed")
     case.host("remote", "set-url", "origin", replacement.url)
     case.host("remote", "add", "added", replacement.url)
-    host = case.host_state()
-    # External stop is the recovery case, not a new launch. Its recorded
-    # addresses and the existing clone definitions must stay in force.
+    # Changed direct destinations must not silently replace the launch scope.
+    case.refuse_launch("up", "Git permissions changed")
     fixture.podman("stop", case.container)
+    case.refuse_launch("up", "Git permissions changed")
+    case.host("remote", "remove", "added")
+    case.host("remote", "set-url", "origin", case.remote.url)
+    case.host("remote", "add", "removed", case.remote.url)
+    host = case.host_state()
     case.cli("up", timeout=600)
     require(
         case.container_state() == identity and case.sandbox_state() == before,
@@ -376,6 +392,10 @@ def exercise_remotes(fixture):
     same_host(host, case.host_state())
 
     case.cli("stop")
+    case.host("remote", "remove", "removed")
+    case.host("remote", "set-url", "origin", replacement.url)
+    case.host("remote", "add", "added", replacement.url)
+    host = case.host_state()
     case.cli("up", timeout=600)
     require(
         case.value("git", "rev-parse", "HEAD") == work

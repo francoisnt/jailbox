@@ -30,7 +30,7 @@ func TestRefUpdateRules(t *testing.T) {
 		{"allow tag", RefUpdate{"refs/tags/v1", zero, base}, PushAllow{Tags: true}, ""},
 		{"tag deletion", RefUpdate{"refs/tags/v1", base, zero}, PushAllow{Delete: true}, "GIT_RELAY_ALLOW=tags"},
 		{"allow tag deletion", RefUpdate{"refs/tags/v1", base, zero}, PushAllow{Tags: true}, ""},
-		{"other ref", RefUpdate{"refs/notes/test", zero, base}, PushAllow{true, true, true}, "only branch and tag"},
+		{"other ref", RefUpdate{"refs/notes/test", zero, base}, PushAllow{Delete: true, ForceDefault: true, Tags: true}, "only branch and tag"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			reason, err := RefusalReason(context.Background(), f.git, f.repo, "refs/heads/main", test.update, test.allow)

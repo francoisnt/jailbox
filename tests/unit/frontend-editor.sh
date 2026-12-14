@@ -31,12 +31,12 @@ unset XDG_STATE_HOME
 ssh_config='/host/a "quoted"\ssh config é 😀'
 remote_path='/remote/a "quoted"\project é 😀'
 write_records() {
-    printf 'ssh_config\t%s\0ssh_host\tjailbox-sample-012345abcdef\0remote_path\t%s\0project_id\t012345abcdef\0proxy_url\t%s\0' \
-        "$ssh_config" "$remote_path" "${1:-}" > "$FAKE_RECORDS"
+    printf 'ssh_config\t%s\0ssh_host\tjailbox-sample-012345abcdef\0remote_path\t%s\0project_id\t012345abcdef\0proxy_url\t%s\0git_relay\toff\0ephemeral_home\t%s\0' \
+        "$ssh_config" "$remote_path" "${1:-}" false > "$FAKE_RECORDS"
 }
 launch() {
     : > "$FAKE_TRACE"
-    PATH="$TMP/bin" launch_file_editor "$TMP/core" "$TMP/project" > "$TMP/out" 2> "$TMP/err"
+    PATH="$TMP/bin" launch_file "$TMP/core" "$TMP/project" > "$TMP/out" 2> "$TMP/err"
 }
 assert_refused() {
     local expected=$1

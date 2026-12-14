@@ -670,7 +670,7 @@ assert_home_setup() (
     for mode in file machine; do
         case "$mode" in
             file)
-                "$JAILBOX_DIR/src/jailbox" --config setup.conf --no-editor > "$log.$mode" 2>&1 || status=$?
+                "$JAILBOX_DIR/src/jailbox" --config setup.conf --no-editor <<< yes > "$log.$mode" 2>&1 || status=$?
                 ;;
             machine)
                 JAILBOX_CONFIG_DEV_IMAGE="$image" JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com \
@@ -798,7 +798,7 @@ assert_host_forwarding() (
     "$cli" stop || return 1
     for mode in file machine; do
         case "$mode" in
-            file) "$cli" --config forward.conf --no-editor || return 1 ;;
+            file) "$cli" --config forward.conf --no-editor <<< yes || return 1 ;;
             machine) "${machine[@]}" up || return 1 ;;
         esac
         printf 'binary\0\377stdin\n\n' > "$log/input"

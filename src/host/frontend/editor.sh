@@ -117,21 +117,78 @@ cleanup_connection_output() {
 }
 
 # The subshell owns staging and editor state without changing caller traps.
-launch_file_editor() (
+launch_file() (
+    local mode=${4:-editor} permission_result expected_id="" checksum=""
     local executable=$1 project=$2 selected=${3:-} connection_file=""
     trap cleanup_connection_output EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
     load_file_policy "$project" "$selected" || return $?
-    editor_preflight || return $?
+    if [[ "$mode" = editor ]]; then editor_preflight || return $?; fi
     compose_machine_environment "${EDITOR_BOOTSTRAP_HOSTS[@]}" || return $?
+    if [[ -n "${FRONTEND_VALUES[SETUP_INPUT_SCRIPT]-}${FRONTEND_VALUES[HOST_COMMAND_POLICY]-}" ||
+        "${FRONTEND_VALUES[GIT_RELAY]-}" = direct || "${FRONTEND_VALUES[GIT_RELAY_PROJECT_CONFIG]-}" = true ]]; then
+        permission_result=$("$EDITOR_MODULE_DIR/../../libexec/jailbox-review" permissions \
+            --project="$FRONTEND_PROJECT" --provider="${FRONTEND_VALUES[SETUP_INPUT_SCRIPT]-}" \
+            --recipient="${FRONTEND_VALUES[HOME_SETUP_SCRIPT]-}" --policy="${FRONTEND_VALUES[HOST_COMMAND_POLICY]-}" \
+            --relay="${FRONTEND_VALUES[GIT_RELAY]-hold}" --project-config="${FRONTEND_VALUES[GIT_RELAY_PROJECT_CONFIG]-false}" \
+            --allow="${FRONTEND_VALUES[GIT_RELAY_ALLOW]-}") || return 1
+        read -r expected_id checksum <<< "$permission_result" || return 1
+        [[ "$expected_id" =~ ^[0-9a-f]{12}$ && "$checksum" =~ ^[0-9a-f]{64}$ ]] || return 1
+        FRONTEND_ENVIRONMENT+=("_JAILBOX_LAUNCH_CHECK=$checksum")
+    fi
     run_core_command "$executable" up || return $?
     connection_file=$(mktemp "${TMPDIR:-/tmp}/jailbox-connection.XXXXXX") || return 1
     run_core_command "$executable" connection-info > "$connection_file" || return $?
     parse_connection_records "$connection_file" || return $?
     rm -f -- "$connection_file" || return 1
     connection_file=""
+    if [[ -n "$expected_id" && "$expected_id" != "${EDITOR_CONNECTION[project_id]}" ]]; then
+        connection_error 'project identity changed during launch'
+        return 1
+    fi
+    launch_summary || return 1
+    [[ "$mode" = editor ]] || return 0
     warn_low_inotify_watch_limit
     launch_editor_remote || return $?
 )
+
+launch_summary() {
+    local relay=${EDITOR_CONNECTION[git_relay]} entry
+    case "$relay" in
+        off)
+            printf 'Workspace is a direct mount. Edits to writable files change the host checkout immediately. Git publication is outside the relay.\n'
+            if [[ -n "${FRONTEND_VALUES[WRITABLE_PATHS]-}" ]]; then
+                printf 'Host writes are limited to configured writable paths, subject to path protections.\n'
+            fi
+            ;;
+        hold|direct)
+            printf 'Workspace is an independent Git clone. Edits stay separate from host files.\n'
+            if [[ "$relay" = hold ]]; then
+                printf 'Git relay holds pushes for host publication.\n'
+            else
+                printf 'Direct Git pushes are allowed subject to publication checks. Extra permissions %s.\n' "${FRONTEND_VALUES[GIT_RELAY_ALLOW]:-none}"
+            fi
+            printf 'Git relay transfers use host networking outside sandbox filtering.\n'
+            ;;
+    esac
+    if [[ -z "${EDITOR_CONNECTION[proxy_url]}" ]]; then
+        printf 'Networking is unrestricted. Sandbox programs can send data to the internet.\n'
+    else
+        printf 'HTTP(S) is limited to'
+        for entry in "${FRONTEND_ENVIRONMENT[@]}"; do
+            [[ "$entry" != JAILBOX_CONFIG_EGRESS_ALLOW_*=* ]] || printf ' %s' "${entry#*=}"
+        done
+        printf '\n'
+    fi
+    local programs=false
+    if [[ "$relay" != off ]]; then programs=${FRONTEND_VALUES[GIT_RELAY_PROJECT_CONFIG]-false}; fi
+    printf 'Host execution — setup input %q, command policy %q, repository Git programs %s.\n' \
+        "${FRONTEND_VALUES[SETUP_INPUT_SCRIPT]:-none}" "${FRONTEND_VALUES[HOST_COMMAND_POLICY]:-none}" "$programs"
+    if [[ "${EDITOR_CONNECTION[ephemeral_home]}" = true ]]; then
+        printf 'Home is ephemeral and deleted on stop.\n'
+    else
+        printf 'Home is persistent and kept on stop.\n'
+    fi
+}

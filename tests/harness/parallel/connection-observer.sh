@@ -11,6 +11,7 @@ GENERATION='/state with spaces/ssh-generation'
 PREFIX=jailbox-project-012345abcdef
 HASH=012345abcdef
 JAILBOX_CONFIG_EGRESS_ALLOW_0=''
+JAILBOX_CONFIG_GIT_RELAY=off JAILBOX_CONFIG_EPHEMERAL_HOME=false
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 matrix_die() { fail "$@"; }
 cli() {
@@ -19,7 +20,7 @@ cli() {
     printf '%s' "$diagnostic" >&2
     return "$reply_status"
 }
-printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t\0' \
+printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t\0git_relay\toff\0ephemeral_home\tfalse\0' \
     "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" > "$tmp/golden"
 cp "$tmp/golden" "$tmp/reply"
 reply_status=0 diagnostic=''

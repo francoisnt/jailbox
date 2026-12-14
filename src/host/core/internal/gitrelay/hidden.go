@@ -43,7 +43,7 @@ func hiddenInspection(ctx context.Context, git, root string, args ...string) ([]
 	// about an unreadable source. A diagnostic makes the result unusable,
 	// including a status that would ordinarily mean absence.
 	if diagnostics.Len() != 0 {
-		return nil, fmt.Errorf("Git reported a diagnostic: %q", strings.TrimSpace(diagnostics.String()))
+		return nil, errors.New("Git reported a diagnostic during inspection")
 	}
 	return output, err
 }

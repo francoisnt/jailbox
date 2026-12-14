@@ -156,6 +156,32 @@ scripts can print diagnostics, so keep secrets out of diagnostics and the
 sandbox script's stdout. Any credentials installed by setup or cached by its
 tools belong to the sandbox home and follow its retention policy.
 
+## Host permissions
+
+The [file launch prompts](development.md#host-permissions) cover the
+provider and recipient together, forwarding rules, repository Git programs
+and direct pushes. A machine caller takes responsibility for those decisions.
+Core checks both private setup copies before running the provider. The
+forwarder uses the captured policy. Neither check covers arbitrary code,
+interpreters or data loaded by these programs.
+
+Grants are private to the host user (directory mode `0700`, file mode
+`0600`). With `GIT_RELAY_PROJECT_CONFIG=true`, saved Git program and
+direct push grants include a fingerprint of all host Git connection
+settings the relay replays. These settings can contain credentials in
+Git configuration, including URL rewrite rules and HTTP headers. The
+fingerprint can let someone with the grant and knowledge of the other
+settings test password guesses. Prefer an SSH agent or credential helper.
+
+If a resolved push destination contains credentials or jailbox cannot
+tell, it asks on every human launch or reuse and saves neither the direct
+push grant nor a fingerprint of that destination. The separate Git
+programs grant still covers the settings that produced the address.
+The relay keeps remote URLs and exact launch checks in the private host
+part of the SSH generation. `jailbox stop` removes that session data.
+Stopping the container with Podman alone keeps the session available
+for resume.
+
 ## Host command forwarding
 
 Forwarding is available only with the Git relay inactive. Launch and validation
@@ -210,8 +236,13 @@ programs that detach can leave host processes running.
 With `GIT_RELAY=hold` (default) or `direct` in a Git project, the sandbox works
 in a clone in jailbox state. Host Git never runs in a directory the sandbox can
 write. Launch can read the host history to create the clone and seed relay
-copies. Check and review operations read trusted host refs and objects without
-running programs selected by host Git configuration. With
+copies. Local history checks do not run project-configured programs.
+Review first refreshes mirrors. These fetches can run programs selected by
+the repository's Git settings under the authority of the original launch,
+including a trusted machine launch. No second prompt protects review.
+Core checks the actual settings it replays against the launch snapshot
+and pins direct pushes to the full resolved address, including any embedded
+credentials. With
 `GIT_RELAY_PROJECT_CONFIG=true`, upstream Git uses the host checkout as the
 working directory while transferring objects and refs in its private relay
 copy.
@@ -282,6 +313,9 @@ copy.
 - Host review and `jailbox-check` trust history in the host repository and
   the last completed refresh of each relay copy. A check does not contact
   upstream servers. Relaunch discards copies whose effective addresses change.
+  For a sensitive or uncertain fetch or push address, the retained copy
+  carries a random ID. Only the active session can match it to the address,
+  so a fresh launch requires a new fetch before trusting that remote again.
   Unchecked uploads and review refs never establish trusted history.
 - The check remote publishes nothing. It uses a private upload store, separate
   from the repository serving checked review branches. It can acknowledge

@@ -98,7 +98,47 @@ stop followed by launch. Follow the diagnostic before deleting state.
 See the [lifecycle reference](automation.md#lifecycle) for exact retention,
 inspection, and recovery rules.
 
-### Reproducible home setup
+### Host permissions
+
+Both `jailbox` and `jailbox --no-editor` ask before granting host access.
+Type `yes` or `y` to allow the requested access. Enter or end of input
+stops launch. Check the files before answering, especially if the project
+was previously writable by a sandbox.
+
+- Review both setup scripts together. Changing either path or either
+  file's contents requires fresh approval. Setup still runs only for a new home.
+- The `HOST_COMMAND_POLICY` prompt shows up to 20 allow rules with their
+  line numbers, command names and argument counts. It reports any remaining
+  rules. Check the file for the exact arguments, patterns, insertions,
+  logging and fallback settings. Argument values can contain credentials.
+  Changing the path or file contents requires fresh approval.
+- With `GIT_RELAY_PROJECT_CONFIG=true`, review the host repository's Git
+  connection settings and included files. They can run host programs
+  during transfers, including fetches started by `jailbox review`. Jailbox
+  [remembers a fingerprint of these settings](security.md#host-permissions)
+  even if they contain credentials. Changing a replayed setting requires
+  fresh approval.
+- With `GIT_RELAY=direct`, check the push destinations and any extra
+  rights in `GIT_RELAY_ALLOW`. Jailbox hides sensitive details and asks
+  on every launch or reuse if a destination could include credentials.
+  For reusable permission, use an ordinary repository address with a
+  separate SSH agent or credential helper.
+
+Jailbox remembers decisions for this physical project path in
+`${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/permissions/`. The files
+are separate from approvals of Git changes. Both `stop` and `--clean`
+leave these permissions in place. To revoke one, stop the sandbox and
+remove the corresponding file named with the project ID and permission.
+A changed running policy or push destination can require a stop and fresh
+launch. Save work in an ephemeral home before stopping.
+
+After launch, check the workspace, host access and publication rights,
+network access, and home retention in the summary. By default sandbox
+programs can send data to the internet. When filtering is on, the summary
+includes editor bootstrap hosts. Git relay traffic uses the host network
+outside that filter.
+
+## Reproducible home setup
 
 Set `HOME_SETUP_SCRIPT=scripts/setup-home.sh` in `jailbox.conf` to install
 dotfiles, user tools, or settings when jailbox creates a home. Keep system
@@ -196,8 +236,9 @@ The clone has the host repository's remotes, under the same names, in its
 local Git configuration. Jailbox refreshes their definitions on a new
 sandbox launch, preserving unrelated Git settings and removing obsolete
 relay-managed remotes. Resuming an existing container keeps its original
-remote definitions; run `jailbox stop` then repeat the original launch to apply host-side
-remote additions, removals or URL changes. Host remote names take precedence
+remote definitions. With direct publication or repository Git programs,
+launch refuses a changed scope. Run `jailbox stop` then repeat the original
+launch to apply host-side remote additions, removals or URL changes. Host remote names take precedence
 over conflicting local definitions. The relay needs a writable clone
 `.git/config`; explicitly protecting it refuses launch rather than bypassing
 the protection.
@@ -283,13 +324,14 @@ Name any sandbox branch, or omit the name to review the branch checked out in
 the sandbox. If the sandbox has a detached HEAD, name a branch explicitly.
 Jailbox checks the new commits and skips ones already approved for the current
 path policy. The terminal initially shows diffs only for review-required
-changes, including changes reverted in later commits. It also lists the
-paths touched in the shown comparisons. It refreshes
+changes, including changes reverted in later commits. It shows the branch,
+candidate and counts first. It refreshes
 the relay's copies of host remotes first. If a remote is unavailable,
 jailbox reports that it is using its last copy.
 
-Type `view-all` to inspect all changes in the shown comparisons or
-`view-review` for just the review-required changes. Both need a host Git
+Type `d` or `diff` to inspect all prepared changes in the terminal, including
+at the integration prompt. For an external viewer, type `w` or `view-all`
+for all changes, or `v` or `view-review` for the changes requiring approval. Both need a host Git
 difftool that supports directory comparisons.
 Jailbox uses your global and system Git difftool settings and caller
 `GIT_CONFIG_*` settings from outside the checkout. The viewer runs in a
@@ -301,12 +343,13 @@ Before each approval prompt, jailbox lists ordinary file contents it could
 not show, with each path and omitted byte size. The viewer reports these
 omissions too.
 
-Type `approve` to record approval of the shown comparisons. Press Enter to
-reject. Once recorded, the approval lets the review-required changes through
+If any comparison needs approval, type `a` or `approve` to record it.
+Type `r` or `reject` to decline. Enter and end of input always decline. Once recorded, the approval lets the review-required changes through
 the review remote, explicit checks and direct pushes. To apply changes to
 launch inputs, merge them into the host checkout and relaunch the sandbox.
 
-After approval, jailbox offers to fetch and bring the exact approved commit
+Ordinary and already approved work skips the approval prompt. In either
+case, answer `y` or `yes` at the separate offer to fetch and bring the exact reviewed commit
 into the host branch of the same name. It checks that the branch served by
 that fetch contains the commit. Creating a host branch does not switch
 to it, so your current files stay unchanged. Switch to that branch or merge
@@ -315,9 +358,10 @@ current checkout or fast-forward an unchecked-out branch with Git 2.35 or newer.
 If you decline, Git is too old for the fast-forward, or Git needs a merge in a
 different checkout, jailbox prints the commands to use.
 
-Ordinary Git hooks, conflicts and refusals apply. If integration fails after
-approval, jailbox shows Git's output and exits with status 0 because the
-approval is recorded. Resolve and commit a conflicted merge. For other
+Ordinary Git hooks, conflicts and refusals apply. Integration failures
+are reported separately. A completed review returns status 0 even if
+integration fails or no approval was needed. Resolve merge conflicts,
+stage the fixes and run `git commit`. For other
 failures, address the reported problem and run `jailbox review` again.
 
 You can also fetch and merge from the host yourself. Use the

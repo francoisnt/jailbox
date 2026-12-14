@@ -113,6 +113,13 @@ and persistent retention otherwise. Set it to `false` to keep an existing
 persistent home when selecting a setup script. See the
 [script contract and examples](development.md#reproducible-home-setup).
 
+A trusted machine caller authorizes the supplied host capabilities by
+invoking `up`. Core never asks for consent or consults frontend grants.
+Review the setup pair, forwarding policy, Git settings and publication
+destinations before launching. Core checks the selected inputs and limits
+later transfers to the launch scope. Machine cleanup leaves frontend
+permissions untouched.
+
 An active Git relay and a nonempty host command policy are incompatible.
 With the relay inactive, set `JAILBOX_CONFIG_HOST_COMMAND_POLICY` to enable
 host forwarding for machine launches. Use the same project-relative path on `up` and attachment
@@ -136,6 +143,12 @@ launch from committed host work and registers the host review remote;
 `stop` keeps the clone and `--clean` deletes it and removes the remote. A stopped
 relay-only container can resume with `up` after retiring and draining its old
 forwarding service.
+
+With `JAILBOX_CONFIG_GIT_RELAY=direct` or `JAILBOX_CONFIG_GIT_RELAY_PROJECT_CONFIG=true`,
+`up` refuses to reuse or resume a relay container if host remotes or replayed
+Git connection settings differ from those at launch. To use the changes,
+run `jailbox stop` followed by a fresh launch.
+
 While the original container is running, forwarding reconnects automatically.
 Attachments requiring forwarding refuse until the live check passes. If the
 connection does not recover, use `stop` and repeat the original launch.
@@ -158,13 +171,13 @@ jailbox --clean         # Save work first. Permanently delete containers, networ
 jailbox --no-editor     # Launch from the config file without opening an editor
 jailbox exec            # Run a command: exec [--] CMD [ARG...]
 jailbox shell           # Open an interactive login shell in a running sandbox
-jailbox review          # Review sandbox commits for host approval: review [BRANCH]
+jailbox review          # Inspect, approve and integrate sandbox commits: review [BRANCH]
 jailbox review-prepare  # Prepare checked sandbox commits: review-prepare [BRANCH]
 jailbox review-apply    # Record approval: review-apply BRANCH CANDIDATE TOKEN
 jailbox init            # Create jailbox.conf and a starter Containerfile if no build file is found
 jailbox config-schema   # Print machine configuration key names and types
 jailbox status          # Print this project's resource inventory state
-jailbox connection-info # Print validated NUL-delimited SSH connection metadata
+jailbox connection-info # Print validated NUL-delimited connection and workspace metadata
 jailbox validate        # Check environment configuration and local launch inputs
 jailbox ssh-config      # Print manual SSH config instructions for this project
 jailbox --uninstall     # Remove this jailbox installation from the host
@@ -229,7 +242,7 @@ sandboxes and stale managed downloader settings need `up`; incompatible state
 needs the recovery reported by the command, with recorded home retention or
 deletion explained.
 
-Success emits these five required records in order, each terminated by NUL,
+Success emits these seven required records in order, each terminated by NUL,
 with a literal TAB separating its name and verbatim value:
 
 | Name | Value |
@@ -239,6 +252,11 @@ with a literal TAB separating its name and verbatim value:
 | `remote_path` | Absolute sandbox project path, currently `/home/jailbox/project` |
 | `project_id` | First 12 lowercase hexadecimal SHA-256 characters of the canonical host project path |
 | `proxy_url` | Live internal `http://<IPv4-address>:8888`, or empty without filtering |
+| `git_relay` | Active `hold` or `direct` relay, or `off` for a direct mount including a non-Git project |
+| `ephemeral_home` | Validated home retention, `true` if stop deletes it or `false` if stop keeps it |
+
+The last two fields extend the original five in place. Readers requiring
+only the original fields can ignore the additions.
 
 The release version governs the schema. Consumers must require exit success,
 split each NUL-delimited record on its first TAB, check names against
@@ -329,10 +347,9 @@ jailbox up
 Bare `jailbox` launches the sandbox from `jailbox.conf` and opens the configured
 editor. `jailbox --no-editor` uses the same file workflow without editor discovery,
 bootstrap hosts, or editor launch. `jailbox up` launches using only
-`JAILBOX_CONFIG_*` environment configuration. Bare launch opens the editor after
-successful creation, resume, or reuse. It composes one environment and invokes
+`JAILBOX_CONFIG_*` environment configuration. Both file launches check host permissions, compose one environment and invoke
 public `up` and then `connection-info` child processes, just as an external
-orchestrator would. A failure from either command prevents editor launch. No
+orchestrator would. Only after both succeed can the frontend show its summary and open a requested editor. No
 launch automatically replaces an incompatible sandbox.
 
 Concurrent launches, stops, or cleans for one project are unsupported. The
@@ -468,6 +485,9 @@ deletes the home according to its recorded policy.
 
 From the host project directory, call `jailbox review-prepare [BRANCH]` to
 refresh the relay copies of host remotes and check a committed sandbox branch.
+Refresh can run repository-configured Git programs authorized at relay
+launch, including a machine launch. It uses no separate frontend permission.
+Changed connection settings outside that scope stop the transfer.
 Omit `BRANCH` to use the sandbox's checked-out branch. The sandbox must be
 running with the relay. Preparation leaves both working trees and staging
 areas in place. Success writes one newline-terminated UTF-8 JSON object to
@@ -503,7 +523,7 @@ allows the shown review-required changes through host fetches, explicit
 checks and direct pushes. Changes to launch inputs take effect after the
 user merges them into the host checkout and relaunches.
 
-After explicit host approval, call `jailbox review-apply BRANCH CANDIDATE TOKEN`
+If no change has `review_required=true`, skip approval. Otherwise, after explicit host approval, call `jailbox review-apply BRANCH CANDIDATE TOKEN`
 with the decoded branch name and the exact candidate and token from
 preparation. The sandbox can stop before application. The approval itself
 leaves host Git state in place. A later preparation expires pending reviews

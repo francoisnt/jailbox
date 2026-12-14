@@ -298,8 +298,8 @@ observe_connection() {
             matrix_die 'could not inspect fixture subnet'
         proxy="http://${subnet%.0/24}.2:8888"
     fi
-    printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0' \
-        "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" > "$output.expected"
+    printf 'ssh_config\t%s\0ssh_host\t%s\0remote_path\t%s\0project_id\t%s\0proxy_url\t%s\0git_relay\t%s\0ephemeral_home\t%s\0' \
+        "$GENERATION/ssh_config" "$PREFIX" /home/jailbox/project "$HASH" "$proxy" "$JAILBOX_CONFIG_GIT_RELAY" "${JAILBOX_CONFIG_EPHEMERAL_HOME:-false}" > "$output.expected"
     cmp -s "$output.expected" "$output.stdout" || matrix_die 'invalid connection records'
 }
 

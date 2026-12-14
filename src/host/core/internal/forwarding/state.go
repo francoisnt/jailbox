@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/francoisnt/jailbox/internal/buildversion"
+	"github.com/francoisnt/jailbox/internal/forwardpolicy"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"golang.org/x/sys/unix"
 )
@@ -190,7 +191,7 @@ func publish(project, state, server, expectedHash string, hidden []string, conte
 		return err
 	}
 	for name := range saved.Executables {
-		if !commandName.MatchString(name) {
+		if !forwardpolicy.CommandName.MatchString(name) {
 			return errors.New("invalid executable name in forwarding preparation")
 		}
 		// Both the version and executable name have shell-safe grammars.

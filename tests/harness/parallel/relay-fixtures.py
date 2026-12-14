@@ -25,11 +25,29 @@ from relay_fixture import (
     write_file,
 )
 from relay import run_fixture
+from relay_additional import check_transfer_cleanup
 from relay_retained import refused, worktree_snapshot, same_host
 from relay_cancellation import Terminal
 
 
 class FixtureTests(unittest.TestCase):
+    def test_transfer_cleanup_requires_session_and_rejects_leftovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            with self.assertRaises(FixtureError):
+                check_transfer_cleanup(state)
+            session = state / "ssh-generation/git-relay-fixture"
+            session.mkdir(parents=True)
+            (state / "git-relay/mirror-origin").mkdir(parents=True)
+            for name in ("scope.json", "remotes", "mirror-origin.binding"):
+                (session / name).touch()
+            check_transfer_cleanup(state)
+            for name in ("mirror-origin.jailbox-hook-environment", "renamed-operation"):
+                (session / name).touch()
+                with self.assertRaises(FixtureError):
+                    check_transfer_cleanup(state)
+                (session / name).unlink()
+
     def test_refusal_requires_remote_error_not_attachment_failure(self):
         reason = "Read-only file system"
         refused(CompletedProcess([], 1, "", reason), reason)
