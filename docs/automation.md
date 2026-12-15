@@ -94,7 +94,7 @@ jailbox up
 `jailbox up` never reads `jailbox.conf`, even when no environment keys are set.
 `up`, `exec`, `shell`, `connection-info`, and plain `validate` consume environment
 configuration. Bare launch and `--no-editor` consume file configuration.
-`stop`, `status`, `config-schema`, `ssh-config`, `init`,
+`stop`, `reset`, `status`, `config-schema`, `ssh-config`, `init`,
 `--clean`, `--version`, `--help`, and `--uninstall` never read it.
 
 The [configuration key table](development.md#file-configuration-jailboxconf)
@@ -125,7 +125,7 @@ With the relay inactive, set `JAILBOX_CONFIG_HOST_COMMAND_POLICY` to enable
 host forwarding for machine launches. Use the same project-relative path on `up` and attachment
 commands. Core applies automatic protection and includes its exact contents in
 the configuration digest. Run `stop` before launching with changed contents.
-`status`, `stop`, and `--clean`
+`status`, `stop`, `reset`, and `--clean`
 remain available with missing or invalid policy input. See the
 [policy syntax and usage](development.md#forward-selected-host-commands).
 
@@ -140,7 +140,7 @@ Whether the relay applies to the project, not only the configured mode, is
 part of the configuration digest: a project that becomes a Git checkout needs
 `stop` before the next launch. With the relay, `up` creates the clone on first
 launch from committed host work and registers the host review remote;
-`stop` keeps the clone and `--clean` deletes it and removes the remote. A stopped
+`stop` and `reset` keep the clone and `--clean` deletes it and removes the remote. A stopped
 relay-only container can resume with `up` after retiring and draining its old
 forwarding service.
 
@@ -167,6 +167,7 @@ and `init` belong to the [development workflow](development.md).
 jailbox --config PATH   # Load configuration from PATH instead of project jailbox.conf
 jailbox up              # Launch the sandbox using environment configuration
 jailbox stop            # Stop and remove this project's jailbox containers, networks, and ephemeral home
+jailbox reset           # Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone
 jailbox --clean         # Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
 jailbox --no-editor     # Launch from the config file without opening an editor
 jailbox exec            # Run a command: exec [--] CMD [ARG...]
@@ -317,7 +318,7 @@ project. On success it exits zero and prints exactly one word plus newline:
 Images and host SSH/runtime state do not affect this inventory. A persistent,
 legacy unlabeled, or corrupt-label home retained by `stop` yields `stopped`;
 removing an ephemeral home with the other resources yields `absent`, as does
-successful `--clean`. Status needs Podman and SHA-256 project identity hashing,
+successful `reset` or `--clean`. Status needs Podman and SHA-256 project identity hashing,
 but no configuration, configuration digest, SSH, or editor. It does not repair
 or mutate state, and it does not certify readiness to attach.
 
@@ -352,11 +353,11 @@ public `up` and then `connection-info` child processes, just as an external
 orchestrator would. Only after both succeed can the frontend show its summary and open a requested editor. No
 launch automatically replaces an incompatible sandbox.
 
-Concurrent launches, stops, or cleans for one project are unsupported. The
+Concurrent launches, stops, resets, or cleans for one project are unsupported. The
 frontend does not lock the interval from `up` through `connection-info` and
 editor launch; coordinate other terminals and automation throughout that
 sequence. Once connected, the editor session has no lifecycle protection:
-another caller's `stop` or `--clean` disconnects it.
+another caller's `stop`, `reset` or `--clean` disconnects it.
 
 Before changing sandbox state, launch validates the complete resource inventory,
 stored home policy, SSH generation, mounts, hardening, network attachments, and
@@ -378,6 +379,15 @@ and server key pairs. Stop is idempotent, succeeds when either or both container
 are already gone, and never reads or creates configuration, so it stays usable
 when `jailbox.conf` is missing or malformed.
 
+To replace the home, **save needed home files first**, then run `jailbox reset`.
+It performs the same teardown as `stop` and permanently deletes the home
+regardless of retention, along with its setup completion record.
+It keeps the sandbox Git clone with uncommitted
+edits and unpublished commits, relay state, Git approvals, host review remote,
+stored SSH port, derived images and frontend grants. It runs without prompting
+and does not launch. The next launch creates a home with the requested
+retention and runs any configured setup.
+
 Because nothing is kept alive as a fallback, a launch that fails after
 `jailbox stop` — a broken dev image build, for example — leaves no sandbox
 running. Repeat the original launch once the build is fixed.
@@ -389,32 +399,32 @@ unpublished commits and uncommitted work, and removes the registered host review
 remote and its tracking refs. An external `DEV_IMAGE` is untouched unless
 deliberately named as one of those three derived images.
 
-Both commands act on the project's exact derived Podman names and on no others —
+All three commands act on the project's exact derived Podman names and on no others —
 the two containers, three networks, and home (subject to stored retention for
 `stop`), plus the three derived images for `--clean`. They never read
 configuration and never compute the configuration digest, so they stay usable
 when `jailbox.conf` is missing or malformed; whatever occupies one of those
 names is removed, regardless of what created it. Every target is probed before
-anything is deleted; stop also reads home metadata first. A probe or required
-metadata inspection failure aborts without deletion. A later removal failure
+anything is deleted. Both `stop` and `reset` also read home metadata first.
+A probe or required metadata inspection failure aborts without deletion. A later removal failure
 reports an error and leaves a partially completed cleanup that can be retried.
 
 New homes record `jailbox.ephemeral-home=true|false` at creation. Stop follows
 that stored value, independently of current configuration. Unlabeled legacy
 homes remain unlabeled and persistent. A present invalid label (including an
-empty value) makes stop warn and preserve the home. Launch refuses it
-until full cleanup. A metadata inspection error never counts
-as a legacy or corrupt label.
+empty value) makes stop warn and preserve the home. Launch refuses to reuse it.
+A metadata inspection error never counts as a legacy or corrupt label.
+Home refusals take precedence over configuration digest mismatches. Jailbox
+never replaces an existing home automatically.
 
-Keep `JAILBOX_CONFIG_EPHEMERAL_HOME=false` to retain a persistent or legacy
-home. Changing it to ephemeral requires full cleanup and relaunch. Save
-your work first. `--clean` permanently deletes the home, runtime state and
-sandbox clone, including uncommitted work and unpublished commits.
-Changing ephemeral homes to persistent uses `stop` then relaunch. An ephemeral home left
-without its development-container object is never reused: run `stop` to remove
-it before `up`, even when requesting the same mode. These home refusals take
-precedence over a configuration digest mismatch; cleanup never runs
-automatically.
+Keep `JAILBOX_CONFIG_EPHEMERAL_HOME=false` to reuse a healthy persistent or
+legacy home and skip new-home setup. For a corrupt label or a switch from
+persistent to ephemeral, save needed home files first and use `reset`. It
+deletes the home and preserves the sandbox clone. Use `stop` to change an
+ephemeral home to persistent or if the development container is gone but
+its ephemeral home remains. Stop deletes the recorded ephemeral home. Repeat the original launch with the intended settings,
+including any `--config` selection. For machine launches, supply the matching
+environment to `jailbox up`, including the desired retention and setup scripts.
 
 The home setup script is staged at a read-only runtime location in both
 relay modes and runs with the project root as its working directory.
@@ -424,13 +434,15 @@ lives outside the project.
 Core runs setup after sandbox readiness checks and before `up` succeeds. A
 failed provider or setup command makes `up` fail. Normal launch and attachment
 refuse a surviving home whose required setup completion cannot be verified.
-Use `stop` to remove an incomplete ephemeral home. For an incomplete
-persistent home, recover your files and save your sandbox work before
-[full cleanup](#lifecycle) and relaunch. Status and
-recovery remain available with broken or missing setup inputs.
+Fix the setup problem. If the home was removed, relaunch, using `stop` first
+only if remaining resources require it. For an incomplete ephemeral home,
+`stop` deletes it. For an incomplete persistent home, save needed home files
+first and use `reset`, which deletes the home and keeps the sandbox clone.
+Repeat the launch as above. Status and recovery remain available with broken
+or missing setup inputs.
 
 The names are derived from the SHA-256 hash of the project's physical path, so
-an unrelated occupant is improbable — but if one exists, `stop` or `--clean`
+an unrelated occupant is improbable — but if one exists, `stop`, `reset` or `--clean`
 will delete it. That is a deliberate trade: a name-collision check could not be
 a security boundary anyway. Names and labels cannot authenticate a resource
 against any process running with your Podman authority, which is exactly the
@@ -442,9 +454,9 @@ claims.
 
 **State**: host state lives under `${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/`.
 Core runtime state, including SSH keys/config, is under `projects/<project-id>/`;
-`--clean` removes that directory, and `stop` removes SSH credentials while
+`--clean` removes that directory, and both `stop` and `reset` remove SSH credentials while
 retaining the saved SSH port and unrelated runtime files. Frontend profiles live separately under
-`editor-profiles/<project-id>/` and remain after both commands. `init` writes
+`editor-profiles/<project-id>/` and remain after all three commands. `init` writes
 a new default `jailbox.conf` and adds a starter `Containerfile` when neither the
 project root nor `.devcontainer` contains a Containerfile or Dockerfile.
 
@@ -597,11 +609,8 @@ ephemeral homes according to their recorded retention policy.
 
 Builds can fetch missing base images and update the local image store and
 derived tags. Automatic registry refresh is not performed; rebuilding does
-not guarantee registry freshness or reproducibility. Persistent-to-ephemeral
-changes and corrupt home metadata require [full cleanup](#lifecycle) and
-relaunch because stop preserves the blocking home. Save your work first.
-`--clean` permanently deletes the project's home, runtime state and sandbox
-clone, including uncommitted work and unpublished commits.
+not guarantee registry freshness or reproducibility. For home replacement, follow the
+[retention and recovery instructions](#lifecycle).
 
 ## Versions and releases
 

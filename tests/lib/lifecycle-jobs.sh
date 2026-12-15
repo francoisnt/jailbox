@@ -72,6 +72,8 @@ lifecycle_select_sample() {
         ((count < limit)) || break
         printf '%s|%s|%s|%s\n' "$job" "$kind" "$key" "$rest" >> "$run/sample-catalog" || return 1
         for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
+            # Reset belongs to the full matrix, outside the historical benchmark.
+            [[ ${LIFECYCLE_COMMAND_CONTRACTS[$command]} != reset ]] || continue
             ((count < limit)) || break
             printf '%s.%s\n' "$key" "$command" >> "$run/expected-fixed" || return 1
             count=$((count + 1))
@@ -93,6 +95,7 @@ lifecycle_select_sample() {
         lifecycle_fixed_cases > "$run/sample-fixed" || return 1
         while IFS= read -r key; do
             [[ "$key" = home-inspection.* ]] || continue
+            [[ ${LIFECYCLE_COMMAND_CONTRACTS[${key##*.}]} != reset ]] || continue
             printf '%s\n' "$key" >> "$run/expected-fixed" || return 1
             count=$((count + 1))
         done < "$run/sample-fixed"

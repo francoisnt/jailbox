@@ -96,7 +96,7 @@ unrestricted by default; choose additional restrictions to match your work.
 - Persistent home contents are sandbox-controlled state retained across policy
   and version changes. They are not integrity-checked; use an ephemeral home
   when each new container generation should start with fresh home contents
-- `stop` and `--clean` delete the project's exact derived Podman names using
+- `stop`, `reset` and `--clean` delete the project's exact derived Podman names using
   your own Podman authority. Neither a name nor a label can authenticate a
   resource against a host process that already holds that authority, so these
   commands are not a guard against other host-side processes. What jailbox

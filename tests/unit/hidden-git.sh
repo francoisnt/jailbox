@@ -114,8 +114,8 @@ mkdir -m 700 "$relay"
 printf work > "$relay/clone/uncommitted"
 before=$(snapshot)
 : > "$CONVERGENCE_LOG"
-JAILBOX_CONFIG_EPHEMERAL_HOME=true expect_failure 'Keep EPHEMERAL_HOME=false'
-grep -q 'Save your work first.*jailbox --clean.*home and runtime state.*sandbox Git clone.*uncommitted work and unpublished commits.*original launch' "$FIXTURE/output"
+JAILBOX_CONFIG_EPHEMERAL_HOME=true expect_failure 'Set EPHEMERAL_HOME=false'
+grep -q "skip new-home setup.*Save needed home files first.*run 'jailbox reset'.*permanently deletes all home contents.*preserves the sandbox Git clone.*ephemeral mode.*original launch" "$FIXTURE/output"
 [[ ! -s "$FIXTURE/stdout" ]]
 assert_no_mutation
 # Empty lists skip the helper. Nonempty lists pass the project, selected

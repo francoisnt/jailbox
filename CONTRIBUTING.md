@@ -376,7 +376,9 @@ use status and full connection-info validation, retaining every recovery,
 identity, data, and dependency assertion without repeating both transports.
 The `new-ephemeral` sweep interrupts volume and development container
 creation. Ephemeral `stop` interrupts volume and SSH state removal, and
-ephemeral `--clean` interrupts volume removal.
+ephemeral `--clean` interrupts volume removal. The `reset` sweep interrupts
+persistent home, setup record and SSH removal. It shares stop's container and
+network coverage.
 Observation records include `full` or `readiness` as their trailing field.
 The [core coverage inventory](tests/core-verification.md) maps the assertions
 and their negative controls. Fault expectations come from independent surviving-resource and
@@ -395,7 +397,7 @@ The recovered `missing-proxy.up` observation also verifies the command's proxy
 environment and absence of an implicit login shell.
 
 The deterministic 50- and 150-case samples retain their original command
-selection. Observations include connection, exec, and PTY shell validation;
+selection, excluding `reset` from these benchmarks. Observations include connection, exec, and PTY shell validation;
 `running.up` adds the transport and concurrency assertions described above.
 Each SSH defect proves its own refusal and repaired baseline; explicit metadata
 and key-content representatives supply the final relaunch proof. Group contracts
@@ -458,7 +460,7 @@ tests/integration/wrapper-images.sh --prepare-only debian
 JAILBOX_LIFECYCLE_JOBS=8 tests/integration/lifecycle-state.sh --sample-50
 ```
 
-The sample selects the first 50 constructed state/command cases in declaration
+The sample selects the first 50 original constructed state/command cases in declaration
 order, including only the selected commands of the last row. It schedules those
 rows in a fixed order, without timing-history reordering. Workers may finish them
 in a different order. Each case retains its complete setup, assertions, recovery,

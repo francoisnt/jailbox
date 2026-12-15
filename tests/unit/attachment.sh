@@ -100,8 +100,9 @@ for result in identity authorized-keys sockets hardening proxy-env direct-route 
 done
 CONVERGENCE_SSH_FAILURE=true observe refuse 'SSH validation command failed'
 CONVERGENCE_MANAGED_SETTINGS_FAILURE=true observe refuse 'jailbox up'
+reset_advice="Save needed home files first.*run 'jailbox reset'.*permanently deletes all home contents.*preserves the sandbox Git clone"
 # Home policy precedence beats digest and SSH damage; inspection is not damage.
-JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse 'First check.*EPHEMERAL_HOME=false.*Save your work first.*permanently deletes'
+JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse "First check.*EPHEMERAL_HOME=false.*$reset_advice.*ephemeral mode.*original launch"
 CONVERGENCE_INSPECT_ERROR=volume observe refuse 'could not inspect'
 chmod 644 "$GENERATION/key"
 observe refuse 'SSH generation'
@@ -173,9 +174,9 @@ for suffix in $'\t' $'\n'; do
 done
 # Home retention diagnosis outranks simultaneous SSH and digest damage.
 chmod 644 "$GENERATION/key"
-JAILBOX_CONFIG_MEMORY_LIMIT=3g JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse 'First check.*EPHEMERAL_HOME=false.*Save your work first.*permanently deletes'
+JAILBOX_CONFIG_MEMORY_LIMIT=3g JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse "First check.*EPHEMERAL_HOME=false.*$reset_advice.*ephemeral mode.*original launch"
 printf 'corrupt\n' > "$CONVERGENCE_ENGINE/volume.$PREFIX-home"
-JAILBOX_CONFIG_MEMORY_LIMIT=3g observe refuse 'permanently deletes'
+JAILBOX_CONFIG_MEMORY_LIMIT=3g observe refuse "$reset_advice"
 printf 'false\n' > "$CONVERGENCE_ENGINE/volume.$PREFIX-home"
 chmod 600 "$GENERATION/key"
 launch --clean >/dev/null

@@ -274,14 +274,13 @@ echo malformed > "$CONVERGENCE_ENGINE/container.$PREFIX"
 before=$(snapshot); : > "$CONVERGENCE_LOG"
 expect_failure 'permanently deletes'
 grep -q 'corrupt retention metadata' "$FIXTURE/output"
-grep -q 'jailbox --clean.*jailbox up' "$FIXTURE/output"
-grep -q 'home and runtime state' "$FIXTURE/output"
+grep -q "Save needed home files first.*run 'jailbox reset'.*permanently deletes all home contents.*preserves the sandbox Git clone.*jailbox up" "$FIXTURE/output"
 if grep -q 'jailbox stop' "$FIXTURE/output"; then exit 1; fi
 assert_no_mutation
 before=$(snapshot); : > "$CONVERGENCE_LOG"
 CONVERGENCE_INSPECT_ERROR=volume expect_failure 'could not inspect retention'
 assert_no_mutation
-if grep -Eq 'jailbox --clean|corrupt retention' "$FIXTURE/output"; then exit 1; fi
+if grep -Eq 'jailbox (reset|--clean)|corrupt retention' "$FIXTURE/output"; then exit 1; fi
 launch --clean >/dev/null
 
 # Egress creation uses the actual fallback subnet before rendering SSH config.

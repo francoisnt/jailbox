@@ -119,7 +119,9 @@ printf '%064d\n' 1 > "$record"
 expect_exit 1 'pending or unverified setup' connection-info
 rm "$record"
 expect_exit 1 'pending or unverified setup' connection-info
-expect_exit 1 'pending or unverified setup' up
+JAILBOX_CONFIG_EPHEMERAL_HOME=false expect_exit 1 'pending or unverified setup' up
+grep -Fq "run 'jailbox stop' to delete the recorded ephemeral home" "$FIXTURE/stderr"
+if grep -Eq 'Keep EPHEMERAL_HOME|jailbox reset|--clean' "$FIXTURE/stderr"; then exit 1; fi
 JAILBOX_CONFIG_HOME_SETUP_SCRIPT=missing launch stop
 [[ ! -e "$volume" && ! -e "$record" ]]
 write_scripts
@@ -169,8 +171,25 @@ before=$(cat "$FIXTURE/calls")
 expect_exit 1 'Set EPHEMERAL_HOME=false' up
 JAILBOX_CONFIG_EPHEMERAL_HOME=false expect_success
 [[ $(cat "$FIXTURE/calls") = "$before" ]]
-launch --clean
-[[ -f "$XDG_STATE_HOME/jailbox/permissions/$HASH-setup" ]]
+grant="$XDG_STATE_HOME/jailbox/permissions/$HASH-setup"
+cp "$grant" "$FIXTURE/grant"
+cp "$state/ssh-port" "$FIXTURE/port"
+printf 'malformed\n' > "$SETUP_TEST_PROJECT/jailbox.conf"
+before=$(snapshot)
+: > "$CONVERGENCE_LOG"
+CONVERGENCE_INSPECT_ERROR=volume expect_exit 1 'could not inspect retention' reset
+if grep -Eq 'corrupt|jailbox (reset|stop|--clean)' "$FIXTURE/stderr"; then exit 1; fi
+assert_no_mutation
+CONVERGENCE_FAIL_REMOVE="$PREFIX" expect_exit 1 'could not remove container' reset
+[[ -f "$volume" && -f "$record" && -f "$GENERATION/key" ]]
+JAILBOX_CONFIG_EPHEMERAL_HOME=bad JAILBOX_CONFIG_HOME_SETUP_SCRIPT=missing launch reset </dev/null 2> "$FIXTURE/warning"
+grep -Fq 'permanently deletes all home contents but preserves the sandbox Git clone' "$FIXTURE/warning"
+rm "$SETUP_TEST_PROJECT/jailbox.conf"
+launch reset
+cmp "$grant" "$FIXTURE/grant"
+cmp "$state/ssh-port" "$FIXTURE/port"
+[[ ! -e "$volume" && ! -e "$record" && ! -e "$GENERATION" && $(launch status) = absent ]]
+before=$(cat "$FIXTURE/calls")
 
 # An unmarked persistent home predates setup support and is left alone.
 printf 'false\n' > "$volume"
@@ -196,6 +215,10 @@ launch stop
 JAILBOX_CONFIG_HOME_SETUP_SCRIPT=missing launch --clean
 write_scripts
 printf '\nexit 43\n' >> "$SETUP_TEST_PROJECT/setup"
+JAILBOX_CONFIG_EPHEMERAL_HOME=true CONVERGENCE_FAIL_REMOVE="$PREFIX" expect_exit 43 'HOME_SETUP_SCRIPT failed' up
+grep -Fq "run 'jailbox stop' to delete the recorded ephemeral home" "$FIXTURE/stderr"
+[[ -f "$volume" && -f "$GENERATION/key" ]]
+launch stop
 JAILBOX_CONFIG_EPHEMERAL_HOME=true expect_exit 43 'HOME_SETUP_SCRIPT failed' up
 [[ ! -e "$volume" && ! -e "$record" ]]
 grep -Fq 'relaunch to create a new home' "$FIXTURE/stderr"
@@ -204,17 +227,43 @@ assert_private_cleanup
 write_scripts
 cat > "$FIXTURE/bin/mv" <<'BLOCK'
 #!/bin/bash
-if [[ ${!#} = */home-setup-complete ]]; then exit 45; fi
+if [[ ${!#} = */home-setup-complete ]]; then
+    case ${SETUP_TEST_MV_FAILURE:-} in
+        before) exit 45 ;;
+        after) "$SETUP_TEST_REAL_MV" "$@" && exit 45; exit 1 ;;
+    esac
+fi
 exec "$SETUP_TEST_REAL_MV" "$@"
 BLOCK
 chmod 755 "$FIXTURE/bin/mv"
-expect_exit 45 'The persistent home is retained' up
+SETUP_TEST_MV_FAILURE=before expect_exit 45 'The persistent home is retained' up
 [[ $(grep -Fc 'The persistent home is retained' "$FIXTURE/stderr") = 1 ]]
 [[ $(tail -n 1 "$FIXTURE/calls") = setup && -f "$volume" && ! -e "$record" ]]
 assert_private_cleanup
+reset_advice="Save needed home files first.*run 'jailbox reset'.*permanently deletes all home contents.*preserves the sandbox Git clone.*original launch.*--config.*matching machine environment"
+grep -q "$reset_advice" "$FIXTURE/stderr"
+for command in up connection-info; do
+    JAILBOX_CONFIG_EPHEMERAL_HOME=true expect_exit 1 'pending or unverified setup' "$command"
+    grep -q "$reset_advice" "$FIXTURE/stderr"
+    if grep -Eq 'EPHEMERAL_HOME=false|--clean|jailbox stop' "$FIXTURE/stderr"; then exit 1; fi
+done
+launch reset
+: > "$FIXTURE/calls"
+JAILBOX_CONFIG_EPHEMERAL_HOME=true expect_success
+[[ $(cat "$volume") = true && $(cat "$FIXTURE/calls") = $'provider\nsetup' ]]
+cmp "$generation" "$record"
+launch stop
+[[ ! -e "$volume" && ! -e "$record" ]]
+
+# An error reported after the rename still leaves a completed persistent home.
+SETUP_TEST_MV_FAILURE=after expect_exit 45 'Repeat your original launch' up
+cmp "$generation" "$record"
+if grep -Eq 'jailbox (reset|stop|--clean)' "$FIXTURE/stderr"; then exit 1; fi
 rm "$FIXTURE/bin/mv"
-expect_exit 1 'pending or unverified setup' up
-launch --clean
+before=$(cat "$FIXTURE/calls")
+expect_success
+[[ $(cat "$FIXTURE/calls") = "$before" ]]
+launch reset
 
 interrupt_launch_at() {
     local marker=$1 pid attempt
@@ -273,6 +322,12 @@ fi
 [[ -f "$volume" && ! -e "$record" ]]
 assert_private_cleanup
 expect_exit 1 'pending or unverified setup' up
+write_scripts
+launch reset
+expect_success
+[[ $(cat "$volume") = false ]]
+cmp "$generation" "$record"
 launch --clean
+[[ -f "$grant" ]]
 
 printf 'PASS: home setup policy, input, retention and interrupted launch\n'

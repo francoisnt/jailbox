@@ -188,7 +188,14 @@ The sandbox's Git clone survives `stop` and relaunch, including uncommitted
 work. The home directory persists by default unless you select a
 `HOME_SETUP_SCRIPT`.
 `EPHEMERAL_HOME=true` makes the home
-created for that container generation disposable on stop. Save your work first. **`jailbox --clean`
+created for that container generation disposable on stop.
+
+For a fresh home, **save needed home files first**, then run `jailbox reset`.
+It stops the sandbox and permanently deletes the home while preserving the
+sandbox Git clone. Repeat your original launch with the intended settings to
+create the new home and run any configured setup.
+
+Save your work first. **`jailbox --clean`
 permanently deletes the sandbox clone (including any unpublished commits and
 uncommitted work), home, runtime state, and derived images** as well as its
 containers and networks. The host's original checkout remains in place.

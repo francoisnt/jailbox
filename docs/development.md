@@ -73,7 +73,7 @@ jailbox status               # Report resource inventory, not connection readine
 jailbox stop                 # Remove containers and networks; keep a persistent home
 ```
 
-Run lifecycle commands one at a time for each project. Stopping or cleaning a
+Run lifecycle commands one at a time for each project. Stopping, resetting or cleaning a
 sandbox disconnects its editor and terminal sessions.
 
 After changing configuration or updating jailbox, run `jailbox stop` followed
@@ -88,13 +88,15 @@ The home directory normally persists between launches, including editor servers
 and installed user tools. With `EPHEMERAL_HOME=true`, stop deletes the home.
 Stop follows the policy recorded when the home was created.
 
-The sandbox clone survives `stop` independently of the home retention policy.
-Save your work before full cleanup.
-`jailbox --clean` permanently deletes the project's home, sandbox clone
-(including unpublished commits and uncommitted work), runtime state,
-containers, networks, and derived images. Changing an existing persistent home
-to ephemeral requires this full cleanup; changing ephemeral to persistent uses
-stop followed by launch. Follow the diagnostic before deleting state.
+To replace a persistent home, **save needed home files first**, then run
+`jailbox reset`. It stops the sandbox and permanently deletes the entire home.
+The sandbox Git clone survives both stop and reset, including uncommitted
+edits and unpublished commits. Neither command prompts. See
+[home setup](#reproducible-home-setup) for relaunch instructions.
+
+Save your work before full cleanup. `jailbox --clean` permanently deletes the
+project's home, sandbox clone (including unpublished commits and uncommitted
+work), runtime state, containers, networks, and derived images.
 See the [lifecycle reference](automation.md#lifecycle) for exact retention,
 inspection, and recovery rules.
 
@@ -126,7 +128,7 @@ was previously writable by a sandbox.
 
 Jailbox remembers decisions for this physical project path in
 `${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/permissions/`. The files
-are separate from approvals of Git changes. Both `stop` and `--clean`
+are separate from approvals of Git changes. `stop`, `reset` and `--clean`
 leave these permissions in place. To revoke one, stop the sandbox and
 remove the corresponding file named with the project ID and permission.
 A changed running policy or push destination can require a stop and fresh
@@ -148,11 +150,19 @@ checks pass and before the editor opens, using the sandbox's network policy.
 
 An omitted `EPHEMERAL_HOME` defaults to `true` with a setup script and `false`
 otherwise. An explicit `true` or `false` takes precedence. To keep an existing
-persistent home, set `EPHEMERAL_HOME=false`. Setup runs only for newly created
-homes, including when you stop and relaunch an ephemeral home. For a persistent
-home, save your work before using `jailbox --clean` and repeating the original
-launch. Cleanup deletes the home, runtime state and sandbox clone, including
-uncommitted work and unpublished commits.
+persistent or legacy home, set `EPHEMERAL_HOME=false`. Keeping it skips
+new-home setup even if you add or edit a script.
+
+To run setup on a fresh home, save needed home files first. For an ephemeral
+home, use `jailbox stop`, which deletes it. For a persistent home or a corrupt
+retention label, use `jailbox reset`. Reset permanently deletes the home and
+keeps the sandbox Git clone. Neither command starts a new sandbox.
+
+Before repeating your original launch, check the settings you want for the
+**new** home. Set `EPHEMERAL_HOME=false` to keep it across stops or `true` to
+discard it on stop. Select the intended setup scripts and repeat any
+`--config` selection. For example, if you launched headless with a custom
+file, edit that file and run `jailbox --config team.conf --no-editor` again.
 
 With `HOME_SETUP_SCRIPT` set, you can add `SETUP_INPUT_SCRIPT=scripts/setup-input.sh`. Review this script
 before selecting or changing it. It runs on the host with your account's
@@ -188,11 +198,12 @@ or conflicting hidden paths. Jailbox stages the trusted host scripts outside
 the clone; the clone shows its own checked-out files. Use the project working
 directory, not the script's own filename, to find project dependencies.
 
-If the provider fails before setup runs, jailbox rolls back the fresh home.
-After fixing the provider, relaunch. If the sandbox script may have written to
-a persistent home, jailbox keeps that home for recovery and blocks normal
-launches until you recover or delete it. Follow the recovery diagnostic if
-cleanup leaves resources behind.
+If setup or its input provider fails, fix the cause. If rollback removed the
+home, repeat your launch, stopping first only if the diagnostic identifies
+remaining resources that need removal. If setup is pending or unverified,
+changing retention cannot repair the home. Follow the fresh-home instructions
+above using the **recorded** retention. Resolve inspection errors before
+deciding whether to delete anything.
 
 ### Use Git in the sandbox
 
@@ -744,7 +755,7 @@ A fresh launch reuses the project's last SSH port when it is free. If the
 port is in use, jailbox picks a free one and prints both numbers. The SSH
 alias and configuration file path stay the same, so editor connections
 follow the change. A stopped container keeps its port when it resumes.
-The saved port survives `jailbox stop`, and `jailbox --clean` removes it.
+The saved port survives `jailbox stop` and `jailbox reset`. `jailbox --clean` removes it.
 
 Follow the failing command’s diagnostic. Choose the check that fits your question.
 
@@ -766,6 +777,7 @@ command with the intended settings, including any `--config` selection.
 | `dev image has no usable shell` / `no supported package manager` | The selected image/stage is production or distroless; set `DEV_TARGET_STAGE` to a dev stage or use `DEV_IMAGE` |
 | `managed user 'jailbox' already exists in the dev image` | Remove/rename that user in the dev image; jailbox manages its own user |
 | `managed group 'jailbox' already exists in the dev image` | Use a dev image without that reserved group; existing users with other names are preserved |
+| Home retention mismatch, corrupt label or incomplete setup | Follow [home recovery](#reproducible-home-setup). Fix inspection failures first. |
 | `refusing sandbox reuse` | Follow the stated recovery; `stop` preserves persistent homes and deletes ephemeral homes. See [cleanup risks](#everyday-use). |
 | `sandbox convergence failed` | Startup or synchronization began before failure; read the cleanup and retained-resource report before retrying or performing recovery |
 | `local SSH port N is in use` during resume | Free the port and launch again to resume the container, or run `jailbox stop` then repeat the original launch to pick a new port. Stop keeps a persistent home and deletes an ephemeral home. |

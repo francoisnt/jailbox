@@ -491,8 +491,9 @@ assert_cleanup() {
         "$STATE/known_hosts.old" "$STATE/ssh_config" "$STATE/sshd-runtime"; do
         [[ ! -e "$path" && ! -L "$path" ]] || matrix_die "SSH material survived cleanup: $path"
     done
-    if [[ "$contract" = clean || "$policy" = true || "$policy" = none ]]; then
+    if [[ "$contract" != stop || "$policy" = true || "$policy" = none ]]; then
         require_absent volume "$HOME_VOLUME"
+        [[ ! -e "$STATE/home-setup-complete" && ! -L "$STATE/home-setup-complete" ]] || matrix_die 'setup record survived home removal'
     else
         require_present volume "$HOME_VOLUME"
         assert_marker keep
@@ -506,8 +507,8 @@ assert_cleanup() {
     require_present image jailbox-test-debian
 }
 run_row() {
-    # The row's recovery names a repair action (stop/clean), not the command's
-    # test contract. Refusal recovery deliberately invokes stop or --clean;
+    # The row's recovery names a repair action (stop/reset), not the command's
+    # test contract. Refusal recovery deliberately invokes stop or reset;
     # subsequent convergence executes the command under test again.
     local key="$1" mode="$2" policy="$3" requested="$4" up="$5" status="$6" attach="$7" recovery="$8" retained="$9" stopped="${10}" command
     local dev_id proxy_id generation_present extra_present contract selection representative
@@ -543,9 +544,11 @@ run_row() {
             expect_success "$command"
             assert_cleanup "$command" "$policy"
             if [[ "$extra_present" = true ]]; then require_present network "$EXTRA"; fi
-            if [[ "$contract" = stop ]]; then
+            if [[ "$contract" != clean ]]; then
                 image_snapshot > "$LOG/$CASE_KEY/images-after"
-                cmp -s "$LOG/$CASE_KEY/images-before" "$LOG/$CASE_KEY/images-after" || matrix_die 'stop changed images'
+                cmp -s "$LOG/$CASE_KEY/images-before" "$LOG/$CASE_KEY/images-after" || matrix_die "$command changed images"
+            fi
+            if [[ "$contract" = stop ]]; then
                 matrix_observe stopped "$stopped" refuse
             else
                 matrix_observe cleaned absent refuse
@@ -569,10 +572,10 @@ run_row() {
             if lifecycle_capture cli "$command"; then matrix_die 'damaged state accepted'; fi
             snapshot > "$LOG/$CASE_KEY/after"
             cmp -s "$LOG/$CASE_KEY/before" "$LOG/$CASE_KEY/after" || matrix_die 'compatibility refusal mutated pre-existing state'
-            if [[ "$recovery" = clean ]]; then
-                grep -q 'jailbox --clean' "$LOG/$CASE_KEY/command" || matrix_die 'missing clean recovery'
+            if [[ "$recovery" = reset ]]; then
+                grep -q "Save needed home files first.*run 'jailbox reset'.*preserves the sandbox Git clone" "$LOG/$CASE_KEY/command" || matrix_die 'missing reset recovery'
                 grep -q 'permanently' "$LOG/$CASE_KEY/command" || matrix_die 'missing deletion warning'
-                expect_success --clean
+                expect_success reset
             else
                 grep -q 'jailbox stop' "$LOG/$CASE_KEY/command" || matrix_die 'missing stop recovery'
                 if [[ "$policy" = true && "$key" = home-* ]]; then

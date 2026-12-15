@@ -522,7 +522,23 @@ def exercise_review(fixture):
     require(case.review_tip("held-review") == candidate, "stopped fetch missed the approved branch")
     require(case.server_refs() == server, "host review approval pushed to an upstream")
 
+    # Reset a persistent home with an approved, unpublished commit and a dirty clone.
+    case.env["JAILBOX_CONFIG_EPHEMERAL_HOME"] = "false"
+    case.cli("up", timeout=600)
+    case.shell("printf unsaved > README")
     registration = case.host("remote", "get-url", "jailbox").stdout
+    case.cli("reset")
+    require(case.cli("status").stdout == "absent\n", "reset left sandbox resources")
+    require(case.host("remote", "get-url", "jailbox").stdout == registration, "lost review remote")
+    require(
+        case.host("ls-remote", "jailbox", "refs/heads/held-review", audit=True).stdout.split()
+        == [candidate, "refs/heads/held-review"],
+        "reset lost the approved branch or its review approval",
+    )
+    case.cli("up", timeout=600)
+    require(case.value("git", "rev-parse", "HEAD") == candidate, "reset lost unpublished work")
+    require(case.value("cat", "README") == "unsaved", "reset lost uncommitted edits")
+    case.cli("stop")
     main_review_refs = case.host(
         "for-each-ref", f"--format={REF_FORMAT}", "refs/remotes/jailbox/"
     ).stdout

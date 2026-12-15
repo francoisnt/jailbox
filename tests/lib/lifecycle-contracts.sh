@@ -7,13 +7,13 @@ initialize_public_api_lookups
 
 # Contracts select explicit state/recovery assertions and independent required
 # operations. Sharing a contract is a claim of equivalent lifecycle behavior.
-# Launch uses each row's success/refusal expectation. Standalone stop and clean
+# Launch uses each row's success/refusal expectation. Standalone cleanup
 # cases must succeed, with their distinct retention and removal guarantees.
 declare -A LIFECYCLE_COMMAND_CONTRACTS=(
-    [up]=launch [stop]=stop [--clean]=clean
+    [up]=launch [stop]=stop [reset]=reset [--clean]=clean
 )
 declare -A LIFECYCLE_FAULT_SCENARIOS=(
-    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding git-relay-new git-relay-existing git-relay-repair git-relay-resume' [stop]='false true' [--clean]='false true git-relay'
+    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding git-relay-new git-relay-existing git-relay-repair git-relay-resume' [stop]='false true' [reset]='false' [--clean]='false true git-relay'
 )
 # Long sweeps run as several jobs, possibly on different machines. Each piece
 # records its own trace and takes one contiguous share of the selected steps;
@@ -29,7 +29,7 @@ declare -A LIFECYCLE_FAULT_PIECES=(
 # the steps they add: their other steps run with different arguments than in
 # any full sweep. A sweep that skips steps without an entry fails the run.
 declare -A LIFECYCLE_FAULT_COVERED_BY=(
-    [up:new-ephemeral]=up:none [stop:true]=stop:false
+    [up:new-ephemeral]=up:none [stop:true]=stop:false [reset:false]=stop:false
     [--clean:true]=--clean:false [--clean:false]=stop:false
     [up:resume]=- [up:plain-network]=- [up:home-setup]=- [up:host-forwarding]=-
     [up:git-relay-new]=- [up:git-relay-existing]=- [up:git-relay-repair]=- [up:git-relay-resume]=- [--clean:git-relay]=-
@@ -43,7 +43,7 @@ validate_lifecycle_contracts() {
     public_api_validate_mapping 'lifecycle fault scenarios' CLI_LIFECYCLE_COMMANDS LIFECYCLE_FAULT_SCENARIOS
     for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
         case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}" in
-            launch|stop|clean) ;;
+            launch|stop|reset|clean) ;;
             *) public_api_error "unknown lifecycle contract for '$command'" ;;
         esac
         read -r -a policies <<< "${LIFECYCLE_FAULT_SCENARIOS[$command]}"
@@ -113,6 +113,10 @@ lifecycle_fault_event_applies() {
         launch:new-ephemeral)
             [[ "$event" = podman\ volume\ create\ * || "$event" = podman\ run\ *\ --cidfile\ * ||
                 "$event" = ssh\ * ]]
+            ;;
+        reset:false)
+            [[ "$event" = podman\ volume\ rm\ * || "$event" = rm\ -rf\ --\ */home-setup-complete ||
+                "$event" = rm\ -rf\ --\ */ssh-generation\ * ]]
             ;;
         stop:true)
             [[ "$event" = podman\ volume\ rm\ * || "$event" = rm\ -rf\ --\ */ssh-generation\ * ]]
@@ -229,11 +233,14 @@ lifecycle_fault_requirements() {
                 )
             fi
             ;;
-        stop:true)
+        stop:true|reset:false)
             requirements=(
                 'home-removal|1|^podman volume rm .*-home$'
                 'ssh-removal|1|^rm -rf -- .*/ssh-generation '
             )
+            if [[ "$contract" = reset ]]; then
+                requirements+=('setup-record-removal|1|^rm -rf -- .*/home-setup-complete$')
+            fi
             ;;
         clean:true)
             requirements=('home-removal|1|^podman volume rm .*-home$')

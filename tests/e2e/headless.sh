@@ -661,7 +661,7 @@ assert_home_setup() (
     cp "$JAILBOX_DIR/tests/fixtures/home-setup/setup.sh" setup-home.sh || return 1
     cp "$JAILBOX_DIR/tests/fixtures/home-setup/provider.sh" setup-input.sh || return 1
     chmod 755 setup-home.sh setup-input.sh || return 1
-    printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home.sh\nSETUP_INPUT_SCRIPT=setup-input.sh\nEGRESS_ALLOW=example.com\n' "$image" > setup.conf || return 1
+    printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nEPHEMERAL_HOME=false\nHOME_SETUP_SCRIPT=setup-home.sh\nSETUP_INPUT_SCRIPT=setup-input.sh\nEGRESS_ALLOW=example.com\n' "$image" > setup.conf || return 1
     local key
     for key in "${!JAILBOX_CONFIG_@}"; do unset "$key"; done
     export JAILBOX_TEST_SETUP_HOST_SESSION=host-only
@@ -698,7 +698,12 @@ assert_home_setup() (
                 JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=setup-input.sh \
                 "$JAILBOX_DIR/src/jailbox" connection-info > "$log.connection" || return 1
         fi
-        "$JAILBOX_DIR/src/jailbox" stop || return 1
+        if [[ "$mode" = file ]]; then
+            "$JAILBOX_DIR/src/jailbox" reset || return 1
+            [[ $("$JAILBOX_DIR/src/jailbox" status) = absent ]] || return 1
+        else
+            "$JAILBOX_DIR/src/jailbox" stop || return 1
+        fi
     done
 )
 

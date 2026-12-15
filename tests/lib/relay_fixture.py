@@ -794,7 +794,7 @@ class RelayFixture:
     def jailbox(self, project, *args, env=None, **kwargs):
         # Inspect product logs before stop/clean can remove them. A detected
         # leak must fail the test, but never prevent the cleanup owner running.
-        if self.audit_auth and not self.cleaning and args[0] in ("stop", "--clean"):
+        if self.audit_auth and not self.cleaning and args[0] in ("stop", "reset", "--clean"):
             self.check_product_logs()
         result = self.run(
             self.root / "bin/jailbox",

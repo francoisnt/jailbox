@@ -52,7 +52,11 @@ complete_job() {
                 reconnect) key="^reconnect\\.$2$" ;;
                 *) return 1 ;;
             esac
-            lifecycle_fixed_cases | grep -E "$key"
+            if [[ ${LIFECYCLE_SAMPLE_MODE:-false} = true ]]; then
+                grep -E "$key" "$run/expected-fixed"
+            else
+                lifecycle_fixed_cases | grep -E "$key"
+            fi
             ;;
     esac | sed 's/$/|0/' >> "$log/cases"
 }

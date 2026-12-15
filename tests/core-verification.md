@@ -32,8 +32,8 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.sh`, `attachment.sh` |
 | Exec and shell delegate to the same attachment boundary and refuse before execution | `exec.sh`, `shell.sh`; all constructed-state and targeted-failure matrix exec/shell observations |
 | Exec binary stdin and shell PTY behavior previously repeated at every interruption | Constructed-state/targeted matrix observations retained; `running.up` transport and concurrent exec tests; headless argv/stdin/exit/terminal/signal coverage. Interruption sweeps retain connection-info's full shared validation instead of repeating it through both transports. |
-| Healthy creation/reuse/resume; persistent and ephemeral stop/relaunch; clean/relaunch | Existing constructed-state matrix command cases and every interrupted recovery sequence |
-| Interrupted launch/stop/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle-contracts.sh`, fixture snapshots/marker assertions and real recovery remain unchanged |
+| Healthy creation/reuse/resume; persistent and ephemeral stop/relaunch, reset/relaunch and clean/relaunch | Existing constructed-state matrix command cases and every interrupted recovery sequence |
+| Interrupted launch/stop/reset/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, persistent home reset with setup, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle-contracts.sh`, fixture snapshots/marker assertions and real recovery remain unchanged |
 | Observer effectiveness and missing coverage | `lifecycle-observer.sh`, `lifecycle-recovery.sh`, `connection-observer.sh`, `exec-observer.sh`, `shell-observer.sh`, `lifecycle-matrix.sh`, `lifecycle-pool.sh`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
 | Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Portable declaration/dispatch/boundary/distribution suites, `core-layout.sh`, `bundle-install.sh` |
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
@@ -138,7 +138,7 @@ HTTPS Git servers with test credentials. Its cases cover:
   branches.
 - Large-transfer integrity, terminal cancellation and relay-client
   disconnection, with independent host-process termination checks.
-- Remote synchronization, reuse, resume, stop/relaunch, retained clone work,
+- Remote synchronization, reuse, resume, stop/relaunch, clone work and review approvals retained across reset,
   clean/fresh clone and uninstall review-remote removal or preservation.
 
 Cases check server refs, host repository state and sandbox results, including

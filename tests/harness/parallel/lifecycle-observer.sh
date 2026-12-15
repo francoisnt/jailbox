@@ -72,7 +72,7 @@ check_selection() {
         case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}" in
             launch) phase=recovered ;;
             stop) phase=stopped ;;
-            clean) phase=cleaned ;;
+            reset|clean) phase=cleaned ;;
             *) fail 'unhandled lifecycle contract' ;;
         esac
         if status_snapshot_required "$1.$command" initial; then selected=$((selected + 1)); fi

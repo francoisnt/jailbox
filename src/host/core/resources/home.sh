@@ -10,7 +10,7 @@ inspect_home_metadata() {
     local volume="${2:-$VOLUME_NAME}"
     local format='{{range $key, $value := .Labels}}{{if eq $key "jailbox.ephemeral-home"}}{{if eq $value "true"}}true{{else if eq $value "false"}}false{{else}}corrupt{{end}}{{end}}{{end}}'
     podman volume inspect "$volume" --format "$format" || \
-        die "could not inspect retention metadata for home '$volume'; no resources were changed"
+        die "could not inspect retention metadata for home '$volume'; resolve the inspection failure before choosing recovery"
 }
 
 normalize_home_retention() {
@@ -30,22 +30,21 @@ home_retention_policy() {
 
 CLEAN_WARNING="Save your work first. 'jailbox --clean' permanently deletes this project's home and runtime state and the sandbox Git clone, including uncommitted work and unpublished commits."
 
-home_clean_guidance() {
-    printf 'Replacing the home requires full cleanup. %s %s' "$CLEAN_WARNING" "$RELAUNCH_GUIDANCE"
-}
+RESET_WARNING="Reset permanently deletes all home contents but preserves the sandbox Git clone."
+RESET_GUIDANCE="Save needed home files first, then run 'jailbox reset'. $RESET_WARNING"
 
 home_setup_recovery() {
     if [[ "$1" = true ]]; then
-        printf "Run 'jailbox stop' to delete the recorded ephemeral home. %s" "$RELAUNCH_GUIDANCE"
+        printf "Fix any setup problem and run 'jailbox stop' to delete the recorded ephemeral home. %s" "$RELAUNCH_GUIDANCE"
     else
-        printf "The persistent home is retained. Recover its contents before cleanup. %s" "$(home_clean_guidance)"
+        printf 'The persistent home is retained. Fix any setup problem. %s %s' "$RESET_GUIDANCE" "$RELAUNCH_GUIDANCE"
     fi
 }
 
 require_completed_home_setup() {
     local policy=$1 generation=$2 record
     # A required generation stays pending until its exact receipt exists.
-    [[ -n "$generation" && "$generation" != plain ]] || return 0
+    [[ "$generation" != plain ]] || return 0
     record="$SSH_DIR/home-setup-complete"
     validate_ssh_state_path || return 1
     if is_config_digest_value "$generation" &&
@@ -65,22 +64,25 @@ require_compatible_home() {
     case "${RESOURCE_STATUS[volume:$VOLUME_NAME]-}" in
         absent) return 0 ;;
         present) ;;
-        *) die "could not inspect retention metadata for home '$VOLUME_NAME'; no resources were changed" ;;
+        *) die "could not inspect retention metadata for home '$VOLUME_NAME'; resolve the inspection failure before choosing recovery" ;;
     esac
     policy=${RESOURCE_DETAIL[volume:$VOLUME_NAME]}
     generation=${RESOURCE_STATE[volume:$VOLUME_NAME]}
-    [[ "$policy" != unreadable ]] ||
-        die "could not inspect retention metadata for home '$VOLUME_NAME'; no resources were changed"
     case "$policy" in
+        true|false) require_completed_home_setup "$policy" "$generation" || return 1 ;;
         corrupt)
-            die "home '$VOLUME_NAME' has corrupt retention metadata; refusing reuse. $(home_clean_guidance)"
+            die "home '$VOLUME_NAME' has corrupt retention metadata; refusing reuse. Fix any setup problem. $RESET_GUIDANCE $RELAUNCH_GUIDANCE"
             ;;
+        *) die "could not inspect retention metadata for home '$VOLUME_NAME'; resolve the inspection failure before choosing recovery" ;;
+    esac
+    case "$policy" in
         false)
-            if [ "$EPHEMERAL_HOME" != false ]; then
-                if [ "$EPHEMERAL_HOME_INFERRED" = true ]; then
-                    die "home '$VOLUME_NAME' is persistent; setup defaults to an ephemeral home. ${check}Set EPHEMERAL_HOME=false (JAILBOX_CONFIG_EPHEMERAL_HOME=false for machine callers) to retain it. $(home_clean_guidance)"
+            if [[ "$EPHEMERAL_HOME" != false ]]; then
+                local reason='refusing a change to ephemeral'
+                if [[ "$EPHEMERAL_HOME_INFERRED" = true ]]; then
+                    reason='setup defaults to an ephemeral home'
                 fi
-                die "home '$VOLUME_NAME' is persistent; refusing a change to ephemeral. ${check}Keep EPHEMERAL_HOME=false to retain it. $(home_clean_guidance)"
+                die "home '$VOLUME_NAME' is persistent; $reason. ${check}Set EPHEMERAL_HOME=false (JAILBOX_CONFIG_EPHEMERAL_HOME=false for machine callers) to retain it and skip new-home setup. Want a fresh home instead? $RESET_GUIDANCE Then keep ephemeral mode enabled for the new home. $RELAUNCH_GUIDANCE"
             fi
             ;;
         true)
@@ -93,7 +95,6 @@ require_compatible_home() {
                 die "home '$VOLUME_NAME' is ephemeral. ${check}Keep EPHEMERAL_HOME=true to retain it or run 'jailbox stop' (deletes the recorded ephemeral home) to change to persistent. $RELAUNCH_GUIDANCE"
             ;;
     esac
-    require_completed_home_setup "$policy" "$generation"
 }
 
 create_home_volume() {

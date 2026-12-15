@@ -7,7 +7,8 @@ OBSERVED_PROXY_STATE=absent
 
 RESOURCE_SNAPSHOT=''
 RESOURCE_PROXY_GATEWAY=''
-declare -A RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
+# Setup failure recovery can refresh the snapshot in the EXIT trap.
+declare -gA RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
 
 initialize_compatibility_observation() {
     OBSERVED_RESOURCES=()
@@ -32,6 +33,9 @@ refresh_compatibility_observation() {
     for record in "${observation[@]:1}"; do
         IFS=$'\t' read -r target status value extra state <<< "$record" || return 1
         [[ "$target" =~ ^(container|network|volume):[a-z0-9-]+$ ]] || die 'invalid project observation'
+        if [[ "$status" = failed && "$target" != volume:* && ${1:-} != structure ]]; then
+            die "could not determine whether ${target%%:*} '${target#*:}' exists with Podman; resolve the inspection failure before choosing recovery"
+        fi
         RESOURCE_STATUS[$target]=$status
         case "$target" in
             container:*)
@@ -81,7 +85,7 @@ RELAUNCH_GUIDANCE="Repeat your original launch with the intended settings, inclu
 ATTACH_POLICY_GUIDANCE="First check that your settings match the launch policy. Plain 'jailbox exec' and 'jailbox shell' use the environment. Include any protections and editor hosts added at launch."
 
 sandbox_stop_guidance() {
-    local policy=false probe=0
+    local policy=absent probe=0
     jailbox_resource_exists volume "$VOLUME_NAME" || probe=$?
     case "$probe" in
         0) policy=$(home_retention_policy) || return 1 ;;
@@ -91,7 +95,7 @@ sandbox_stop_guidance() {
     printf "Run 'jailbox stop' to remove containers, networks and SSH credentials. "
     case "$policy" in
         true) printf 'It deletes the recorded ephemeral home. ' ;;
-        *) printf 'It preserves the persistent home. ' ;;
+        false) printf 'It preserves the persistent home. ' ;;
     esac
     printf '%s\n' "$RELAUNCH_GUIDANCE"
 }

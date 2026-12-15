@@ -84,6 +84,7 @@ declare -A CLI_VALUE_NAMES=([--config]=PATH)
 CLI_LIFECYCLE_COMMANDS=(
     up
     stop
+    reset
     --clean
 )
 
@@ -121,6 +122,7 @@ CLI_HELP=(
     "up=Launch the sandbox using environment configuration"
     "--no-editor=Launch from the config file without opening an editor"
     "stop=Stop and remove this project's jailbox containers, networks, and ephemeral home"
+    "reset=Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone"
     "connection-info=Print validated NUL-delimited connection and workspace metadata"
     "validate=Check environment configuration and local launch inputs"
     "ssh-config=Print manual SSH config instructions for this project"

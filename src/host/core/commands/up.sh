@@ -306,6 +306,7 @@ run_home_setup() {
     printf '%s\n' "$generation" > "$LAUNCH_SETUP_TEMP" || return 1
     mv -f -- "$LAUNCH_SETUP_TEMP" "$record" || return $?
     LAUNCH_SETUP_TEMP=''
+    LAUNCH_SETUP_ACTIVE=false
 }
 
 configure_network() {
@@ -584,15 +585,31 @@ rollback_launch() {
         report_check_remote_collision_recovery
     fi
     if [[ "$LAUNCH_SETUP_ACTIVE" = true ]]; then
-        if [[ "$home_removed" = false ]]; then
-            printf '%s\n' "$(home_setup_recovery "$EPHEMERAL_HOME")" >&2
-        elif [[ "$failed" = true ]]; then
-            printf "Run 'jailbox stop' to remove surviving sandbox resources. %s\n" "$RELAUNCH_GUIDANCE" >&2
-        else
-            printf 'Fix the setup error, then relaunch to create a new home. %s\n' "$RELAUNCH_GUIDANCE" >&2
-        fi
+        report_setup_failure "$home_removed" "$failed" >&2 || true
     elif [[ "$LAUNCH_RESTORE_IMAGE_TAGS" != true || "$failed" = true || "$dependent" = true ]]; then
         sandbox_stop_guidance >&2 || true
     fi
     [ "$failed" = false ]
 }
+
+# A failed removal may still have taken effect, as can publication of
+# the completion record. Recheck ambiguous outcomes without changing the
+# original launch status or treating an inspection error as corruption.
+report_setup_failure() (
+    local removed=$1 failed=$2
+    if [[ "$removed" != true || "$failed" = true ]]; then
+        refresh_compatibility_observation || return 1
+        require_compatible_home || return 1
+        # Compatible networks alone can be reused on the next launch.
+        if [[ "$failed" = true ]] && { ssh_generation_present || [[ -e "$SSH_DIR/forwarding" ]]; }; then
+            printf 'Fix the setup error. '
+            sandbox_stop_guidance
+            return
+        fi
+        if [[ ${RESOURCE_STATUS[volume:$VOLUME_NAME]} = present ]]; then
+            printf '%s\n' "$RELAUNCH_GUIDANCE"
+            return
+        fi
+    fi
+    printf 'Fix the setup error, then relaunch to create a new home. %s\n' "$RELAUNCH_GUIDANCE"
+)

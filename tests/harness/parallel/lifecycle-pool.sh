@@ -53,6 +53,7 @@ lifecycle_select_sample "$TEST_ROOT/sample"
 lifecycle_fixed_cases > "$TEST_ROOT/all-fixed"
 while IFS='|' read -r row _; do
     for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
+        [[ "$command" != reset ]] || continue
         printf '%s.%s\n' "$row" "$command"
     done
 done < <(lifecycle_matrix_rows) > "$TEST_ROOT/benchmark-rows"
@@ -82,9 +83,9 @@ pass
 
 TEST_CASE='standalone SSH cleanup is limited to distinct filesystem damage'
 for damage in missing symlink directory fifo parent-mode; do
-    printf '%s\n' "ssh-$damage.stop" "ssh-$damage.--clean"
+    printf '%s\n' "ssh-$damage.stop" "ssh-$damage.reset" "ssh-$damage.--clean"
 done | LC_ALL=C sort > "$TEST_ROOT/expected-ssh-cleanup"
-grep -E '^ssh-.*\.(stop|--clean)$' "$TEST_ROOT/all-fixed" | LC_ALL=C sort > "$TEST_ROOT/ssh-cleanup"
+grep -E '^ssh-.*\.(stop|reset|--clean)$' "$TEST_ROOT/all-fixed" | LC_ALL=C sort > "$TEST_ROOT/ssh-cleanup"
 cmp "$TEST_ROOT/expected-ssh-cleanup" "$TEST_ROOT/ssh-cleanup"
 grep '^ssh-.*\.up$' "$TEST_ROOT/all-fixed" > "$TEST_ROOT/ssh-launches"
 lifecycle_matrix_rows | sed -n 's/^\(ssh-[^|]*\)|.*/\1.up/p' > "$TEST_ROOT/expected-ssh-launches"
@@ -388,7 +389,7 @@ lifecycle_fault_cases "$TEST_ROOT/trace" up plain-network > "$TEST_ROOT/faults"
 grep -Fxq interrupt.up.plain-network.1.after "$TEST_ROOT/faults"
 pass
 
-TEST_CASE='ephemeral sweeps retain all three faults at the selected operations'
+TEST_CASE='home sweeps retain all three faults at the selected operations'
 printf '%s\n' 'podman run -d --name jailbox-project-abc-proxy' \
     'podman volume create --label policy jailbox-project-abc-home' \
     'podman run -d --name jailbox-project-abc --cidfile /state/container-id' \
@@ -396,11 +397,13 @@ printf '%s\n' 'podman run -d --name jailbox-project-abc-proxy' \
     'ssh -F /state/config jailbox-project-abc jailbox-manage-proxy\ enable\ http://proxy' > "$TEST_ROOT/launch-trace"
 printf '%s\n' 'podman rm jailbox-project-abc' 'podman volume rm jailbox-project-abc-home' \
     'rm -rf -- /state/ssh-generation /state/key' 'rm -rf -- /state/jailbox/projects/abc' > "$TEST_ROOT/cleanup-trace"
-for command in up stop --clean; do
-    case "$command" in
-        up) trace=launch-trace; policy=new-ephemeral; points=(2 3 5 6) ;;
+printf '%s\n' 'rm -rf -- /state/home-setup-complete' >> "$TEST_ROOT/cleanup-trace"
+for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
+    case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}" in
+        launch) trace=launch-trace; policy=new-ephemeral; points=(2 3 5 6) ;;
         stop) trace=cleanup-trace; policy=true; points=(2 3) ;;
-        --clean) trace=cleanup-trace; policy=true; points=(2) ;;
+        reset) trace=cleanup-trace; policy=false; points=(2 3 5) ;;
+        clean) trace=cleanup-trace; policy=true; points=(2) ;;
     esac
     for point in "${points[@]}"; do
         for fault in before after barrier; do
@@ -747,7 +750,7 @@ for sample_run in 50:1 50:4 50:8 150:1 150:4 150:8; do
     if [[ "$size" = 150 ]]; then
         jobs=49
         cp "$TEST_ROOT/benchmark-rows" "$TEST_ROOT/current-sample"
-        grep '^home-inspection\.' "$TEST_ROOT/all-fixed" >> "$TEST_ROOT/current-sample"
+        grep '^home-inspection\.' "$TEST_ROOT/all-fixed" | grep -v '\.reset$' >> "$TEST_ROOT/current-sample"
     fi
     if ! PATH="$tree/bin:$PATH" JAILBOX_TEST_LEDGER_DIR="$tree/ledger" \
         JAILBOX_LIFECYCLE_JOBS="$workers" JAILBOX_LIFECYCLE_TIMINGS=/missing-history \

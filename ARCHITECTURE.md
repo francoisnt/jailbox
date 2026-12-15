@@ -60,7 +60,7 @@ project directory and relays the standard streams and signals. For eligible
 refusals the container client can replace itself with the local executable;
 it does not retry a host action. Each request has its own Go worker process
 and working directory. An optional bounded policy-match CSV lives in project
-state outside the disposable forwarding directory. Stop and clean retire the
+state outside the disposable forwarding directory. Stop, reset and clean retire the
 connection before removing sandbox resources; clean also removes the log. See the
 [forwarding security rules](docs/security.md#host-command-forwarding).
 
@@ -138,7 +138,7 @@ before setting fixture state or stubbing operations; focused tests may load
 individual resource modules.
 
 Shared observations do not impose shared prerequisites on every command.
-Inventory can report a running container with broken SSH credentials. Stop and
+Inventory can report a running container with broken SSH credentials. Stop, reset and
 clean use resource identity and their retention rules even when launch policy
 is invalid. Attachment still requires the complete compatibility and readiness
 boundary. Tests exercise production observations with independent expected
@@ -196,7 +196,7 @@ helps people recognize Podman names; the hash distinguishes projects. Moving
 the checkout changes its identity. Cleanup from the new path does not discover
 resources belonging to the old path.
 
-Resource names locate objects; they do not prove ownership. `stop` and `--clean`
+Resource names locate objects; they do not prove ownership. `stop`, `reset` and `--clean`
 act on exact derived names, even if another host process created the occupant.
 Labels cannot authenticate objects against someone with the same Podman
 authority. The sandbox is kept away from that authority by never receiving a
@@ -310,8 +310,7 @@ match never overrides damaged state.
 
 Core establishes project identity, loads policy, checks required tools, and
 validates protected paths. It inspects home retention before digest mismatches:
-a persistent-to-ephemeral home change requires destructive cleanup, which an
-ordinary stop would not accomplish. It then computes the digest and compares
+a persistent-to-ephemeral change requires replacing the home. It then computes the digest and compares
 every surviving policy-bearing resource.
 
 Core inspects container/network structure and SSH material to decide whether
@@ -447,7 +446,7 @@ policy, including bootstrap hosts and file anchors. Core does not read the
 frontend's file to reconstruct it. A different source for equivalent effective
 values is acceptable; an actual policy difference is not.
 
-### Stop and clean
+### Stop, reset and clean
 
 `jailbox stop` removes project containers and networks. SSH material is removed
 after its development container. Images and unrelated runtime state remain.
@@ -455,22 +454,21 @@ The home is removed only when its recorded policy is ephemeral.
 The sandbox clone, last branch snapshot and review approvals remain. The forwarding
 service is retired before resources are removed.
 
-`jailbox --clean` additionally removes the home, project runtime state, and exact
-derived image names. This deletes the sandbox clone, including unpublished work,
-and removes the registered host review remote and its tracking refs. It is the
-destructive reset. Both commands ignore current configuration and digest so
-they remain usable when launch policy is broken.
-They inspect required targets before deletion and stop on inspection failure.
-A later deletion failure can leave a partial cleanup; retry is supported.
-Frontend editor profiles are outside core's project runtime directory and remain
-after both commands.
+`jailbox reset` shares stop's teardown and first warns that all home contents
+will be lost. It deletes even a persistent, legacy or corrupt-label home and
+clears the setup record once the volume is gone. It preserves the sandbox clone,
+relay state, review remote, approvals, port record and images. The next launch
+creates a home and runs configured setup.
 
-Home retention is recorded when the volume is created. Changing today's config
-does not change what `stop` deletes. Legacy unlabeled homes are persistent.
-Invalid retention metadata makes launch refuse and stop preserve the home with
-a warning. Persistent-to-ephemeral changes need warned `--clean` and a fresh
-launch; ephemeral-to-persistent changes use `stop` and a fresh launch. An orphaned
-ephemeral home is not reused without its development-container object.
+`jailbox --clean` additionally removes project runtime state, the sandbox clone,
+the registered host review remote and its tracking refs, and exact derived image
+names. All three commands ignore launch configuration, leave frontend profiles
+and grants alone, and probe targets before deletion. Stop and reset also require
+successful home retention inspection. A partial removal can be retried.
+
+Legacy unlabeled homes are persistent. A corrupt label makes stop warn and
+preserve the home. Launch and attachment check for incomplete setup before
+offering reuse under a matching retention policy. See [home recovery](docs/automation.md#lifecycle).
 
 ### Rollback is bounded cleanup
 
@@ -496,11 +494,11 @@ and run real recovery, rather than checking only a nonzero exit code.
 
 Callers must serialize lifecycle mutations for each project and exclude them
 through dependent sequences such as `up` followed by `connection-info`.
-Concurrent frontend launches, stops, and cleans for one project are unsupported.
+Concurrent frontend launches, stops, resets and cleans for one project are unsupported.
 The frontend adds no lock around the sequence and cannot exclude another
 terminal or automation process. All callers must cooperate. Successful checks
 do not create an atomic transaction or protect the resulting editor session
-from a later `stop` or `--clean`. Different projects can proceed independently.
+from a later `stop`, `reset` or `--clean`. Different projects can proceed independently.
 Disconnecting SSH also does not guarantee every remote process has terminated.
 
 ## 7. How containment works

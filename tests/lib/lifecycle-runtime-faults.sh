@@ -64,13 +64,22 @@ fault_baseline() {
                 fi
             fi
             ;;
-        launch:home-setup)
-            construct absent plain none true
+        launch:home-setup|reset:false)
+            if [[ "$contract" = reset ]]; then
+                construct absent egress none false
+            else
+                construct absent plain none true
+            fi
             export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh LIFECYCLE_SETUP_FRAME
             LIFECYCLE_SETUP_FRAME=$(printf '/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')
             # shellcheck disable=SC2016 # The setup script uses its remote home.
             printf '%s\n' '#!/bin/sh' 'printf initialized > "$HOME/setup-marker"' > "$PROJECT/setup-home.sh"
             chmod 755 "$PROJECT/setup-home.sh"
+            if [[ "$contract" = reset ]]; then
+                expect_success up
+                assert_setup_marker
+                seed_home
+            fi
             ;;
         launch:false)
             construct home-false-false egress false false
@@ -403,7 +412,7 @@ run_mutation_faults() {
         fi
         expect_success up
         assert_service
-        if [[ "$policy" = home-setup ]]; then assert_setup_marker; fi
+        if [[ "$policy" = home-setup || "$contract" = reset ]]; then assert_setup_marker; fi
         if [[ "$policy" = host-forwarding ]]; then assert_forwarding_ready; fi
         if [[ "$policy" = git-relay* ]]; then
             assert_relay_ready
@@ -643,11 +652,15 @@ run_existing_dependency_failure() {
 }
 
 run_home_inspection_failure() {
-    local policy command retained contract
+    local policy command retained contract selection
     validate_lifecycle_contracts
     for policy in false true; do
         for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
             contract=${LIFECYCLE_COMMAND_CONTRACTS[$command]}
+            selection=0
+            lifecycle_case_selected "$RUN" "home-inspection.$policy.$command" || selection=$?
+            [[ "$selection" != 1 ]] || continue
+            [[ "$selection" = 0 ]] || matrix_die 'could not select inspection case'
             matrix_case_begin "home-inspection.$policy.$command"
             construct running egress "$policy" "$policy"
             snapshot > "$LOG/$CASE_KEY/inspection-before"
@@ -663,7 +676,7 @@ run_home_inspection_failure() {
                 snapshot > "$LOG/$CASE_KEY/inspection-after"
                 cmp -s "$LOG/$CASE_KEY/inspection-before" "$LOG/$CASE_KEY/inspection-after" || matrix_die 'inspection failure changed existing state'
                 grep -Eiq 'inspect.*retention|retention.*inspect' "$LOG/$CASE_KEY/command" || matrix_die 'missing operational inspection diagnosis'
-                if grep -Eq 'jailbox (stop|--clean)' "$LOG/$CASE_KEY/command"; then matrix_die 'inspection error recommended destructive recovery'; fi
+                if grep -Eq 'jailbox (stop|reset|--clean)' "$LOG/$CASE_KEY/command"; then matrix_die 'inspection error recommended destructive recovery'; fi
             fi
             unset LIFECYCLE_FAIL_HOME_INSPECT LIFECYCLE_EVENTS
             # Resolve the engine error and retry the requested command; do not

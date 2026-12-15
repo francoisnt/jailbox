@@ -44,6 +44,7 @@ validate_attachment() {
     initialize_convergence_state || return 1
     initialize_runtime_ids || return 1
     refresh_compatibility_observation || return 1
+    require_compatible_home attach || return 1
     case "${RESOURCE_STATUS[container:$CONTAINER_NAME]-}" in
         present) ;;
         absent) die "development sandbox is absent. $RELAUNCH_GUIDANCE" ;;
@@ -52,7 +53,6 @@ validate_attachment() {
     validate_ssh_state_path || return 1
     detect_git_relay || return 1
     validate_configured_readonly_paths || return 1
-    require_compatible_home attach || return 1
     capture_forwarding_policy || return 1
     compute_config_digest attach || return 1
     require_compatible_project_resources attach || return 1

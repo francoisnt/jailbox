@@ -123,7 +123,7 @@ source "$ROOT/tests/lib/lifecycle-runtime-faults.sh"
 TEST_CASE='unknown fault fixtures fail before constructing any state'
 construct() { printf 'unexpected construction\n' > "$FIXTURE/constructed"; }
 matrix_die() { printf '%s\n' "$*" >&2; exit 1; }
-for command in up stop --clean unmapped; do
+for command in "${CLI_LIFECYCLE_COMMANDS[@]}" unmapped; do
     if (fault_baseline "$command" unsupported) > "$FIXTURE/error" 2>&1; then
         exit 1
     fi
@@ -255,7 +255,7 @@ TEST_CASE='independent fault coverage rejects each missing operation'
 cp "$ROOT/tests/fixtures/lifecycle-matrix/up.trace" "$FIXTURE/up-trace"
 cp "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace" "$FIXTURE/cleanup-trace"
 for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:home-setup \
-    up:git-relay-new up:git-relay-existing up:git-relay-repair up:git-relay-resume stop:false stop:true --clean:false --clean:true --clean:git-relay; do
+    up:git-relay-new up:git-relay-existing up:git-relay-repair up:git-relay-resume stop:false stop:true reset:false --clean:false --clean:true --clean:git-relay; do
     command=${scenario%:*}; policy=${scenario#*:}
     if [[ "$policy" = git-relay-new || "$policy" = git-relay-existing || "$policy" = git-relay-repair ]]; then
         : > "$FIXTURE/coverage"
@@ -294,6 +294,9 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
         grep -E -- '--cidfile|^ssh ' "$FIXTURE/up-trace" > "$FIXTURE/coverage"
         LIFECYCLE_EVENTS="$FIXTURE/coverage" "$FIXTURE/bin/podman" volume create \
             --label policy --opt o=uid=0,gid=0 home
+    elif [[ "$command" = reset ]]; then
+        printf '%s\n' 'podman volume rm jailbox-project-abc-home' 'rm -rf -- /state/home-setup-complete' \
+            'rm -rf -- /state/ssh-generation /state/key' > "$FIXTURE/coverage"
     elif [[ "$policy" = true ]]; then
         printf '%s\n' 'podman volume rm jailbox-project-abc-home' > "$FIXTURE/coverage"
         if [[ "$command" = stop ]]; then
@@ -455,11 +458,11 @@ while IFS='|' read -r key mode policy requested up status attachment recovery re
     [[ "$up" = success || "$up" = refuse ]]
     [[ "$status" =~ ^(absent|running|stopped)$ ]]
     [[ "$attachment" = allow || "$attachment" = refuse ]]
-    [[ "$recovery" =~ ^(none|stop|clean)$ ]]
+    [[ "$recovery" =~ ^(none|stop|reset)$ ]]
     [[ "$retained" =~ ^(new|keep|delete)$ ]]
     [[ "$stopped" = absent || "$stopped" = stopped ]]
     if [[ "$attachment" = allow ]]; then [[ "$status:$up" = running:success ]]; fi
-    if [[ "$recovery" = clean ]]; then [[ "$retained" = delete ]]; fi
+    if [[ "$recovery" = reset ]]; then [[ "$retained" = delete ]]; fi
 done < <(lifecycle_matrix_rows)
 TEST_CASE='lifecycle catalog'
 pass

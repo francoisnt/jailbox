@@ -39,15 +39,15 @@ unexpected-attachment|egress|false|false|refuse|running|refuse|stop|keep|stopped
 missing-digest|egress|false|false|refuse|running|refuse|stop|keep|stopped
 inconsistent-digest|egress|false|false|refuse|running|refuse|stop|keep|stopped
 mismatched-digest|plain|false|false|refuse|running|refuse|stop|keep|stopped
-mode-and-digest|plain|false|true|refuse|running|refuse|clean|delete|stopped
-mode-and-ssh|plain|false|true|refuse|running|refuse|clean|delete|stopped
-corrupt-and-digest|plain|corrupt|false|refuse|stopped|refuse|clean|delete|stopped
+mode-and-digest|plain|false|true|refuse|running|refuse|reset|delete|stopped
+mode-and-ssh|plain|false|true|refuse|running|refuse|reset|delete|stopped
+corrupt-and-digest|plain|corrupt|false|refuse|stopped|refuse|reset|delete|stopped
 collision-fallback|egress|false|false|success|running|allow|none|keep|stopped
 managed-blocks|egress|false|false|success|running|refuse|none|keep|stopped
 ROWS
     for policy in legacy false true empty corrupt newline; do
         for requested in false true; do
-            recovery=clean; retained=delete; status=stopped
+            recovery=reset; retained=delete; status=stopped
             case "$policy:$requested" in
                 legacy:false|false:false) recovery=none; retained=keep ;;
                 true:*) recovery=stop; retained=delete; status=absent ;;

@@ -475,7 +475,7 @@ test_cksum_is_required_only_by_launch() {
 
     new_project
     project="$PROJECT"
-    for command in stop status ssh-config --clean; do
+    for command in stop reset status ssh-config --clean; do
         if output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
             "$JAILBOX_DIR/src/jailbox" "$command") 2>&1); then
             pass "$command succeeds without cksum"
@@ -620,7 +620,7 @@ test_identity_requires_a_sha256_tool() {
         fail "restricted PATH has neither sha256sum nor shasum"
     fi
 
-    for command in stop --clean status connection-info ssh-config up; do
+    for command in stop reset --clean status connection-info ssh-config up; do
         new_project
         project="$PROJECT"
         declare_resource container "$PREFIX"
@@ -797,7 +797,7 @@ test_home_recovery() {
                 rm "$FAKE_PODMAN_STATE/network.$PREFIX-net"
             fi
             output=$(run_jailbox "$PROJECT" up || true)
-            recovery=--clean
+            recovery=reset
             if [[ "$policy" == legacy || "$policy" == false ]] && [ "$requested" = false ]; then
                 if [[ "$output" == *"Using dev image"* ]] && [ -z "$(actions)" ]; then
                     pass "$policy home is reusable under false without relabeling"
@@ -813,7 +813,7 @@ test_home_recovery() {
             else
                 fail "$policy under $requested refusal (got: $output)"
             fi
-            if [ "$recovery" != --clean ] || [[ "$output" == *"permanently deletes"*"home and runtime state"* ]]; then
+            if [ "$recovery" != reset ] || [[ "$output" == *"Save needed home files first"*"run 'jailbox reset'"*"permanently deletes"*"preserves the sandbox Git clone"* ]]; then
                 pass "$policy recovery includes required data-loss warning"
             else
                 fail "$policy recovery warning"
