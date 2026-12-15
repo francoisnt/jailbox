@@ -323,8 +323,8 @@ test_minimal_gitconfig_mount() {
             ;;
     esac
 
-    assert_contains "git identity name copied" "$gitconfig_file" "name = Jailbox User"
-    assert_contains "git identity email copied" "$gitconfig_file" "email = jailbox@example.test"
+    assert_contains "git identity name copied" "$gitconfig_file" 'name = "Jailbox User"'
+    assert_contains "git identity email copied" "$gitconfig_file" 'email = "jailbox@example.test"'
     assert_not_contains "git alias omitted" "$gitconfig_file" "[alias]"
     assert_not_contains "credential helper omitted" "$gitconfig_file" "[credential]"
 
@@ -387,18 +387,19 @@ main() {
         write_identity() { generate_minimal_gitconfig "$SSH_DIR/gitconfig"; }
         assert_file_publication write_identity "$SSH_DIR/gitconfig"
         rm "$SSH_DIR/gitconfig"
-        git() {
-            if [[ " $* " == *' --file '* ]]; then return 42; fi
-            command git "$@"
-        }
-        if configure_runtime_mounts; then exit 1; fi
-        [[ -z "${GITCONFIG_MOUNT[*]-}" && ! -e "$SSH_DIR/gitconfig" ]]
-        unset -f git
+        (
+            core_tool() { printf partial; return 42; }
+            if configure_runtime_mounts; then exit 1; fi
+            [[ -z "${GITCONFIG_MOUNT[*]-}" && ! -e "$SSH_DIR/gitconfig" ]]
+        )
         command git config --global --unset-all user.name
         command git config --global --unset-all user.email
         printf 'existing\n' > "$SSH_DIR/gitconfig"
-        generate_minimal_gitconfig "$SSH_DIR/gitconfig"
-        [[ $(cat "$SSH_DIR/gitconfig") == existing ]]
+        configure_runtime_mounts
+        [[ ! -e "$SSH_DIR/gitconfig" && -z "${GITCONFIG_MOUNT[*]-}" ]]
+        ln -s "$HOME/.gitconfig" "$SSH_DIR/gitconfig"
+        if (configure_runtime_mounts) 2>/dev/null; then exit 1; fi
+        [[ -L "$SSH_DIR/gitconfig" ]]
     )
     pass 'identity publication preserves destination and caller state across failures and signals'
 

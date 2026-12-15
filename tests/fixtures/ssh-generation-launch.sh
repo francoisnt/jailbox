@@ -37,6 +37,10 @@ source "$GENERATION_REPO/src/host/core/checks/compatibility.sh"
 # shellcheck disable=SC1091
 source "$GENERATION_FIXTURE/launch-function"
 die() { echo "$*" >&2; exit 1; }
+SCRIPT_DIR="$GENERATION_REPO/src"
+# shellcheck source=src/host/core/configuration/helpers.sh
+source "$SCRIPT_DIR/host/core/configuration/helpers.sh"
+PROJECT_DIR="$GENERATION_FIXTURE"
 PROJECT_STATE_ROOT="$GENERATION_FIXTURE/launch-state"
 PROJECT_HASH="$GENERATION_FAILURE"
 CONTAINER_NAME=jailbox-test

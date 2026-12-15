@@ -344,7 +344,9 @@ copy.
   `GIT_RELAY_PROJECT_CONFIG=true` is unsupported while another sandbox can
   modify the host repository's Git configuration, including through a linked
   worktree with `GIT_RELAY=off`. That direct mount can expose writable Git
-  metadata shared by the worktrees.
+  metadata shared by the worktrees. Even with `GIT_RELAY_PROJECT_CONFIG=false`,
+  another sandbox can use that access to change the Git name and email
+  copied when jailbox creates a container with the relay.
   Review also refuses worktrees inside the project's relay state, including
   its sandbox clone.
   With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the

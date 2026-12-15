@@ -97,6 +97,10 @@ unpublished commits, but not staged, unstaged or untracked changes. Launch
 configuration and build inputs still come from the host project. Projects
 outside Git use a direct mount of the host files instead.
 
+Each new container copies your Git name and email. To pick up changes, run
+`jailbox stop` and launch again. See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox)
+for which settings apply and how linked worktrees can affect them.
+
 By default, sandbox programs can write to their working tree and send data to the internet.
 Read-only files are still readable. Configure the restrictions below before
 launch when needed, and read the [security limits](#security-limits).

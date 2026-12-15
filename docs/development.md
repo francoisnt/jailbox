@@ -217,6 +217,18 @@ below a checkout's top level fails launch. These checks and the relay need
 host Git 2.34 or newer. For a new repository, review and commit the intended
 files on a branch before launching.
 
+When creating a container, jailbox copies only `user.name` and `user.email`
+into a read-only Git config. With the relay, each setting comes from the host
+checkout and falls back to your global setting. With a direct mount, including
+outside Git, jailbox reads only global files and skips includes. Git inside a
+directly mounted checkout can still use its local settings. Jailbox omits
+unavailable fields and mounts nothing if both are missing.
+
+Reusing or resuming a container keeps the same copy. Run `jailbox stop` and
+launch again to refresh it. Even with `GIT_RELAY_PROJECT_CONFIG=false`, another
+sandbox that can edit shared Git settings through a sibling worktree can
+change the name or email copied at the next launch.
+
 The first launch creates the clone from the host's current branch, including
 unpublished commits. Only committed work is copied: staged, unstaged and
 untracked host changes are not. Launch inputs such as the home setup script

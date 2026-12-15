@@ -42,7 +42,13 @@ def exercise_checks(fixture):
         case.host("remote", "add", "jailbox-check", case.remote.url)
         case.refuse_launch("up", "a host Git remote already uses jailbox-check")
         case.host("remote", "remove", "jailbox-check")
+        case.host("config", "user.name", "Host Project")
         case.cli("up", timeout=600)
+        require(
+            case.value("git", "config", "--global", "--list")
+            == "user.name=Host Project\nuser.email=relay-fixture@example.invalid",
+            "relay did not copy the project name and global email",
+        )
         require(case.git_series("Fedora") >= (2, 54), "Fedora fixture needs Git 2.54 or newer")
         case.git("config", "--local", "user.name", "Check Fixture")
         case.git("config", "--local", "user.email", "check-fixture@example.invalid")

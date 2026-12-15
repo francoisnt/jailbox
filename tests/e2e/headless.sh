@@ -235,7 +235,10 @@ run_e2e_case() {
     project_dir=$(mktemp -d "/tmp/jailbox-e2e-$stage.XXXXXX") || return 1
     # Before anything can create them, and outside the fixture directory.
     ledger_record_project_resources "$project_dir" || return 1
+    export GIT_CONFIG_GLOBAL="$log_dir/$stage.gitconfig" GIT_CONFIG_NOSYSTEM=1
+    git config --global user.name 'Runtime Fixture' || return 1
     git -C "$project_dir" init -q
+    git -C "$project_dir" config user.name 'Local Fixture' || return 1
     printf 'initial\n' > "$project_dir/README.txt"
     git -C "$project_dir" add README.txt
     git -C "$project_dir" \
@@ -340,6 +343,9 @@ EOF
         "SSH refuses remote TCP listeners in the container"
 
     # Mounts
+    # shellcheck disable=SC2016 # Expand in the sandbox.
+    assert_ssh "$ssh_cfg" "$ctr" "direct mount copies only global Git identity read-only" \
+        'test "$(git config --global --list)" = "user.name=Runtime Fixture" && test ! -w "$HOME/.gitconfig"'
     assert_ssh "$ssh_cfg" "$ctr" "home writable" "test -w \"\$HOME\""
     assert_ssh "$ssh_cfg" "$ctr" "editor-style project write works with managed UID" \
         "printf '%s\n' edited > /home/jailbox/project/editor-write.txt"

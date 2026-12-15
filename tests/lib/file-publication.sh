@@ -23,11 +23,9 @@ assert_file_publication() (
     }
     chmod() { [[ "$fault" != chmod ]] || return 42; command chmod "$@"; }
     cat() { [[ "$fault" != write ]] || { printf partial; return 42; }; command cat "$@"; }
-    git() {
-        if [[ " $* " == *' --file '* ]]; then
-            [[ "$fault" != write ]] || return 42
-        fi
-        command git "$@"
+    core_tool() {
+        [[ "$fault" != write ]] || { printf partial; return 42; }
+        "$SCRIPT_DIR/libexec/jailbox-core" dev "$@"
     }
     mv() {
         case "$fault" in

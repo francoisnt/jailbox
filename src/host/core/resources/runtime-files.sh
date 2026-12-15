@@ -2,7 +2,7 @@
 
 generate_minimal_gitconfig() (
     # This scope owns only its staging file; launch rollback owns published files.
-    local gitconfig_file name email tmp_file="" parent
+    local gitconfig_file tmp_file="" parent
     cleanup_gitconfig() {
         local status=$?
         if [ -n "$tmp_file" ]; then
@@ -16,25 +16,16 @@ generate_minimal_gitconfig() (
     trap 'exit 129' HUP
 
     gitconfig_file="$1"
-    command -v git >/dev/null 2>&1 || return 0
-
-    # Host identity discovery is intentionally best-effort, including unreadable
-    # or malformed global configuration. Writing an available identity below is
-    # required preparation and must succeed before it can be mounted.
-    name=$(git config --global --get user.name 2>/dev/null || true)
-    email=$(git config --global --get user.email 2>/dev/null || true)
-    [ -n "$name$email" ] || return 0
-
     # New parent directories are private too; leave existing parents unchanged.
     parent=$(dirname "$gitconfig_file") || return 1
     (umask 077; mkdir -p -- "$parent") || return 1
     tmp_file=$(mktemp "$parent/gitconfig.tmp.XXXXXX") || return 1
     chmod 600 "$tmp_file" || return 1
-    if [ -n "$name" ]; then
-        git config --file "$tmp_file" user.name "$name" || return 1
-    fi
-    if [ -n "$email" ]; then
-        git config --file "$tmp_file" user.email "$email" || return 1
+    core_tool git-identity "$PROJECT_DIR" "$GIT_RELAY_ACTIVE" > "$tmp_file" || return 1
+    if [[ ! -s "$tmp_file" ]]; then
+        # A saved identity must never outlive its source on recreation.
+        [[ ! -e "$gitconfig_file" ]] || rm -f -- "$gitconfig_file" || return 1
+        return 0
     fi
     mv "$tmp_file" "$gitconfig_file" || return 1
     tmp_file=""
@@ -49,13 +40,14 @@ configure_runtime_mounts() {
         (umask 077; mkdir -p -- "$SSH_DIR") || return 1
     fi
     validate_ssh_file "$SSH_DIR" 700 directory || refuse_sandbox 'unsafe runtime directory metadata'
-    # Existing unrelated runtime files are preserved, including gitconfig.
     GITCONFIG_MOUNT=()
     path="$SSH_DIR/gitconfig"
-    if [[ ! -e "$path" && ! -L "$path" ]]; then
+    if [[ -e "$path" || -L "$path" ]]; then
+        [[ -f "$path" && ! -L "$path" ]] || die 'unsafe runtime gitconfig'
+    else
         record_launch_host_path_attempt "$path"
-        generate_minimal_gitconfig "$path" || return 1
     fi
+    generate_minimal_gitconfig "$path" || return 1
     if [ -e "$path" ] || [ -L "$path" ]; then
         [[ -f "$path" && ! -L "$path" ]] || die 'unsafe runtime gitconfig'
         GITCONFIG_MOUNT=(-v "$path:/home/$MANAGED_USER/.gitconfig:ro")
