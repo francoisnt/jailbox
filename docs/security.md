@@ -148,13 +148,19 @@ files used indirectly by tools the provider runs.
 Keep provider work in the foreground so jailbox can cancel it on interruption.
 Detached processes can outlive jailbox.
 
-Jailbox waits for the provider to succeed and passes its stdout byte for byte
-to setup over authenticated SSH. The host environment and secret-manager
-session credentials stay on the host unless your provider explicitly includes
-them in its output. Jailbox does not log, hash, or retain the payload. Both
-scripts can print diagnostics, so keep secrets out of diagnostics and the
-sandbox script's stdout. Any credentials installed by setup or cached by its
-tools belong to the sandbox home and follow its retention policy.
+Jailbox waits for the provider to succeed and sends its stdout byte for byte
+over authenticated SSH. The host environment and secret-manager session
+credentials stay on the host unless your provider explicitly includes them
+in its output. Jailbox does not log, hash, or retain the payload.
+
+Before sending credentials, check the startup files used by the sandbox's
+[noninteractive SSH shell](automation.md#connection-metadata-and-local-validation)
+and the setup script's interpreter. These files can read the input before
+the setup script does. Keep them from reading stdin or writing stdout.
+
+Keep secrets out of both scripts' diagnostics and the setup script's stdout.
+Any credentials installed by setup or cached by its tools belong to the
+sandbox home and follow its retention policy.
 
 ## Host permissions
 

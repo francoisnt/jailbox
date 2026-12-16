@@ -23,6 +23,26 @@ not hypothetical. The machine-interface features in the 03.2 plan series
 fields, the version/bump policy and range pinning) exist for it; do not flag
 them as speculative productization or complexity without a consumer.
 
+## Product philosophy
+
+> **Jailbox provides a predictable, restricted development machine. The project provides its tools. The developer owns their preferences. Git remains Git. The host controls publication.**
+
+Before adding behavior, ask who should own it. Avoid taking over another
+tool's job. Let Git resolve its configuration and let Podman build and run
+containers. Keep jailbox responsible for the sandbox lifecycle, access to
+the host and the rules for publication through the Git relay.
+The relay can enforce those rules only for requests it receives.
+
+Respect user configuration by default, including the development image's
+environment. Override only what jailbox must control. When jailbox depends
+on an outcome, verify it directly in the context where it matters. Leave
+application preferences and their consequences to the user.
+
+Prefer a simple, documented development image requirement over special
+cases for every image. When a project can solve a problem in its build
+or tool configuration, show how. Expand jailbox's responsibilities only
+when a concrete user need justifies the added complexity.
+
 ## Investigating GitHub CI failures
 
 For public GitHub CI investigations, retrieve uploaded artifacts yourself before
@@ -370,7 +390,10 @@ automatically without a per-suite scheduling list. Keep suite basenames unique
 across them.
 All three directories remain part of portable, not separate user-facing gates.
 
-During development, run `tests/run dev` and the suites affected by the change.
+For Markdown-only changes, skip `tests/run dev` and check the affected content,
+such as links and cross-references. When a generated section changes, run
+the corresponding generator's `--check`.
+For other changes, run `tests/run dev` and the suites affected by the change.
 For plans written before the dev suite existed, use dev and affected suites
 instead of their blanket local portable requirement, unless the user explicitly
 requests the full portable gate.
@@ -410,6 +433,9 @@ new test scripts cannot silently escape ShellCheck.
   use, with an early link for automation users. Detailed development, automation,
   and security guides live in docs/ and ship alongside README.md in the installed
   package. Keep shared contracts authoritative in one guide and link to them.
+- Once `docs/image-compatibility.md` exists, update it alongside changes to
+  development image requirements or how jailbox uses images. Keep it
+  authoritative for current behavior, limitations and practical workarounds.
 - Every change to `master`, human or automated, goes through a pull request.
   Automation writes only tags, GitHub Releases, and the data-only
   `compatibility` branch, which holds the compatibility history.
@@ -465,6 +491,9 @@ it happens.
 
 ## Plan authoring
 
+- Place new supporting surveys, investigation findings and design analyses in
+  `plans/research/`. Keep active numbered tasks in `plans/` and completed
+  plans in `plans/archive/`.
 - In new or revised plan text, keep each paragraph on one source line and let the editor wrap it for display. This includes paragraphs in list items and blockquotes. Preserve line breaks required by Markdown structure and code examples.
 - A request to write a plan authorizes recording the agreed design, not
   silently settling additional design choices. Before adding requirements for

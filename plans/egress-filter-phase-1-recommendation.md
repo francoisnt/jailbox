@@ -64,9 +64,7 @@ outside this work.
 
 Acceptance requires:
 
-- Proxy values follow the actual allocated network, including collision
-  fallback. Unfiltered launches do not acquire stale or image-inherited proxy
-  settings through the new delivery path.
+- Filtered sessions use the proxy on the actual allocated network, including collision fallback. Unfiltered sessions follow 11.5's image inheritance rules and receive no stale, host or SSH-client proxy settings.
 - Container reuse and attachment verify that delivered settings match current
   validated policy. Missing or inconsistent required settings fail explicitly;
   validation does not silently repair a surviving container.
@@ -87,10 +85,7 @@ Acceptance requires:
 
 ### Preserve the integrated SSH delivery path
 
-Core passes the live proxy address through a container environment input.
-Startup validates it and supplies one server `SetEnv` option containing all six
-session variables. Core validates the immutable container input on reuse and
-attachment. Empty unfiltered input clears the SSH session's proxy values.
+Core passes the live proxy address through a container environment input. Startup validates it and supplies all six HTTP(S) proxy and bypass variables in one server `SetEnv` option for filtered sessions. Core validates the immutable container input on reuse and attachment. An empty input means jailbox supplies no proxy. The development image can still configure one for its tools.
 
 Reuse the startup and generation unit tests, the no-client-`SetEnv` runtime
 assertion, and the real editor task proof when changing proxy behavior. Keep

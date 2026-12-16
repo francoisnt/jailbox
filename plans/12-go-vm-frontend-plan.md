@@ -7,12 +7,7 @@ of current implementation or release acceptance. Resume only after a practical
 strategy for real VM verification is available. Do not treat hosted CI skips
 as evidence that a platform works.
 
-Extend the Go frontend from `11.1-go-frontend-plan.md` with VM execution
-selected by configuration under the same `jailbox` command. That plan owns
-the Go migration, standalone Bash `jailcore`, source builds, and local tests
-and packaging. This specification owns integrating that boundary with a
-project-specific Linux VM;
-the Go migration can ship independently.
+After the release in 11, extend the Go frontend and standalone Go `jailcore` with VM execution selected by configuration under the same `jailbox` command. Preserve the container management and environment separation verified in 11.3–11.5. This specification owns integrating that boundary with a project-specific Linux VM.
 
 VM mode opens the host editor into a jailbox development container while
 keeping the host worktree live: authorized edits reach the original files in
@@ -51,11 +46,7 @@ guest requirements below apply to VM mode.
   and editor process. Core owns containers, networks, home state, and their
   readiness in both modes. Invoke it only through its versioned public CLI;
   do not inspect private core files or reproduce its lifecycle logic in Go.
-- Extend the canonical declarations in `src/public-api.sh` through the Go
-  generation and conformance checks owned by `11.1-go-frontend-plan.md`.
-  Host VM settings belong to the frontend; changed container behavior requires
-  declared core configuration and compatibility-digest coverage. Enforce the
-  frontend's supported core version range inside the guest as well.
+- Extend the Go public interface and conformance checks from 11.2.4. Host VM settings belong to the frontend. Changed container behavior requires declared core configuration and compatibility-digest coverage. Enforce the frontend's supported core version range inside the guest as well.
 - The host editor connects through authenticated SSH to the development
   container, with the same editor profile isolation and bootstrap behavior as
   the existing frontend. Guest-local connection paths must be translated into
@@ -184,13 +175,7 @@ requests cannot change the host-approved allowlist.
 
 ### Guest preparation and container development
 
-Download an authenticated, version-selected official Debian 13 cloud VM image
-on demand, with native amd64 and arm64 variants. Ship a versioned preparation
-recipe that installs the tested Podman stack, Bash/core dependencies, and
-`jailcore` with its runtime assets, without requiring the Go frontend in the
-base. The same recipe runs in CI and on user devices; record and check
-actual dependency versions. No custom image download is required for initial
-delivery, and no desktop or general development toolchain belongs in the base.
+Download an authenticated, version-selected official Debian 13 cloud VM image on demand, with native amd64 and arm64 variants. Ship a versioned preparation recipe that installs the tested Podman stack, core dependencies, and `jailcore` with its runtime assets, without requiring the Go frontend in the base. The same recipe runs in CI and on user devices. Record and check actual dependency versions. No custom image download is required for initial delivery, and no desktop or general development toolchain belongs in the base.
 
 Preparation runs without project files, project code, or personal credentials.
 Any network access needed for package installation is limited to that trusted
@@ -354,23 +339,7 @@ guest are outside scope.
 
 These are mechanisms to start from, not substitutes for the requirements above.
 
-Extend the frontend in `src/host/frontend/`; keep guest runtime/provisioning
-inputs under `src/`, maintenance tooling under `scripts/`, and verification
-under `tests/`. Update `AGENTS.md` for frontend ownership of VM resources,
-VM lifecycle contracts/fault coverage, platform verification, Windows
-installation, and the explicit VM-only security profile. Retain Bash core
-ownership and ordinary local hardening. Small shell/PowerShell installers
-select verified platform artifacts; substantive setup belongs in Go.
-Update `src/install.sh`, `scripts/build-tarball.sh`, release validation, and
-installed layout tests to distribute native `jailbox`, Linux `jailcore` with
-its runtime assets and version data, and provisioning inputs without bundling
-guest disks or requiring a source toolchain on user devices. Local mode installs
-core on the Linux host; VM mode installs it in the guest. Keep the core payload
-independently usable within the coordinated release.
-Publish the QEMU/helper runtime separately using an authenticated version and
-platform manifest; publish complete cache entries atomically. Keep execution
-paths small: local core invocation or VM preparation plus guest core invocation,
-without a general plugin/provider framework.
+Extend the frontend in `src/host/frontend/`. Keep guest runtime/provisioning inputs under `src/`, maintenance tooling under `scripts/`, and verification under `tests/`. Update `AGENTS.md` for frontend ownership of VM resources, VM lifecycle contracts/fault coverage, platform verification, Windows installation, and the explicit VM-only security profile. Retain Go core ownership and ordinary local hardening. Small shell/PowerShell installers select verified platform artifacts. Substantive setup belongs in Go. Update `src/install.sh`, `scripts/build-tarball.sh`, release validation, and installed layout tests to distribute native `jailbox`, Linux `jailcore` with its runtime assets and version data, and provisioning inputs without bundling guest disks or requiring a source toolchain on user devices. Local mode installs core on the Linux host. VM mode installs it in the guest. Keep the core payload independently usable within the coordinated release. Publish the QEMU/helper runtime separately using an authenticated version and platform manifest. Publish complete cache entries atomically. Keep execution paths small by invoking core locally or preparing the VM and invoking core there, without a general plugin/provider framework.
 
 Use QEMU's management protocol and existing SSH/filesystem/proxy implementations
 where they satisfy the contract. Isolate platform-specific process supervision,
@@ -397,23 +366,9 @@ Required integration with existing code:
   editors' headless gate prerequisites for jailbox self-development. The Go
   toolchain is owned by `10.1.1-go-helper-plan.md`. Keep development tools out
   of the minimal guest base.
-- Extend canonical declarations and generation in `src/public-api.sh` and
-  `scripts/gen-public-api.sh` for VM settings and guest-core inputs, including
-  conformance checks. Core retains Linux path resolution. Host export has a
-  distinct job: apply the same declared policy to physical-host objects before
-  sharing. Use shared policy fixtures to prevent precedence/anchor drift.
-- Make `start_jailbox_container`, `validate_container_hardening`, and
-  `validate_development_mounts` in `src/host/core/resources/container.sh`, the
-  network checks in `src/host/core/resources/network.sh`, and
-  `src/container/checks/validate-session.sh` validate the explicit guest profile
-  instead of bypassing ordinary checks. Preserve exact ordinary-profile tests.
-- Adapt `src/host/core/resources/proxy.sh` and
-  `src/container/tinyproxy/tinyproxy.conf` for verified upstream chaining.
-  Extend the public connection data produced by
-  `src/host/core/commands/connection-info.sh` as needed; retain its framing,
-  required fields, trailing-field compatibility, and version policy. The
-  Go consumer established by `11.1-go-frontend-plan.md` must retain its
-  validation and trailing-field behavior when adding guest transport.
+- Keep Linux path resolution in core. Host export applies the same declared policy to physical-host objects before sharing. Use shared fixtures to prevent drift.
+- Extend the Go core's launch, network and mount checks and the container's session checks to validate the explicit guest profile. Preserve exact ordinary-profile tests and verify management isolation and development session behavior in the guest.
+- Adapt the core's proxy operations and `src/container/tinyproxy/tinyproxy.conf` for verified upstream chaining. Extend public connection data as needed, retaining framing, required fields, trailing-field compatibility and version policy. Preserve frontend validation and trailing-field behavior when adding guest transport.
 - Adapt engine-local operations in `tests/lib/lifecycle-runtime.sh` and
   `tests/lib/lifecycle-fixture.sh`, and port observation in
   `tests/lib/fixture-ports.sh`; preserve fault injection and cancellation

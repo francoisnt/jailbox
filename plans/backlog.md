@@ -253,7 +253,7 @@ Consider signing the standalone installer and each platform archive. Bind the di
 
 ### Independent security assessment
 
-Revisit a professional audit once the Go migration has settled and adoption or organizational use warrants it. Prioritize host execution permissions, Git relay trust and lifecycle transitions. Use the findings and coverage gaps from 10.9.6 to scope the work.
+Revisit a professional audit once the Go migration has settled and adoption or organizational use warrants it. Prioritize host execution permissions, Git relay trust and lifecycle transitions. Use the findings and coverage gaps from 11.6 to scope the work.
 
 ## Runtime isolation
 
@@ -381,12 +381,9 @@ Non-enforcing CI can report a skip but cannot verify the SELinux contract.
 The numbered plans preserve the existing `:Z` convention in the meantime and
 do not depend on resolving this investigation.
 
-### Go frontend
+### Go migration and next release
 
-`11.1-go-frontend-plan.md` owns the active migration to a native Go `jailbox`
-frontend and standalone Bash `jailcore`, including source builds, packaging,
-and verification through the existing six gates. It retains host Podman and
-the current container security model and can ship independently of VM work.
+After 10.9.5, follow `11-go-migration-and-release-plan.md` through the frontend, core, container management, environment isolation, image compatibility and disposable VM assessment. Release the series together before VM frontend work.
 
 ### VM execution (deferred)
 
@@ -574,6 +571,10 @@ selection, bootstrap networking, and the boundary between project preferences
 and jailbox-owned connection/security settings. The generated profile settings
 continue to be replaced on launch until this design is implemented; do not add
 ad hoc JSON merging as an interim persistence contract.
+
+### Development image compatibility
+
+After the release in 11, investigate compatibility issues when they block real project work. Reproduce the failing task and try a development stage, a separately built image or the tool's own settings first. Document verified fixes or explain the restriction in `docs/image-compatibility.md`. Propose a separate plan only when the remaining burden on developers justifies maintaining a jailbox change. The [image compatibility survey](research/image-compatibility-survey.md) records the original evidence and estimates.
 
 ### Alpine editor dependency experiment
 

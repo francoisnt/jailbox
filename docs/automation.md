@@ -193,12 +193,19 @@ jailbox --help          # Show this help
 already-running sandbox using only `JAILBOX_CONFIG_*` environment policy.
 It uses the same complete attachment checks as `connection-info`, and never
 creates, starts, repairs, or replaces resources. Arguments after `exec` (and
-its optional leading `--`) are passed literally, including empty arguments;
-binary stdin belongs exclusively to the command, even during validation.
+its optional leading `--`) are passed literally, including empty arguments.
+Jailbox reserves binary stdin for the command and never reads it during
+validation.
 The installed exec helper starts the command in `/home/jailbox/project`.
 No login shell is added: request one explicitly with
 `jailbox exec -- bash -lc 'your command'` when needed. The SSH session retains
 the generated uppercase and lowercase HTTP/HTTPS/NO_PROXY environment policy.
+
+SSH starts a noninteractive shell that may read `~/.bashrc` in the sandbox.
+If a startup file reads stdin, it can consume data meant for your command.
+Anything it prints to stdout can corrupt the command's output. Run prompts
+and banners only in interactive shells. If you run a script, its interpreter
+can also load startup files.
 
 The Base64 argument frame is limited to 49,152 bytes; larger frames fail with
 `argument list too long for jailbox exec`. SSH uses pinned host keys and no
