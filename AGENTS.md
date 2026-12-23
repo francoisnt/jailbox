@@ -692,8 +692,11 @@ it happens.
 
 ## User interaction
 
-- The `implement` skill sets the implementer model for new runs. Keep the
-  selected model throughout each run, including resumes and CI fixes.
+- The `implement` skill names the agent and model that implement and review new
+  runs, whichever agent leads. Keep them easy to change in one place. They
+  continue until they agree. Keep the selected agents and models throughout
+  each run, including resumes, usage limits and CI fixes. Bring important decisions to the user even when both
+  agree, such as changes to planned behavior, security or public interfaces.
   Preserve the review history and resume interrupted work from verified
   checkpoints. Only material findings should block acceptance.
 - When working through a list of decisions, start the next discussion in

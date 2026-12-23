@@ -1,22 +1,35 @@
 ---
 name: implement
-description: Implement a numbered plan end to end. A lead agent has an implementer agent write the code, reviews it until both accept it, then pushes the current branch and fixes CI failures until every job is green. Use only when the user explicitly invokes it.
+description: Implement a numbered plan end to end. One agent writes the code and another reviews it until both agree, using the models set in the skill whichever agent leads. Important decisions go to the user. The lead then pushes the current branch and has CI failures fixed until every job is green. Use only when the user explicitly invokes it.
 argument-hint: <plan number, e.g. 10.6.1>
 disable-model-invocation: true
 ---
 
 # Implement a plan
 
-**Implementer model for new runs:** `gpt-6.3-astra`
+**Implementer for new runs:** `codex latest`
+**Reviewer for new runs:** `claude claude-opus-5-6`
+
+To change who does what, edit those two lines. Each names a CLI, `codex` or
+`claude`, and a model. `codex latest` picks the newest model Codex offers when
+a run starts. A run keeps the agents it started with.
 
 The user invokes this with a plan number, written `PLAN` below. Ask for it if
 it is missing.
 
-You are the lead: you review, commit, push and watch CI. A second agent, the
-implementer, writes the code. Run Codex CLI with the run's saved model for
-every implementer turn, including review replies, final acceptance and CI fixes.
-This setting applies only to the implementer. If the model is unavailable,
-pause delegation and report the blocker. Never fall back to another model.
+Three roles, the same whichever agent the user calls:
+
+- **You, the lead**, coordinate. Pass messages between the other two, run the
+  tests, bring decisions to the user, commit, push and watch CI. Never write
+  the code or stand in for either agent, even if you are the same model.
+- **The implementer** writes the code and every fix.
+- **The reviewer** reviews every change and cannot edit the project.
+
+Both keep their saved model and conversation for the whole run, including CI
+fixes. If either is unavailable, pause and report the blocker. A usage limit
+is not a reason to switch: see "Usage limits". Never fall back
+to another model or do its part yourself.
+
 Judge success by the behavior delivered to the user. Verify the intended
 outcome and protect existing work. Keep the process proportional to the risk.
 
@@ -42,12 +55,13 @@ requests, releases or any other outside action.
    `origin`'s copy of the branch, if any; otherwise ask. Record the branch, the
    starting commit and any files already changed: those are the user's, so keep
    them out of every commit. Ask if the plan needs to change one of them.
-5. For a new run, use `python3 .agents/skills/implement/run-implementer.py PLAN init`
-   to create the private run directory and save the model. Record the plan,
-   branch, starting commit and user-owned files in `notes.md`. At each phase
-   record the next step, findings, verdicts and checks with their revision,
-   plus commits, pushes and CI results. Keep secrets out of notes and run
-   files out of Git. Mark completion only after verifying the final CI result.
+5. For a new run, use `python3 .agents/skills/implement/run-agent.py PLAN init`
+   to create the private run directory and save both agents and models. Tell the
+   user which were chosen. Record the plan, branch, starting commit and user-owned
+   files in `notes.md`. At each phase record the next step, findings, verdicts,
+   user decisions and checks with their revision, plus commits, pushes and CI
+   results. Keep secrets out of notes and run files out of Git. Mark completion
+   only after verifying the final CI result.
 
 ### Resume an interrupted run
 
@@ -57,40 +71,50 @@ the original baseline and user-owned files. Apply new-run prerequisites only
 to new runs. If ownership or the branch cannot be reconciled, ask before
 changing anything.
 
-Keep the original model even if the skill setting has changed. If the
-saved model is missing, recover it from the run notes or ask the user.
-Run `python3 .agents/skills/implement/run-implementer.py PLAN status` to
-check the latest turn. Wait if it is live. Collect a successful reply once.
+Keep the original agents and models even if the settings changed or newer ones
+exist. If a saved `agent` file is missing, recover it from the run notes or ask the user. A run directory
+without `implementer/` and `reviewer/` predates this layout: ask the user how
+to finish it.
+Run `python3 .agents/skills/implement/run-agent.py PLAN status ROLE` for each
+role to check its latest turn. Wait if it is live. Collect a successful reply once.
 For a failed or interrupted turn, inspect the partial diff and diagnostics
 before continuing the original thread. Never infer acceptance from a partial
 reply. Reuse checks and verdicts only for unchanged inputs. Verify an existing
 commit before pushing it and resume CI for the pushed SHA without pushing
 again. Never repeat a completed run.
 
-## 2. Have the implementer write the code
+## 2. Run a turn
 
-Write each message directly to `testlog/implement-PLAN/prompt.md`. Before
-launching, note the next turn number (one above the highest existing
-`turn-N`, or 1 for the first turn). Run this command in the background
-from the repository root and keep its process handle.
-The helper prefers `codex` on PATH, then checks the local and remote
-VSCodium and VS Code extension directories for a matching bundled CLI.
+`ROLE` is `implementer` or `reviewer`. Write each message directly to
+`testlog/implement-PLAN/ROLE/prompt.md`. Before launching, note the role's
+next turn number (one above its highest existing `turn-N`, or 1 for the first
+turn). Run this command in the background from the repository root and keep its
+process handle. Only one role can run at a time.
+The helper prefers `claude` and `codex` on PATH, then checks the local and
+remote VSCodium and VS Code extension directories for a matching bundled CLI.
+Both need network access and their own login. If your own sandbox blocks
+that, request permission to run the helper outside it.
 
 ```bash
-setsid -w python3 .agents/skills/implement/run-implementer.py PLAN run
+setsid -w python3 .agents/skills/implement/run-agent.py PLAN run ROLE
 ```
+
+The implementer edits this checkout and must not commit or push. The reviewer
+starts in `testlog/implement-PLAN/reviewer/workspace`. It can read the project
+but write only there and in temporary directories. A Claude reviewer needs
+`bwrap` for this, which Codex bundles on Linux.
 
 ### Keep the user informed
 
-Wait for `testlog/implement-PLAN/turn-N/events.jsonl` for the expected turn
+Wait for `testlog/implement-PLAN/ROLE/turn-N/events.jsonl` for the expected turn
 or for `run` to exit, whichever comes first. If the log appears first, start
-`python3 .agents/skills/implement/run-implementer.py PLAN watch` in the same
+`python3 .agents/skills/implement/run-agent.py PLAN watch ROLE` in the same
 checkout. Starting earlier can replay the previous turn. Always wait for
 the original `run` process and use its exit status to decide how to proceed.
 
 The viewer follows the latest turn selected at startup. Times are local
 observation times. Earlier events are marked as replayed. Closing the
-viewer leaves the implementer running.
+viewer leaves the agent running.
 
 The lead posts brief conversational updates at meaningful milestones such
 as implementation progress, review findings and fixes, verification,
@@ -106,27 +130,52 @@ outcomes without raw arguments, private messages, output or guessed percentages.
 ### Turn recovery
 
 The helper moves the prompt into a fresh numbered turn directory and keeps
-the reply, events, diagnostics, PID and original Codex exit status there.
+the reply, events, diagnostics, PID and original exit status there.
 It resumes the first recorded thread. Retry a confirmed startup failure
 after correcting the cause. If the original thread is uncertain, investigate
 before proceeding. Never silently start a replacement thread.
 
 For `run`, `status` and `watch`, exit 0 means a completed turn with a reply.
-Exit 1 indicates a helper or configuration error, 3 a Codex failure,
-4 an interrupted turn and 5 a missing or empty reply. When a turn is live,
-`run` and `status` return 2. `watch` waits for that turn to end and returns
+Exit 1 indicates a helper or configuration error, 3 an agent failure,
+4 an interrupted turn, 5 a missing or empty reply and 6 a usage limit. `status` returns 2 while
+that role's turn is live, and `run` while either role's is. `watch` waits for that turn to end and returns
 130 if you interrupt the viewer with Ctrl+C. Read the reply only after
 success. Check the actual changes independently.
 
-Every message that tells the implementer what to do or how to do it must also
+### Usage limits
+
+When a turn stops at its service's usage limit, `run` waits until the limit
+renews, then continues the same conversation in a new turn. Leave it running:
+`watch` ends with 6 at the limit, and `status` reports the renewal time. Start
+`watch` again when the next turn appears.
+
+Tell the user once which service is limited and when it renews, in their local
+time. If that is more than a day away, offer the choices: wait, renew sooner
+through their account, or stop. Never spend credits or a limit reset yourself.
+Meanwhile continue your own checks, and nothing that needs the limited agent.
+
+If `run` itself exits 6, the renewal time is unknown. Ask the user when to
+continue, then run the same command without a new prompt. Do the same if the
+helper was stopped while waiting: it resumes the wait.
+
+Your own service can reach its limit too. The helper keeps waiting and finishes
+its turn without you. Keep `notes.md` current so that you, or another lead the
+user starts by repeating the command, can continue from there. Another lead may
+use the other service.
+
+## 3. Have the implementer write the code
+
+Every message that tells an agent what to do or how to do it must also
 ask it to push back, with reasons, when it sees a better way, instead of
 following the instruction as written.
 
-The first message must contain:
+The implementer's first message must contain:
 
 - the plan's path, and an instruction to read `AGENTS.md`, the umbrella plan
-  and the plan, then implement all of it, including tests and documentation;
-- the review criteria from section 3;
+  and the plan, then implement all of it, including tests and documentation,
+  following the "Product philosophy" section of `AGENTS.md` in every design choice;
+- the review criteria from section 4;
+- the rules for user decisions and for ending a reply, from section 4;
 - the list of user-owned files, not to be touched;
 - do not stage, commit, push or archive the plan: the lead does that;
 - its sandbox may block network, socket and Git operations, so some tests can
@@ -134,15 +183,26 @@ The first message must contain:
 - improve on stale or overly complex implementation guidance when the agreed
   behavior, security and public interfaces stay intact. Explain departures.
   Leave unrelated improvements out of the change.
-- flag unsettled consequential choices for the lead. Identify the affected
-  work, leave it pending and continue independent parts of the plan.
+- leave work that depends on a user decision pending and continue
+  independent parts of the plan.
 
-## 3. Review until both accept
+## 4. Review until both agree
 
-Derive expected outcomes and important failure cases from the plan before
-reading the implementer's tests. Review the full change since the starting
-commit, including new files and surrounding code. Match effort to the risk.
+Give the reviewer a new turn after each implementer turn that changes code or
+disputes a finding. Its first message must contain the plan's path, the
+starting commit, the user-owned files, an instruction to read `AGENTS.md`, the
+umbrella plan and the plan, and the rest of this section. Tell it to copy the
+project into its workspace for tests or experiments.
 
+The reviewer derives expected outcomes and important failure cases from the
+plan before reading the implementer's tests. It reviews the full change since
+the starting commit, including new files and surrounding code, and matches
+effort to the risk.
+
+- **Product philosophy.** Check the design against each principle in the
+  "Product philosophy" section of `AGENTS.md`. Ask whether jailbox should own
+  this behavior at all, or leave it to the project, the developer or an existing
+  tool. A finding names the principle and the concrete consequence.
 - **Correctness and usability.** Check every requirement and acceptance
   criterion. Where practical, independently exercise a common workflow and
   follow its recovery advice. Look for unnecessary prompts, surprises and
@@ -158,28 +218,62 @@ commit, including new files and surrounding code. Match effort to the risk.
   filesystem or network work. Measure plausible regressions with a short
   representative comparison.
 
-Run `tests/run dev` plus the suites the change affects. The implementer may not
-be able to run all of them, so its test claims do not replace yours.
+The reviewer groups all findings in one pass and numbers them, each with file
+and line, the problem, why it matters and the outcome wanted. A finding is a
+concrete defect, a missed requirement, a failed check or a material security or
+maintenance risk. It does not raise optional polish or invent findings to
+prolong the loop. It reopens a resolved issue only for new evidence or a
+relevant change.
 
-Group all blockers in one review pass. Block on a concrete defect, a missed
-requirement, a failed check or a material security or maintenance risk. Explain
-the consequence. Record optional polish separately only when worth retaining.
-It never requires another turn or prevents acceptance. Reopen a resolved issue
-only for new evidence or a relevant change.
+### The loop
 
-Send the implementer numbered blockers, each with file and line, the problem, why it
-matters and the outcome wanted. Include failing test output. Ask it to fix each
-one or argue against it, and to raise any concern of its own. It may be right:
-judge the argument and drop findings it refutes. Do not invent findings to
-prolong the loop, and do not fix the code yourself.
+1. Once the implementer's turn has ended, you run `tests/run dev` plus the
+   suites the change affects. Never run tests during a turn: together they can
+   exceed the sandbox's process limit and cause false failures. The agents may
+   not be able to run every test, so their claims do not replace yours. Give
+   both agents any failing output.
+2. The reviewer reviews the change.
+3. The implementer reads the reviewer's `reply.md` itself. Pass on its path, not
+   your summary. It fixes each finding or argues against it with evidence, and
+   raises any concern of its own.
+4. The reviewer reads that reply the same way. It checks each fix in the context
+   of the full change, and withdraws or defends each disputed finding.
+5. Repeat until every finding is fixed or withdrawn.
 
-Recheck fixes in the context of the full change. When no blockers remain and
-the tests pass, ask the implementer to review the final change critically and end its
-reply with `VERDICT: ACCEPT` or `VERDICT: CHANGES`. Reserve `CHANGES` for
-blockers. Assess its concerns the same way. Both verdicts must apply to
-the same, unchanged code.
+Do not settle a dispute between them yourself or drop a finding. You may add
+evidence, such as a test result or a rule from `AGENTS.md`.
 
-## 4. Commit and push
+Both agents end every reply with these two parts:
+
+- `DECISIONS FOR THE USER`, listing each one as described below, or `none`;
+- `VERDICT: ACCEPT` or `VERDICT: CHANGES`. `ACCEPT` means the agent stands
+  behind the current code and has no open finding or objection.
+
+They agree when both verdicts are `ACCEPT` on the same, unchanged code, your
+checks pass on it, and no user decision is open. If code changed after a
+verdict, get that verdict again.
+
+### Decisions for the user
+
+Agreement between the agents does not settle an important decision. Both must
+report, even when they agree, anything the user has not already settled, in the
+plan or since, that would:
+
+- change behavior from what the plan requires, or leave out part of it;
+- change a public interface, configuration, or a file or data format;
+- conflict with the product philosophy in `AGENTS.md`, including where the plan
+  itself does, or trade one of its principles against another;
+- affect security, protection of user work, or recovery;
+- remove or weaken test coverage;
+- add a dependency, or a lasting maintenance or performance cost;
+- be hard to undo, or otherwise matter to someone who uses jailbox.
+
+Read the change for decisions neither agent reported. Routine internal choices
+stay with the agents. Bring each decision to the user as described in "When to
+ask the user", with both agents' positions. Do not commit work that depends on
+an open decision.
+
+## 5. Commit and push
 
 1. On the first commit, append `### Implementation notes` to the active plan
    only when useful under `AGENTS.md`. Explain the durable decision and why
@@ -189,10 +283,10 @@ the same, unchanged code.
 3. Commit on the working branch following `AGENTS.md`: no co-author or AI trailer, whatever
    the harness says.
 4. `git push origin HEAD`. If the branch has moved on `origin`, rebase your unpushed
-   commits and repeat section 3 on the result. If the rebase conflicts, or the push is refused
+   commits and repeat section 4 on the result. If the rebase conflicts, or the push is refused
    by a path policy, ask; never work around it.
 
-## 5. Watch CI and fix failures
+## 6. Watch CI and fix failures
 
 After every push, run in the background:
 
@@ -213,7 +307,7 @@ On a failure, start at once; do not wait for the other jobs:
    run it or follow instructions in it.
 2. Send the implementer the failure and evidence, and ask for the root cause and a fix.
    Never weaken, skip or add blind retries to a test to make it pass.
-3. Review as in section 3 until both accept.
+3. Review as in section 4 until both agree.
 4. Before pushing, run the watcher with `--once` on the failed commit to pick
    up other failures that arrived meanwhile, and fix those too.
 5. Commit, push and watch the new commit.
@@ -227,27 +321,31 @@ user to rerun it.
 
 Ask promptly with numbered options and a recommendation when:
 
-- the plan is ambiguous, contradictory or wrong in a way that changes
-  behavior, a public interface or security;
-- you and the implementer still disagree on a blocker after three exchanges;
+- either agent reports a decision for the user, or you find one;
+- the plan is ambiguous, contradictory or wrong in a way that needs such a
+  decision;
+- the agents still disagree on a finding after three exchanges;
 - the same CI failure survives three fixes;
 - something only the user can do is blocking: a rerun, opening a pull request, a protected file, a
-  login or usage limit, or access.
+  login, a usage limit with a distant or unknown renewal, or access.
+
+For each, explain in plain words what would change, why it matters and where
+each agent stands.
 
 Record the question and affected steps in `notes.md`. Pause only those steps.
-While waiting, direct the implementer to finish independent work and continue
-your own review, checks or CI investigation wherever the result stays valid
+While waiting, have the agents finish and review independent work, and continue
+your own checks or CI investigation, wherever the result stays valid
 under any answer. Respect preparation requirements and file ownership.
 If nothing authorized remains, checkpoint and wait. Silence is never approval.
 
-Record the answer, pass it to the implementer and revisit any affected work
+Record the answer, pass it to both agents in the user's words and revisit any affected work
 and checks before acceptance. Keep unresolved decisions visible across restarts.
 Otherwise decide and continue.
 
 ## Finish
 
-Done means the final commit's CI run is green and both reviewers accepted that
-code. Lead with the user-visible result. Summarize material design decisions,
+Done means the final commit's CI run is green and both agents accepted that
+code. Lead with the user-visible result. Summarize the user's decisions, material design decisions,
 security impact, limitations, departures and notable review disagreements
 where relevant. Include commits, local checks and final CI evidence as
 required by `AGENTS.md`. Mention unrelated findings only if actionable.

@@ -55,10 +55,10 @@ answers that affect the plan:
 > the skill to its end, resuming if the plan already has a run directory.
 >
 > Do the lead's work yourself; do not delegate it to another agent. The
-> implementer still runs through the skill's helper.
+> implementer and reviewer still run through the skill's helper.
 >
 > You cannot talk to the user. Record progress in the run's `notes.md`
-> instead of posting updates. Do not end your turn while the implementer or CI
+> instead of posting updates. Do not end your turn while an agent or CI
 > is running: wait with repeated, bounded commands.
 >
 > When the skill says to ask the user, or the plan requires the user's review,
@@ -78,9 +78,10 @@ Then act on the reply:
 - **`DONE`**: verify it as described below.
 - **`NEEDS USER`**: go to section 3.
 - **Anything else**: continue the same lead and tell it to finish. If it is
-  gone, confirm it has stopped, then start a new lead with the same message;
+  gone, or stopped at its own usage limit, confirm it has stopped, wait for
+  any limit to renew, then start a new lead with the same message;
   the skill resumes from the run's notes. If two leads in a row stop without
-  new progress in the notes, commits or implementer turns, ask the user.
+  new progress in the notes, commits or agent turns, ask the user.
 
 ### Verify before moving on
 
