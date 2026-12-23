@@ -4,25 +4,8 @@ set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JAILBOX_DIR="$(cd "$TEST_DIR/../.." && pwd)"
 
-# shellcheck disable=SC1091
-source "$JAILBOX_DIR/src/public-api.sh"
-# shellcheck source=src/host/api-support.sh
-source "$JAILBOX_DIR/src/host/api-support.sh"
-initialize_public_api_lookups
-# shellcheck source=src/host/core/project/hash.sh
-source "$JAILBOX_DIR/src/host/core/project/hash.sh"
-# shellcheck source=src/host/core/configuration/version.sh
-source "$JAILBOX_DIR/src/host/core/configuration/version.sh"
-# shellcheck source=src/host/core/checks/host.sh
-source "$JAILBOX_DIR/src/host/core/checks/host.sh"
-# shellcheck source=src/host/core/project/paths.sh
-source "$JAILBOX_DIR/src/host/core/project/paths.sh"
-# shellcheck source=src/host/core/configuration/load.sh
-source "$JAILBOX_DIR/src/host/core/configuration/load.sh"
-# shellcheck source=src/host/core/project/identity.sh
-source "$JAILBOX_DIR/src/host/core/project/identity.sh"
-# shellcheck source=src/host/core/resources/ssh.sh
-source "$JAILBOX_DIR/src/host/core/resources/ssh.sh"
+# shellcheck source=tests/lib/core.sh
+source "$JAILBOX_DIR/tests/lib/core.sh" "$JAILBOX_DIR/src"
 
 PASSED=0
 FAILED=0
@@ -54,7 +37,7 @@ assert_not_prefix() {
 }
 
 test_project_state_paths() {
-    local project_dir state_home hash
+    local project_dir state_home hash prefix
 
     project_dir=$(mktemp -d)
     state_home=$(mktemp -d)
@@ -63,7 +46,8 @@ test_project_state_paths() {
 
     initialize_project_names
     initialize_ssh_state
-    hash=$(jailbox_project_hash_for_path "$project_dir")
+    prefix=$(python3 -I -B "$JAILBOX_DIR/tests/lib/project_identity.py" "$project_dir")
+    hash=${prefix##*-}
 
     assert_eq "SSH state uses XDG project state dir" "$state_home/jailbox/projects/$hash" "$SSH_DIR"
     assert_eq "SSH config uses project state dir" "$state_home/jailbox/projects/$hash/ssh-generation/ssh_config" "$SSH_CONFIG"
@@ -78,24 +62,6 @@ main() {
     echo ""
 
     test_project_state_paths
-    (
-        for partial in '' plausible; do
-            tr() { printf '%s' "$partial"; return 42; }
-            if output=$(jailbox_resource_prefix_for_path /project); then
-                echo 'Failed slug construction was accepted' >&2; exit 1
-            fi
-            [[ -z "$output" ]]
-        done
-        unset -f tr
-        basename() { printf 'plausible'; return 42; }
-        if output=$(jailbox_resource_prefix_for_path /project); then exit 1; fi
-        [[ -z "$output" ]]
-        unset -f basename
-        hash=$(jailbox_project_hash_for_path '/!!!')
-        [[ $(jailbox_resource_prefix_for_path '/!!!') == "jailbox-$hash" ]]
-    )
-    pass 'failed slug producers refuse identity; successful empty slugs remain valid'
-
     echo ""
     if [ "$FAILED" -eq 0 ]; then
         echo "project state tests: $PASSED passed"

@@ -6,20 +6,13 @@ source "$ROOT/src/public-api.sh"
 # shellcheck source=src/host/api-support.sh
 source "$ROOT/src/host/api-support.sh"
 initialize_public_api_lookups
-# shellcheck source=src/host/core/project/hash.sh
-source "$ROOT/src/host/core/project/hash.sh"
 # shellcheck source=src/host/core/configuration/version.sh
 source "$ROOT/src/host/core/configuration/version.sh"
 # shellcheck source=src/host/core/checks/host.sh
 source "$ROOT/src/host/core/checks/host.sh"
-# shellcheck source=src/host/core/project/paths.sh
-source "$ROOT/src/host/core/project/paths.sh"
-# shellcheck source=src/host/core/configuration/load.sh
-source "$ROOT/src/host/core/configuration/load.sh"
-# shellcheck source=src/host/core/project/identity.sh
-source "$ROOT/src/host/core/project/identity.sh"
-# shellcheck source=src/host/core/configuration/digest.sh
-source "$ROOT/src/host/core/configuration/digest.sh"
+SCRIPT_DIR="$ROOT/src"
+# shellcheck source=src/host/core/configuration/helpers.sh
+source "$SCRIPT_DIR/host/core/configuration/helpers.sh"
 # shellcheck source=src/host/core/checks/compatibility.sh
 source "$ROOT/src/host/core/checks/compatibility.sh"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }

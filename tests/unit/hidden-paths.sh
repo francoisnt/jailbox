@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2034 # Fixture overrides are read by name in tests/lib/core.sh.
 # Native masks compose with the existing planner; no host placeholders exist.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -25,15 +26,10 @@ rejects() {
         printf 'FAIL: accepted %s\n' "$*" >&2; exit 1
     fi
 }
-for path in '' /tmp . .. ./lane lane/../file lane/ lane//hidden lane:hidden missing fifo link link/hidden; do
-    rejects check_configured_project_path "$path" HIDDEN_PATHS
-done
 for paths in 'lane lane/hidden' 'lane/hidden lane'; do
     read -r -a HIDDEN_PATHS <<< "$paths"
     rejects finalize_project_path_policy
 done
-# A host alias above the physical project is allowed.
-[[ $(PROJECT_DIR="$fixture/project-alias" check_configured_project_path lane/hidden HIDDEN_PATHS) = lane/hidden ]]
 HIDDEN_PATHS=('dir,comma' '-option/*[literal]' lane/Containerfile)
 WRITABLE_PATHS=(lane)
 READONLY_PATHS=(lane/Containerfile readonly lane/protected)

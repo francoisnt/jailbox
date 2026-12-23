@@ -1,3 +1,7 @@
+environment_config_names() {
+    compgen -A export JAILBOX_CONFIG_ || true
+}
+
 # Compatibility coordination owns the current inspection snapshot, shared by
 # launch and attachment. It is not a live inventory or a cross-command cache;
 # callers use it only after successful inspection and before dependent mutation.
@@ -139,23 +143,13 @@ inspect_sandbox_compatibility() {
         LOCAL_PORT=$(inspect_development_ssh_port) || return 1
         validate_ssh_resume || { sandbox_stop_guidance >&2; return 1; }
     fi
-    # Selection is needed before effective protected mounts can be inspected.
-    if [ -z "$DEV_IMAGE" ]; then
-        if [ "$mode" = launch ]; then
-            select_dev_containerfile_for_launch || return 1
-        else
-            local selection_status=0
-            discover_dev_containerfile || selection_status=$?
-            [ "$selection_status" -le 2 ] || return "$selection_status"
-        fi
-    fi
     if [[ "$mode" = launch && "$OBSERVED_DEV_STATE" != running ]]; then
         setup_mode=bind
         if [[ "$OBSERVED_DEV_STATE" = absent ]] && ! observed_resource_present "volume:$VOLUME_NAME"; then
             setup_mode=initialize
         fi
     fi
-    finalize_project_path_policy "$setup_mode" "${2:-}" || return 1
+    finalize_project_path_policy "$setup_mode" || return 1
     validate_sandbox_structure
 }
 

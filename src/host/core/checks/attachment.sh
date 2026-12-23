@@ -56,7 +56,7 @@ validate_attachment() {
     validate_forwarding_installation || return 1
     compute_config_digest attach || return 1
     require_compatible_project_resources attach || return 1
-    inspect_sandbox_compatibility attach readonly-validated || return 1
+    inspect_sandbox_compatibility attach || return 1
     [ "$OBSERVED_DEV_STATE" = running ] || die "development sandbox is $OBSERVED_DEV_STATE. $RELAUNCH_GUIDANCE"
     if [ -n "${EGRESS_ALLOW[*]-}" ]; then
         [ "$OBSERVED_PROXY_STATE" = running ] || die "proxy is $OBSERVED_PROXY_STATE. $RELAUNCH_GUIDANCE"

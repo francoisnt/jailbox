@@ -78,11 +78,7 @@ require_compatible_home() {
     case "$policy" in
         false)
             if [[ "$EPHEMERAL_HOME" != false ]]; then
-                local reason='refusing a change to ephemeral'
-                if [[ "$EPHEMERAL_HOME_INFERRED" = true ]]; then
-                    reason='setup defaults to an ephemeral home'
-                fi
-                die "home '$VOLUME_NAME' is persistent; $reason. ${check}Set EPHEMERAL_HOME=false (JAILBOX_CONFIG_EPHEMERAL_HOME=false for machine callers) to retain it and skip new-home setup. Want a fresh home instead? $RESET_GUIDANCE Then keep ephemeral mode enabled for the new home. $RELAUNCH_GUIDANCE"
+                die "home '$VOLUME_NAME' is persistent; refusing a change to ephemeral. ${check}Set EPHEMERAL_HOME=false (JAILBOX_CONFIG_EPHEMERAL_HOME=false for machine callers) to retain it and skip new-home setup. Want a fresh home instead? $RESET_GUIDANCE Then keep ephemeral mode enabled for the new home. $RELAUNCH_GUIDANCE"
             fi
             ;;
         true)

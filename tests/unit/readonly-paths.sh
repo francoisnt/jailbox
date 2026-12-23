@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2034 # Fixture overrides are read by name in tests/lib/core.sh.
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JAILBOX_DIR="$(cd "$TEST_DIR/../.." && pwd)"
@@ -29,25 +30,6 @@ with_project() {
     initialize_dev_image_state
     initialize_container_runtime_state
 }
-test_validation() {
-    local path
-    with_project
-    mkdir -p "$PROJECT_DIR/docs/api"
-    : > "$PROJECT_DIR/Makefile"
-    assert_success "regular file accepted" check_configured_project_path Makefile READONLY_PATHS
-    assert_success "directory accepted" check_configured_project_path docs READONLY_PATHS
-    for path in "" /etc/passwd . .. ./Makefile docs/../Makefile docs/api/ docs:api missing; do
-        assert_failure "invalid path rejected: ${path:-empty}" check_configured_project_path "$path" READONLY_PATHS
-    done
-    assert_failure "empty path component rejected" check_configured_project_path docs//api READONLY_PATHS
-    ln -s Makefile "$PROJECT_DIR/link"
-    ln -s api "$PROJECT_DIR/docs/link"
-    assert_failure "leaf symlink rejected" check_configured_project_path link READONLY_PATHS
-    assert_failure "intermediate symlink rejected" check_configured_project_path docs/link/missing READONLY_PATHS
-    mkfifo "$PROJECT_DIR/fifo"
-    assert_failure "special file rejected" check_configured_project_path fifo READONLY_PATHS
-    rm -rf "$PROJECT_DIR"
-}
 test_order_and_mounts() {
     local joined
     with_project
@@ -74,7 +56,7 @@ test_order_and_mounts() {
     build_project_mounts
     case "${PROJECT_MOUNTS[*]}" in *"$PROJECT_DIR/docs:$REMOTE_PATH/docs:Z,ro"*) pass "directory gets read-only mount" ;; *) fail "directory gets read-only mount" ;; esac
     READONLY_PATHS=(docs/policy docs/policy)
-    assert_success "duplicate configured path accepted" validate_project_paths_lexical READONLY_PATHS "${READONLY_PATHS[@]}"
+    assert_success "duplicate configured path accepted" finalize_project_path_policy
     rm -rf "$PROJECT_DIR"
 }
 test_anchor_and_empty_regression() {
@@ -113,18 +95,6 @@ test_recheck() {
     assert_failure "pre-mount recheck rejects symlink replacement" build_project_mounts
     rm -rf "$PROJECT_DIR"
 }
-test_symlinked_project_root() {
-    local project_real project_link
-    project_real=$(fixture_dir)
-    project_link="${project_real}-link"
-    mkdir -p "$project_real/docs"
-    : > "$project_real/docs/policy"
-    ln -s "$project_real" "$project_link"
-    PROJECT_DIR="$project_link"
-    if [ "$(check_configured_project_path docs/policy READONLY_PATHS)" = docs/policy ]; then pass "symlinked prefix above project root accepted"; else fail "symlinked prefix above project root accepted"; fi
-    rm -f "$project_link"
-    rm -rf "$project_real"
-}
 test_directory_symlink_targets() {
     local external original
     with_project
@@ -161,24 +131,26 @@ test_directory_symlink_targets() {
     pass 'contained links add neither restrictions nor discovery requirements'
     rm -rf "$PROJECT_DIR" "$external"
 }
+podman() { printf '%s\n' "$@" > "$PROJECT_DIR/build-args"; }
+
 test_containerfile_state() {
     local external external_link output output_file
     with_project
     mkdir -p "$PROJECT_DIR/docker"
     : > "$PROJECT_DIR/docker/dev.Containerfile"
     DEV_CONTAINERFILE=docker/dev.Containerfile
-    discover_dev_containerfile
+    validate_local_build_inputs
     if [ "$DEV_CONTAINERFILE" = docker/dev.Containerfile ] && [ "$SELECTED_DEV_CONTAINERFILE" = "$PROJECT_DIR/docker/dev.Containerfile" ]; then pass "explicit Containerfile has separate selected state"; else fail "explicit Containerfile has separate selected state"; fi
 
     DEV_CONTAINERFILE=""
     : > "$PROJECT_DIR/Containerfile"
     initialize_dev_image_state
-    discover_dev_containerfile
+    validate_local_build_inputs
     if [ "$SELECTED_DEV_CONTAINERFILE" = "$PROJECT_DIR/Containerfile" ]; then pass "implicit Containerfile populates selected state"; else fail "implicit Containerfile populates selected state"; fi
     rm "$PROJECT_DIR/Containerfile"
     ln -s missing-target "$PROJECT_DIR/Containerfile"
     initialize_dev_image_state
-    assert_failure "implicit dangling Containerfile symlink rejected" discover_dev_containerfile
+    assert_failure "implicit dangling Containerfile symlink rejected" validate_local_build_inputs
     rm "$PROJECT_DIR/Containerfile"
 
     DEV_CONTAINERFILE=missing.Containerfile
@@ -194,7 +166,6 @@ test_containerfile_state() {
     DEV_CONTAINERFILE=Containerfile
     DEV_BUILD_CONTEXT=context
     BUILD_CMD=(caller value)
-    podman() { printf '%s\n' "$@" > "$PROJECT_DIR/build-args"; }
     build_or_select_dev_image >/dev/null
     if grep -Fxq "$PROJECT_DIR/Containerfile" "$PROJECT_DIR/build-args" && grep -Fxq "$PROJECT_DIR/context" "$PROJECT_DIR/build-args" && [[ "${BUILD_CMD[*]}" == 'caller value' ]]; then
         pass "build uses classified inputs and preserves caller variables"
@@ -212,10 +183,10 @@ test_containerfile_state() {
     DEV_BUILD_CONTEXT=""
     DEV_CONTAINERFILE="$external_link/Containerfile"
     initialize_dev_image_state
-    assert_failure "external Containerfile through symlinked prefix rejected" discover_dev_containerfile
+    assert_failure "external Containerfile through symlinked prefix rejected" validate_local_build_inputs
     DEV_CONTAINERFILE="$external/Containerfile"
     initialize_dev_image_state
-    assert_success "external Containerfile through physical path accepted" discover_dev_containerfile
+    assert_success "external Containerfile through physical path accepted" validate_local_build_inputs
 
     DEV_IMAGE=example.invalid/dev:latest
     DEV_CONTAINERFILE=missing
@@ -233,14 +204,35 @@ test_containerfile_state() {
     rm -f "$external_link"
     rm -rf "$PROJECT_DIR" "$external"
 }
+test_digest_build_selection() {
+    with_project
+    printf 'FROM scratch\n' > "$PROJECT_DIR/Dockerfile"
+    compute_config_digest launch
+    [[ "$SELECTED_DEV_CONTAINERFILE" = "$PROJECT_DIR/Dockerfile" ]]
+
+    # A higher-priority file appears after compatibility was checked.
+    printf 'FROM scratch\n' > "$PROJECT_DIR/Containerfile"
+    if (build_or_select_dev_image) > "$PROJECT_DIR/output" 2>&1 ||
+        [[ -e "$PROJECT_DIR/build-args" ]] ||
+        ! grep -Fq 'Containerfile selection changed' "$PROJECT_DIR/output"; then
+        fail 'changed selection did not refuse before the build'
+    else
+        pass 'changed selection refused before the build'
+    fi
+    rm "$PROJECT_DIR/Containerfile"
+    printf 'FROM alpine\n' > "$PROJECT_DIR/Dockerfile"
+    build_or_select_dev_image >/dev/null
+    grep -Fxq "$PROJECT_DIR/Dockerfile" "$PROJECT_DIR/build-args" || fail 'content edit changed file selection'
+    rm -rf "$PROJECT_DIR"
+}
+
 main() {
-    test_validation
     test_order_and_mounts
     test_anchor_and_empty_regression
     test_recheck
-    test_symlinked_project_root
     test_directory_symlink_targets
     test_containerfile_state
+    test_digest_build_selection
     echo ""
     if [ "$FAILED" -eq 0 ]; then echo "readonly paths tests: $PASSED passed"; else echo "readonly paths tests: $PASSED passed, $FAILED failed"; exit 1; fi
 }

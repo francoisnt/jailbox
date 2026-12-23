@@ -42,8 +42,7 @@ FRONTEND_SCALAR_KEYS=(
     EDITOR
 )
 
-# Resource limits have literal effective defaults. Core resolves omitted
-# EPHEMERAL_HOME from HOME_SETUP_SCRIPT before validating or hashing policy.
+# shellcheck disable=SC2034 # Validated by name and compiled into the shared Go declarations.
 CONFIG_DEFAULTS=(
     "DEV_IMAGE="
     "DEV_CONTAINERFILE="
@@ -52,7 +51,7 @@ CONFIG_DEFAULTS=(
     "MEMORY_LIMIT=4g"
     "CPU_LIMIT=2"
     "PIDS_LIMIT=256"
-    "EPHEMERAL_HOME="
+    "EPHEMERAL_HOME=false"
     "HOME_SETUP_SCRIPT="
     "SETUP_INPUT_SCRIPT="
     "GIT_RELAY=hold"

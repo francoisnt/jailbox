@@ -23,6 +23,9 @@ proof for equivalent contracts. The cases themselves are not removed.
 
 | Contract / previous assertion | Current evidence |
 |---|---|
+| Machine defaults, environment grammar, compatibility digest and path validation | [Go configuration tests](../src/host/core/internal/configuration/), `validate-command.sh` and `schema-consumer.sh` |
+| Project identity and SSH state layout | Go project naming tests, `project-state.sh`, `lifecycle.sh` and `machine-inventory.sh` compare against independent fixture names and check failed helper output before Podman |
+| Setup, retention defaults and reporting through both launch interfaces | `home-setup.sh`, connection records and launch summaries, headless and editor workflows |
 | Resource absence, fresh inventory, failed producers with plausible output, exact status framing | `resource-inventory.sh`, `resource-detection.sh`, `machine-inventory.sh`, all matrix status observations |
 | Running versus stopped versus unsupported container state; structure, hardening, mounts, and failed inspections | `resource-detection.sh`, `convergence.sh`, `validation-batches.sh`, runtime security, constructed matrix and health variants |
 | Ordinary/internal/external network suitability, attachment identity, recreated networks, unrelated members, subnet collision | `network.sh`, `network-attachments.sh`, `convergence.sh`, corresponding matrix rows and runtime egress |
@@ -31,7 +34,7 @@ proof for equivalent contracts. The cases themselves are not removed.
 | A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime-restart.sh` with simulated Podman, real mount checks in runtime |
 | Runtime files, safe publication, cleanup ownership and failure propagation | `runtime-mounts.sh`, `lifecycle-git.sh`, `test-cleanup.sh`, existing fault-role requirements and interrupted cleanup assertions |
 | Effective filter equivalence, configuration file safety and live SSH proxy delivery | `network.sh`, `ssh-generation.sh`, `ssh-session.sh`, runtime egress, editor task inheritance |
-| Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | `config-digest.sh`, `readonly-paths.sh`, `convergence.sh`, runtime mounts and lifecycle cleanup |
+| Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `readonly-paths.sh`, `convergence.sh`, runtime mounts and lifecycle cleanup |
 | Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.sh`, `attachment.sh` |
 | Exec and shell delegate to the same attachment boundary and refuse before execution | `exec.sh`, `shell.sh`; all constructed-state and targeted-failure matrix exec/shell observations |
 | Exec binary stdin and shell PTY behavior previously repeated at every interruption | Constructed-state/targeted matrix observations retained; `running.up` transport and concurrent exec tests; headless argv/stdin/exit/terminal/signal coverage. Interruption sweeps retain connection-info's full shared validation instead of repeating it through both transports. |

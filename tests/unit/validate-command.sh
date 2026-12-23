@@ -71,16 +71,16 @@ export VALIDATE_REALPATH VALIDATE_PROJECT
 VALIDATE_REALPATH=$(command -v realpath)
 VALIDATE_PROJECT=$(pwd -P)
 rm "$tmp/bin/realpath"
-# Fail only the containment check, after successful file canonicalization.
+# Fail the project boundary check after the utility capability probe.
 # Plausible output must not hide the producer's nonzero status.
 cat > "$tmp/bin/realpath" <<'REALPATH'
 #!/bin/bash
 "$VALIDATE_REALPATH" "$@" || exit $?
-[[ "$*" != "-- $VALIDATE_PROJECT" ]] || exit 42
+[[ "$*" != "-e -- $VALIDATE_PROJECT" ]] || exit 42
 REALPATH
 chmod 755 "$tmp/bin/realpath"
 check invalid validate
-grep -q 'cannot establish project containment' "$tmp/err" || fail 'containment failure was hidden'
+grep -q 'cannot resolve project' "$tmp/err" || fail 'containment failure was hidden'
 # A genuinely outside Containerfile remains valid and needs no project mount.
 cp "$VALIDATE_REALPATH" "$tmp/bin/realpath"
 printf 'FROM debian\n' > "$tmp/outside.Containerfile"

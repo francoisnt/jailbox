@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2034 # Fixture overrides are read by name in tests/lib/core.sh.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=tests/lib/core.sh
@@ -19,12 +20,9 @@ rejects() {
         printf 'FAIL: accepted %s\n' "$*" >&2; exit 1
     fi
 }
-for path in '' /tmp . .. ./src src/../file src/ src//policy src:policy missing fifo link link/policy; do
-    rejects check_configured_project_path "$path" WRITABLE_PATHS
-done
 for paths in 'src src' 'src src/policy' 'src/policy src'; do
     read -r -a WRITABLE_PATHS <<< "$paths"
-    validate_project_paths_lexical WRITABLE_PATHS "${WRITABLE_PATHS[@]}"
+    finalize_project_path_policy
 done
 WRITABLE_PATHS=(src build 'dir,comma' file)
 READONLY_PATHS=(src/policy)

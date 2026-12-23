@@ -21,24 +21,8 @@ source "$ROOT/src/host/api-support.sh"
 initialize_public_api_lookups
 # shellcheck source=src/host/cli.sh
 source "$ROOT/src/host/cli.sh"
-# shellcheck source=src/host/core/project/hash.sh
-source "$ROOT/src/host/core/project/hash.sh"
 # shellcheck source=src/host/core/configuration/version.sh
 source "$ROOT/src/host/core/configuration/version.sh"
-# shellcheck source=src/host/core/checks/host.sh
-source "$ROOT/src/host/core/checks/host.sh"
-# shellcheck source=src/host/core/project/paths.sh
-source "$ROOT/src/host/core/project/paths.sh"
-# shellcheck source=src/host/core/configuration/load.sh
-source "$ROOT/src/host/core/configuration/load.sh"
-# shellcheck source=src/host/core/project/identity.sh
-source "$ROOT/src/host/core/project/identity.sh"
-# shellcheck source=src/host/core/checks/host.sh
-source "$ROOT/src/host/core/checks/host.sh"
-# shellcheck source=src/host/core/configuration/digest.sh
-source "$ROOT/src/host/core/configuration/digest.sh"
-# shellcheck source=src/host/core/checks/compatibility.sh
-source "$ROOT/src/host/core/checks/compatibility.sh"
 # shellcheck source=tests/lib/lifecycle-matrix.sh
 source "$ROOT/tests/lib/lifecycle-matrix.sh"
 # shellcheck source=tests/lib/lifecycle-jobs.sh
@@ -150,13 +134,6 @@ expect_failure "unknown lifecycle contract for 'up'" unknown_lifecycle_contract
 duplicate_category() { CLI_OTHER_COMMANDS+=(up); initialize_public_api_lookups; }
 expect_failure "duplicate declaration 'up'" duplicate_category
 
-missing_digest_mode() {
-    CONFIG_ARRAY_KEYS+=(SAMPLE)
-    CONFIG_DEFAULTS+=("SAMPLE=")
-    initialize_public_api_lookups
-    validate_digest_api_mapping
-}
-expect_failure "digest array modes: missing mapping 'SAMPLE'" missing_digest_mode
 missing_documentation() { CONFIG_SCALAR_KEYS+=(SAMPLE); validate_documented_keys; }
 expect_failure "documented configuration keys: missing mapping 'SAMPLE'" missing_documentation
 
@@ -182,17 +159,6 @@ expect_failure "documented configuration keys: missing mapping 'SAMPLE'" missing
     is_cli_flag_allowed sample
     lifecycle_fixed_cases > "$tmp/cases"
     if grep -Fq '.sample' "$tmp/cases"; then fail 'non-lifecycle command entered matrix'; fi
-)
-(
-    CONFIG_ARRAY_KEYS+=(SAMPLE)
-    CONFIG_DEFAULTS+=("SAMPLE=")
-    DIGEST_ARRAY_MODES[SAMPLE]=ordered
-    initialize_public_api_lookups
-    apply_config_defaults
-    set_config_array SAMPLE 'first value' second
-    [[ "${SAMPLE[0]}" = 'first value' && "${SAMPLE[1]}" = second ]]
-    validate_digest_api_mapping
-    [[ $(config_digest_array_members SAMPLE) = $'first value\nsecond' ]]
 )
 printf 'PASS: public API additions propagate and incomplete mappings fail\n'
 

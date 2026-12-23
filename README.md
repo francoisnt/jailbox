@@ -43,8 +43,8 @@ clean up sandboxes without an editor.
 ### 1. Check requirements
 
 You need Linux or macOS on amd64 or arm64, Podman (rootless preferred), Bash
-4.4+, OpenSSH client tools, GNU coreutils or compatible utilities, and a
-SHA-256 utility. Git projects also need host Git 2.34 or newer by default. For
+4.4+, OpenSSH client tools and GNU coreutils or compatible utilities.
+Installation requires a SHA-256 utility. Git projects also need host Git 2.34 or newer by default. For
 the optional editor workflow, install VS Code or VSCodium and its Remote SSH extension.
 Your project needs a compatible development image or Containerfile/Dockerfile.
 See [full requirements and setup](docs/development.md#requirements).
@@ -218,10 +218,10 @@ Stopping disconnects active sessions; if the next launch fails, fix the cause
 and retry.
 
 The sandbox's Git clone survives `stop` and relaunch, including uncommitted
-work. The home directory persists by default unless you select a
-`HOME_SETUP_SCRIPT`.
-`EPHEMERAL_HOME=true` makes the home
-created for that container generation disposable on stop.
+work. The home directory persists by default, even with a setup script.
+Only `EPHEMERAL_HOME=true` makes a new home disposable. Stop follows the
+setting recorded when the home was created. [Save any files you need](docs/development.md#reproducible-home-setup)
+before stopping a sandbox with a disposable home.
 
 Both `jailbox reset` and `jailbox --clean` ask for confirmation and clear this project's remembered host permissions after success.
 

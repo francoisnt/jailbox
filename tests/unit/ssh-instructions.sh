@@ -9,14 +9,11 @@ tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/project" "$tmp/bin"
 for tool in bash dirname basename tr cut sed; do ln -s "$(command -v "$tool")" "$tmp/bin/$tool"; done
-if command -v sha256sum >/dev/null; then tool=sha256sum; else tool=shasum; fi
-ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
 export XDG_STATE_HOME="$tmp/state with spaces"
 export JAILBOX_CONFIG_UNKNOWN=invalid
 cd "$tmp/project"
-# shellcheck source=src/host/core/project/hash.sh
-source "$ROOT/src/host/core/project/hash.sh"
-hash=$(jailbox_project_hash_for_path "$PWD")
+prefix=$(python3 -I -B "$ROOT/tests/lib/project_identity.py" "$PWD")
+hash=${prefix##*-}
 config="$XDG_STATE_HOME/jailbox/projects/$hash/ssh-generation/ssh_config"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 observe() {

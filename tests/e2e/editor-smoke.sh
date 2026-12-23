@@ -37,8 +37,6 @@ if [[ ${BASH_SOURCE[0]} = "$0" ]]; then
     test_log_entrypoint "$SCRIPT_DIR/${BASH_SOURCE[0]##*/}" "$@"
 fi
 
-# shellcheck source=src/host/core/project/hash.sh
-source "$JAILBOX_DIR/src/host/core/project/hash.sh"
 # shellcheck source=tests/lib/run-meta.sh
 source "$JAILBOX_DIR/tests/lib/run-meta.sh"
 # shellcheck source=tests/lib/resource-ledger.sh
@@ -984,15 +982,16 @@ run_stage() {
             local failure="$LOG_DIR/$stage.setup-failure" setup_status=0
             export JAILBOX_TEST_EDITOR_ATTEMPT_FILE="$LOG_DIR/$stage.editor-attempt"
             export JAILBOX_TEST_REQUIRE_HOME_SETUP=1
-            # The negative setup case uses the default ephemeral home.
-            (unset JAILBOX_CONFIG_EPHEMERAL_HOME; "$JAILBOX_DIR/src/jailbox" </dev/null) > "$failure" 2>&1 || setup_status=$?
+            cp jailbox.conf "$LOG_DIR/$stage.persistent.conf" || exit $?
+            printf 'EPHEMERAL_HOME=true\n' >> jailbox.conf || exit $?
+            "$JAILBOX_DIR/src/jailbox" </dev/null > "$failure" 2>&1 || setup_status=$?
             if [[ "$setup_status" = 0 || -e "$JAILBOX_TEST_EDITOR_ATTEMPT_FILE" ]] ||
                 ! grep -Fq 'HOME_SETUP_SCRIPT failed (exit 37)' "$failure"; then
                 cat "$failure" >&2
                 exit 1
             fi
             # Keep the successful home for subsequent editor tests in this stage.
-            printf 'EPHEMERAL_HOME=false\n' >> jailbox.conf || exit $?
+            cp "$LOG_DIR/$stage.persistent.conf" jailbox.conf || exit $?
             # shellcheck disable=SC2016 # Expanded by the sandbox setup script.
             printf '%s\n' '#!/bin/sh' 'touch "$HOME/.jailbox-test-home-setup"' > setup-home.sh || exit $?
         fi

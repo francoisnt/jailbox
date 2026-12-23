@@ -24,6 +24,7 @@ initialize_container_runtime_state() {
 }
 
 invalidate_project_mount_inventory() {
+    EFFECTIVE_OVERLAYS=()
     EFFECTIVE_READONLY_PATHS=()
     EFFECTIVE_WRITABLE_PATHS=()
     PROJECT_MOUNTS=()
@@ -31,60 +32,23 @@ invalidate_project_mount_inventory() {
 }
 
 validate_configured_readonly_paths() {
-    local path root=''
-    if [[ -n "${READONLY_PATHS[*]-}" ]]; then
-        root=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || root=''
-    fi
-    for path in "${READONLY_PATHS[@]}"; do
-        check_configured_project_path "$path" READONLY_PATHS "$root" >/dev/null || return 1
-    done
+    [[ -z "${READONLY_PATHS[*]-}" ]] || project_config config-readonly "$GIT_RELAY_ACTIVE"
 }
 
-# Validate the complete input before resolving overlaps. Configuration remains
-# unchanged for digest identity. Only a complete result is published; callers
-# must stop on failure rather than consume partial or stale policy.
+# Publish only a complete policy. Revalidate the original spellings whenever
+# the mount builder runs, including after image preparation.
 finalize_project_path_policy() {
-    local setup_mode=${1:-initialize} key path relative classified records resolved kind root=true resolved_root='' published_root='' project_root=''
-    local -a readonly=() writable=() hidden=() anchors=() publication=()
+    local result records resolved kind path resolved_root='' published_root=''
+    local -a readonly=() writable=() hidden=() publication=() overlays=()
     PROJECT_PATH_POLICY_READY=false
     invalidate_project_mount_inventory
     EFFECTIVE_HIDDEN_PATHS=()
     RELAY_POLICY_RECORDS=''
     PROJECT_POLICY_DECLARATIONS=''
-    [[ -z "${WRITABLE_PATHS[*]-}" ]] || root=false
-    records="root"$'\t'"$root"
-    validate_disjoint_paths_lexical HIDDEN_PATHS "${HIDDEN_PATHS[@]}" || return 1
-    validate_path_policy_mapping
-    for key in "${CONFIG_ARRAY_KEYS[@]}"; do
-        kind=${PROJECT_PATH_POLICY_KINDS[$key]}
-        [[ "$kind" != ignore ]] || continue
-        # shellcheck disable=SC2178 # Nameref to a declared array.
-        local -n paths="$key"
-        for path in "${paths[@]}"; do
-            if [[ "$key" = READONLY_PATHS && ${2:-} = readonly-validated ]]; then
-                relative=$path
-            else
-                if [[ -z "$project_root" ]]; then
-                    project_root=$(realpath -- "$PROJECT_DIR" 2>/dev/null) || project_root=''
-                fi
-                relative=$(check_configured_project_path "$path" "$key" "$project_root") || return 1
-            fi
-            records+=$'\n'"$kind"$'\t'"$relative"
-        done
-    done
-    for key in HOME_SETUP_SCRIPT SETUP_INPUT_SCRIPT; do
-        path=${!key}
-        [[ -n "$path" ]] || continue
-        relative=$(resolve_setup_script_path "$path" "$key" "$setup_mode" "${HIDDEN_PATHS[@]}") || return 1
-        anchors+=("$relative")
-    done
-    if [[ -n "$SELECTED_DEV_CONTAINERFILE_INPUT" ]]; then
-        classified=$(classify_trusted_file "$SELECTED_DEV_CONTAINERFILE_INPUT" "launch input") || return 1
-        relative=${classified#*$'\t'}
-        [[ -z "$relative" ]] || anchors+=("$relative")
-    fi
-    for path in "${anchors[@]}"; do records+=$'\nautomatic-anchor\t'"$path"; done
-    resolved=$(core_tool path-policy "$GIT_RELAY_ACTIVE" <<< "$records") || return 1
+    result=$(project_config config-policy "$GIT_RELAY_ACTIVE" "${1:-initialize}" "$SELECTED_DEV_CONTAINERFILE_INPUT") || return 1
+    records=${result%%$'\nresolved\n'*}
+    resolved=${result#*$'\nresolved\n'}
+    [[ "$records" = root$'\t'* && "$resolved" != "$result" ]] || die 'incomplete resolved path policy'
     while IFS=$'\t' read -r kind path; do
         [[ -n "$path" ]] || die 'invalid resolved path policy record'
         case "$kind" in
@@ -92,8 +56,8 @@ finalize_project_path_policy() {
                 published_root=$path; publication+=("$kind"$'\t'"$path") ;;
             ro|rw|review|anchor|hidden) publication+=("$kind"$'\t'"$path") ;;
             mount-root) [[ -z "$resolved_root" && ( "$path" = true || "$path" = false ) ]] || die 'invalid resolved path policy mount root'; resolved_root=$path ;;
-            mount-ro) readonly+=("$path") ;;
-            mount-rw) writable+=("$path") ;;
+            mount-ro) readonly+=("$path"); overlays+=("ro"$'\t'"$path") ;;
+            mount-rw) writable+=("$path"); overlays+=("rw"$'\t'"$path") ;;
             mount-hidden) hidden+=("$path") ;;
             *) die 'invalid resolved path policy record' ;;
         esac
@@ -105,6 +69,7 @@ finalize_project_path_policy() {
     PROJECT_POLICY_DECLARATIONS=$records
     EFFECTIVE_READONLY_PATHS=("${readonly[@]}")
     EFFECTIVE_WRITABLE_PATHS=("${writable[@]}")
+    EFFECTIVE_OVERLAYS=("${overlays[@]}")
     PROJECT_PATH_POLICY_READY=true
 
 }
@@ -125,26 +90,21 @@ build_hidden_mask_option() {
 }
 
 build_project_mounts() {
-    local path mask sorted mode source
-    local -a mounts=() masks=() paths=()
+    local path mask mode source record
+    local -a mounts=() masks=()
     # Recheck original trusted-input spellings immediately before assembling
     # arguments, so replacement with a symlink still fails.
     finalize_project_path_policy "${1:-initialize}" || return 1
     assert_project_path_policy_ready || return 1
     mask=$(build_hidden_mask_option) || return 1
     [[ -z "$mask" ]] || masks=(--security-opt "$mask")
-    paths=("${EFFECTIVE_READONLY_PATHS[@]}" "${EFFECTIVE_WRITABLE_PATHS[@]}")
-    if [[ -n "${paths[*]-}" ]]; then
+    if [[ -n "${EFFECTIVE_OVERLAYS[*]-}" ]]; then
         source=$(project_root_mount_source) || return 1
-        # Bytewise sorting puts a prefix before its descendants, regardless of
-        # category. Nested overlays implement most-specific policy; retain RO
-        # entries below writable exceptions even with another RO ancestor.
-        sorted=$(printf '%s\n' "${paths[@]}" | LC_ALL=C sort) || return 1
-        while IFS= read -r path; do
-            mode=rw
-            if project_path_in_list "$path" "${EFFECTIVE_READONLY_PATHS[@]}"; then mode=ro; fi
+        for record in "${EFFECTIVE_OVERLAYS[@]}"; do
+            mode=${record%%$'\t'*}
+            path=${record#*$'\t'}
             mounts+=(-v "$source/$path:$REMOTE_PATH/$path:Z,$mode,rprivate")
-        done <<< "$sorted"
+        done
     fi
     PROJECT_MOUNTS=("${mounts[@]}")
     HIDDEN_MASK_OPTIONS=("${masks[@]}")

@@ -25,10 +25,8 @@ cat > "$FIXTURE/bin/sleep" <<'SLEEP'
 exit 0
 SLEEP
 chmod +x "$FIXTURE/bin/"*
-# shellcheck source=src/host/core/project/hash.sh
-source "$ROOT/src/host/core/project/hash.sh"
-PREFIX=$(jailbox_resource_prefix_for_path "$FIXTURE/project")
-HASH=$(jailbox_project_hash_for_path "$FIXTURE/project")
+PREFIX=$(python3 -I -B "$ROOT/tests/lib/project_identity.py" "$FIXTURE/project")
+HASH=${PREFIX##*-}
 GENERATION="$XDG_STATE_HOME/jailbox/projects/$HASH/ssh-generation"
 
 make_convergence_runtime() (

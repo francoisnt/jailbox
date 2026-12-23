@@ -36,8 +36,22 @@
 #   ledger_prune_stale_runs                 clean up after runs that have ended
 #   ledger_sweep_own_run                    clean up whatever this run left
 
-# shellcheck source=src/host/core/project/hash.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/src/host/core/project/hash.sh"
+# Predict cleanup targets without depending on a working jailbox installation.
+LEDGER_LIB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+jailbox_resource_prefix_for_path() {
+    python3 -I -B "$LEDGER_LIB/project_identity.py" "$1"
+}
+
+jailbox_project_hash_for_path() {
+    local prefix
+    prefix=$(jailbox_resource_prefix_for_path "$1") || return 1
+    printf '%s\n' "${prefix##*-}"
+}
+
+jailbox_project_hash_port_offset() {
+    [[ "$1" =~ ^[0-9a-f]{12}$ ]] || return 1
+    printf '%s\n' "$((16#${1:0:8} % 16383))"
+}
 
 LEDGER_DIR=""
 LEDGER_FILE=""

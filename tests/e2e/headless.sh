@@ -24,8 +24,6 @@ if [[ ${BASH_SOURCE[0]} = "$0" ]]; then
     test_log_entrypoint "$SCRIPT_DIR/${BASH_SOURCE[0]##*/}" "$@"
 fi
 
-# shellcheck source=src/host/core/project/hash.sh
-source "$JAILBOX_DIR/src/host/core/project/hash.sh"
 # shellcheck source=tests/lib/run-meta.sh
 source "$JAILBOX_DIR/tests/lib/run-meta.sh"
 # shellcheck source=tests/lib/resource-ledger.sh

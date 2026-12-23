@@ -3,8 +3,6 @@ package gitrelay
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 func listReviewWorktrees(ctx context.Context, git, project string) ([]string, error) {
@@ -85,7 +85,7 @@ func (state StateLayout) checkOtherReviewWorktrees(ctx context.Context, m Launch
 			continue
 		}
 		name := strconv.QuoteToASCII(directory)
-		err = checkWorktreeSandbox(filepath.Join(projects, worktreeProjectID(root)), root)
+		err = checkWorktreeSandbox(filepath.Join(projects, hostinputs.ProjectID(root)), root)
 		if errors.Is(err, errReviewRelayInactive) {
 			return fmt.Errorf("worktree %s has a sandbox running without the Git relay; stop that sandbox first", name)
 		}
@@ -120,12 +120,6 @@ func (state StateLayout) resolveReviewWorktree(directory string) (string, error)
 			return root, nil
 		}
 	}
-}
-
-// worktreeProjectID hashes a canonical worktree path as project/hash.sh does.
-func worktreeProjectID(root string) string {
-	digest := sha256.Sum256([]byte(root))
-	return hex.EncodeToString(digest[:6])
 }
 
 func checkWorktreeSandbox(projectState, project string) error {

@@ -1,3 +1,18 @@
+jailbox_project_hash_port_offset() {
+    local hash
+
+    hash="$1"
+    # Reject anything but a complete project hash: an empty or truncated value
+    # would silently collapse distinct projects onto one offset.
+    if [[ ! "$hash" =~ ^[0-9a-f]{12}$ ]]; then
+        echo "Error: internal error: port offset requires a 12-character project hash" >&2
+        return 1
+    fi
+    # The first 8 characters are enough: 32 bits covers the 0-16382 offset
+    # range and stays inside shell arithmetic limits.
+    printf '%s\n' "$((16#${hash:0:8} % 16383))"
+}
+
 # Network state and resource validation.
 
 declare -A NETWORK_STATE=(

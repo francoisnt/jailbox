@@ -3,20 +3,10 @@
 source "$SCRIPT_DIR/host/prerequisites.sh"
 # shellcheck source=src/host/core/checks/host.sh
 source "$SCRIPT_DIR/host/core/checks/host.sh"
-# shellcheck source=src/host/core/project/hash.sh
-source "$SCRIPT_DIR/host/core/project/hash.sh"
-# shellcheck source=src/host/core/project/identity.sh
-source "$SCRIPT_DIR/host/core/project/identity.sh"
-# shellcheck source=src/host/core/project/paths.sh
-source "$SCRIPT_DIR/host/core/project/paths.sh"
 # shellcheck source=src/host/core/configuration/version.sh
 source "$SCRIPT_DIR/host/core/configuration/version.sh"
 # shellcheck source=src/host/core/configuration/helpers.sh
 source "$SCRIPT_DIR/host/core/configuration/helpers.sh"
-# shellcheck source=src/host/core/configuration/load.sh
-source "$SCRIPT_DIR/host/core/configuration/load.sh"
-# shellcheck source=src/host/core/configuration/digest.sh
-source "$SCRIPT_DIR/host/core/configuration/digest.sh"
 # shellcheck source=src/host/core/resources/inventory.sh
 source "$SCRIPT_DIR/host/core/resources/inventory.sh"
 # shellcheck source=src/host/core/resources/images.sh
@@ -66,8 +56,6 @@ source "$SCRIPT_DIR/host/core/commands/shell.sh"
 
 # shellcheck source=src/host/core/commands/review.sh
 source "$SCRIPT_DIR/host/core/commands/review.sh"
-
-apply_config_defaults
 
 initialize_launch_state() {
     initialize_config_digest_state

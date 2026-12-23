@@ -55,7 +55,7 @@ bring_up_sandbox() {
     validate_forwarding_installation || return 1
     compute_config_digest launch || return 1
     require_compatible_project_resources || return 1
-    inspect_sandbox_compatibility launch readonly-validated || return 1
+    inspect_sandbox_compatibility launch || return 1
     if [[ "$OBSERVED_DEV_STATE" != absent && "$OBSERVED_DEV_STATE" != running ]]; then
         require_resume_port_available || return 1
     fi
@@ -87,7 +87,7 @@ bring_up_sandbox() {
         validate_dev_image || return 1
         # Classify launch inputs before the wrapper build. Mount construction
         # repeats this to catch subsequent path replacement.
-        finalize_project_path_policy mounted readonly-validated || return 1
+        finalize_project_path_policy mounted || return 1
         build_jailbox_image || return 1
     elif [[ "$FORWARD_RECOVERY" = true ]]; then
         prepare_forwarding || return 1
@@ -131,7 +131,7 @@ bring_up_sandbox() {
             if [[ -n "$setup_frame" ]]; then
                 # A new SSH key is generated for this launch before the home
                 # exists. Its public half supplies a fresh, non-secret ID.
-                setup_generation=$(config_digest_hash < "$KEY_FILE.pub") || return 1
+                setup_generation=$(core_tool setup-generation "$KEY_FILE.pub") || return 1
                 is_config_digest_value "$setup_generation" || die 'could not derive home setup generation'
                 prepare_setup_provider || return 1
                 if [[ -n "$LAUNCH_SETUP_PROVIDER" ]]; then
@@ -211,9 +211,8 @@ launch_input_digest() {
 }
 
 stage_home_setup() {
-    local path
-    path=$(resolve_setup_script_path "$HOME_SETUP_SCRIPT" HOME_SETUP_SCRIPT initialize "${HIDDEN_PATHS[@]}") || return 1
-    cp -- "$PROJECT_DIR/$path" "$SSHD_RUNTIME_DIR/home-setup" || return 1
+    project_config setup-check || return 1
+    cp -- "$PROJECT_DIR/$HOME_SETUP_SCRIPT" "$SSHD_RUNTIME_DIR/home-setup" || return 1
     chmod 500 "$SSHD_RUNTIME_DIR/home-setup"
 }
 
@@ -223,7 +222,7 @@ prepare_setup_provider() {
     # write to the project. Its project-local dependencies still need review.
     LAUNCH_SETUP_PROVIDER=$(umask 077; mktemp "$SSH_DIR/.setup-provider.XXXXXXXX") || return 1
     cat -- "$PROJECT_DIR/$SETUP_INPUT_SCRIPT" > "$LAUNCH_SETUP_PROVIDER" || return 1
-    require_script_shebang "$LAUNCH_SETUP_PROVIDER" SETUP_INPUT_SCRIPT || return 1
+    core_tool setup-interpreter "$LAUNCH_SETUP_PROVIDER" SETUP_INPUT_SCRIPT || return 1
     chmod 700 "$LAUNCH_SETUP_PROVIDER"
 }
 

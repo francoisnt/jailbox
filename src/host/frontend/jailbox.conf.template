@@ -56,7 +56,7 @@ HOME_SETUP_SCRIPT=
 # Optional executable HOST script for HOME_SETUP_SCRIPT stdin. Review before selecting.
 SETUP_INPUT_SCRIPT=
 
-# Home is ephemeral with a setup script and persistent otherwise. Uncomment to override.
+# Stop keeps the home, even with setup. Set true to delete a new home on stop.
 # EPHEMERAL_HOME=false
 
 # Advanced Git and host access

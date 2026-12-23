@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
+	"github.com/francoisnt/jailbox/host/core/internal/configuration"
 	"github.com/francoisnt/jailbox/host/core/internal/forwarding"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	hostpathpolicy "github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
@@ -18,7 +19,6 @@ import (
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
-	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 func main() {
@@ -87,12 +87,8 @@ func main() {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 		err = readiness.Run(ctx, args[0], args[2:], os.Stdout, os.Stderr)
 		cancel()
-	case "path-policy":
-		if len(args) != 3 || (args[2] != "true" && args[2] != "false") {
-			err = errors.New("invalid path policy arguments")
-		} else {
-			err = pathpolicy.WriteResolvedPolicy(os.Stdin, os.Stdout, args[2] == "true")
-		}
+	case "project-identity", "project-boundary", "config-load", "config-readonly", "config-policy", "config-digest", "build-inputs", "setup-check", "setup-interpreter", "setup-generation":
+		err = configuration.Run(args[0], args[1], args[2:], os.Stdout)
 	case "path-policy-file":
 		if len(args) != 8 {
 			err = errors.New("invalid path-policy-file arguments")

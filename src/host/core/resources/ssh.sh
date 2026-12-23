@@ -1,3 +1,23 @@
+project_path_type() {
+    local path
+
+    path="$1"
+    if [ -f "$path" ]; then
+        printf 'file\n'
+    elif [ -d "$path" ]; then
+        printf 'directory\n'
+    else
+        printf 'special\n'
+    fi
+}
+
+contains_control_character() {
+    local value LC_ALL=C
+
+    value="$1"
+    [[ "$value" =~ [$'\x01'-$'\x1f'$'\x7f'] ]]
+}
+
 # SSH key/config generation and readiness waiting.
 
 SSH_DIR=""

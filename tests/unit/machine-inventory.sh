@@ -44,17 +44,14 @@ for command in config-schema status; do
     grep -Eq "^  $command +" "$tmp/help" || fail "missing help: $command"
 done
 
-# Newly declared members flow through the real dispatcher, with every required
-# per-key mapping supplied. No renderer list is updated.
+# Newly declared members flow through the real dispatcher, without changing the schema renderer.
 cat >> "$tmp/source/public-api.sh" <<'API'
 CONFIG_SCALAR_KEYS+=(SAMPLE_SCALAR)
 CONFIG_ARRAY_KEYS+=(SAMPLE_ARRAY)
 CONFIG_DEFAULTS+=('SAMPLE_SCALAR=' 'SAMPLE_ARRAY=')
 API
-printf '\nDIGEST_ARRAY_MODES[SAMPLE_ARRAY]=ordered\n' >> "$tmp/source/host/core/configuration/digest.sh"
 extended=${schema/$'EGRESS_ALLOW\tarray'/$'SAMPLE_SCALAR\tscalar\nEGRESS_ALLOW\tarray'}
 success "$extended"$'\nSAMPLE_ARRAY\tarray' cli config-schema
-cp "$ROOT/src/host/core/configuration/digest.sh" "$tmp/source/host/core/configuration/digest.sh"
 for declaration in \
     'CONFIG_ARRAY_KEYS+=(DEV_IMAGE)' \
     'CONFIG_SCALAR_KEYS+=(DEV_IMAGE)' \
@@ -69,17 +66,15 @@ cp "$ROOT/src/public-api.sh" "$tmp/source/public-api.sh"
 
 # Derive expected names using the existing identity contract, then assert that
 # the stub sees precisely these resources, never images, labels, or SSH state.
-# shellcheck source=src/host/core/project/hash.sh
-source "$ROOT/src/host/core/project/hash.sh"
 export TEST_PREFIX
-TEST_PREFIX=$(jailbox_resource_prefix_for_path "$(pwd -P)")
+TEST_PREFIX=$(python3 -I -B "$ROOT/tests/lib/project_identity.py" "$(pwd -P)")
 export TEST_CALLS="$tmp/calls" TEST_PRESENT='' TEST_RUNNING=false TEST_FAULT='' TEST_PARTIAL=''
 cp "$ROOT/tests/fixtures/inventory-podman.sh" "$tmp/bin/podman"
 chmod 755 "$tmp/bin/podman"
-failure cli status # Missing hash utility must not reach Podman.
+failure cli status # Missing identity helper must not reach Podman.
 [[ ! -e "$TEST_CALLS" ]] || fail 'engine called after identity failure'
-if command -v sha256sum >/dev/null; then hash_tool=sha256sum; else hash_tool=shasum; fi
-ln -s "$(command -v "$hash_tool")" "$tmp/bin/$hash_tool"
+mkdir "$tmp/source/libexec"
+ln -s "$ROOT/src/libexec/jailbox-core" "$tmp/source/libexec/jailbox-core"
 
 resources=("$TEST_PREFIX" "$TEST_PREFIX-proxy" "$TEST_PREFIX-net" \
     "$TEST_PREFIX-net-internal" "$TEST_PREFIX-net-external" "$TEST_PREFIX-home")
@@ -145,22 +140,20 @@ TEST_RUNNING=true
 
 # Identity producers may fail after writing plausible bytes. No engine call
 # or success record may follow, even when invoked through a conditional.
-for tool in "$hash_tool" tr; do
-    mv "$tmp/bin/$tool" "$tmp/bin/$tool.real"
-    cat > "$tmp/bin/$tool" <<'STUB'
+rm "$tmp/source/libexec/jailbox-core"
+cat > "$tmp/source/libexec/jailbox-core" <<'STUB'
 #!/usr/bin/env bash
 printf '%s' "$TEST_PARTIAL"
 exit 42
 STUB
-    chmod 755 "$tmp/bin/$tool"
-    for TEST_PARTIAL in '' '123456789abc plausible'; do
-        : > "$TEST_CALLS"
-        failure cli status
-        [[ ! -s "$TEST_CALLS" ]] || fail 'engine called after failed identity producer'
-    done
-    rm "$tmp/bin/$tool"
-    mv "$tmp/bin/$tool.real" "$tmp/bin/$tool"
+chmod 755 "$tmp/source/libexec/jailbox-core"
+for TEST_PARTIAL in '' "${TEST_PREFIX##*-}"$'\t'"$TEST_PREFIX"; do
+    : > "$TEST_CALLS"
+    failure cli status
+    [[ ! -s "$TEST_CALLS" ]] || fail 'engine called after failed identity producer'
 done
+rm "$tmp/source/libexec/jailbox-core"
+ln -s "$ROOT/src/libexec/jailbox-core" "$tmp/source/libexec/jailbox-core"
 
 # Physical cwd identity is shared by symlink invocation. The default config
 # file does not affect inventory.

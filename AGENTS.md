@@ -120,8 +120,9 @@ maintenance tooling in `scripts/`, and test code in `tests/`.
 Frontend implementation lives in `src/host/frontend/`, machine implementation in
 `src/host/core/`. Core command handlers and operation orchestration live in
 `commands/`, resource detection and explicit operations in `resources/`,
-environment/digest/version support in `configuration/`, identity and path rules
-in `project/`, and cross-resource validation in `checks/`. Core module loading
+version lookup and Bash adapters in `configuration/`, machine configuration,
+resource naming, path validation and digest calculation in
+`internal/configuration/`, and cross-resource validation in `checks/`. Core module loading
 belongs to `entry.sh`; resource modules do not call public command handlers.
 Shared detectors preserve command-specific inspection scope: status is inventory,
 not attachment readiness, and recovery does not require valid launch policy.
@@ -239,7 +240,7 @@ remain relative to the executable. Keep both layouts covered by tests.
   Include extracted programs in the applicable lint, syntax, packaging, and
   runtime checks, preserving stdin, exit status, cleanup, and cache behavior.
 - Declare mutable host state in the module that owns its lifecycle. Keep shared
-  project/resource identity in `src/host/core/project/identity.sh`, image state in
+  project ID calculation in `src/internal/hostinputs/`, image state in
   `src/host/core/resources/images.sh`, SSH state in `src/host/core/resources/ssh.sh`, editor state in
   `src/host/frontend/cmd/jailbox/editor.go`, network state in `src/host/core/resources/network.sh`, and mount/runtime state
   in `src/host/core/resources/container.sh`. Launch attempts and rollback inventory

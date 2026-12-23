@@ -23,8 +23,8 @@ choose an image, configure access, and troubleshoot your session.
   `-m`, and `--relative-to`, and `sort -z`. Installation, launch, validation,
   and attachment check these capabilities and refuse with setup instructions
   if they are unavailable.
-- `podman`, `ssh`, `ssh-keygen`, and either `sha256sum` or `shasum` (project
-  identity is a SHA-256 hash of the project path). Filtered launches require
+- `podman`, `ssh` and `ssh-keygen`. The installer uses `sha256sum` or `shasum`
+  to verify downloads. Filtered launches require
   an SSH client with `SetEnv` support (OpenSSH 7.8+).
 - Git 2.34 or newer on the host when using the default [Git relay](#use-git-in-the-sandbox).
 - VS Code or VSCodium with the **Remote - SSH** extension (for the editor
@@ -143,10 +143,20 @@ packages in the Containerfile. Make the script executable and give it a
 shebang. It runs as the sandbox user from the project root after readiness
 checks pass and before the editor opens, using the sandbox's network policy.
 
-An omitted `EPHEMERAL_HOME` defaults to `true` with a setup script and `false`
-otherwise. An explicit `true` or `false` takes precedence. To keep an existing
-persistent or legacy home, set `EPHEMERAL_HOME=false`. Keeping it skips
-new-home setup even if you add or edit a script.
+`EPHEMERAL_HOME` defaults to `false` with or without setup. Jailbox skips
+both scripts on a retained home, even if you add or edit them.
+
+**Before stopping a sandbox with a disposable home**, copy needed files to
+the host. Changing the setting now will not save that home. For example,
+from the host project directory, choose a new destination filename and run
+the following command while the sandbox is running. Include the same
+`--config` selection you launched with.
+
+```bash
+jailbox exec -- cat /home/jailbox/notes.txt > "$HOME/saved-notes.txt"
+```
+
+Check the saved copy before running `jailbox stop`.
 
 To run setup on a fresh home, save needed home files first. For an ephemeral
 home, use `jailbox stop`, which deletes it. For a persistent home or a corrupt
@@ -564,7 +574,7 @@ external config directly rather than a symlinked spelling.
 | `MEMORY_LIMIT` | `4g` | Development container memory limit (Podman `--memory` value) |
 | `CPU_LIMIT` | `2` | Development container CPU limit (Podman `--cpus` value) |
 | `PIDS_LIMIT` | `256` | Development container process/thread limit (Podman `--pids-limit` value) |
-| `EPHEMERAL_HOME` | `true` with setup, otherwise `false` | Exact lowercase `true` or `false`. `true` deletes the home on stop. Empty or other values are invalid. |
+| `EPHEMERAL_HOME` | `false` | Exact lowercase `true` or `false`. `true` deletes the home on stop. Empty or other values are invalid. |
 | `HOME_SETUP_SCRIPT` | — | Executable project-relative script run in a newly created sandbox home |
 | `SETUP_INPUT_SCRIPT` | — | Executable project-relative host script whose stdout supplies setup input |
 | `GIT_RELAY` | `hold` | `hold`, `direct` or `off`; how sandbox Git reaches host remotes. See [Git in the sandbox](#use-git-in-the-sandbox) |

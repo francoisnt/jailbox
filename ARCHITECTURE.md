@@ -107,11 +107,14 @@ orchestrator is planned, so the machine interface has a concrete consumer.
 Core is organized by command and resource. `commands/` owns public handlers,
 sequencing, and rollback; `resources/` owns detailed observations and explicit
 operations for containers, networks, homes, SSH, images, and runtime files.
-`configuration/` owns environment loading, fingerprints, and shared version
-lookup; `project/` owns identity and host-path rules; `checks/` coordinates
-compatibility and attachment validation. `entry.sh` loads the modules and
-initializes defaults. Loading a definition does not validate a version stamp or
-inspect the engine. The schema path loads only its handler.
+The Go package `internal/configuration/` reads the environment, derives
+resource names, validates project paths and computes the compatibility digest.
+It uses the same generated keys and defaults as the frontend
+(`src/internal/configapi/`) and calls the shared path resolver directly.
+`configuration/` connects the Bash commands to the Go helper and reads the
+version stamp. `checks/` coordinates compatibility and attachment validation.
+`entry.sh` loads the modules. The schema command reads the public declarations
+without loading the runtime or inspecting the engine.
 
 Resource operations report attempted creations through `record_launch_resource_attempt` and
 `record_launch_host_path_attempt`, the update interface owned by command orchestration.
@@ -165,7 +168,7 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Development container | Runs the unprivileged SSH daemon and development processes | Reused or resumed until explicitly removed |
 | Proxy container | Filters HTTP(S) requests in egress mode | Needed only for filtered networking |
 | Plain network, or internal and external networks | Connect the selected topology | Project-scoped; cleanup considers all three names |
-| Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Ephemeral by default with a setup script; stored retention policy decides removal on `stop` |
+| Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Persistent by default even with setup. Only a recorded `true` for `jailbox.ephemeral-home` triggers removal on `stop` |
 | Project bind mount | Exposes the sandbox clone at `/home/jailbox/project`, or the host project when relay is inactive | Writes affect the mounted working tree |
 | Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
 | Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories retain the last branch snapshot after `stop`. Approval records persist until `--clean`. |
@@ -263,8 +266,10 @@ existing container automatically rebuild. `stop` followed by a fresh launch
 creates a new generation. Building may use caches and does not guarantee
 registry freshness or reproducible bytes.
 
-Allowlist members form a set: ordering and repetition do not change its meaning.
-Read-only paths are ordered because mount precedence can matter. Proxy rendering
+The digest treats egress hosts and Git relay permissions as sets. It preserves
+the order and repetitions of all configured path lists, including protection
+anchors and review-required paths. Core resolves nested path precedence
+separately. Proxy rendering
 and reuse comparison sort and deduplicate hosts in bytewise order, matching the
 digest's set semantics. The frontend adds editor bootstrap hosts to the explicit
 policy supplied to both the digest and filter.
@@ -621,8 +626,7 @@ run relevant cases under both `0022` and `0002` umasks.
 - [Container security/image tests](tests/integration/wrapper-images.sh),
   [headless workflow](tests/e2e/headless.sh), and
   [real editor workflow](tests/e2e/editor-smoke.sh).
-- [Digest tests](tests/unit/config-digest.sh),
-  [environment parsing](tests/unit/environment-config.sh),
+- [Machine configuration, digest and project path tests](src/host/core/internal/configuration/),
   [file parsing](src/host/frontend/cmd/jailbox/policy_test.go), and
   [settings publication](src/host/frontend/cmd/jailbox/editor_test.go).
 

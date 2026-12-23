@@ -33,8 +33,8 @@ new_project() {
     FAKE_PODMAN_STATE="$PROJECT/.podman-state"
     mkdir -p "$FAKE_PODMAN_STATE"
     export FAKE_PODMAN_STATE
-    PREFIX=$(source "$JAILBOX_DIR/src/host/core/project/hash.sh" && jailbox_resource_prefix_for_path "$PROJECT")
-    STATE_DIR="$FIXTURE/xdg-state/jailbox/projects/$(source "$JAILBOX_DIR/src/host/core/project/hash.sh" && jailbox_project_hash_for_path "$PROJECT")"
+    PREFIX=$(python3 -I -B "$JAILBOX_DIR/tests/lib/project_identity.py" "$PROJECT")
+    STATE_DIR="$FIXTURE/xdg-state/jailbox/projects/${PREFIX##*-}"
 }
 
 # Declare a resource in the fake Podman state: kind, name, optional label
@@ -215,7 +215,7 @@ test_stop_requires_podman_only() {
     restricted="$FIXTURE/restricted-bin"
     mkdir -p "$restricted"
     cp "$FIXTURE/bin/podman" "$restricted/podman"
-    for tool in bash sh dirname basename tr cut sed awk grep cat id mktemp rm find sha256sum shasum; do
+    for tool in bash sh dirname basename tr cut sed awk grep cat id mktemp rm find; do
         resolved=$(command -v "$tool" 2>/dev/null) || continue
         ln -sf "$resolved" "$restricted/$tool"
     done
@@ -437,7 +437,7 @@ test_launch_reports_missing_podman_first() {
     # a system directory to PATH is not safe here: Podman commonly lives
     # beside sed and the test would accidentally expose the command it is
     # meant to exclude.
-    for tool in bash dirname basename tr cut sed sha256sum shasum; do
+    for tool in bash dirname basename tr cut sed; do
         resolved=$(command -v "$tool" 2>/dev/null) || continue
         ln -sf "$resolved" "$restricted/$tool"
     done
@@ -463,14 +463,14 @@ test_cksum_is_required_only_by_launch() {
     restricted="$FIXTURE/no-cksum-bin"
     mkdir -p "$restricted"
     cp "$FIXTURE/bin/podman" "$restricted/podman"
-    for tool in bash sh dirname basename tr cut sed awk grep cat id mktemp rm find sha256sum realpath ssh ssh-keygen; do
+    for tool in bash sh dirname basename tr cut sed awk grep cat id mktemp rm find realpath ssh ssh-keygen; do
         resolved=$(command -v "$tool" 2>/dev/null) || continue
         ln -sf "$resolved" "$restricted/$tool"
     done
-    if [ ! -e "$restricted/cksum" ] && [ -e "$restricted/sha256sum" ]; then
-        pass "restricted PATH has sha256sum but no cksum"
+    if [ ! -e "$restricted/cksum" ] && [ ! -e "$restricted/sha256sum" ] && [ ! -e "$restricted/shasum" ]; then
+        pass "restricted PATH has no external hash or checksum tools"
     else
-        fail "restricted PATH has sha256sum but no cksum"
+        fail "restricted PATH has no external hash or checksum tools"
     fi
 
     new_project
@@ -588,59 +588,24 @@ test_up_ignores_editor_environment_override() {
     esac
 }
 
-# Populate a PATH directory with podman and the named tools only, so a run
-# through it proves exactly which dependencies the command still has.
-make_restricted_bin() {
-    local dir tool resolved
-
-    dir="$FIXTURE/$1"
-    shift
-    rm -rf "$dir"
-    mkdir -p "$dir"
-    cp "$FIXTURE/bin/podman" "$dir/podman"
-    for tool in "$@"; do
-        resolved=$(command -v "$tool" 2>/dev/null) || continue
-        ln -sf "$resolved" "$dir/$tool"
-    done
-    printf '%s\n' "$dir"
-}
-
-# Identity is derived before general preflight, so every command that needs a
-# derived name must report the missing hash tool by itself — naming both
-# supported alternatives — and must mutate nothing on the way there.
-test_identity_requires_a_sha256_tool() {
-    local project restricted output command
-
-    restricted=$(make_restricted_bin no-hash-bin \
-        bash sh dirname basename tr cut sed awk grep cat id mktemp rm find \
-        realpath sort ssh ssh-keygen cksum)
-    if [ ! -e "$restricted/sha256sum" ] && [ ! -e "$restricted/shasum" ]; then
-        pass "restricted PATH has neither sha256sum nor shasum"
-    else
-        fail "restricted PATH has neither sha256sum nor shasum"
-    fi
-
+# A missing helper cannot yield a usable project identity.
+test_identity_requires_helper() {
+    local runtime="$FIXTURE/incomplete" output command
+    mkdir "$runtime"
+    cp "$JAILBOX_DIR/src/"{jailcore,public-api.sh} "$runtime/"
+    ln -s "$JAILBOX_DIR/src/host" "$runtime/host"
     for command in stop reset --clean status connection-info ssh-config up; do
         new_project
-        project="$PROJECT"
         declare_resource container "$PREFIX"
         mkdir -p "$STATE_DIR"
         printf 'key\n' > "$STATE_DIR/key"
-
-        output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-            "$JAILBOX_DIR/src/jailcore" $command) 2>&1 || true)
-        case "$output" in
-            *"sha256sum or shasum"*)
-                pass "${command:-launch} names both SHA-256 alternatives when neither is installed"
-                ;;
-            *)
-                fail "${command:-launch} names both SHA-256 alternatives when neither is installed (got: $output)"
-                ;;
-        esac
-        if resource_present container "$PREFIX" && [ -z "$(actions)" ] && [ -f "$STATE_DIR/key" ]; then
-            pass "${command:-launch} touches no resource without a SHA-256 tool"
+        if output=$( (cd "$PROJECT" && PATH="$FIXTURE/bin:$PATH" XDG_STATE_HOME="$FIXTURE/xdg-state" \
+            "$runtime/jailcore" "$command") 2>&1) ||
+            [[ $output != *"helper is missing"* || -n $(actions) || ! -f "$STATE_DIR/key" ]] ||
+            ! resource_present container "$PREFIX"; then
+            fail "$command must refuse without the core helper (got: $output)"
         else
-            fail "${command:-launch} touches no resource without a SHA-256 tool (actions: $(actions))"
+            pass "$command touches no resource without the core helper"
         fi
     done
 }
@@ -676,32 +641,6 @@ test_identity_is_stable_across_path_spellings() {
         fi
     done
     rm -f "$link"
-}
-
-# Both supported tools compute the same SHA-256, so a host with either one
-# reaches the same project resources.
-test_both_sha256_tools_produce_the_same_identity() {
-    local project restricted output tool
-    local -a common=(bash sh dirname basename tr cut sed awk grep cat id mktemp rm find)
-
-    for tool in sha256sum shasum; do
-        if ! command -v "$tool" >/dev/null 2>&1; then
-            echo "  ⏭️  $tool is not installed; skipping its identity vector"
-            continue
-        fi
-        restricted=$(make_restricted_bin "only-$tool" "${common[@]}" "$tool")
-        new_project
-        project="$PROJECT"
-        declare_resource container "$PREFIX"
-
-        output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-            "$JAILBOX_DIR/src/jailcore" stop) 2>&1 || true)
-        if ! resource_present container "$PREFIX"; then
-            pass "$tool alone derives the shared project identity"
-        else
-            fail "$tool alone derives the shared project identity (got: $output)"
-        fi
-    done
 }
 
 test_launch_runs_without_replace() {
@@ -1062,9 +1001,8 @@ test_stop_requires_podman_only
 test_clean_removes_every_derived_target
 test_clean_removes_foreign_targets_of_any_type
 test_clean_leaves_undeclared_names_alone
-test_identity_requires_a_sha256_tool
+test_identity_requires_helper
 test_identity_is_stable_across_path_spellings
-test_both_sha256_tools_produce_the_same_identity
 test_launch_rejects_legacy_containers
 test_configuration_precedes_convergence
 test_launch_reports_missing_podman_first

@@ -84,6 +84,7 @@ for path in setup provider; do
     write_scripts
 done
 
+export JAILBOX_CONFIG_EPHEMERAL_HOME=true
 CONVERGENCE_SESSION_RESULT=hardening expect_exit 1 'live process hardening' up
 [[ ! -e "$FIXTURE/calls" && ! -e "$volume" ]]
 assert_private_cleanup
@@ -147,29 +148,68 @@ fi
 launch stop
 [[ ! -e "$record" ]]
 
-# File-driven launch composes the same paths, preserves omission, and
-# allows explicit policy to take precedence.
+# Machine reuse checks the digest composed by the frontend. Compare both
+# reports to the volume's stored retention with and without setup.
+unset JAILBOX_CONFIG_EPHEMERAL_HOME JAILBOX_CONFIG_HOME_SETUP_SCRIPT
+export JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf
 printf 'yes\n' > "$FIXTURE/consent"
-for retention in omitted true false; do
-    printf 'DEV_IMAGE=localhost/convergence\nHOME_SETUP_SCRIPT=setup\nSETUP_INPUT_SCRIPT=provider\n' > "$SETUP_TEST_PROJECT/jailbox.conf"
-    if [[ "$retention" != omitted ]]; then
-        printf 'EPHEMERAL_HOME=%s\n' "$retention" >> "$SETUP_TEST_PROJECT/jailbox.conf"
+for setup in false true; do
+    if [[ "$setup" = true ]]; then
+        export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=provider
     fi
-    : > "$CONVERGENCE_LOG"
-    (unset JAILBOX_CONFIG_DEV_IMAGE JAILBOX_CONFIG_HOME_SETUP_SCRIPT; frontend --no-editor < "$FIXTURE/consent")
-    : > "$FIXTURE/consent"
-    for path in setup provider; do
-        grep -Fq "/home/jailbox/project/$path:Z,ro,rprivate" "$CONVERGENCE_LOG"
+    for retention in true omitted false; do
+        config="$SETUP_TEST_PROJECT/jailbox.conf"
+        printf 'DEV_IMAGE=localhost/convergence\n' > "$config"
+        if [[ "$setup" = true ]]; then
+            printf 'HOME_SETUP_SCRIPT=setup\nSETUP_INPUT_SCRIPT=provider\n' >> "$config"
+        fi
+        unset JAILBOX_CONFIG_EPHEMERAL_HOME
+        if [[ "$retention" != omitted ]]; then
+            printf 'EPHEMERAL_HOME=%s\n' "$retention" >> "$config"
+            export JAILBOX_CONFIG_EPHEMERAL_HOME="$retention"
+        fi
+        : > "$CONVERGENCE_LOG"
+        frontend --no-editor < "$FIXTURE/consent" > "$FIXTURE/summary"
+        if [[ "$setup" = true ]]; then
+            : > "$FIXTURE/consent"
+            for path in setup provider; do
+                grep -Fq "/home/jailbox/project/$path:Z,ro,rprivate" "$CONVERGENCE_LOG"
+            done
+        fi
+        expected=false
+        if [[ "$retention" = true ]]; then
+            expected=true
+            grep -Fxq 'Home is ephemeral and deleted on stop.' "$FIXTURE/summary"
+        else
+            grep -Fxq 'Home is persistent and kept on stop.' "$FIXTURE/summary"
+        fi
+        [[ $(cat "$volume") = "$expected" ]]
+        expect_success
+        launch connection-info > "$FIXTURE/connection"
+        tr '\0' '\n' < "$FIXTURE/connection" | grep -Fxq "ephemeral_home"$'\t'"$expected"
+        digest=$(cat "$CONVERGENCE_ENGINE/container.$PREFIX")
+        case "$retention" in
+            true) ephemeral_digest=$digest ;;
+            omitted) persistent_digest=$digest; [[ "$digest" != "$ephemeral_digest" ]] ;;
+            false) [[ "$digest" = "$persistent_digest" ]] ;;
+        esac
+        launch stop
+        if [[ "$expected" = true ]]; then [[ ! -e "$volume" ]]; else [[ -f "$volume" ]]; fi
     done
-    expected=true
-    [[ "$retention" != false ]] || expected=false
-    [[ $(cat "$volume") = "$expected" ]]
-    launch stop
+    if [[ "$setup" = false ]]; then
+        # Adding setup to a retained plain home runs neither script.
+        before=$(cat "$FIXTURE/calls")
+        unset JAILBOX_CONFIG_EPHEMERAL_HOME
+        JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=provider expect_success
+        [[ $(cat "$FIXTURE/calls") = "$before" && ! -e "$record" ]]
+        launch reset
+    fi
 done
+unset JAILBOX_CONFIG_EPHEMERAL_HOME JAILBOX_CONFIG_PROTECTION_ANCHORS_0 JAILBOX_CONFIG_SETUP_INPUT_SCRIPT
 [[ -f "$volume" && -f "$record" ]]
 before=$(cat "$FIXTURE/calls")
-expect_exit 1 'Set EPHEMERAL_HOME=false' up
-JAILBOX_CONFIG_EPHEMERAL_HOME=false expect_success
+JAILBOX_CONFIG_EPHEMERAL_HOME=true expect_exit 1 'Set EPHEMERAL_HOME=false' up
+expect_success
 [[ $(cat "$FIXTURE/calls") = "$before" ]]
 grant="$XDG_STATE_HOME/jailbox/permissions/$HASH-setup"
 cp "$grant" "$FIXTURE/grant"

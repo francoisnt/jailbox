@@ -1,17 +1,9 @@
 #!/bin/bash
 set -euo pipefail
-# shellcheck source=src/host/core/project/hash.sh
-source "$GENERATION_REPO/src/host/core/project/hash.sh"
 # shellcheck source=src/host/core/configuration/version.sh
 source "$GENERATION_REPO/src/host/core/configuration/version.sh"
 # shellcheck source=src/host/core/checks/host.sh
 source "$GENERATION_REPO/src/host/core/checks/host.sh"
-# shellcheck source=src/host/core/project/paths.sh
-source "$GENERATION_REPO/src/host/core/project/paths.sh"
-# shellcheck source=src/host/core/configuration/load.sh
-source "$GENERATION_REPO/src/host/core/configuration/load.sh"
-# shellcheck source=src/host/core/project/identity.sh
-source "$GENERATION_REPO/src/host/core/project/identity.sh"
 # shellcheck source=src/host/core/resources/ssh.sh
 source "$GENERATION_REPO/src/host/core/resources/ssh.sh"
 # shellcheck source=src/host/core/resources/git-relay.sh

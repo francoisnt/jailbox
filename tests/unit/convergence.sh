@@ -397,7 +397,7 @@ echo 'PASS: new-container readiness errors report convergence failure; missing b
 # Model a compatible container that was created with the old path-derived
 # port. Its mapping and SSH files take precedence over a stale preference.
 port_record="${GENERATION%/*}/ssh-port"
-legacy_offset=$(jailbox_project_hash_port_offset "$HASH")
+legacy_offset=$((16#${HASH:0:8} % 16383))
 legacy_port=$((49152 + legacy_offset))
 CONVERGENCE_PORT="$legacy_port" expect_success
 [[ $(cat "$port_record") = "$legacy_port" ]]

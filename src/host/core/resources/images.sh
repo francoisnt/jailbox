@@ -57,16 +57,16 @@ podman_probe() {
 
 build_or_select_dev_image() {
     assert_dev_image_state_initialized
-    SELECTED_DEV_CONTAINERFILE=""
-    SELECTED_DEV_CONTAINERFILE_INPUT=""
-    SELECTED_DEV_BUILD_CONTEXT=""
     if [ -n "$DEV_IMAGE" ]; then
+        SELECTED_DEV_CONTAINERFILE=""
+        SELECTED_DEV_CONTAINERFILE_INPUT=""
+        SELECTED_DEV_BUILD_CONTEXT=""
         echo "📦 Using dev image: $DEV_IMAGE"
         PROJECT_DEV_IMAGE="$DEV_IMAGE"
         return 0
     fi
 
-    validate_local_build_inputs || return $?
+    validate_local_build_inputs "${CONFIG_DIGEST:+$SELECTED_DEV_CONTAINERFILE}" || return $?
     local display_path
     local -a BUILD_CMD=(podman build -t "$PROJECT_DEV_IMAGE" -f "$SELECTED_DEV_CONTAINERFILE")
     [ -n "$DEV_TARGET_STAGE" ] && BUILD_CMD+=(--target "$DEV_TARGET_STAGE")
@@ -80,68 +80,19 @@ build_or_select_dev_image() {
 # Shared local-only launch checks. DEV_IMAGE makes file/context inputs unused.
 validate_local_build_inputs() {
     [ -z "$DEV_IMAGE" ] || return 0
-    select_dev_containerfile_for_launch || return $?
-
-    local build_context_input context_status
-    if [ -n "$DEV_BUILD_CONTEXT" ]; then
-        case "$DEV_BUILD_CONTEXT" in
-            /*) build_context_input="$DEV_BUILD_CONTEXT" ;;
-            *) build_context_input="$PROJECT_DIR/$DEV_BUILD_CONTEXT" ;;
-        esac
-    else
-        build_context_input="$PROJECT_DIR"
+    local inputs expected=${1:-}
+    local -a fields
+    inputs=$(project_config build-inputs) || return 1
+    mapfile -t fields <<< "$inputs"
+    [[ ${#fields[@]} = 3 && -n "${fields[0]}" && -n "${fields[1]}" && -n "${fields[2]}" ]] || die 'incomplete build inputs'
+    # Recheck discovery and the build context without replacing the path
+    # used to label resources if another candidate has taken precedence.
+    if [[ -n "$expected" && "${fields[1]}" != "$expected" ]]; then
+        die 'Containerfile selection changed during launch. Check the project build files and launch again.'
     fi
-    context_status=0
-    SELECTED_DEV_BUILD_CONTEXT=$(classify_trusted_directory "$build_context_input" "build context") || context_status=$?
-    [ "$context_status" -eq 0 ] || return "$context_status"
-}
-
-# Run the trusted selector for a launch, turning a vanished or unusable
-# selection into launch's specific missing-input diagnostic. The digest shares
-# this entry point so both reach the same Containerfile by the same order.
-select_dev_containerfile_for_launch() {
-    local status
-
-    status=0
-    discover_dev_containerfile || status=$?
-    case "$status" in
-        0) return 0 ;;
-        1) die "no Containerfile found. Configure DEV_IMAGE or DEV_CONTAINERFILE, or add a Containerfile to the project root." ;;
-        2) die "configured Containerfile does not exist: $DEV_CONTAINERFILE" ;;
-        *) return "$status" ;;
-    esac
-}
-
-discover_dev_containerfile() {
-    local candidate classified
-
-    if [ -n "$DEV_CONTAINERFILE" ]; then
-        case "$DEV_CONTAINERFILE" in
-            /*) candidate="$DEV_CONTAINERFILE" ;;
-            *) candidate="$PROJECT_DIR/$DEV_CONTAINERFILE" ;;
-        esac
-        [ -e "$candidate" ] || [ -L "$candidate" ] || return 2
-        SELECTED_DEV_CONTAINERFILE_INPUT="$candidate"
-        classified=$(classify_trusted_file "$candidate" "Containerfile") || return 3
-        SELECTED_DEV_CONTAINERFILE="${classified%%$'\t'*}"
-        return 0
-    fi
-
-    for candidate in \
-        "$PROJECT_DIR/Containerfile" \
-        "$PROJECT_DIR/Dockerfile" \
-        "$PROJECT_DIR/.devcontainer/Containerfile" \
-        "$PROJECT_DIR/.devcontainer/Dockerfile"
-    do
-        if [ -f "$candidate" ] || [ -L "$candidate" ]; then
-            SELECTED_DEV_CONTAINERFILE_INPUT="$candidate"
-            classified=$(classify_trusted_file "$candidate" "Containerfile") || return 3
-            SELECTED_DEV_CONTAINERFILE="${classified%%$'\t'*}"
-            return 0
-        fi
-    done
-
-    return 1
+    SELECTED_DEV_CONTAINERFILE_INPUT=${fields[0]}
+    SELECTED_DEV_CONTAINERFILE=${fields[1]}
+    SELECTED_DEV_BUILD_CONTEXT=${fields[2]}
 }
 
 validate_dev_image() {

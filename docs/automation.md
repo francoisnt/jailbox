@@ -108,11 +108,11 @@ editor bootstrap hosts.
 
 Set `JAILBOX_CONFIG_HOME_SETUP_SCRIPT` to initialize a newly created home and
 `JAILBOX_CONFIG_SETUP_INPUT_SCRIPT` to supply its stdin. The input script
-requires a home setup script and runs
-on the host with the invoking user's permissions. Omit
-`JAILBOX_CONFIG_EPHEMERAL_HOME` to use ephemeral retention with a setup script
-and persistent retention otherwise. Set it to `false` to keep an existing
-persistent home when selecting a setup script. See the
+requires a home setup script and runs on the host with the invoking user's
+permissions. Both scripts run only for a new home.
+`JAILBOX_CONFIG_EPHEMERAL_HOME` defaults to `false` with or without setup.
+Set it to `true` to delete the new home on stop. An empty value is invalid.
+See the
 [script contract and examples](development.md#reproducible-home-setup).
 
 A trusted machine caller authorizes the supplied host capabilities by
@@ -327,8 +327,8 @@ project. On success it exits zero and prints exactly one word plus newline:
 Images and host SSH/runtime state do not affect this inventory. A persistent,
 legacy unlabeled, or corrupt-label home retained by `stop` yields `stopped`;
 removing an ephemeral home with the other resources yields `absent`, as does
-successful `reset` or `--clean`. Status needs Podman and SHA-256 project identity hashing,
-but no configuration, configuration digest, SSH, or editor. It does not repair
+successful `reset` or `--clean`. Status uses Podman and the bundled core helper to
+identify project resources. It needs no configuration, configuration digest, SSH or editor. It does not repair
 or mutate state, and it does not certify readiness to attach.
 
 Failed identity derivation or required engine inspection exits nonzero, leaves
@@ -380,7 +380,9 @@ but do not probe the availability of allowed websites.
 
 `stop` removes the development and proxy containers and all three project
 networks. A home created with effective `EPHEMERAL_HOME=true` is removed
-after its container. Images and unrelated project runtime
+after its container. Before stopping, use `jailcore exec` with the launch
+environment to [save needed files](development.md#reproducible-home-setup).
+Images and unrelated project runtime
 files are preserved, including the sandbox clone, the last branch snapshot
 and review approvals. SSH-generation material is removed after the development
 container. The next launch creates fresh containers and rotates both client

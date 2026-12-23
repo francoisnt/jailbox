@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
@@ -702,20 +702,6 @@ func TestHostReviewAppliesAfterRegistrationRollback(t *testing.T) {
 	r.expectHostUnchanged()
 }
 
-func TestWorktreeProjectIDMatchesLaunch(t *testing.T) {
-	for _, path := range []string{"/projects/plain", "/projects/with spaces", "/projects/équipe-日本語"} {
-		cmd := exec.CommandContext(t.Context(), "bash", "-p", "-c",
-			`source "$1" && jailbox_project_hash_for_path "$2"`, "jailbox", "../../project/hash.sh", path)
-		launch, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("derive launch project ID for %q: %v: %s", path, err, launch)
-		}
-		if id := worktreeProjectID(path); string(launch) != id+"\n" {
-			t.Errorf("project ID for %q: Go %q, launch %q", path, id, launch)
-		}
-	}
-}
-
 func TestHostReviewRefusesRelayOffWorktree(t *testing.T) {
 	for _, fromLinked := range []bool{true, false} {
 		name := "linked worktree is mounted"
@@ -734,7 +720,7 @@ func TestHostReviewRefusesRelayOffWorktree(t *testing.T) {
 			r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "candidate")
 			p := prepareReviewForTest(t, r, "sandbox-work")
 			ctx := context.Background()
-			projectState := filepath.Join(r.stateHome, "jailbox", "projects", worktreeProjectID(peer))
+			projectState := filepath.Join(r.stateHome, "jailbox", "projects", hostinputs.ProjectID(peer))
 			generation := filepath.Join(projectState, "ssh-generation")
 			if err := os.MkdirAll(generation, 0700); err != nil {
 				t.Fatal(err)

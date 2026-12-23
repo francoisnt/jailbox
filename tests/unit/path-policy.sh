@@ -49,66 +49,10 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
     finalize_project_path_policy
     WRITABLE_PATHS=(a)
     # shellcheck disable=SC2329 # Fail after a prior successful finalization.
-    check_configured_project_path() { printf 'a\n'; return 42; }
+    project_config() { printf 'a\n'; return 42; }
     if finalize_project_path_policy; then fail 'failed preparation accepted'; fi
     reject_unready_consumers
 )
-
-# Rows specify RO, RW, hidden inputs followed by their expected surviving sets.
-# A dash means empty. Expectations are not computed by production helpers.
-while read -r ro rw hidden expected_ro expected_rw expected_hidden; do
-    READONLY_PATHS=(); WRITABLE_PATHS=(); HIDDEN_PATHS=()
-    [[ "$ro" = - ]] || IFS=, read -r -a READONLY_PATHS <<< "$ro"
-    [[ "$rw" = - ]] || IFS=, read -r -a WRITABLE_PATHS <<< "$rw"
-    [[ "$hidden" = - ]] || IFS=, read -r -a HIDDEN_PATHS <<< "$hidden"
-    build_project_mounts 2> "$fixture/diagnostic"
-    [[ ! -s "$fixture/diagnostic" ]] || fail "overlap warned: $ro $rw $hidden"
-    [[ ${EFFECTIVE_READONLY_PATHS[*]:--} = "$expected_ro" &&
-       ${EFFECTIVE_WRITABLE_PATHS[*]:--} = "$expected_rw" &&
-       ${EFFECTIVE_HIDDEN_PATHS[*]:--} = "$expected_hidden" ]] || fail "overlap result: $ro $rw $hidden"
-done <<'CASES'
-a a - - - -
-a a/b - - a/b -
-a/b a - a/b a -
-a - a - - a
-a - a/b a - a/b
-a/b - a - - a
-- a a - - a
-- a a/b - a a/b
-- a/b a - - a
-a a a - - a
-a a/b a/b/c - a/b a/b/c
-a a/b/c a/b - - a/b
-a/b a a/b/c a/b a a/b/c
-a/b/c a a/b - a a/b
-a/b a/b/c a - - a
-a/b/c a/b a - - a
-a a a/b - - a/b
-a/b a a - - a
-a - ab a - ab
-CASES
-
-# Exact duplicates leave configuration/digest identity intact while producing
-# one mount or mask. Check each public path category separately.
-DEV_IMAGE=fixture EPHEMERAL_HOME=false
-for key in READONLY_PATHS WRITABLE_PATHS HIDDEN_PATHS REVIEW_REQUIRED_PATHS PROTECTION_ANCHORS; do
-    READONLY_PATHS=(); WRITABLE_PATHS=(); HIDDEN_PATHS=()
-    set_config_array REVIEW_REQUIRED_PATHS
-    set_config_array PROTECTION_ANCHORS
-    set_config_array "$key" a
-    before=$(config_digest_value launch)
-    set_config_array "$key" a a
-    validate_machine_config
-    repeated=$(config_digest_value launch)
-    [[ "$repeated" != "$before" ]] || fail "$key repetitions absent from digest"
-    build_project_mounts
-    [[ $(config_digest_value launch) = "$repeated" ]] || fail "$key mutated configuration"
-    if [[ "$key" = HIDDEN_PATHS ]]; then
-        [[ -z ${PROJECT_MOUNTS[*]-} && ${HIDDEN_MASK_OPTIONS[1]} = mask=/project/a ]] || fail 'duplicate mask'
-    else
-        [[ ${#PROJECT_MOUNTS[@]} = 2 ]] || fail 'duplicate overlay'
-    fi
-done
 
 # Several alternating exceptions in reverse input order; a same-category
 # ancestor cannot make the inner restriction redundant. Automatic files win.
@@ -150,7 +94,7 @@ done
     READONLY_PATHS=(a); WRITABLE_PATHS=(); HIDDEN_PATHS=()
     SELECTED_DEV_CONTAINERFILE_INPUT=''
     # shellcheck disable=SC2329 # Inject a failed required producer.
-    check_configured_project_path() { printf 'a\n'; return 42; }
+    project_config() { printf 'a\n'; return 42; }
     if build_project_mounts; then fail 'failed validator accepted'; fi
     [[ -z ${PROJECT_MOUNTS[*]-} && -z ${EFFECTIVE_READONLY_PATHS[*]-} &&
        -z ${EFFECTIVE_WRITABLE_PATHS[*]-} && -z ${EFFECTIVE_HIDDEN_PATHS[*]-} ]]
@@ -167,7 +111,7 @@ for malformed in $'root\tinvalid\nmount-root\ttrue' $'root\ttrue\nmount-root\tin
     $'root\ttrue\nmount-root\ttrue\nunknown\tpath' $'root\ttrue\nmount-root\ttrue\nmount-ro\t' $'root\ttrue'; do
     if (
         # shellcheck disable=SC2329 # Inject malformed successful resolver output.
-        core_tool() { printf '%s\n' "$malformed"; }
+        core_tool() { printf 'root\ttrue\nresolved\n%s\n' "$malformed"; }
         finalize_project_path_policy
     ) > "$fixture/output" 2> "$fixture/diagnostic"; then fail 'malformed resolved policy accepted'; fi
     grep -Eq 'invalid resolved path policy|incomplete resolved path policy' "$fixture/diagnostic"
@@ -212,27 +156,3 @@ for protected in .git .git/config; do
         [[ "${EFFECTIVE_READONLY_PATHS[*]}" = "$protected" ]]
     )
 done
-
-# New public arrays require an explicit path-policy decision, just as they
-# require a digest and frontend composition decision.
-(
-    CONFIG_ARRAY_KEYS+=(FUTURE_PATHS)
-    CONFIG_DEFAULTS+=('FUTURE_PATHS=')
-    initialize_public_api_lookups
-    apply_config_defaults
-    EPHEMERAL_HOME=false
-    if (finalize_project_path_policy) > "$fixture/diagnostic" 2>&1; then
-        fail 'missing path-policy mapping accepted'
-    fi
-    grep -Fq "missing mapping 'FUTURE_PATHS'" "$fixture/diagnostic"
-    if (validate_machine_config) > "$fixture/diagnostic" 2>&1; then
-        fail 'missing lexical path-policy mapping accepted'
-    fi
-    grep -Fq "missing mapping 'FUTURE_PATHS'" "$fixture/diagnostic"
-    PROJECT_PATH_POLICY_KINDS[FUTURE_PATHS]=review
-    set_config_array FUTURE_PATHS '../outside'
-    if (validate_machine_config) > "$fixture/diagnostic" 2>&1; then
-        fail 'new mapped path array escaped lexical validation'
-    fi
-    grep -Fq 'invalid FUTURE_PATHS path' "$fixture/diagnostic"
-)

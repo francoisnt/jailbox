@@ -1,0 +1,222 @@
+package configuration
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
+	"golang.org/x/sys/unix"
+)
+
+func physicalTemp(t *testing.T) string {
+	t.Helper()
+	path, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func writeFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIdentity(t *testing.T) {
+	for path, want := range map[string]string{
+		"/!!!":                                   "1f92cc380b48\tjailbox-1f92cc380b48",
+		"/projects/plain":                        "043e05b0713a\tjailbox-plain-043e05b0713a",
+		"/projects/with spaces":                  "372a956dfced\tjailbox-with-spaces-372a956dfced",
+		"/projects/équipe-日本語":                   "087ccf322362\tjailbox-quipe-087ccf322362",
+		"/projects/ABC-__a-01234567890123456789": "c09eecfff23d\tjailbox-abc-a-0123456789012345-c09eecfff23d",
+	} {
+		var out strings.Builder
+		if err := Run("dev", "project-identity", []string{path}, &out); err != nil || out.String() != want+"\n" {
+			t.Errorf("%s: %q %v", path, out.String(), err)
+		}
+	}
+}
+
+func TestBoundary(t *testing.T) {
+	base := physicalTemp(t)
+	project, home := base+"/project", base+"/project-home"
+	for _, dir := range []string{project, home, home + "/child"} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := boundary(project, home, base+"/project-state/missing"); err != nil {
+		t.Fatal(err)
+	}
+	if err := boundary(home+"/child", home, home+"/state"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project+"/missing", base+"/state"); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][3]string{{base, home, "/"}, {project, home, base + "/state/jailbox"}, {project, home, project + "/../project/x"}, {project, base + "/missing", "/"}, {project, "", "/"}, {project, home, "/bad\n"}} {
+		if err := boundary(args[0], args[1], args[2]); err == nil {
+			t.Error(args)
+		}
+	}
+}
+
+var pathKeys = []string{"READONLY_PATHS", "WRITABLE_PATHS", "HIDDEN_PATHS", "PROTECTION_ANCHORS", "REVIEW_REQUIRED_PATHS"}
+
+func TestProjectPaths(t *testing.T) {
+	base := physicalTemp(t)
+	project := base + "/root"
+	if err := os.MkdirAll(project+"/dir", 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, project+"/file", "data")
+	if err := unix.Mkfifo(project+"/fifo", 0600); err != nil {
+		t.Fatal(err)
+	}
+	for link, dest := range map[string]string{base + "/alias": project, project + "/link": "dir", project + "/escape": base, project + "/broken": "missing"} {
+		if err := os.Symlink(dest, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range pathKeys {
+		for _, path := range []string{"", "/tmp", ".", "..", "./dir", "dir/../file", "dir/", "dir//x", "dir:x"} {
+			if _, err := Load([]string{"JAILBOX_CONFIG_" + key + "_0=" + path}); err == nil {
+				t.Error(key, path)
+			}
+		}
+		for _, relay := range []bool{false, true} {
+			for _, path := range []string{"file", "dir", "missing", "dir/missing", "file/missing", "fifo", "link", "link/missing", "escape/root", "broken"} {
+				c := load(t, key+"_0="+path)
+				result, err := c.policy(base+"/alias", "initialize", "", relay)
+				want := path == "file" || path == "dir" || relay && (path == "missing" || path == "dir/missing")
+				if (err == nil) != want || err != nil && result != "" {
+					t.Errorf("%s %s relay=%t: %q %v", key, path, relay, result, err)
+				}
+			}
+		}
+		c := load(t, key+"_0=file", key+"_1=file")
+		before := digest(t, c)
+		result, err := c.policy(project, "initialize", "", false)
+		if err != nil || strings.Count(result, "mount-ro\tfile")+strings.Count(result, "mount-rw\tfile")+strings.Count(result, "mount-hidden\tfile") != 1 || digest(t, c) != before {
+			t.Error(key, result, err)
+		}
+	}
+}
+
+func TestSetup(t *testing.T) {
+	project := physicalTemp(t)
+	c := load(t, "HOME_SETUP_SCRIPT=setup", "SETUP_INPUT_SCRIPT=provider")
+	if _, err := c.policy(project, "mounted", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.policy(project, "bind", "", true); err == nil {
+		t.Fatal("missing host setup")
+	}
+	for _, name := range []string{"setup", "provider"} {
+		path := project + "/" + name
+		writeFile(t, path, "no interpreter")
+		if err := os.Chmod(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.policy(project, "bind", "", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"setup", "provider"} {
+		if _, err := c.policy(project, "initialize", "", true); err == nil || !strings.Contains(err.Error(), "interpreter") {
+			t.Fatal(name, err)
+		}
+		writeFile(t, project+"/"+name, "#!/bin/sh\n")
+	}
+	if _, err := c.policy(project, "initialize", "", true); err != nil {
+		t.Fatal(err)
+	}
+	c.Arrays["HIDDEN_PATHS"] = []string{"provider"}
+	if _, err := c.policy(project, "initialize", "", false); err == nil || !strings.Contains(err.Error(), "conflicts with HIDDEN_PATHS") {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewAndAnchors(t *testing.T) {
+	project := physicalTemp(t)
+	anchor := load(t, "WRITABLE_PATHS_0=other", "PROTECTION_ANCHORS_0=locked")
+	review := load(t, "WRITABLE_PATHS_0=other", "REVIEW_REQUIRED_PATHS_0=locked")
+	if digest(t, anchor) == digest(t, review) {
+		t.Fatal("anchor and review have identical configuration identity")
+	}
+	for _, row := range []struct {
+		config Config
+		want   pathpolicy.PathClass
+	}{
+		{anchor, pathpolicy.ReadOnly}, {review, pathpolicy.Review},
+		{load(t, "PROTECTION_ANCHORS_0=locked", "WRITABLE_PATHS_0=locked/lane"), pathpolicy.Review},
+		{load(t, "REVIEW_REQUIRED_PATHS_0=locked", "WRITABLE_PATHS_0=locked/lane"), pathpolicy.Writable},
+	} {
+		records, err := row.config.policy(project, "initialize", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		declarations, _, _ := strings.Cut(records, "resolved\n")
+		p, err := pathpolicy.ReadPolicy(strings.NewReader(declarations))
+		if err != nil || p.Classifier().Classify("locked/lane/file") != row.want {
+			t.Fatal(records, err)
+		}
+	}
+}
+
+func TestNestedMounts(t *testing.T) {
+	project := physicalTemp(t)
+	for _, path := range []string{"a/b/c", "ab"} {
+		if err := os.MkdirAll(project+"/"+path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Inputs and expected surviving mounts, each in read-only, writable,
+	// hidden order. A dash denotes an empty set.
+	const grid = `a a - - - -
+a a/b - - a/b -
+a/b a - a/b a -
+a - a - - a
+a - a/b a - a/b
+a/b - a - - a
+- a a - - a
+- a a/b - a a/b
+- a/b a - - a
+a a a - - a
+a a/b a/b/c - a/b a/b/c
+a a/b/c a/b - - a/b
+a/b a a/b/c a/b a a/b/c
+a/b/c a a/b - a a/b
+a/b a/b/c a - - a
+a/b/c a/b a - - a
+a a a/b - - a/b
+a/b a a - - a
+a - ab a - ab`
+	for line := range strings.SplitSeq(grid, "\n") {
+		row := strings.Fields(line)
+		var settings []string
+		for i, key := range pathKeys[:3] {
+			if row[i] != "-" {
+				settings = append(settings, key+"_0="+row[i])
+			}
+		}
+		result, err := load(t, settings...).policy(project, "initialize", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{"mount-ro": "-", "mount-rw": "-", "mount-hidden": "-"}
+		for record := range strings.SplitSeq(result, "\n") {
+			kind, path, _ := strings.Cut(record, "\t")
+			if _, ok := got[kind]; ok {
+				got[kind] = path
+			}
+		}
+		if got["mount-ro"] != row[3] || got["mount-rw"] != row[4] || got["mount-hidden"] != row[5] {
+			t.Error(line, result)
+		}
+	}
+}

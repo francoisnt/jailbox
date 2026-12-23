@@ -30,7 +30,7 @@ XDG_STATE_HOME=$fixture/state
 ln -s "$PROJECT_DIR" "$fixture/home-alias"
 if (HOME=$fixture/home-alias; validate_project_boundary); then fail 'symlinked HOME overlap accepted'; fi
 (
-    realpath() { printf '/plausible\n'; return 42; }
+    core_tool() { printf '/plausible\n'; return 42; }
     if validate_project_boundary; then fail 'failed canonicalization accepted'; fi
 )
 # Real CLI refuses before Podman inspection/mutation or credential generation.

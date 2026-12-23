@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -130,7 +129,7 @@ func saveGrant(dir, path, value string) error {
 	return os.Rename(f.Name(), path)
 }
 
-func projectID(project string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(project)))[:12] }
+func projectID(project string) string { return hostinputs.ProjectID(project) }
 
 func (p policy) permissions(ctx context.Context, project string) (string, error) {
 	provider, recipient := p.get("SETUP_INPUT_SCRIPT"), p.get("HOME_SETUP_SCRIPT")

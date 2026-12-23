@@ -542,8 +542,7 @@ cp -R "$ROOT/tests/lib/lifecycle" "$tree/tests/lib/"
 mkdir -p "$tree/src/host/core"
 cp "$ROOT/src/public-api.sh" "$tree/src/"
 cp "$ROOT/src/host/api-support.sh" "$tree/src/host/"
-mkdir -p "$tree/src/host/core/project"
-cp "$ROOT/src/host/core/project/hash.sh" "$tree/src/host/core/project/"
+cp "$ROOT/tests/lib/project_identity.py" "$tree/tests/lib/"
 cp "$ROOT/tests/fixtures/lifecycle-pool/podman.sh" "$tree/bin/podman"
 chmod 755 "$tree/bin/podman"
 # This fixture exercises coordination and ownership, not Linux process-group
@@ -628,8 +627,8 @@ done
 pass
 
 TEST_CASE='workers avoid subnets already used on the host'
-# shellcheck source=src/host/core/project/hash.sh
-source "$ROOT/src/host/core/project/hash.sh"
+# shellcheck source=tests/lib/resource-ledger.sh
+source "$ROOT/tests/lib/resource-ledger.sh"
 occupied=$(seq 1 120 | tr '\n' ' ')
 if ! PATH="$tree/bin:$PATH" JAILBOX_TEST_LEDGER_DIR="$tree/ledger" JAILBOX_LIFECYCLE_JOBS=4 \
     JAILBOX_LIFECYCLE_TIMINGS=/dev/null POOL_TEST_HOST_OCTETS="$occupied" \

@@ -11,7 +11,7 @@ run_validate() {
     validate_git_relay_remotes || return 1
     validate_local_build_inputs || return 1
     validate_forwarding_installation || return 1
-    finalize_project_path_policy initialize readonly-validated || return 1
+    finalize_project_path_policy initialize || return 1
     prepare_forwarding || return 1
     printf 'Configuration and local launch inputs are valid; sandbox health and build success were not checked.\n'
 }
