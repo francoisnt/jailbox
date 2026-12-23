@@ -26,7 +26,7 @@ def options(name):
     path = Path(name)
     if path.suffix == ".env":
         return None
-    host = name == "src/public-api.sh" or (name.startswith("src/host/") and name.endswith(".sh"))
+    host = name.startswith("src/host/") and name.endswith(".sh")
     bash = (
         host
         or name in ("src/jailbox", "src/install.sh", "tests/run")

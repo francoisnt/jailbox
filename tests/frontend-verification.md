@@ -26,7 +26,7 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 | Stop retains grants. Confirmed reset and cleanup revoke mount, setup, Git program and direct push approvals | `host-permissions.py` |
 | Failed first settings write retries with defaults. Existing profiles preserve deletions | `frontend-editor.sh`, `editor_test.go` |
 | Init suggestions, stable ordering, one live assignment, applying multiple suggestions, no-overwrite and safe publication | `policy_test.go`; no runtime prerequisites in `init-config.sh`; running/stopped/network/home inventories preserved in `frontend-cli.sh` |
-| Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.sh`, `public-api.sh`, `validate-command.sh`, `exec.sh`, `shell.sh` |
+| Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.sh`, `src/internal/configapi/api_test.go`, `validate-command.sh`, `exec.sh`, `shell.sh` |
 | Private functions/globals/state paths and engine access forbidden across the boundary | `frontend-boundary.sh`, `scripts/check-frontend-boundary.py` |
 | Migrated runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.sh`, `runtime-install.sh`, `embedded-programs.sh`, `lint-discovery.sh`, `portable/smoke.sh` |
 | Test editor shutdown allows two seconds before forced termination and ten more to verify exit. A failed close blocks proof installation or fails final cleanup. | `editor-session.sh` |
@@ -81,7 +81,7 @@ is not implemented by jailbox and needs no duplicate consumer fixture here.
 | Boundary | Existing evidence and focused integration coverage |
 |---|---|
 | Version framing, invalid stamps, source and installed version identity | `version.sh`, `portable/smoke.sh` |
-| Schema framing, new declarations, invalid declarations and dependency isolation | `machine-inventory.sh`, `public-api.sh` |
+| Schema framing, new declarations, invalid declarations and dependency isolation | `machine-inventory.sh`, `src/internal/configapi/api_test.go` |
 | File-to-environment composition, identical up/connection-info inputs, command order and failed producers with plausible stdout | `policy_test.go`, `frontend-editor.sh`, `frontend-cli.sh` |
 | Required connection framing and semantics, missing/duplicate/truncated records, opaque future values | `editor_test.go`; `frontend-editor.sh` proves a future field preserves launch arguments/settings and duplicate or invalid required values prevent launch and settings publication |
 | Real public CLI composition, filtered exec/shell attachment and changed-policy refusal | `e2e/headless.sh`, `lib/frontend-attachment.sh` |

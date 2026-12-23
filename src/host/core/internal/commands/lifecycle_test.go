@@ -418,3 +418,22 @@ func TestRelayProofInSession(t *testing.T) {
 		t.Fatal(calls, err)
 	}
 }
+
+func TestConnectionRecords(t *testing.T) {
+	s := sandbox{machine: &machine{ssh: "/state/ssh config", dev: "test-host", id: "012345abcdef"}, git: "git"}
+	s.Scalars = map[string]string{"GIT_RELAY": "hold", "EPHEMERAL_HOME": "false"}
+	fields := configapi.Public.Outputs["connection-info"].Fields
+	want := "ssh_config\t/state/ssh config\x00ssh_host\ttest-host\x00remote_path\t/home/jailbox/project\x00" +
+		"project_id\t012345abcdef\x00proxy_url\t\x00git_relay\thold\x00ephemeral_home\tfalse\x00"
+	if got, err := s.connectionRecords(fields); err != nil || got != want {
+		t.Fatalf("connection records %q, error %v", got, err)
+	}
+	for message, declared := range map[string][]configapi.Field{
+		"missing connection-info mapping for future": append(slices.Clone(fields), configapi.Field{Name: "future", Type: "string"}),
+		"undeclared connection-info mapping":         fields[:len(fields)-1],
+	} {
+		if got, err := s.connectionRecords(declared); got != "" || err == nil || err.Error() != message {
+			t.Errorf("expected empty output and %q, got %q and %v", message, got, err)
+		}
+	}
+}

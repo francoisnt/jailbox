@@ -57,7 +57,7 @@ build_release_tarball() {
     bash scripts/build-tarball.sh v9.9.9
     local list path
     list=$(tar -tzf "dist/$latest")
-    for path in jailcore jailbox libexec/jailbox libexec/jailbox-core libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container install.sh public-api.sh; do
+    for path in jailcore jailbox libexec/jailbox libexec/jailbox-core libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container install.sh; do
         grep -Fxq "jailbox-$release_version/$path" <<< "$list"
     done
     cmp -s "dist/$archive" "dist/$latest"

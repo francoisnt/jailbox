@@ -562,8 +562,7 @@ and never touches anything outside `testlog/`.
 
 Consider a Bash completion script for the command and flag set, installed and
 removed by `src/install.sh`. Reassess after the 03.2 command surface lands, and
-generate the completion list from `src/public-api.sh` rather than
-duplicating it.
+generate the completion list from `src/internal/configapi/`.
 
 ### README terminal recording
 

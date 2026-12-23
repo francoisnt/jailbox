@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 sys.path.insert(0, str(ROOT / "tests/fixtures/release"))
 import publish_release as publication
 import release_notes as notes
+import public_api
 from compatibility_history import release_row
 from github_release import GitHubRelease
 
@@ -133,18 +135,22 @@ class ReleaseNotesTests(unittest.TestCase):
         for name in (
             "scripts/release.sh",
             "scripts/select-release-request.sh",
-            "scripts/public-api-diff.sh",
+            "src/go.mod",
             "scripts/record-compatibility.sh",
             "scripts/lib/compatibility-history.sh",
             "scripts/lib/compatibility_history.py",
             "scripts/lib/dependency_updates.py",
-            "scripts/lib/public-api-values.awk",
+            "scripts/lib/public_api.py",
             "scripts/lib/release_notes.py",
         ):
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, path)
-        self.put("src/public-api.sh", "CONFIG_SCALAR_KEYS=(\n    ORIGINAL\n)\n")
+        for package in ("configapi", "cmd/apidiff"):
+            path = Path("src/internal") / package
+            shutil.copytree(ROOT / path, self.repo / path)
+        self.api = Path("src/internal/configapi/api.go")
+        self.put(self.api, (ROOT / self.api).read_text().replace('"DEV_IMAGE"', '"ORIGINAL"'))
         self.put("README.md", "# Example\n" + CI_BADGE.format(""))
         self.write_pins(BASE_PINS)
         self.put("src/host/frontend/Containerfile.template", "FROM docker.io/library/debian:12\n")
@@ -228,8 +234,13 @@ class ReleaseNotesTests(unittest.TestCase):
         self.put("tests/example.sh", "# fixture change\n")
         self.put("src/host/core/internal/example/run_test.go", "package example\n")
         self.commit("Test-only commit")
+        self.put("src/internal/cmd/apidiff/testdata/example.txt", "fixture\n")
+        self.put("src/internal/configapi/cmd/print/README.md", "Printer instructions\n")
+        self.commit("Release tooling only")
         self.git("switch", "-c", "feature")
-        self.put("src/public-api.sh", "CONFIG_SCALAR_KEYS=(\n    REPLACEMENT\n)\n")
+        self.put(
+            self.api, (self.repo / self.api).read_text().replace('"ORIGINAL"', '"REPLACEMENT"')
+        )
         self.commit("Replace configuration key")
         self.git("switch", "master")
         self.git("merge", "--no-ff", "-m", "Merge feature branch", "feature")
@@ -255,6 +266,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("Documentation updates for maintainers", rendered)
         self.assertIn("- Explain how to launch jailbox", rendered)
         self.assertNotIn("Test-only commit", rendered)
+        self.assertNotIn("Release tooling only", rendered)
         self.assertNotIn("Merge feature branch", rendered)
         self.assertNotIn("debian:99", rendered)
         deps, verified = rendered.split("## Dependency changes")[1].split("## Verified with")
@@ -278,6 +290,159 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("Linux runtime", verified)
         self.assertIn("macOS (Intel, Apple Silicon)", verified)
         self.assertIn(f"/compare/v1.2.3...{target}", rendered)
+
+    def test_guide_and_lifecycle_membership(self):
+        for name in ("automation", "development"):
+            self.put(f"docs/{name}.md", (ROOT / f"docs/{name}.md").read_text())
+        tool = ["python3", "scripts/lib/public_api.py"]
+        original = (ROOT / self.api).read_text()
+        self.put(self.api, original)
+        self.run_cmd(*tool, "--check")
+        self.put(
+            self.api,
+            original.replace(
+                "lifecycle(stopCommand),",
+                'lifecycle(stopCommand), lifecycle(Command{Name:"sample", Help:"Sample"}), Command{Name:"inspect", Help:"Inspect"},',
+            ),
+        )
+        self.assertEqual(
+            self.run_cmd(*tool, "--list", "lifecycle").stdout.splitlines(),
+            ["up", "stop", "sample", "reset", "--clean"],
+        )
+        stale = self.run_cmd(*tool, "--check", check=False)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("stale command reference", stale.stderr)
+        self.run_cmd(*tool, "--write")
+        self.run_cmd(*tool, "--check")
+        self.put(self.api, original.replace('"DEV_IMAGE"', '"FUTURE"'))
+        missing = self.run_cmd(*tool, "--check", check=False)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("FUTURE", missing.stderr)
+
+    def test_selected_toolchain_and_failed_comparison(self):
+        # Hide any default Go installation, then model setup-go adding the chosen one.
+        go = shutil.which("go")
+        fallback = self.bin / "go"
+        fallback.write_text("#!/bin/sh\nexit 91\n")
+        fallback.chmod(0o755)
+        select = ["bash", "scripts/release.sh", "--print-version"]
+        self.assertNotEqual(self.run_cmd(*select, check=False).returncode, 0)
+        selected = self.work / "selected"
+        selected.mkdir()
+        (selected / "go").symlink_to(go)
+        self.env["PATH"] = str(selected) + os.pathsep + self.env["PATH"]
+        self.assertEqual(self.run_cmd(*select).stdout, "v1.2.4\n")
+        self.assertIn("Verified with", self.render(self.base, "--verified", **OBSERVED))
+        for wrong in ("unchanged other..range\n", ""):
+            with patch.object(public_api, "run_go", return_value=wrong):
+                with self.assertRaises(ValueError):
+                    public_api.compare(self.repo, self.base, self.base)
+        # Even a complete report cannot authorize a release after a failed producer.
+        (selected / "go").unlink()
+        fallback.write_text(f"#!/bin/sh\necho 'unchanged {self.base}..{self.base}'\nexit 42\n")
+        refused = self.run_cmd(*select, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(refused.stdout, "")
+
+    def test_wrong_revision_cannot_supply_matrix_expectations(self):
+        api = public_api.surface(self.repo)
+        self.put(self.api, (self.repo / self.api).read_text() + "\n// New revision\n")
+        with patch.object(public_api, "run_go", return_value=json.dumps(api)):
+            with self.assertRaisesRegex(ValueError, "revision"):
+                public_api.surface(self.repo)
+
+    def test_one_local_recommendation_before_selection(self):
+        self.put("src/jailbox", "update\n")
+        target = self.commit("Reject old values")
+        self.env.update(CODEX_BUMP="major", CODEX_REASON="Older inputs fail.")
+        for answer, expected in (("\n", "v1.2.4"), ("minor\n", "v1.3.0")):
+            preview = self.run_cmd(
+                "bash", "scripts/release.sh", "--dry-run", input_text=answer
+            ).stdout
+            prompt = preview.index("request a higher bump")
+            self.assertIn("Automatic bump: patch", preview[:prompt])
+            self.assertIn("Codex recommends major — Older inputs fail.", preview[:prompt])
+            self.assertIn(HIGHLIGHTS.decode(), preview[:prompt])
+            self.assertIn("Selected version: " + expected, preview)
+            args = ["--bump", answer.strip()] if answer.strip() else []
+            self.assertEqual(
+                self.run_cmd("bash", "scripts/release.sh", "--print-version", *args).stdout.strip(),
+                expected,
+            )
+            selected = self.run_cmd(
+                "bash",
+                "scripts/select-release-request.sh",
+                RELEASE_EVENT="workflow_dispatch",
+                BUMP=answer.strip() or "auto",
+            )
+            self.assertEqual(selected.stdout.strip(), expected)
+        self.assertEqual((self.work / "calls").read_text(), "draft\ndraft\n")
+        for bad in ("unknown", ""):
+            preview = self.run_cmd(
+                "bash", "scripts/release.sh", "--dry-run", "--yes", CODEX_BUMP=bad
+            ).stdout
+            self.assertNotIn("Older inputs fail.", preview)
+            self.assertIn(HIGHLIGHTS.decode(), preview)
+            self.assertIn("Selected version: v1.2.4", preview)
+        self.assertNotIn("Older inputs fail.", self.render(target))
+
+    def test_same_names_still_report_structural_changes(self):
+        api = (self.repo / self.api).read_text()
+        self.put(
+            self.api,
+            api.replace(
+                '"ORIGINAL", "scalar", "machine"', '"ORIGINAL", "scalar", "frontend"'
+            ).replace('"running|stopped|absent"', '"running|stopped"'),
+        )
+        target = self.commit("Change namespace and status field")
+        body = self.render(target)
+        for change in (
+            "changed `ORIGINAL` from machine scalar to frontend scalar",
+            "changed `status.state`",
+        ):
+            self.assertIn("**Breaking** — " + change, body)
+        self.assertEqual(
+            self.run_cmd("bash", "scripts/release.sh", "--print-version").stdout, "v2.0.0\n"
+        )
+
+    def test_combined_cli_transition(self):
+        fixture = "src/internal/cmd/apidiff/testdata/v0.5.2.txt"
+        self.git("tag", "-d", "v1.2.3", "v0.9.0")
+        shutil.rmtree(self.repo / "src/internal/configapi")
+        self.put("src/public-api.sh", (ROOT / fixture).read_text())
+        self.commit("Combined CLI")
+        self.git("tag", "v0.5.2")
+        (self.repo / "src/public-api.sh").unlink()
+        shutil.copytree(ROOT / "src/internal/configapi", self.repo / "src/internal/configapi")
+        self.commit("Split CLI")
+        preview = self.run_cmd("bash", "scripts/release.sh", "--dry-run", "--yes").stdout
+        self.assertIn("Selected version: v0.6.0", preview)
+        for command in ("up", "exec", "shell", "validate", "--clean"):
+            self.assertIn(f"replace `jailbox {command}` with `jailcore {command}`", preview)
+            self.assertIn(f"Added `jailcore {command}`", preview)
+            self.assertNotIn(f"Added `jailbox {command}`", preview)
+        self.assertNotIn("review-apply applied", preview)
+
+    def test_missing_committed_declarations(self):
+        original = (self.repo / self.api).read_text()
+        (self.repo / self.api).unlink()
+        target = self.commit("Missing declarations")
+        self.put(self.api, original)
+        for cmd in (
+            ["bash", "scripts/release.sh", "--print-version"],
+            [
+                "python3",
+                "scripts/lib/release_notes.py",
+                "render",
+                "v1.2.4",
+                "v1.2.3",
+                self.base,
+                target,
+            ],
+        ):
+            result = self.run_cmd(*cmd, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
 
     def test_pin_addition_removal_and_initial_notes(self):
         self.write_pins(
@@ -309,7 +474,11 @@ class ReleaseNotesTests(unittest.TestCase):
         self.put("plans/archive/fixture.md", f"# Fixture plan\n\n{plan_text}\n")
         target = self.commit("Shipped update", "-m", summary)
         self.env.update(
-            CODEX_EXPECT_SUMMARY=summary, CODEX_EXPECT_PLAN=plan_text, CODEX_REPO=str(self.repo)
+            CODEX_EXPECT_SUMMARY=summary,
+            CODEX_EXPECT_PLAN=plan_text,
+            CODEX_REPO=str(self.repo),
+            CODEX_BUMP="major",
+            CODEX_REASON="Check behavior.",
         )
         remote = self.remote()
         # Fetching tags may also update remote-tracking refs (including origin/HEAD).
@@ -355,7 +524,13 @@ class ReleaseNotesTests(unittest.TestCase):
         )
         self.assertIn(HIGHLIGHTS.decode(), result.stdout)
         self.assertIn("Requested minimum bump minor", result.stdout)
-        self.assertIn(result.stdout.split("Pushed ", 1)[0], preview.stdout)
+        self.assertEqual(
+            result.stdout.split("Selected version:", 1)[0],
+            preview.stdout.split("Automatic bump:", 1)[0],
+        )
+        self.assertIn(
+            result.stdout.split("Selected version:", 1)[1].split("Pushed ", 1)[0], preview.stdout
+        )
         self.assertEqual((self.work / "calls").read_text(), "draft\ndraft\n")
         ((_, ref),) = (
             line.split("\t")

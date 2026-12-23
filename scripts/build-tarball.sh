@@ -41,9 +41,7 @@ version="${1:-}"
 release_name="$APP_NAME-$version"
 platforms=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
 
-for script in "$ROOT_DIR/src/install.sh" "$ROOT_DIR/src/public-api.sh"; do
-    bash -n "$script" || die "invalid shell syntax: $script"
-done
+bash -n "$ROOT_DIR/src/install.sh" || die "invalid installer syntax"
 while IFS= read -r script; do
     bash -n "$script" || die "invalid shell syntax: $script"
 done < <(find "$ROOT_DIR/src/host" "$ROOT_DIR/scripts" -type f -name '*.sh' -print)

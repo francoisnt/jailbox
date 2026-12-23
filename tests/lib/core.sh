@@ -3,11 +3,17 @@
 # Source once per fixture scope, before assigning fixture state or stubs.
 # The argument is the runtime root (src/ in a checkout, bundle root installed).
 SCRIPT_DIR=$1
-# shellcheck source=src/public-api.sh
-source "$SCRIPT_DIR/public-api.sh"
-# shellcheck source=src/host/api-support.sh
-source "$SCRIPT_DIR/host/api-support.sh"
-initialize_public_api_lookups
+api_config=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/public_api.py" --list config) || exit 1
+CONFIG_SCALAR_KEYS=()
+CONFIG_ARRAY_KEYS=()
+CONFIG_DEFAULTS=()
+while IFS=' ' read -r kind entry; do
+    case "$kind" in
+        scalar) CONFIG_SCALAR_KEYS+=("${entry%%=*}"); CONFIG_DEFAULTS+=("$entry") ;;
+        array) CONFIG_ARRAY_KEYS+=("${entry%%=*}") ;;
+        *) exit 1 ;;
+    esac
+done <<< "$api_config"
 # Resource fixtures invoke individual Go operations. Public command tests
 # always use the native entry point.
 fixture_operation() { "$CONVERGENCE_TEST_CORE" dev "$@"; }
@@ -45,7 +51,7 @@ initialize_project_names() {
 }
 
 # Decode the complete successful reply in declaration order. Only trusted
-# names from public-api.sh can be assignment targets. Values are literal.
+# names from the Go declarations can be assignment targets. Values are literal.
 load_environment_config() {
     local records key name value count i
     records=$(fixture_operation config-load) || return 1
@@ -383,11 +389,10 @@ apply_config_defaults() {
     local entry key
     for entry in "${CONFIG_DEFAULTS[@]}"; do
         key=${entry%%=*}
-        if is_config_array_key "$key"; then
-            set_config_array "$key"
-        else
-            printf -v "$key" '%s' "${entry#*=}"
-        fi
+        printf -v "$key" '%s' "${entry#*=}"
+    done
+    for key in "${CONFIG_ARRAY_KEYS[@]}"; do
+        set_config_array "$key"
     done
 }
 

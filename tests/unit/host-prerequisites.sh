@@ -46,7 +46,7 @@ installer_bash=$(command -v bash)
 if [[ $(uname -s) = Darwin ]]; then installer_bash=/bin/bash; fi
 # The installer must diagnose its directly sourced helper before any target work.
 mkdir -p "$tmp/bundle/host" "$tmp/bundle/container"
-cp "$ROOT/src/"{install.sh,jailcore,public-api.sh} "$tmp/bundle/"
+cp "$ROOT/src/"{install.sh,jailcore} "$tmp/bundle/"
 if "$installer_bash" "$tmp/bundle/install.sh" > "$tmp/out" 2>&1; then
     fail 'incomplete bundle accepted'
 fi

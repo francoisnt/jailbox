@@ -55,7 +55,7 @@ tar -xzf "$dist/jailbox-v1.2.3-linux-amd64.tar.gz" -C "$tmp/extracted"
 tree="$tmp/extracted/jailbox-v1.2.3"
 cmp "$tmp/source/src/host/future.sh" "$tree/host/future.sh"
 [[ ! -e "$tree/src" && ! -e "$tree/scripts" && ! -e "$tree/tests" ]]
-[[ -f "$tree/public-api.sh" ]]
+[[ ! -e "$tree/public-api.sh" ]]
 
 repack() {
     (cd "$tmp/extracted" && tar -czf "$dist/jailbox-v1.2.3-linux-amd64.tar.gz" jailbox-v1.2.3)

@@ -139,9 +139,8 @@ func checkHandlers(h map[string]handler) error {
 func usage(out io.Writer) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Usage: jailcore [%s]\n\nLaunch this project inside a hardened jailbox container.\n\nOptions:\n", strings.Join(configapi.CoreCommands, "|"))
-	for _, entry := range configapi.CoreHelp {
-		key, help, _ := strings.Cut(entry, "=")
-		fmt.Fprintf(&b, "  %-14s %s\n", key, help)
+	for _, c := range configapi.Public.Jailcore {
+		fmt.Fprintf(&b, "  %-14s %s\n", c.Label(), c.Help)
 	}
 	_, err := io.WriteString(out, b.String())
 	return err
@@ -320,6 +319,31 @@ func connection(m *machine, _ []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(os.Stdout, "ssh_config\t%s\x00ssh_host\t%s\x00remote_path\t%s\x00project_id\t%s\x00proxy_url\t%s\x00git_relay\t%s\x00ephemeral_home\t%s\x00", m.ssh, m.dev, remote, m.id, s.url, s.mode(), s.Scalars["EPHEMERAL_HOME"])
+	records, err := s.connectionRecords(configapi.Public.Outputs["connection-info"].Fields)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(os.Stdout, records)
 	return err
+}
+
+func (s *sandbox) connectionRecords(fields []configapi.Field) (string, error) {
+	values := map[string]string{
+		"ssh_config": s.ssh, "ssh_host": s.dev, "remote_path": remote,
+		"project_id": s.id, "proxy_url": s.url, "git_relay": s.mode(),
+		"ephemeral_home": s.Scalars["EPHEMERAL_HOME"],
+	}
+	var records strings.Builder
+	for _, field := range fields {
+		value, ok := values[field.Name]
+		if !ok {
+			return "", fmt.Errorf("missing connection-info mapping for %s", field.Name)
+		}
+		fmt.Fprintf(&records, "%s\t%s\x00", field.Name, value)
+		delete(values, field.Name)
+	}
+	if len(values) != 0 {
+		return "", errors.New("undeclared connection-info mapping")
+	}
+	return records.String(), nil
 }

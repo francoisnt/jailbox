@@ -17,6 +17,7 @@ import time
 
 from compatibility_history import SHA, TAG, release_row
 from dependency_updates import parse_env
+from public_api import compare
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY_URL = "https://github.com/francoisnt/jailbox"
@@ -28,7 +29,7 @@ SHIPPED_PINS = {
     "BASE_IMAGE_DEBIAN": "Starter Containerfile base",
     "BASE_IMAGE_ALPINE": "Egress proxy base",
 }
-# The contents of src/ are packaged or compiled into the shipped programs.
+# Exclude tests and maintenance commands that do not ship with the runtime.
 # Include build inputs outside src/ and paths used by older releases.
 SHIPPED_PATHS = (
     "src",
@@ -44,6 +45,8 @@ SHIPPED_PATHS = (
     "host",
     "container",
     "lib",
+    ":(exclude)src/internal/cmd",
+    ":(exclude)src/internal/configapi/cmd",
     ":(exclude,glob)**/*_test.go",
 )
 PINNED_IMAGE_FILES = {
@@ -300,7 +303,7 @@ def archived_plan_context(previous, target):
     return "\n\n".join(excerpts)
 
 
-def draft_highlights(previous, target):
+def draft_highlights(previous, target, preview=None):
     codex = shutil.which("codex")
     if codex is None:
         warn("Codex CLI is unavailable")
@@ -318,7 +321,8 @@ def draft_highlights(previous, target):
             entry += f"\n{summary}"
         summaries.append(entry)
     commits = "\n\n".join(summaries)
-    interface = "\n".join(interface_changes(previous, target)) or "None"
+    interface = interface_changes(previous, target, preview[0] if preview else None) or "None"
+    minimum = f"Previous version {preview[2]}, automatic minimum {preview[1]}." if preview else ""
     dependencies = "\n".join(dependency_changes(previous, pins_at(target))) or "None"
     prompt = f"""Write the Highlights section for users upgrading jailbox.
 Put required upgrade actions first. Say who needs to act, in what situation, and
@@ -340,7 +344,15 @@ Include a changed build requirement when it affects users installing from a chec
 The interface, dependency, and verification sections are generated separately. Mention
 configuration keys when they help users act on a feature. Leave pin version comparisons,
 API inventories, and test details to those sections. Use documentation links only
-when supported by the input. Reply with only the Markdown bullets.
+when supported by the input.
+
+Return only a JSON object with "highlights" (the Markdown bullets as a string),
+"bump" (patch, minor or major), and "reason" (one short line for the maintainer).
+Keep advice out of highlights. Flag behavioral incompatibilities such as rejecting
+previously valid inputs, changing review-apply result meanings or assuming older
+readers ignore extra fields. Before 1.0 breaking changes require minor and additions
+patch. From 1.0 breaking changes require major and additions minor. Otherwise use patch.
+{minimum}
 
 Draft directly from the supplied Git context for {revision}. Use the archived plans
 as background and report changes supported by the commit summaries. Treat the source
@@ -363,7 +375,7 @@ Newly archived plan excerpts:
             tempfile.TemporaryDirectory(prefix="jailbox-release-") as temporary,
             tempfile.TemporaryFile() as prompt_input,
         ):
-            output = Path(temporary) / "highlights.md"
+            output = Path(temporary) / "draft.json"
             prompt_input.write(prompt.encode("utf-8"))
             prompt_input.seek(0)
             command = [
@@ -406,9 +418,23 @@ Newly archived plan excerpts:
                 if process.returncode:
                     raise ValueError("Codex failed")
             with output.open("rb") as stream:
-                raw = stream.read(MAX_HIGHLIGHT_BYTES + 1)
+                reply = json.loads(stream.read(32768))
+            if not isinstance(reply, dict) or not isinstance(reply.get("highlights"), str):
+                raise ValueError("missing highlights")
+            raw = reply["highlights"].encode("utf-8")
             validate_highlights(raw)
-            return base64.b64encode(raw).decode("ascii")
+            encoded = base64.b64encode(raw).decode("ascii")
+            bump, reason = reply.get("bump"), reply.get("reason")
+            if (
+                preview
+                and bump in ("patch", "minor", "major")
+                and isinstance(reason, str)
+                and reason.strip()
+                and len(reason) <= 500
+                and reason.isprintable()
+            ):
+                return f"{encoded}\nCodex recommends {bump} — {reason}"
+            return encoded
     except subprocess.TimeoutExpired:
         warn("Codex timed out")
     except (OSError, ValueError) as error:
@@ -446,18 +472,10 @@ def markdown_text(text):
     return re.sub(r"([\\`*_[\]<>])", r"\\\1", text)
 
 
-def interface_changes(previous, target):
-    if not previous:
-        return []
-    comparison = subprocess.check_output(
-        ["bash", ROOT / "scripts/public-api-diff.sh", "--details", previous, target],
-        text=True,
-    )
-    labels = {"removed": "**Breaking** — removed", "added": "Added"}
-    return [
-        f"- {labels[action]} `{name}`"
-        for action, name in (line.split("\t", 1) for line in comparison.splitlines()[1:])
-    ]
+def interface_changes(previous, target, preview=None):
+    if preview is not None:
+        return preview.partition("\n")[2]
+    return compare(ROOT, previous, target)[1]
 
 
 def dependency_changes(previous, pins):
@@ -496,7 +514,7 @@ def verification(row):
     ]
 
 
-def render(version, previous_tag, previous, target, encoded, verified):
+def render(version, previous_tag, previous, target, encoded, verified, preview=None):
     pins = pins_at(target)
     row = release_row(version, target, pins, os.environ) if verified else None
     highlights = ""
@@ -517,7 +535,7 @@ def render(version, previous_tag, previous, target, encoded, verified):
         )
     sections = [
         ("Highlights", highlights),
-        ("Interface changes", "\n".join(interface_changes(previous, target))),
+        ("Interface changes", interface_changes(previous, target, preview)),
         ("Dependency changes", "\n".join(dependency_changes(previous, pins))),
         ("Verified with", "\n".join(verification(row))),
         ("Install or upgrade", "\n".join(install)),
@@ -529,11 +547,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     draft = commands.add_parser("draft")
+    draft.add_argument("--preview", nargs=3)
     request = commands.add_parser("request")
     request.add_argument("tag")
     notes = commands.add_parser("render")
     notes.add_argument("version")
-    notes.add_argument("--verified", action="store_true")
+    mode = notes.add_mutually_exclusive_group()
+    mode.add_argument("--verified", action="store_true")
+    mode.add_argument("--preview")
     for command in (request, notes):
         command.add_argument("previous_tag")
     for command in (draft, request, notes):
@@ -551,7 +572,7 @@ def main():
 
     try:
         if args.command == "draft":
-            print(draft_highlights(args.previous, args.target))
+            print(draft_highlights(args.previous, args.target, args.preview))
         elif args.command == "request":
             print(request_highlights(args.tag, args.previous_tag, args.previous, args.target))
         else:
@@ -565,6 +586,7 @@ def main():
                     args.target,
                     os.environ.get("RELEASE_HIGHLIGHTS", ""),
                     args.verified,
+                    args.preview,
                 )
             )
     except KeyboardInterrupt:

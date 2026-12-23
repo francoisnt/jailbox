@@ -22,9 +22,11 @@ live in [docs/](docs/development.md), and
 
 The machine commands and editor frontend are separate layers. Machine modules
 live in `src/host/core/`, frontend modules in `src/host/frontend/`, and shared public
-interface declarations in `src/public-api.sh`. Shared CLI implementation and
-declaration helpers live directly under `src/host/`. The declarations file
-contains data only; each consumer explicitly initializes its lookups.
+interface declarations in `src/internal/configapi/`. Both programs import the same
+declarations. The package's `cmd/print` program emits versioned JSON for
+documentation and tests. The Go maintenance command in
+`src/internal/cmd/apidiff/` runs that printer from each release revision
+and uses one comparison for version selection and release notes.
 
 Bare launch and `--no-editor` share file policy, host permission checks,
 public `up` and `connection-info` children, and the launch summary. The frontend
@@ -100,13 +102,13 @@ orchestrator is planned, so the machine interface has a concrete consumer.
 |---|---|---|
 | Frontend | Parse files; select and check the editor; compose policy; obtain connection records; create isolated editor settings; launch the editor; create initial config | `src/host/frontend/` |
 | Core | Validate environment policy; identify resources; build/select images; enforce lifecycle, mounts, network, SSH, Git relay and attachment rules | `src/host/core/` |
-| Shared public declarations | Configuration keys, defaults, command membership, and help metadata | `src/public-api.sh` |
+| Shared public declarations | Configuration keys, defaults, command membership, help, machine outputs and review results | `src/internal/configapi/` |
 | Container programs | Install wrapper dependencies, start SSH, perform streamed checks, support remote execution | `src/container/` |
 | Maintenance and tests | Package releases, check declarations, construct fixtures, verify behavior | `scripts/` and `tests/` |
 
 Under `src/host/core/internal/`, `commands` owns dispatch, sequencing and rollback. Each launch records attempted creations before mutation. Refreshing observations never clears that list. On failure the same launch checks which resources survived before removing dependencies.
 
-`inventory` handles status and recovery, `resources` handles launch operations and `podman` supplies structured engine data. `compatibility` checks the project snapshot and `readiness` probes live services. `configuration` reads the environment, derives resource names, validates project paths and computes the compatibility digest. Both host programs use declarations generated in `src/internal/configapi/`. The schema command needs no engine or launch configuration.
+`inventory` handles status and recovery, `resources` handles launch operations and `podman` supplies structured engine data. `compatibility` checks the project snapshot and `readiness` probes live services. `configuration` reads the environment, derives resource names, validates project paths and computes the compatibility digest. The schema command needs no engine or launch configuration.
 
 Shared observations do not impose shared prerequisites on every command.
 Inventory can report a running container with broken SSH credentials. Stop, reset and

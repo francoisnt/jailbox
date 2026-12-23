@@ -8,8 +8,6 @@ source "$ROOT/tests/lib/logging.sh"
 source "$ROOT/tests/lib/resource-ledger.sh"
 # shellcheck source=tests/lib/lifecycle-matrix.sh
 source "$ROOT/tests/lib/lifecycle-matrix.sh"
-# shellcheck source=tests/lib/lifecycle-assertions.sh
-source "$ROOT/tests/lib/lifecycle-assertions.sh"
 # shellcheck source=tests/lib/lifecycle-jobs.sh
 source "$ROOT/tests/lib/lifecycle-jobs.sh"
 # shellcheck source=tests/lib/lifecycle-fixture.sh

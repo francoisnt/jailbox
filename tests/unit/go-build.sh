@@ -5,12 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/tree/scripts" "$tmp/tree/src" "$tmp/bin"
 cp "$ROOT/scripts/build-programs.sh" "$ROOT/scripts/go-series.sh" "$tmp/tree/scripts/"
-cp "$ROOT/scripts/gen-public-api.sh" "$tmp/tree/scripts/"
-mkdir -p "$tmp/tree/src/host/frontend/cmd/jailbox" "$tmp/tree/src/internal"
-cp -R "$ROOT/src/internal/configapi" "$tmp/tree/src/internal/"
-cp "$ROOT/src/host/frontend/cmd/jailbox/api_generated.go" "$tmp/tree/src/host/frontend/cmd/jailbox/"
-cp "$ROOT/src/host/api-support.sh" "$tmp/tree/src/host/"
-cp "$ROOT/src/public-api.sh" "$ROOT/src/go.mod" "$tmp/tree/src/"
+cp "$ROOT/src/go.mod" "$tmp/tree/src/"
 cp "$ROOT/Containerfile" "$tmp/tree/"
 cp "$ROOT/tests/fixtures/go-build-command.sh" "$tmp/bin/go"
 cp "$ROOT/tests/fixtures/go-build-podman.sh" "$tmp/bin/podman"

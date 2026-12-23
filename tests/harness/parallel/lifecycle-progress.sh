@@ -138,11 +138,16 @@ pass 'CI gate summary and compact UTC console timestamps'
 
 # The default dispatch includes every gate once, with relay last.
 mkdir -p "$tmp/tree/scripts" "$tmp/tree/tests/unit" "$tmp/tree/tests/harness/parallel" "$tmp/tree/tests/harness/exclusive" "$tmp/tree/tests/portable" "$tmp/tree/tests/ci"
-for suite in scripts/lint scripts/check-go scripts/gen-tested-matrix scripts/gen-public-api tests/portable/smoke tests/e2e/editor-smoke tests/ci/check-minimum-git; do
+for suite in scripts/lint scripts/check-go scripts/gen-tested-matrix tests/portable/smoke tests/e2e/editor-smoke tests/ci/check-minimum-git; do
     # shellcheck disable=SC2016 # Generated fixture expands its own environment.
     printf '#!/bin/bash\nprintf "%%s|%%s\\n" "%s" "$*" >> "$SUITE_TRACE"\n[[ ${FIXTURE_FAILED_SUITE:-} != "%s" ]]\n' \
         "$suite" "$suite" > "$tmp/tree/$suite.sh"
 done
+cat > "$tmp/tree/scripts/lib/public_api.py" <<'PYTHON'
+import os, sys
+with open(os.environ["SUITE_TRACE"], "a") as trace:
+    print("scripts/lib/public_api|" + " ".join(sys.argv[1:]), file=trace)
+PYTHON
 cp "$tmp/bin/podman" "$tmp/bin/shellcheck"
 # shellcheck disable=SC2016 # The fixture expands its own environment.
 printf '#!/bin/bash\nprintf "ruff|%%s\\n" "$*" >> "$SUITE_TRACE"\n' > "$tmp/bin/ruff"
@@ -183,7 +188,7 @@ go|test -mod=readonly -count=1 ./...
 go|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault
 go|build -mod=readonly ./internal/... ./host/frontend/...
 scripts/gen-tested-matrix|--check
-scripts/gen-public-api|--check
+scripts/lib/public_api|--check
 scripts/build-programs|--matrix-core
 tests/portable/smoke|
 scripts/build-programs|--local
@@ -266,13 +271,13 @@ for suite in fast slow new harness-fast harness-slow; do
 done
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nscripts/build-programs|--matrix-core\nfast\nnew\nharness-fast\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/lib/public_api|--check\nscripts/build-programs|--matrix-core\nfast\nnew\nharness-fast\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev defaults, discovery, or phase ownership'
 grep -Fq 'Development checks passed — partial coverage' "$tmp/output"
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 12 ]] || fail 'wrong dev result labels'
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev slow slow.sh fast harness-slow > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nscripts/build-programs|--matrix-core\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/lib/public_api|--check\nscripts/build-programs|--matrix-core\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'explicit additions were omitted or duplicated'
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 14 ]] || fail 'wrong explicit-suite result labels'
 : > "$SUITE_TRACE"

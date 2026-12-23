@@ -23,7 +23,7 @@ runtime_digest() (
 
 runtime_digest "$JAILBOX_DIR/src" > "$FIXTURE/checkout"
 mkdir -p "$FIXTURE/installed/libexec"
-cp -R "$JAILBOX_DIR/src/host" "$JAILBOX_DIR/src/public-api.sh" "$FIXTURE/installed/"
+cp -R "$JAILBOX_DIR/src/host" "$FIXTURE/installed/"
 cp "$CONVERGENCE_TEST_CORE" "$FIXTURE/installed/libexec/jailbox-core"
 CONVERGENCE_TEST_CORE="$FIXTURE/installed/libexec/jailbox-core" runtime_digest "$FIXTURE/installed" > "$FIXTURE/installed.digest"
 cmp "$FIXTURE/checkout" "$FIXTURE/installed.digest"

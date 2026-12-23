@@ -541,8 +541,10 @@ cp "$ROOT/tests/integration/lifecycle-state.sh" "$tree/tests/integration/"
 cp "$ROOT/tests/lib/"{logging,resource-ledger,lifecycle-matrix,lifecycle-jobs,lifecycle-contracts,lifecycle-assertions}.sh "$tree/tests/lib/"
 cp -R "$ROOT/tests/lib/lifecycle" "$tree/tests/lib/"
 mkdir -p "$tree/src/host/core"
-cp "$ROOT/src/public-api.sh" "$tree/src/"
-cp "$ROOT/src/host/api-support.sh" "$tree/src/host/"
+cp "$ROOT/scripts/lib/public_api.py" "$tree/scripts/lib/"
+cp "$ROOT/src/go.mod" "$tree/src/"
+mkdir -p "$tree/src/internal"
+cp -R "$ROOT/src/internal/configapi" "$tree/src/internal/"
 cp "$ROOT/tests/lib/project_identity.py" "$tree/tests/lib/"
 cp "$ROOT/tests/fixtures/lifecycle-pool/podman.sh" "$tree/bin/podman"
 chmod 755 "$tree/bin/podman"
@@ -671,7 +673,15 @@ done
 LC_ALL=C sort "$TEST_ROOT/shard-cases" > "$TEST_ROOT/actual"
 cmp "$TEST_ROOT/expected-full-cases" "$TEST_ROOT/actual"
 logs="$TEST_ROOT/shard-logs"
-bash "$ROOT/tests/ci/check-matrix-coverage.sh" 2 "$logs" > "$TEST_ROOT/pieces-output"
+# Model setup-go ahead of an unusable system toolchain.
+mkdir "$TEST_ROOT/selected" "$TEST_ROOT/system"
+ln -s "$(command -v go)" "$TEST_ROOT/selected/go"
+printf '#!/bin/sh\nexit 91\n' > "$TEST_ROOT/system/go"
+chmod 755 "$TEST_ROOT/system/go"
+if PATH="$TEST_ROOT/system:$PATH" bash "$ROOT/tests/ci/check-matrix-coverage.sh" 2 "$logs" > "$TEST_ROOT/pieces-output" 2>&1; then
+    echo 'FAIL: accepted logs without declarations' >&2; exit 1
+fi
+PATH="$TEST_ROOT/selected:$TEST_ROOT/system:$PATH" bash "$ROOT/tests/ci/check-matrix-coverage.sh" 2 "$logs" > "$TEST_ROOT/pieces-output"
 grep -Fq '2 shards ran the full matrix' "$TEST_ROOT/pieces-output"
 grep -c '^fault\.[^|]*\.p[1-9]|' "$logs"/matrix-logs-*/stamp/matrix/lifecycle/catalog |
     awk -F: '$2 > 0 { shards++ } END { exit shards == 2 ? 0 : 1 }'
@@ -892,4 +902,34 @@ printf '0::/../../outside\n' > "$proc/self/cgroup"
 [[ $(worker_linux_resources "$proc" "$cgroup" 16) = '1|0' ]]
 printf '2:memory:/legacy\n' > "$proc/self/cgroup"
 [[ $(worker_linux_resources "$proc" "$cgroup" 16) = '1|0' ]]
+pass
+
+TEST_CASE='incomplete or unknown lifecycle contracts block scheduling'
+# shellcheck disable=SC2030 # Each invalid declaration must stay in its own subshell.
+for fault in missing-contract missing-scenario unknown-contract unsupported extra; do
+    if (
+        case "$fault" in
+            missing-contract) CLI_LIFECYCLE_COMMANDS+=(sample) ;;
+            missing-scenario) CLI_LIFECYCLE_COMMANDS+=(sample); LIFECYCLE_COMMAND_CONTRACTS[sample]=stop ;;
+            unknown-contract) LIFECYCLE_COMMAND_CONTRACTS[up]=unknown ;;
+            unsupported) LIFECYCLE_FAULT_SCENARIOS[up]+=' unsupported' ;;
+            extra) LIFECYCLE_COMMAND_CONTRACTS[sample]=stop ;;
+        esac
+        lifecycle_jobs
+    ) > "$TEST_ROOT/jobs" 2> "$TEST_ROOT/error"; then
+        echo "FAIL: accepted $fault" >&2; exit 1
+    fi
+    [[ ! -s "$TEST_ROOT/jobs" ]]
+    grep -Eq "missing mapping 'sample'|unknown lifecycle contract for 'up'|missing fault requirements for 'up:unsupported'|undeclared mapping 'sample'" "$TEST_ROOT/error"
+done
+# shellcheck disable=SC2031 # Start the valid case with the original declarations.
+(
+    CLI_LIFECYCLE_COMMANDS+=(sample)
+    LIFECYCLE_COMMAND_CONTRACTS[sample]=stop
+    LIFECYCLE_FAULT_SCENARIOS[sample]='false true'
+    lifecycle_fixed_cases > "$TEST_ROOT/cases"
+    grep -Fxq 'absent.sample' "$TEST_ROOT/cases"
+    lifecycle_jobs > "$TEST_ROOT/jobs"
+    grep -Fxq 'fault.sample.true|fault|sample|true' "$TEST_ROOT/jobs"
+)
 pass

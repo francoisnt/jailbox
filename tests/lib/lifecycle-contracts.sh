@@ -1,9 +1,22 @@
 #!/bin/bash
-# shellcheck source=src/public-api.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/src/public-api.sh"
-# shellcheck source=src/host/api-support.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/src/host/api-support.sh"
-initialize_public_api_lookups
+api_commands=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/public_api.py" --list lifecycle) || exit 1
+mapfile -t CLI_LIFECYCLE_COMMANDS <<< "$api_commands"
+
+public_api_error() {
+    printf 'Error: public API: %s\n' "$*" >&2
+    exit 1
+}
+
+validate_lifecycle_mapping() {
+    local label=$1 command
+    local -n mapping=$2
+    for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
+        [[ -n ${mapping[$command]-} ]] || public_api_error "$label: missing mapping '$command'"
+    done
+    for command in "${!mapping[@]}"; do
+        [[ " ${CLI_LIFECYCLE_COMMANDS[*]} " == *" $command "* ]] || public_api_error "$label: undeclared mapping '$command'"
+    done
+}
 
 # Contracts select explicit state/recovery assertions and independent required
 # operations. Sharing a contract is a claim of equivalent lifecycle behavior.
@@ -39,8 +52,8 @@ validate_lifecycle_contracts() {
     local command policy scenario covering depth
     local -a policies=()
     local -A seen=() declared=()
-    public_api_validate_mapping 'lifecycle command contracts' CLI_LIFECYCLE_COMMANDS LIFECYCLE_COMMAND_CONTRACTS
-    public_api_validate_mapping 'lifecycle fault scenarios' CLI_LIFECYCLE_COMMANDS LIFECYCLE_FAULT_SCENARIOS
+    validate_lifecycle_mapping 'lifecycle command contracts' LIFECYCLE_COMMAND_CONTRACTS
+    validate_lifecycle_mapping 'lifecycle fault scenarios' LIFECYCLE_FAULT_SCENARIOS
     for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
         case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}" in
             launch|stop|reset|clean) ;;

@@ -6,17 +6,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/configapi"
 )
 
 type connection map[string]string
 
 var fieldName = regexp.MustCompile("^[a-z][a-z0-9_]*$")
-var requiredFields = []struct{ name, pattern string }{
-	{"ssh_config", "^/.+$"}, {"ssh_host", "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"},
-	{"remote_path", "^/.+$"}, {"project_id", "^[0-9a-f]{12}$"},
-	{"proxy_url", "^(http://([0-9]{1,3}[.]){3}[0-9]{1,3}:8888)?$"},
-	{"git_relay", "^(hold|direct|off)$"}, {"ephemeral_home", "^(true|false)$"},
-}
+var requiredFields = configapi.Public.Outputs["connection-info"].Fields
 
 func parseConnection(data string) (connection, error) {
 	parsed := connection{}
@@ -36,10 +33,10 @@ func parseConnection(data string) (connection, error) {
 			continue
 		}
 		field := requiredFields[len(parsed)]
-		if k != field.name {
+		if k != field.Name {
 			return nil, errors.New("missing or reordered required field")
 		}
-		if control.MatchString(v) || !regexp.MustCompile(field.pattern).MatchString(v) {
+		if control.MatchString(v) || !regexp.MustCompile(field.Type).MatchString(v) {
 			return nil, fmt.Errorf("invalid '%s' value", k)
 		}
 		if k == "proxy_url" && v != "" {

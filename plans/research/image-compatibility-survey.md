@@ -116,7 +116,7 @@ Each entry gives the symptom, the reason for the choice, and the specific change
 ### N. Resource budgets
 
 - **Expectation.** Builds and services inside the running sandbox share default limits of `4g` memory, 2 CPUs and 256 processes. These are configurable. Temporary storage has separate explicit limits of 512 MiB at `/tmp` and 64 MiB at `/run`. Large extracts can exhaust temporary space even with memory available.
-- **Why.** Bounding a workload limits its impact on the host **(inferred)**. The [defaults](../../src/public-api.sh) preserve earlier behavior. Temporary storage permits runtime writes without changing the root. Commit `0428115` allowed execution in `/tmp` after native unpacking tools failed.
+- **Why.** Bounding a workload limits its impact on the host **(inferred)**. The [defaults](../../src/internal/configapi/) preserve earlier behavior. Temporary storage permits runtime writes without changing the root. Commit `0428115` allowed execution in `/tmp` after native unpacking tools failed.
 - **Relief.** Make temporary storage sizing as adaptable as existing resource limits. This is narrow and existing tools can sometimes move temporary work to the home. No evidence establishes the current sizes as universal requirements.
 
 ### O. Shell probes

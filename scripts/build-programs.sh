@@ -37,7 +37,7 @@ build_inputs() (
     cd "$1" || return 1
     find src -path src/libexec -prune -o -name .env -prune -o -name '.env.*' -prune -o \
         \( -type f -o -type l \) -print0 || return 1
-    printf '%s\0' Containerfile scripts/build-programs.sh scripts/go-series.sh scripts/gen-public-api.sh
+    printf '%s\0' Containerfile scripts/build-programs.sh scripts/go-series.sh
 )
 
 source_fingerprint() (
@@ -81,7 +81,6 @@ compile_programs() (
     local -a core_targets=("${core_platforms[@]}")
     command -v go >/dev/null || die 'Go is required in the development image or controlled build environment'
     export CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
-    bash "$ROOT/scripts/gen-public-api.sh" --check-go || return 1
     series=$(bash "$ROOT/scripts/go-series.sh") || return 1
     installed=$(go env GOVERSION) || die 'could not read the Go version'
     patch=${installed#"go$series."}

@@ -6,7 +6,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/tool/libexec" "$tmp/tool/host" "$tmp/project"
 cp "$ROOT/src/libexec/jailbox" "$tmp/tool/libexec/jailbox"
-cp "$ROOT/src/public-api.sh" "$tmp/tool/"
 cp -R "$ROOT/src/host/frontend" "$tmp/tool/host/"
 cli() { (cd "$tmp/project" && "$tmp/tool/libexec/jailbox" "$@"); }
 cli --help > "$tmp/help"
@@ -35,11 +34,8 @@ for args in repeated misplaced missing unexpected; do
 done
 # Every declared command except file-driven launch/validation rejects --config
 # before attempting to load core (which is deliberately absent in this fixture).
-# shellcheck source=src/public-api.sh
-source "$ROOT/src/public-api.sh"
-# shellcheck source=src/host/api-support.sh
-source "$ROOT/src/host/api-support.sh"
-initialize_public_api_lookups
+frontend=$(python3 "$ROOT/scripts/lib/public_api.py" --list frontend)
+mapfile -t CLI_FRONTEND_COMMANDS <<< "$frontend"
 for command in "${CLI_FRONTEND_COMMANDS[@]}"; do
     case "$command" in --no-editor|validate|exec|shell) continue ;; esac
     status=0

@@ -12,8 +12,8 @@ glossary. The guide describes the implemented frontend and machine boundary.
 │   ├── jailbox              # Checkout launcher for the native Go frontend
 │   ├── jailcore             # Link to the native machine CLI
 │   ├── install.sh           # Installer for the jailbox bundle
-│   ├── public-api.sh        # App-wide declarations only
-│   ├── host/                # Shared CLI/API helpers, frontend/, and core/
+│   ├── internal/            # Shared Go packages and Go maintenance commands
+│   ├── host/                # Host prerequisites, frontend/, and core/
 │   └── container/           # Files copied into wrapper/proxy images
 ├── scripts/                 # Repository tooling (lint, release, tarball)
 ├── tests/                   # Unit, integration, and e2e tests
@@ -24,7 +24,7 @@ Run `bash scripts/build-programs.sh` before using the checkout CLI as
 `src/jailbox`. On the host it builds with the same official Go image referenced
 by the root `Containerfile`, checked against the series in `src/go.mod`;
 inside jailbox it uses the development image's Go.
-Use `src/jailcore` for environment-driven callers. Rebuild after changing any Go program. Run `bash scripts/gen-public-api.sh --write` after changing declarations. Builds verify the generated Go grammar and the portable gate checks the command reference. The frontend uses HuJSON to preserve editor preferences and comments. Release and source installations link directly to the native frontend and ship its matching standalone core. The build writes to the ignored
+Use `src/jailcore` for environment-driven callers. Rebuild after changing any Go program. The frontend uses HuJSON to preserve editor preferences and comments. Release and source installations link directly to the native frontend and ship its matching standalone core. The build writes to the ignored
 `src/libexec/` directory. `bash src/install.sh` automatically builds a checkout
 if the recorded inputs or outputs have changed. Test and release tooling
 selects local Go explicitly (`--local`, `--check-platforms`, or `--release`).
@@ -32,27 +32,27 @@ Releases package the runtime files and
 platform binaries with `README.md`, `LICENSE`, and `docs/`.
 
 The `src/host/` tree runs on the developer machine. The `src/container/` tree is
-copied into images or executed inside containers. Repository maintenance
-commands stay under `scripts/`, and test suites stay under `tests/`.
+copied into images or executed inside containers. Repository scripts stay under `scripts/`, Go maintenance commands under
+`src/internal/cmd/` or the package they print, and test suites under `tests/`.
 Add installed wrapper helpers to `src/container/runtime/bin/` and library data to
 `src/container/runtime/lib/jailbox/`. Setup discovers files recursively, installing
 programs as 0755 and library files as 0644; no Containerfile entry is needed.
 
-`src/public-api.sh` declares the public config keys and CLI flags; changes
-to it drive release version suggestions (see `scripts/release.sh --help`).
-Help, parsing, configuration assignment, digest membership, and lifecycle command
-selection derive their lists from these declarations. Command handlers, option
-targets, defaults, and digest array ordering
-must provide complete mappings; omissions fail explicitly. The portable gate
-checks these contracts and development-guide configuration-key coverage. After changing
-command help or membership, run `bash scripts/gen-public-api.sh --write` to
-refresh the generated command reference in `docs/automation.md`.
+Both host programs import `src/internal/configapi/`. Declare keys and defaults,
+commands and flags for each executable, machine output fields, reader rules and
+review results there. Keep the package self-contained so a past release can
+print its declarations offline. To see the versioned JSON, run
+`(cd src && go run ./internal/configapi/cmd/print)`. Keep command handlers,
+option targets and configuration mappings complete. After changing a command
+or its help, run `python3 scripts/lib/public_api.py --write` to refresh
+`docs/automation.md`. The portable gate runs `--check` and checks every key
+against the table in `docs/development.md`.
+
 The tested-version table in `docs/development.md` and the `FROM` lines of the
 tinyproxy Containerfile and the `jailbox init` Containerfile template are
 generated from `versions.env` by `bash scripts/gen-tested-matrix.sh --write`.
-Declare sandbox lifecycle commands in `CLI_LIFECYCLE_COMMANDS` and other
-commands in `CLI_OTHER_COMMANDS`; the lifecycle matrix consumes the former
-directly. These describe command responsibilities, not dispatch sequences.
+Mark lifecycle commands in `Public.Jailcore`. The matrix reads this membership
+from the printed declarations independently of the shard logs.
 Each lifecycle command also needs a test contract and fault scenarios in
 `tests/lib/lifecycle-contracts.sh`. Contracts define state outcomes, recovery,
 and independent required operations; share one only for equivalent behavior.
@@ -62,11 +62,6 @@ The matrix covers selected tool-call boundaries, not every internal write,
 image build/pull step, rollback step, or possible timing interaction. Restart
 and plain-network scenarios target their distinct operations; proxy-file
 publication and recovery are additionally checked in portable unit tests.
-
-Use `public_api_validate_mapping LABEL DECLARATIONS MAPPING` for completeness
-checks. It accepts associative maps or arrays of `KEY=value` records, rejects
-missing/unknown/duplicate names and empty values, and accepts `allow-empty` as
-the fourth argument for defaults. Keep value-specific checks with the consumer.
 
 ## Linting and tests
 
@@ -520,6 +515,23 @@ editor check has its own test history. See the [version compatibility policy](do
 
 ### Release requests
 
+Use local Go from the series in `src/go.mod` for release tooling. The comparator
+reads the previous release tag and the candidate commit, including the printer
+from each Go revision. The first comparison reads the combined CLI's Bash
+declarations as data. Moving automation to `jailcore` breaks compatibility even
+when the frontend still accepts a command of the same name.
+
+The automatic minimum is a patch unless structural changes require more.
+Before 1.0, breaking changes require a minor bump. From 1.0, additions require a
+minor bump and breaking changes require a major bump. Review the draft and any
+Codex advice before choosing. Check for newly invalid inputs, changed review
+result meanings and assumptions about what older readers can ignore. The
+comparison tracks command and flag membership per executable. Review changes
+to accepted arguments manually and revisit automatic classification before
+changing that syntax. A value label alone cannot establish what callers can pass. Raise the
+minimum when those changes require it. Advice stays local and never sets the
+version or enters the published notes. CI and `--print-version` skip Codex.
+
 Run `just release` or `bash scripts/release.sh` to see the automatic selection,
 optionally raise the bump, and confirm dispatch. Use `--bump minor` or
 `--bump major` to specify a minimum explicitly. `--bump patch` is also accepted.
@@ -527,7 +539,7 @@ The higher of the automatic and requested bumps wins locally and in CI.
 `--yes` skips prompts and still drafts highlights when Codex is available.
 To enable drafting, install the Codex CLI, sign in with `codex login`, and put
 `codex` on your PATH. The release script prepares the Git context and runs
-Codex once with read-only access, low reasoning effort, and a 60-second limit.
+Codex once for highlights and optional bump advice with read-only access, low reasoning effort, and a 60-second limit.
 Codex's diagnostics and any tool calls appear on stderr. Tool calls start
 with `[CODEX TOOL]`, and the terminal bar shows elapsed time between messages.
 The script falls back to Git commit titles if Codex is unavailable or the

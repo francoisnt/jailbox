@@ -195,7 +195,7 @@ check_python() (
 
 check_generated_files() {
     bash "$JAILBOX_DIR/scripts/gen-tested-matrix.sh" --check || return $?
-    bash "$JAILBOX_DIR/scripts/gen-public-api.sh" --check
+    python3 "$JAILBOX_DIR/scripts/lib/public_api.py" --check
 }
 
 run_go_tests() (

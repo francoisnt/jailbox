@@ -37,7 +37,7 @@ grep -Fxq '        run: test "$GATES_RESULT" = success' <<< "$pr_result"
 # all publication prerequisites to pass, including the full gates.
 release_test_gates=$(job "$workflow" test-gates)
 publish_job=$(job "$workflow" publish)
-grep -Fxq '    needs: go-version' <<< "$release_test_gates"
+grep -Fxq '    needs: select-version' <<< "$release_test_gates"
 grep -Fxq '    needs: [select-version, test-gates, package, install]' <<< "$publish_job"
 if grep -Eq '^    if:' <<< "$release_test_gates"$'\n'"$publish_job"; then exit 1; fi
 for caller in "$pr_test_gates" "$release_test_gates"; do
@@ -82,7 +82,7 @@ grep -Fq 'JAILBOX_LIFECYCLE_SHARD: ${{ matrix.shard }}/8' "$gates"
 grep -Fxq '        shard: [1, 2, 3, 4, 5, 6, 7, 8]' "$gates"
 # Shards cannot see each other, so a later job checks coverage across all logs.
 coverage_job=$(job "$gates" matrix-coverage)
-grep -Fxq '    needs: matrix' <<< "$coverage_job"
+grep -Fxq '    needs: [go-version, matrix]' <<< "$coverage_job"
 if grep -Fq 'if:' <<< "$coverage_job"; then exit 1; fi
 grep -Fxq '          pattern: matrix-logs-*' <<< "$coverage_job"
 grep -Fxq '        run: bash tests/ci/check-matrix-coverage.sh 8 matrix-logs' <<< "$coverage_job"
@@ -102,20 +102,34 @@ for gate in "${ALL_GATES[@]}"; do
     grep -Fxq '    needs: go-version' <<< "$gate_job"
     grep -Fxq "          go-version: $resolved" <<< "$gate_job"
 done
-[[ $(grep -cF "go-version: $resolved" "$gates") = "${#ALL_GATES[@]}" ]]
+[[ $(grep -cF "go-version: $resolved" "$gates") = "$((${#ALL_GATES[@]} + 1))" ]]
 [[ $(grep -cFx '    needs: go-version' "$gates") = "${#ALL_GATES[@]}" ]]
 # shellcheck disable=SC2016 # Match the workflow command literally.
 grep -Fq 'version=$(bash scripts/go-version.sh "$REQUESTED")' "$gates"
-[[ $(grep -cF "go-version: $resolved" "$workflow") = 1 ]]
-grep -Fxq "      go_version: $resolved" <<< "$release_test_gates"
+grep -Fxq "          go-version: $resolved" <<< "$coverage_job"
+# shellcheck disable=SC2016 # Match the workflow expression literally.
+release_toolchain='${{ needs.select-version.outputs.go_version }}'
+grep -Fxq "      go_version: $release_toolchain" <<< "$release_test_gates"
+for consumer in package publish; do
+    grep -Fxq "          go-version: $release_toolchain" <<< "$(job "$workflow" "$consumer")"
+done
 # shellcheck disable=SC2016 # Match the workflow command literally.
 grep -Fq 'version=$(bash scripts/go-version.sh)' "$workflow"
 go_series=$(bash "$ROOT/scripts/go-series.sh")
 grep -Fq "golang:$go_series-trixie " "$ROOT/Containerfile"
 # The release checks its pins before running gates or building its package.
-release_go=$(job "$workflow" go-version)
+release_go=$(job "$workflow" select-version)
+# shellcheck disable=SC2016 # Match the workflow expressions literally.
+grep -Fxq '      go_version: ${{ steps.resolve.outputs.version }}' <<< "$release_go"
+# shellcheck disable=SC2016
+grep -Fxq '          go-version: ${{ steps.resolve.outputs.version }}' <<< "$release_go"
+for consumer in "$release_go" "$publish_job" "$coverage_job"; do
+    awk '/uses: actions\/setup-go@/ {setup=1}
+         /run: bash scripts\/select-release-request.sh|python3 scripts\/lib\/release_notes.py render|run: bash tests\/ci\/check-matrix-coverage.sh/ {if (!setup) exit 1; found=1}
+         END {if (!found) exit 1}' <<< "$consumer"
+done
 grep -Fxq '        run: bash scripts/plan-updates.sh --check' <<< "$release_go"
-grep -Fxq '    needs: [select-version, go-version]' <<< "$(job "$workflow" package)"
+grep -Fxq '    needs: select-version' <<< "$(job "$workflow" package)"
 if grep -Eq 'apply-updates|update-candidate|report-updates|canary[.]yml|release-check[.]yml|compatibility/master[.]csv' "$workflow" "$gates"; then
     exit 1
 fi

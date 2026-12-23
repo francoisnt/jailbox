@@ -15,7 +15,7 @@ cp "$ROOT/scripts/lib/lint-cache-key.py" "$tmp/scripts/lib/"
 cp "$ROOT/tests/lib/"{logging.sh,run-suite.py} "$tmp/tests/lib/"
 # shellcheck source=scripts/lib/container-shells.sh
 source "$ROOT/scripts/lib/container-shells.sh"
-for script in src/jailbox src/public-api.sh src/install.sh tests/run; do
+for script in src/jailbox src/install.sh tests/run; do
     printf '#!/bin/bash\ntrue\n' > "$tmp/$script"
 done
 # Discovery and dialect routing do not require repeatedly analyzing miniature

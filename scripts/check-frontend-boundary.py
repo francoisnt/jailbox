@@ -4,7 +4,10 @@
 import pathlib
 import re
 import shlex
+import subprocess
 import sys
+
+from lib.public_api import surface
 
 root = (
     pathlib.Path(sys.argv[1])
@@ -53,21 +56,19 @@ def written_state(text):
 
 core = "\n".join(code(p) for p in (root / "host/core").rglob("*.sh"))
 files = sorted((root / "host/frontend").rglob("*.sh"))
-public = code(root / "public-api.sh") + "\n" + code(root / "host/api-support.sh")
 # These two names deliberately have independent implementations in each layer.
 # New frontend declarations must not silently exempt additional core helpers.
-private_functions = functions(core) - functions(public) - {"die", "run_validate"}
+private_functions = functions(core) - {"die", "run_validate"}
 private_state = set()
 for line in core.splitlines():
     if re.match(r"^(?:declare\s|[A-Z][A-Z0-9_]*=)", line):
         private_state.update(written_state(line))
 # Machine configuration globals are private even when keys are public metadata.
-for declaration in ("CONFIG_SCALAR_KEYS", "CONFIG_ARRAY_KEYS"):
-    match = re.search(r"^" + declaration + r"=\((.*?)\)", public, re.S | re.M)
-    if not match:
-        sys.exit(f"Frontend boundary: missing public declaration: {declaration}")
-    body = match.group(1)
-    private_state.update(re.findall(r"\b[A-Z][A-Z0-9_]*\b", body))
+try:
+    keys = surface(root.parent)["Keys"]
+except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:
+    sys.exit(f"Frontend boundary: missing public declarations: {error}")
+private_state.update(k["Name"] for k in keys if k["Namespace"] == "machine")
 errors = []
 markers = ("host/core/", "/ssh-generation", "jailbox/projects/")
 for path in (root / "host/frontend").rglob("*.go"):

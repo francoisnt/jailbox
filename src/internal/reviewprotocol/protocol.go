@@ -1,9 +1,11 @@
 // Package reviewprotocol defines the public data exchanged by the host review commands.
 package reviewprotocol
 
+import "github.com/francoisnt/jailbox/internal/configapi"
+
 const (
-	ReviewAgain = "review-again"
-	Applied     = "applied"
+	ReviewAgain = configapi.ReviewAgain
+	Applied     = configapi.Applied
 )
 
 // Prepared describes a single immutable candidate. Byte fields encode Git

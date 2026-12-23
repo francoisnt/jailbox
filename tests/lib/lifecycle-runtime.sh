@@ -31,7 +31,7 @@ lifecycle_setup() {
     local runtime="$FIXTURE/runtime"
     mkdir -p "$runtime/libexec"
     ln -s libexec/jailbox-core "$runtime/jailcore"
-    for asset in host container public-api.sh; do ln -s "$ROOT/src/$asset" "$runtime/$asset"; done
+    for asset in host container; do ln -s "$ROOT/src/$asset" "$runtime/$asset"; done
     for asset in linux-amd64 linux-arm64; do ln -s "$ROOT/src/libexec/$asset" "$runtime/libexec/$asset"; done
     cp -p "${LIFECYCLE_MATRIX_CORE:-$ROOT/src/libexec/jailbox-core}" "$runtime/libexec/jailbox-core"
     LIFECYCLE_CLI="$runtime/jailcore"

@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/internal/buildversion"
+	"github.com/francoisnt/jailbox/internal/configapi"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
@@ -24,7 +25,17 @@ type invocation struct {
 	args            []string
 }
 
-// Validate the implementation's special cases against the generated grammar.
+var (
+	scalarKeys       = configapi.ScalarKeys
+	arrayKeys        = configapi.ArrayKeys
+	defaults         = configapi.AllDefaults
+	frontendKeys     = configapi.FrontendKeys
+	commands         = configapi.FrontendCommands
+	options          = configapi.Options
+	argumentCommands = configapi.FrontendArguments
+)
+
+// Validate the implementation's special cases against the public grammar.
 func checkMappings() error {
 	for _, m := range []struct {
 		name                  string
@@ -86,12 +97,8 @@ func parseArgs(args []string) (invocation, error) {
 
 func usage(out io.Writer) {
 	fmt.Fprintln(out, "Usage: jailbox [--config PATH] [COMMAND]\n\nLaunch in an editor, or use --no-editor for a terminal session.\n--config applies to launch, validate, shell and exec.")
-	for _, entry := range helpText {
-		k, v, _ := strings.Cut(entry, "=")
-		if k == "--config" {
-			k += " PATH"
-		}
-		fmt.Fprintf(out, "  %-16s %s\n", k, v)
+	for _, c := range configapi.Public.Jailbox {
+		fmt.Fprintf(out, "  %-16s %s\n", c.Label(), c.Help)
 	}
 }
 

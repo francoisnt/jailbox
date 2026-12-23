@@ -41,7 +41,7 @@ done <<< "$files"
 
 # Modules are checked in entrypoint context above. Also discover every module,
 # including new unreferenced files; standalone module state/callbacks are shared.
-host_scripts=(src/public-api.sh)
+host_scripts=()
 files=$(find src/host -type f -name '*.sh' -print | LC_ALL=C sort)
 while IFS= read -r script; do
     [[ -z "$script" ]] || host_scripts+=("$script")

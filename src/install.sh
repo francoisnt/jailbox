@@ -155,7 +155,7 @@ assert_replaceable_target_dir() {
 # Check bundle shape; recursive copying owns the runtime file inventory.
 validate_source_tree() {
     local path
-    for path in install.sh public-api.sh host/prerequisites.sh; do
+    for path in install.sh host/prerequisites.sh; do
         [ -f "$SOURCE_DIR/$path" ] || die "installer bundle is missing required file: $path"
     done
     for path in host container; do

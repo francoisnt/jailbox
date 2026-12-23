@@ -43,6 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.select.outputs.version }}
+      go_version: ${{ steps.resolve.outputs.version }}
       commit: ${{ steps.select.outputs.commit }}
       previous_tag: ${{ steps.select.outputs.previous_tag }}
       previous_commit: ${{ steps.select.outputs.previous_commit }}
@@ -74,6 +75,21 @@ jobs:
             fi
           fi
 
+      # Compare both revisions with the same toolchain used for gates and publication.
+      - name: Require current dependency pins
+        run: bash scripts/plan-updates.sh --check
+      - name: Resolve the Go release
+        id: resolve
+        run: |
+          version=$(bash scripts/go-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.resolve.outputs.version }}
+          cache-dependency-path: src/go.sum
+
       - name: Select release version
         id: select
         env:
@@ -83,35 +99,16 @@ jobs:
           BUMP: ${{ inputs.bump }}
         run: bash scripts/select-release-request.sh
 
-  # The gates and release package use the same, newest Go patch release.
-  go-version:
-    needs: select-version
-    runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.resolve.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.select-version.outputs.commit }}
-          persist-credentials: false
-      - name: Require current dependency pins
-        run: bash scripts/plan-updates.sh --check
-      - name: Resolve the Go release
-        id: resolve
-        run: |
-          version=$(bash scripts/go-version.sh)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
   test-gates:
-    needs: go-version
+    needs: select-version
     uses: ./.github/workflows/test-gates.yml
     with:
-      go_version: ${{ needs.go-version.outputs.version }}
+      go_version: ${{ needs.select-version.outputs.go_version }}
       run_editor: true
 
   package:
     runs-on: ubuntu-24.04
-    needs: [select-version, go-version]
+    needs: select-version
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,7 +117,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ needs.go-version.outputs.version }}
+          go-version: ${{ needs.select-version.outputs.go_version }}
           cache-dependency-path: src/go.sum
       - name: Build and validate release archives
         env:
@@ -197,6 +194,12 @@ jobs:
         with:
           name: release-assets
           path: dist
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.select-version.outputs.go_version }}
+          cache-dependency-path: src/go.sum
 
       - name: Render verified release notes
         env:

@@ -95,18 +95,18 @@ run to finish.
 - `scripts/`: repository, release, and generated-file tooling.
 - `tests/`: unit, distribution, runtime, editor, and relay tests.
 - `.github/workflows/test-gates.yml`: reusable definition of the six CI gates.
-- `src/public-api.sh`: canonical public configuration keys and CLI flags.
+- `src/internal/configapi/`: public configuration, CLI, output and review declarations.
 
 Commands, flags, and configuration-key membership must come from
-`src/public-api.sh`. Derive consuming lists from those declarations. Where a
+`src/internal/configapi/`. Derive consuming lists from those declarations. Where a
 consumer needs per-member behavior or metadata, validate that its mapping covers
 every applicable declaration exactly; missing mappings must fail explicitly.
 Keep regression tests proving that new declarations propagate or fail for a
 missing mapping, rather than silently falling through or losing coverage.
 Declare core commands that own sandbox container, network, and home-state
-mutations in `CLI_LIFECYCLE_COMMANDS`; declare other machine commands in
-`CLI_OTHER_COMMANDS` and human commands in `CLI_FRONTEND_COMMANDS`.
-Regenerate Go declarations and command help with `bash scripts/gen-public-api.sh --write`. Frontend commands are not lifecycle commands: they
+mutations with lifecycle membership in `Public.Jailcore`. Declare frontend
+commands in `Public.Jailbox`. Regenerate the command reference with
+`python3 scripts/lib/public_api.py --write`. Frontend commands are not lifecycle commands: they
 compose and invoke public core commands rather than own resource mutations.
 This includes bare launch and `--no-editor`, which delegate lifecycle work to
 `up`. Test frontend composition, delegation, sequencing, and failure propagation
@@ -116,7 +116,7 @@ Lifecycle commands also require validated test contracts and fault scenarios
 in `tests/lib/lifecycle-contracts.sh` before the matrix schedules them.
 
 Keep host orchestration in `src/host/`, container behavior in `src/container/`,
-maintenance tooling in `scripts/`, and test code in `tests/`.
+maintenance scripts in `scripts/`, and test code in `tests/`.
 Frontend implementation lives in `src/host/frontend/`, machine implementation in
 `src/host/core/`. Core handlers, launch attempts and rollback live in
 `internal/commands/`. Keep explicit operations in `internal/resources/` and
@@ -126,11 +126,11 @@ and cross-resource validation in `internal/compatibility/` and
 `internal/readiness/`. Resource packages do not call command handlers.
 Shared detectors preserve command-specific inspection scope: status is inventory,
 not attachment readiness, and recovery does not require valid launch policy.
-App-wide declarations live in `src/public-api.sh`, which
-contains data only: no function definitions, initialization calls, or runtime
-configuration mutation. Shell consumers use `src/host/api-support.sh`.
-Generate Go command declarations and help in `src/internal/configapi/`.
-Consumers explicitly initialize and validate the declarations.
+Both host programs import the declarations directly. Keep `src/internal/configapi/`
+self-contained with standard library imports so release tooling can print past
+revisions. Go maintenance commands live under `src/internal/cmd/` or inside the
+self-contained package they print. Shell tests and documentation tools read
+the versioned JSON through `scripts/lib/public_api.py`.
 The native frontend checks the exact bundled core version before delegation. Frontend code invokes core only through public CLI child
 processes; it never sources core modules or accesses private core state.
 The frontend parses and composes configuration for core, including its required
@@ -531,7 +531,7 @@ new test scripts cannot silently escape ShellCheck.
   workflows should pass inputs instead of duplicating test jobs.
 - Run `scripts/gen-tested-matrix.sh --check` after changing tested versions or
   matrix inputs; the portable gate also performs this check.
-- Changes to `src/public-api.sh` affect release-version selection. Review the
+- Changes to `src/internal/configapi/` affect release-version selection. Review the
   generated public API diff and documentation when changing config keys or CLI
   flags.
 

@@ -25,7 +25,7 @@ if grep -Eq 'ARCHITECTURE\.md|CONTRIBUTING\.md' "$bundle/README.md"; then exit 1
 export JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin"
 installer_bash=bash
 if [[ $(uname -s) == Darwin ]]; then installer_bash=/bin/bash; fi
-bash "$ROOT/scripts/gen-public-api.sh" --check
+python3 "$ROOT/scripts/lib/public_api.py" --check
 "$ROOT/src/jailbox" --help > "$tmp/help"
 grep -q 'reset .*Save needed home files first.*permanently delete all home contents.*sandbox Git clone' "$tmp/help"
 grep -q 'init .*starter Containerfile' "$tmp/help"

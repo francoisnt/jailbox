@@ -221,14 +221,14 @@ select_release_version() {
         die 'could not resolve the release commit'
     PREVIOUS_TAG=$(latest_tag) || die 'could not inspect latest release tag'
     PREVIOUS_COMMIT=""
-    API_CHANGE=initial
     if [ -n "$PREVIOUS_TAG" ]; then
         validate_version "$PREVIOUS_TAG"
         PREVIOUS_COMMIT=$(release_git rev-parse --verify "refs/tags/$PREVIOUS_TAG^{commit}") ||
             die 'could not resolve the previous release commit'
-        API_CHANGE=$(bash "$ROOT_DIR/scripts/public-api-diff.sh" "$PREVIOUS_COMMIT" "$TARGET_COMMIT") ||
-            die 'could not compare public API'
     fi
+    API_REPORT=$(python3 -B "$ROOT_DIR/scripts/lib/public_api.py" --compare "$PREVIOUS_COMMIT" "$TARGET_COMMIT") ||
+        die 'could not compare public API'
+    API_CHANGE=${API_REPORT%%$'\n'*}
     select_version "${PREVIOUS_TAG:-v0.0.0}" "$API_CHANGE"
 }
 
@@ -239,12 +239,12 @@ suggest_bump() {
     if [ "$api_change" = initial ]; then
         SUGGESTED_BUMP="minor"
         BUMP_REASON="Initial public release"
-    elif [ "$(version_major "$latest")" -ge 1 ] && [ "$api_change" = removed ]; then
+    elif [ "$(version_major "$latest")" -ge 1 ] && [ "$api_change" = breaking ]; then
         SUGGESTED_BUMP="major"
-        BUMP_REASON="Public API items were removed"
-    elif [ "$api_change" = removed ]; then
+        BUMP_REASON="Breaking public API changes"
+    elif [ "$api_change" = breaking ]; then
         SUGGESTED_BUMP="minor"
-        BUMP_REASON="Public API items were removed before v1.0.0"
+        BUMP_REASON="Breaking public API changes before v1.0.0"
     elif [ "$api_change" = added ]; then
         BUMP_REASON="Public API items were added"
         if [ "$(version_major "$latest")" -ge 1 ]; then
@@ -355,11 +355,13 @@ dispatch_release() {
 
 # Coordinate version selection, confirmation, and workflow dispatch.
 main() {
-    local status
+    local status draft
 
     parse_args "$@"
     require_command git
     require_command bash
+    require_command go
+    require_command python3
 
     # Machine-readable output for callers that only need the version.
     if [ "$PRINT_VERSION" = true ]; then
@@ -369,7 +371,6 @@ main() {
         return 0
     fi
 
-    require_command python3
     if [ "$DRY_RUN" != true ]; then
         ensure_clean_tree
         ensure_origin_remote
@@ -381,18 +382,22 @@ main() {
         ensure_no_local_only_version_tags
     fi
     select_release_version
-    choose_bump
-    RELEASE_HIGHLIGHTS=$(python3 -B "$ROOT_DIR/scripts/lib/release_notes.py" \
-        draft "$PREVIOUS_COMMIT" "$TARGET_COMMIT") || {
+    draft=$(python3 -B "$ROOT_DIR/scripts/lib/release_notes.py" \
+        draft "$PREVIOUS_COMMIT" "$TARGET_COMMIT" --preview "$API_REPORT" "$AUTOMATIC_BUMP" "${PREVIOUS_TAG:-initial}") || {
         status=$?
         if [[ "$status" == 130 ]]; then
             return 130
         fi
         die 'could not prepare release highlights'
     }
-    printf 'Selected version: %s\nBump reason: %s\n\n' "$SELECTED_VERSION" "$BUMP_REASON"
+    RELEASE_HIGHLIGHTS=${draft%%$'\n'*}
+    if [[ "$draft" == *$'\n'* ]]; then
+        printf '%s\n' "${draft#*$'\n'}"
+    fi
     RELEASE_HIGHLIGHTS=$RELEASE_HIGHLIGHTS python3 -B "$ROOT_DIR/scripts/lib/release_notes.py" render \
-        "$SELECTED_VERSION" "$PREVIOUS_TAG" "$PREVIOUS_COMMIT" "$TARGET_COMMIT"
+        "$SELECTED_VERSION" "$PREVIOUS_TAG" "$PREVIOUS_COMMIT" "$TARGET_COMMIT" --preview "$API_REPORT"
+    choose_bump
+    printf 'Selected version: %s\nBump reason: %s\n\n' "$SELECTED_VERSION" "$BUMP_REASON"
 
     if [ "$DRY_RUN" = true ]; then
         echo "Dry run: no release dispatched."

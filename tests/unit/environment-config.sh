@@ -1,5 +1,5 @@
 #!/bin/bash
-# Exercise Bash-to-Go configuration handoff and shell declaration validation.
+# Exercise Bash-to-Go configuration handoff.
 # shellcheck disable=SC2030,SC2031
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -90,55 +90,6 @@ test_unexported_not_interface() {
     rm -rf "$dir"
 }
 
-test_declaration_integrity() {
-    if (
-        CONFIG_SCALAR_KEYS+=(EGRESS_ALLOW)
-        validate_public_api_declaration
-    ) >/dev/null 2>&1; then
-        fail "duplicate declaration class rejected"
-    else
-        pass "duplicate declaration class rejected"
-    fi
-    if (
-        CONFIG_SCALAR_KEYS+=(NEW_KEY)
-        validate_public_api_declaration
-    ) >/dev/null 2>&1; then
-        fail "declared key without default rejected"
-    else
-        pass "declared key without default rejected"
-    fi
-    if (
-        CONFIG_DEFAULTS+=("STRAY=")
-        validate_public_api_declaration
-    ) >/dev/null 2>&1; then
-        fail "default without declared key rejected"
-    else
-        pass "default without declared key rejected"
-    fi
-    if (
-        FRONTEND_SCALAR_KEYS+=(DEV_IMAGE)
-        validate_public_api_declaration
-    ) >/dev/null 2>&1; then
-        fail "machine/frontend overlap rejected"
-    else
-        pass "machine/frontend overlap rejected"
-    fi
-    if (
-        CONFIG_SCALAR_KEYS+=(EGRESS_ALLOW_0)
-        CONFIG_DEFAULTS+=("EGRESS_ALLOW_0=")
-        validate_public_api_declaration
-    ) >/dev/null 2>&1; then
-        fail "indexed-member key collision rejected"
-    else
-        pass "indexed-member key collision rejected"
-    fi
-    if validate_public_api_declaration >/dev/null 2>&1; then
-        pass "shipped declaration passes integrity checks"
-    else
-        fail "shipped declaration passes integrity checks"
-    fi
-}
-
 main() {
     (
         # shellcheck disable=SC2016 # Must cross as literal data.
@@ -151,7 +102,6 @@ main() {
     )
     test_exclusivity_and_notice
     test_unexported_not_interface
-    test_declaration_integrity
 
     echo ""
     if [ "$FAILED" -eq 0 ]; then

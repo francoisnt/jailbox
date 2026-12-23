@@ -35,7 +35,7 @@ CONVERGENCE_RUNTIME="$FIXTURE/convergence-runtime"
 mkdir -p "$CONVERGENCE_RUNTIME/libexec"
 ln -s libexec/jailbox-core "$CONVERGENCE_RUNTIME/jailcore"
 cp -p "$ROOT/src/libexec/jailbox" "$CONVERGENCE_RUNTIME/libexec/"
-for entry in container host public-api.sh libexec/linux-amd64 libexec/linux-arm64; do
+for entry in container host libexec/linux-amd64 libexec/linux-arm64; do
     ln -s "$ROOT/src/$entry" "$CONVERGENCE_RUNTIME/$entry"
 done
 if [[ -n ${CONVERGENCE_TEST_CORE:-} ]]; then

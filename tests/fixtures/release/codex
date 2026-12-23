@@ -10,12 +10,16 @@ assert "--skip-git-repo-check" in sys.argv
 assert "--json" in sys.argv
 assert sys.argv[sys.argv.index("-c") + 1] == 'model_reasoning_effort="low"'
 prompt = sys.stdin.read()
+assert "Release tooling only" not in prompt
 assert "required upgrade actions first" in prompt
 assert "each about one user-facing topic" in prompt
 assert "short bold topic label" in prompt
 assert "describe the final behavior of features introduced within this range" in prompt
 assert "The interface, dependency, and verification sections are generated separately" in prompt
 assert "Work from this input alone" in prompt
+assert "behavioral incompatibilities" in prompt
+assert "Before 1.0 breaking changes require minor" in prompt
+assert "From 1.0 breaking changes require major" in prompt
 if "CODEX_EXPECT_INTERFACE_CHANGE" in os.environ:
     assert os.environ["CODEX_EXPECT_INTERFACE_CHANGE"] in prompt
     assert os.environ["CODEX_EXPECT_DEPENDENCY_CHANGE"] in prompt
@@ -46,4 +50,7 @@ if mode == "fail":
     sys.exit(1)
 markdown = Path(os.environ["CODEX_MARKDOWN"]).read_bytes()
 emit("item.completed", item={"type": "agent_message", "text": markdown.decode("utf-8")})
-Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_bytes(markdown)
+reply = {"highlights": markdown.decode("utf-8")}
+if "CODEX_BUMP" in os.environ:
+    reply.update(bump=os.environ["CODEX_BUMP"], reason=os.environ["CODEX_REASON"])
+Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text(json.dumps(reply))
