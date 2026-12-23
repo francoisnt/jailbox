@@ -17,6 +17,12 @@ mechanisms when they serve the task well; explain the benefit when choosing
 a more complex approach. Simplicity means easier to understand and maintain,
 not merely fewer lines of code.
 
+Keep shared rules and behavior in one place. Check existing modules
+before writing new code. In Python, share focused modules across callers
+and keep entry points thin. Extract common behavior when it serves the
+same purpose, while keeping test expectations independent of the code
+they verify.
+
 A first-party orchestrator consuming jailbox's machine interface is planned,
 not hypothetical. The machine-interface features in the 03.2 plan series
 (`config-schema`, `status`, `connection-info` with forward-compatible trailing
@@ -50,6 +56,12 @@ them as speculative productization or complexity without a consumer.
 - **Use existing configuration first.** When a project can solve a problem
   in its build or tool settings, show how. Avoid adding a jailbox option
   for the same job.
+- **Test what jailbox owns.** Cover its decisions, integration with tools,
+  handling of failures and demonstrated regressions. Skip checks that prove
+  only a dependency's own behavior.
+- **Keep source installation easy.** Someone with the tools to run jailbox
+  should be able to install it from a checkout without first installing
+  the project's development or test tools on the host.
 - **Judge the result by everyday development.** Check that developers can
   find their tools, install dependencies, run tests and commit their work.
 
@@ -339,6 +351,27 @@ at the lowest useful layer and ensure the README threat model stays accurate.
 
 ## Test gates
 
+Ordinary Go unit tests, `tests/run dev` and the portable gate must run
+without Podman. Use test doubles there. Run real Podman checks only in
+the appropriate integration gates, including creation and inspection in
+runtime and interruption and recovery in matrix.
+
+Choose the least costly test that reliably catches the failure. When it
+needs Podman, compare the cost of suitable operations including setup and
+cleanup. Reuse existing end-to-end workflows
+to catch dependency regressions. Verify security and recovery promises in
+the real environment. Before combining tests, show where each distinct
+failure will still be caught.
+
+Measure local feedback time with repeated, representative edit and retest
+cycles. For CI timings, use normal runs before and after the change.
+Record run IDs and revisions. Compare matching jobs and shards, using phase
+and suite timings in uploaded logs where available. Match workloads, runner
+types, tool versions, worker counts, resource limits and cache conditions.
+Report total worker time, time along the slowest CI path and queue delays
+separately. For both local and CI measurements, claim savings only when
+they exceed the variation across comparable runs. Record gaps in the evidence.
+
 There are six primary test gates:
 
 ```bash
@@ -557,12 +590,12 @@ it happens.
   they still serve the final design; prefer targeted changes over broad
   rewrites. When restructuring is needed, move existing text with minimal
   rewording and limit other edits to what the requested change requires.
-- The current machine-boundary series is one release unit: no release occurs
-  until all its plans are implemented and all six test gates pass. Work may
-  depend on later plans when dependencies and remaining integration are
-  explicitly tracked and accounted for, and all test gates continue to pass.
+- Follow the release boundary declared by each series. Release only after
+  all plans in that release are implemented and all six test gates pass.
+  Work may depend on later plans in the same release when dependencies
+  and remaining integration are tracked and all test gates continue to pass.
   Do not require temporary compatibility behavior solely for unreleased
-  intermediate states; assess the completed series and its tracked dependencies.
+  intermediate states. Assess the release as a whole.
 - Record every load-bearing dependency on a future plan at both ends. The
   originating plan identifies the dependency; the receiving plan explicitly
   assigns its implementer the required integration and verification, including

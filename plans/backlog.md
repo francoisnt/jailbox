@@ -373,7 +373,7 @@ do not depend on resolving this investigation.
 
 ### Go migration and next release
 
-After 10.9.5, follow `11-go-migration-and-release-plan.md` starting with removal of general host command forwarding in 11.0. Release the series together before VM frontend work.
+Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together before VM frontend work in 12.
 
 ### VM execution (deferred)
 
