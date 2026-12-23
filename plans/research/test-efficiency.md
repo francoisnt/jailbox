@@ -2,6 +2,17 @@
 
 Approved findings, 2026-12-23. 10.9.7 will remove the shutdown wait for passive mount probe containers, give editors two seconds to close and propagate shutdown failures. Keep every assertion. Pushes and pull requests now skip macOS portable; releases keep it. In the sampled runs, relay and macOS portable usually determined when CI finished. The matrix spends the most runner time. Faster cleanup would free runners earlier, with no expected change to the finish time of these workflows.
 
+## 10.9.7 verification
+
+The working tree based on `50eb5ca` removes the grace period only for the five sleeping mount probes per positive image. The editor keeps two seconds for a clean exit and ten seconds to verify forced shutdown. The test changes leave the gate, worker and matrix schedules unchanged.
+
+Local harness checks passed under both `0022` and `0002`. A simulated container inspection exposed the hidden Containerfile and the probe rejected it. The harness checked removal by name, container before image before files, and failures removing the container or image. A simulated editor clock checked both deadlines. Failed bootstrap and final closes failed the conditional stage even when exit cleanup succeeded. These checks use doubles and establish no real shutdown times.
+
+Post-push evidence is pending. Compare several ordinary Linux runs with A–C below. Record run IDs and revisions, tools, worker counts, resource limits and cache conditions. Compare matching phases, jobs and shards, total runner time for matching jobs, longest dependency chain and queue delays separately. Report variation, failures and any gaps before attributing savings.
+
+- Check all five results in each of four positive wrapper logs and count matching shutdown timeouts once per log. Expect zero across 20 probes.
+- Match both clients by stage and record request-to-fallback intervals and graceful, forced or failed exits. Check bootstrap, cache reuse, proof installation and activation, fresh attachment, tasks, reopen, resume, switch and Git relay across runs.
+
 ## CI baseline
 
 Normal first-attempt pushes to dev. A, B and C refer to the December 23 runs below. The four revisions have identical `src`, `tests`, `scripts`, `Containerfile` and workflow trees. B's macOS job was cancelled. Use its completed Linux jobs only. The older run has no available artifacts.

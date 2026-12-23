@@ -35,3 +35,61 @@ for CASE in transient persistent unrelated other_port; do
     if [[ "$status" != 0 ]]; then grep -q 'FAIL: could not restart fixture' "$FIXTURE/output"; fi
     echo "PASS: runtime restart $CASE"
 done
+
+# Run the mount planner with a recording engine. The SSH shim invokes an
+# external podman, so give it the existing readiness responder.
+JAILBOX_DIR=$ROOT
+export READINESS_CALLS="$FIXTURE/calls" READINESS_PAYLOAD="$FIXTURE/payload" READINESS_REPLY=$'ok\n'
+printf '#!/bin/bash\nexec %q -I -B %q\n' "$(command -v python3)" "$ROOT/tests/fixtures/readiness-ssh.py" > "$FIXTURE/podman"
+chmod 755 "$FIXTURE/podman"
+# shellcheck disable=SC2031 # The probe adds its SSH shim in its own subshell.
+export PATH="$FIXTURE:$PATH"
+pass() { :; }
+podman() {
+    case "$1" in
+        build) printf '%s\n' "$3" > "$FIXTURE/image" ;;
+        run)
+            [[ $2 = -d ]] || return 0
+            printf '%s\n' "$4" > "$FIXTURE/container"
+            ;;
+        exec) : ;;
+        container)
+            if [[ $CASE != image ]]; then printf '/project/lane/Containerfile\n'; fi
+            ;;
+        rm|image)
+            printf '%s\n' "$*" >> "$FIXTURE/removals"
+            # shellcheck disable=SC2031 # Called inside the probe subshell.
+            [[ -d $project && -f $transport/ssh ]] || return 98
+            if [[ $CASE = blocked && $* = *--ignore* ]]; then return 87; fi
+            if [[ $CASE = image && $1 = image ]]; then return 87; fi
+            ;;
+        *) return 99 ;;
+    esac
+}
+for CASE in exposed blocked image; do
+    export TMPDIR="$FIXTURE/tmp-$CASE"
+    mkdir "$TMPDIR"
+    : > "$FIXTURE/removals"
+    status=0
+    assert_writable_lanes test-image 1000 > "$FIXTURE/output" 2>&1 || status=$?
+    if [[ $status != 1 ]]; then cat "$FIXTURE/output"; exit 1; fi
+    name=$(cat "$FIXTURE/container")
+    image=$(cat "$FIXTURE/image")
+    if [[ $CASE = image ]]; then
+        grep -Fq "FAIL: could not remove mount probe image $image" "$FIXTURE/output"
+        [[ $(grep -Fxc "rm -f --time 0 $name" "$FIXTURE/removals") = 5 ]]
+        echo 'PASS: failed image removal fails a successful probe run'
+        continue
+    fi
+    grep -Fq 'FAIL: hidden policy emitted a re-exposing overlay' "$FIXTURE/output"
+    expected="rm -f --time 0 $name
+rm -f --time 0 --ignore $name"
+    if [[ $CASE = exposed ]]; then
+        expected+=$'\n'"image rm --ignore $image"
+        rmdir "$TMPDIR"
+    else
+        grep -Fq "FAIL: could not remove mount probe $name" "$FIXTURE/output"
+    fi
+    [[ $(cat "$FIXTURE/removals") = "$expected" ]]
+    echo "PASS: mount probe cleanup ($CASE)"
+done

@@ -329,11 +329,23 @@ assert_writable_lanes() (
     probe_container="jailbox-writable-${project##*/}"
     # This name also prefixes image repositories, which require lowercase.
     probe_container=${probe_container,,}
+    # Only the detached sleep probes can skip graceful shutdown.
+    local -a grace=()
     # shellcheck disable=SC2329 # Invoked by the subshell EXIT trap.
     cleanup_writable_fixture() {
-        podman rm -f --ignore "$probe_container" >/dev/null || return 1
-        if [[ -n "$built_image" ]]; then podman image rm --ignore "$built_image" >/dev/null || return 1; fi
-        rm -rf -- "$project" "${transport:-}"
+        local status=$?
+        if ! podman rm -f "${grace[@]}" --ignore "$probe_container" >/dev/null; then
+            fail "could not remove mount probe $probe_container"
+        elif [[ -n "$built_image" ]] && ! podman image rm --ignore "$built_image" >/dev/null; then
+            fail "could not remove mount probe image $built_image"
+        elif ! rm -rf -- "$project" "$transport"; then
+            fail "could not remove mount probe files $project $transport"
+        else
+            return 0
+        fi
+        # Keep dependencies of surviving resources and the original failure.
+        ((status != 0)) || status=1
+        exit "$status"
     }
     trap cleanup_writable_fixture EXIT
     trap 'exit 1' HUP INT TERM
@@ -414,6 +426,7 @@ SSH
         lane/protected/generated/Containerfile lane/protected/generated/restricted/output/hidden)
     HIDDEN_PATHS=(lane/protected/generated/restricted/output/hidden lane/protected/generated/restricted/output/hidden)
     build_project_mounts || return 1
+    grace=(--time 0)
     podman run -d --name "$probe_container" --network none --read-only \
         --userns="keep-id:uid=$managed_id,gid=$managed_id" --user "$managed_id:$managed_id" \
         --cap-drop=ALL --security-opt=no-new-privileges --entrypoint sleep \
@@ -425,7 +438,7 @@ SSH
     }
     cmp "$project/lane/Containerfile" "$project/lane/protected/generated/Containerfile" || return 1
     [[ $(cat "$project/lane/protected/generated/restricted/output/hidden/data") = secret ]] || return 1
-    podman rm -f "$probe_container" >/dev/null || return 1
+    podman rm -f "${grace[@]}" "$probe_container" >/dev/null || return 1
     pass 'alternating exceptions preserve automatic files, hidden contents and symlink destination policy'
     for shape in exact ancestor; do
         selected=lane/Containerfile; hidden=$selected
@@ -462,7 +475,7 @@ SSH
             [[ "$actual" = "$expected" ]] || { fail 'mask changed host contents'; return 1; }
             [[ $(cat "$project/lane/hidden/.secret") = secret && -d "$project/lane/hidden/child" ]] || return 1
             cmp "$project/hardlink" "$project/copy" || return 1
-            podman rm -f "$probe_container" >/dev/null || return 1
+            podman rm -f "${grace[@]}" "$probe_container" >/dev/null || return 1
             pass "native $shape mask under $parent_policy parent blocks symlink access and preserves host paths"
         done
     done

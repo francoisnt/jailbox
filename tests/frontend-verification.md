@@ -26,6 +26,7 @@ under `tests/unit/` or recursively under `tests/harness/`.
 | Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.sh`, `public-api.sh`, `validate-command.sh`, `exec.sh`, `shell.sh` |
 | Private functions/globals/state paths and engine access forbidden across the boundary | `frontend-boundary.sh`, `scripts/check-frontend-boundary.py` |
 | Migrated runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.sh`, `runtime-install.sh`, `embedded-programs.sh`, `lint-discovery.sh`, `portable/smoke.sh` |
+| Test editor shutdown allows two seconds before forced termination and ten more to verify exit. A failed close blocks proof installation or fails final cleanup. | `editor-session.sh` |
 | Reopen/resume requires fresh task proof; frontend failure prevents readiness/task checks; switch launches do not seed using stale machine policy | `editor-smoke-setup.sh`, `editor-session.sh` |
 | Human SSH instructions quote the identity-derived path even under symlinked temporary roots | `ssh-instructions.sh`; fixture uses physical paths like the CLI |
 

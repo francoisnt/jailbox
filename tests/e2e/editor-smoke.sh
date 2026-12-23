@@ -545,7 +545,7 @@ cleanup_editor_workspace() {
     printf '  Closing editor processes: %s\n' "${pids//$'\n'/ }"
     close_editor_workspace "$project_dir" "$ctr" || return 1
 
-    deadline=$((SECONDS + 10))
+    deadline=$((SECONDS + 2))
     while (( SECONDS < deadline )); do
         pids=$(editor_profile_pids "$user_data") || return 1
         if [[ -z "$pids" ]]; then
@@ -904,7 +904,7 @@ cleanup_stage() {
 }
 
 cleanup_successful_stage() {
-    cleanup_editor_workspace "$1" "$2"
+    cleanup_editor_workspace "$1" "$2" || return 1
     cleanup_stage "$1"
 }
 
@@ -1028,7 +1028,11 @@ run_stage() {
     if [[ "$rc" -eq 0 ]]; then
         test_phase_begin proof-extension || return 1
         echo "  Closing bootstrap editor before installing the proof extension..."
-        cleanup_editor_workspace "$project_dir" "$ctr"
+        cleanup_editor_workspace "$project_dir" "$ctr" || {
+            fail "bootstrap editor shutdown"
+            collect_failure_diagnostics "$stage" "$project_dir" "$ctr"
+            return 1
+        }
         echo "  Installing proof extension into remote editor server..."
         if install_proof_extension "$project_dir" "$ctr"; then
             pass "proof extension installed in remote editor server"
@@ -1109,7 +1113,11 @@ run_stage() {
     # Keep teardown inside the worker's resource allowance.
     if [[ "$rc" -eq 0 ]]; then
         if [[ "$editor_opened" -eq 1 ]]; then
-            cleanup_successful_stage "$project_dir" "$ctr" || return 1
+            cleanup_successful_stage "$project_dir" "$ctr" || {
+                fail "editor stage cleanup"
+                collect_failure_diagnostics "$stage" "$project_dir" "$ctr"
+                return 1
+            }
         else
             cleanup_stage "$project_dir" || return 1
         fi
