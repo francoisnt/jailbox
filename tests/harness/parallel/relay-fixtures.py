@@ -319,6 +319,21 @@ class FixtureTests(unittest.TestCase):
                         with self.assertRaises(FixtureError):
                             uninstall(fixture, cases, "n")
 
+    def test_wrapper_build_keeps_disposable_module_cache_removable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = RelayFixture(Path(tmp), {"GOFLAGS": "-x", "GOMODCACHE": "/runner/modules"})
+            with patch.object(fixture, "run") as run:
+                fixture.prepare()
+            wrapper, *servers = run.call_args_list
+            self.assertEqual(Path(wrapper.args[1]).name, "wrapper-images.sh")
+            build = wrapper.kwargs["env"]
+            self.assertEqual(build["HOME"], str(fixture.root / "home"))
+            self.assertNotIn("GOMODCACHE", build)
+            self.assertEqual(build["GOFLAGS"], "-modcacherw")
+            self.assertNotIn("GOFLAGS", fixture.env)
+            for server in servers:
+                self.assertNotIn("GOFLAGS", server.kwargs.get("env", fixture.env))
+
     def test_successful_cleanup_removes_private_directory_and_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = RelayFixture(Path(tmp), {})

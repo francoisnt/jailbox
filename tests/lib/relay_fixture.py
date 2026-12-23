@@ -423,6 +423,8 @@ class RelayFixture:
         resources.append((kind, name))
 
     def prepare(self):
+        # The wrapper builds the test core under a disposable HOME. Go's
+        # default read-only module directories would prevent fixture cleanup.
         self.run(
             "bash",
             ROOT / "tests/integration/wrapper-images.sh",
@@ -430,6 +432,7 @@ class RelayFixture:
             "debian",
             "fedora",
             cwd=ROOT,
+            env={**self.env, "GOFLAGS": "-modcacherw"},
             timeout=3600,
         )
         # versions.env is the canonical, data-only pin file.
