@@ -92,7 +92,7 @@ before=$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C s
 if frontend --config jailbox.conf connection-info > "$FIXTURE/records" 2> "$FIXTURE/diagnostic"; then fail 'connection-info accepted --config'; fi
 [[ ! -s "$FIXTURE/records" && ! -s "$CONVERGENCE_LOG" && "$before" = "$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)" ]] || fail '--config refusal published records or mutated state'
 grep -q -- '--config cannot be used with connection-info' "$FIXTURE/diagnostic" || fail 'missing --config rejection diagnostic'
-for property in UsernsMode ReadonlyRootfs EffectiveCaps SecurityOpt Privileged PortBindings Mounts .Config.Env '.Destination "/run/jailbox"'; do
+for property in UsernsMode ReadonlyRootfs EffectiveCaps SecurityOpt Privileged PortBindings Mounts legacy-identity .Config.Env '.Destination "/run/jailbox"'; do
     CONVERGENCE_BAD_PROPERTY="$property" observe refuse 'jailbox stop'
 done
 for result in identity authorized-keys sockets hardening proxy-env direct-route mount:0; do
@@ -191,6 +191,8 @@ observe allow
 CONVERGENCE_SESSION_RESULT=project-write observe refuse 'correct host project ownership and permissions'
 if grep -q 'jailbox stop\|jailbox --clean' "$FIXTURE/diagnostic"; then fail 'host permission failure recommends destructive recovery'; fi
 # Missing local payloads require installation repair, not sandbox replacement.
+mkdir "$FIXTURE/missing-installation"
+ln -s "$ROOT/src/libexec" "$FIXTURE/missing-installation/libexec"
 if (
     SCRIPT_DIR="$FIXTURE/missing-installation"
     LAUNCH_CONVERGING=false
@@ -204,24 +206,21 @@ grep -q 'repair the jailbox installation' "$FIXTURE/diagnostic" || fail 'missing
 if grep -q 'jailbox stop\|jailbox --clean' "$FIXTURE/diagnostic"; then fail 'missing payload recommends destructive recovery'; fi
 printf 'PASS: attachment prerequisites, path syntax, and home-aware recovery precedence\n'
 
-# Required readers may print plausible bytes and then fail. Their statuses,
-# rather than downstream comparisons, must gate publication.
-export ATTACH_REAL_CAT ATTACH_FAIL_READ
-ATTACH_REAL_CAT=$(command -v cat)
-cat > "$FIXTURE/bin/cat" <<'READER'
-#!/bin/bash
-"$ATTACH_REAL_CAT" "$@" || exit $?
-if [[ ${1:-} = "${ATTACH_FAIL_READ:-}" && -n ${ATTACH_FAIL_READ:-} ]]; then exit 42; fi
-READER
-chmod 755 "$FIXTURE/bin/cat"
-ATTACH_FAIL_READ="$GENERATION/container-id" observe refuse 'could not read container identity'
-unset ATTACH_FAIL_READ
+# Neither a truncated receipt nor a missing proxy template permits attachment.
+cp -p "$GENERATION/container-id" "$FIXTURE/saved-id"
+printf 'incomplete' > "$GENERATION/container-id"
+observe refuse 'invalid container identity'
+cp -p "$FIXTURE/saved-id" "$GENERATION/container-id"
 launch stop >/dev/null
 export JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com
 proxy=http://10.240.57.2:8888
 expect_success
-ATTACH_FAIL_READ="$ROOT/src/container/tinyproxy/tinyproxy.conf" observe refuse 'could not read or render'
-printf 'PASS: failed required readers cannot publish plausible connection records\n'
+SCRIPT_DIR="$FIXTURE/missing-installation" observe refuse 'could not read or render.*repair the jailbox installation'
+[[ ! -s "$CONVERGENCE_SSH_LOG" ]] || fail 'transport preceded proxy template validation'
+if grep -Eq 'jailbox (stop|reset|--clean)' "$FIXTURE/diagnostic"; then
+    fail 'missing proxy template recommends destructive recovery'
+fi
+printf 'PASS: invalid required inputs cannot publish plausible connection records\n'
 
 observe allow
 cp "$FIXTURE/records" "$FIXTURE/full-path-records"

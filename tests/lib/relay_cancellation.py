@@ -232,7 +232,11 @@ def exercise_cancellation(fixture):
 
     fixture.jailbox(project, "up", env=env, timeout=600)
     sandbox("git", "switch", "-c", "cancellation")
-    sandbox("sh", "-c", "printf new > work && git add work && git commit -qm cancellation")
+    sandbox(
+        "sh",
+        "-c",
+        "printf new > work && git add work && git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm cancellation",
+    )
     tip = sandbox("git", "rev-parse", "HEAD").stdout.strip()
     sandbox(
         "sh",

@@ -23,8 +23,8 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
     CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state
     SSH_CONFIG=/state/config
     core_tool() {
-        case "$1" in
-            readiness) printf 'ssh\n' >> "$fixture/calls"; printf 'ok\n' ;;
+        case "$1 ${2:-}" in
+            "resource session") printf 'ssh\n' >> "$fixture/calls"; printf 'ok\n' ;;
             *) "$ROOT/src/libexec/jailbox-core" dev "$@" ;;
         esac
     }

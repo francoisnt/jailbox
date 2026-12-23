@@ -19,16 +19,15 @@ for cache_scenario in prepare contract failure; do
             esac
         done < <(declare -F)
         # shellcheck disable=SC2329 # Called by run_case.
-        setup_ssh_keys() { :; }
-        # shellcheck disable=SC2329
-        prepare_server_keys() { :; }
+        setup_ssh_keys() { mkdir -p "$1/ssh-generation"; }
         # shellcheck disable=SC2329
         wait_for_ssh() { :; }
         # shellcheck disable=SC2329
         podman() {
             if [[ "$1" = run && "$*" = *'-u jailbox'* ]]; then printf '1000\n'; fi
             if [[ "$1 $2" = 'image inspect' ]]; then
-                if [[ $5 = '{{.Architecture}}' ]]; then printf 'arm64\n'; else printf 'immutable-base\n'; fi
+                if [[ ${4:-} = --format ]]; then printf '%064d\n' 1
+                else printf '[{"Id":"%064d","Architecture":"arm64"}]\n' 1; fi
             fi
             if [[ "$1" = build && "$*" = *Containerfile.wrapper* ]]; then
                 local context=${!#}
@@ -45,6 +44,11 @@ for cache_scenario in prepare contract failure; do
             fi
             return 0
         }
+        export -f podman
+        # shellcheck disable=SC2031 # Each scenario has a private tool directory.
+        export fixture ROOT cache_scenario PATH="$fixture/$cache_scenario:$PATH"
+        printf '#!%s\npodman "$@"\n' "$BASH" > "$fixture/$cache_scenario/podman"
+        chmod 755 "$fixture/$cache_scenario/podman"
         run_case debian "$fixture/$cache_scenario"
     ) > "$fixture/$cache_scenario/output" 2>&1 || result=$?
     if [[ "$cache_scenario" = prepare ]]; then

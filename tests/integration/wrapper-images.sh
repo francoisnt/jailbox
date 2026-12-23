@@ -64,38 +64,7 @@ stage_port() {
 # ── SSH helpers ───────────────────────────────────────────────────────────────
 
 setup_ssh_keys() {
-    local ssh_dir="$1" port="$2"
-    local key="$ssh_dir/key"
-    rm -f "$key" "$key.pub"
-    ssh-keygen -t ed25519 -f "$key" -N "" -q
-    chmod 600 "$key"
-    chmod 644 "$key.pub"
-    : > "$ssh_dir/known_hosts"
-    chmod 600 "$ssh_dir/known_hosts"
-    cat > "$ssh_dir/config" <<EOF
-Host jailbox-test
-    HostName localhost
-    Port $port
-    User jailbox
-    IdentityFile $key
-    IdentitiesOnly yes
-    PreferredAuthentications publickey
-    PasswordAuthentication no
-    StrictHostKeyChecking yes
-    UserKnownHostsFile $ssh_dir/known_hosts
-    GlobalKnownHostsFile /dev/null
-    UpdateHostKeys no
-    BatchMode yes
-EOF
-    chmod 600 "$ssh_dir/config"
-}
-
-prepare_server_keys() {
-    local ssh_dir="$1" port="$2" runtime_dir="$3"
-    ssh-keygen -t ed25519 -f "$runtime_dir/ssh_host_ed25519_key" -N "" -q
-    cp "$ssh_dir/key.pub" "$runtime_dir/authorized_keys"
-    chmod 600 "$runtime_dir/authorized_keys" "$runtime_dir/ssh_host_ed25519_key"
-    printf "[localhost]:%s %s\n" "$port" "$(cat "$runtime_dir/ssh_host_ed25519_key.pub")" > "$ssh_dir/known_hosts"
+    "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource ssh-create "$1" jailbox-test "$2" jailbox ''
 }
 
 ssh_run() {
@@ -151,9 +120,8 @@ cleanup_wrapper_stage() {
     test_phase_end "$status" || true
     test_phase_begin cleanup || true
     echo "$PASSED $FAILED" > "$stage_counts_file"
-    rm -rf "$ssh_dir"
+    rm -rf "$ssh_root"
     rm -rf "$home_dir"
-    rm -rf "$sshd_runtime_dir"
     rm -rf "$project_dir"
     rm -rf "$build_context"
     if [[ "$PREPARE_ONLY" = false ]]; then
@@ -170,7 +138,7 @@ run_case() {
     # Not declared local: EXIT trap fires after the function returns, at which
     # point local variables are out of scope. Initialize here so the trap can
     # always reference them safely under set -u.
-    ssh_dir=""
+    ssh_root=""
     home_dir=""
     sshd_runtime_dir=""
     project_dir=""
@@ -193,9 +161,10 @@ run_case() {
     local test_image="jailbox-test-${stage}"
     local wrapper_image="jailbox-wrapper-${stage}"
     ctr="jailbox-test-${stage}-ctr"
-    ssh_dir=$(mktemp -d)
+    ssh_root=$(mktemp -d)
+    ssh_dir="$ssh_root/ssh-generation"
     home_dir=$(mktemp -d)
-    sshd_runtime_dir=$(mktemp -d)
+    sshd_runtime_dir="$ssh_dir/server"
     build_log="$log_dir/${stage}.build.log"
 
     # Fires when the subshell exits — cleans up regardless of success/failure.
@@ -282,8 +251,7 @@ run_case() {
     assert_probe_hardening "$test_image"
     assert_writable_lanes "$wrapper_image" "$managed_id" || return 1
 
-    setup_ssh_keys "$ssh_dir" "$port"
-    prepare_server_keys "$ssh_dir" "$port" "$sshd_runtime_dir"
+    setup_ssh_keys "$ssh_root" "$port" || return 1
     assert_bad_runtime_dir_fails "$wrapper_image" "$ssh_dir" "$ctr" "bad sshd runtime directory fails clearly before sshd"
 
     # Project fixture for assert_readonly_mount_validation: Containerfile and
@@ -324,50 +292,50 @@ run_case() {
 
     pass "SSH host key pinned before creation"
 
-    if ! wait_for_ssh "$ssh_dir/config"; then
+    if ! wait_for_ssh "$ssh_dir/ssh_config"; then
         fail "SSH ready"
         podman logs "$ctr" >&2 || true
         return 1
     fi
 
     pass "SSH ready"
-    assert_generation_restart "$ctr" "$ssh_dir/config" "$ssh_dir" "$sshd_runtime_dir"
+    assert_generation_restart "$ctr" "$ssh_dir/ssh_config" "$ssh_dir" "$sshd_runtime_dir" || return 1
 
-    assert_eq "whoami is jailbox"      "jailbox" "$(ssh_run "$ssh_dir/config" whoami 2>/dev/null || true)"
-    assert_eq "UID matches managed image account" "$managed_id"  "$(ssh_run "$ssh_dir/config" id -u 2>/dev/null || true)"
+    assert_eq "whoami is jailbox"      "jailbox" "$(ssh_run "$ssh_dir/ssh_config" whoami 2>/dev/null || true)"
+    assert_eq "UID matches managed image account" "$managed_id"  "$(ssh_run "$ssh_dir/ssh_config" id -u 2>/dev/null || true)"
     if [[ "$stage" = uid-owned-by-other-user ]]; then
         existing_user=appuser
         [[ $(id -u) != 1000 ]] || existing_user=node
-        assert_eq 'existing image user is unchanged' "$(id -u)" "$(ssh_run "$ssh_dir/config" id -u "$existing_user")"
-        assert_eq 'Node image retains its original account' 1000 "$(ssh_run "$ssh_dir/config" id -u node)"
-        assert_ssh "$ssh_dir/config" 'Node quick-start runtime is available' 'node --version'
+        assert_eq 'existing image user is unchanged' "$(id -u)" "$(ssh_run "$ssh_dir/ssh_config" id -u "$existing_user")"
+        assert_eq 'Node image retains its original account' 1000 "$(ssh_run "$ssh_dir/ssh_config" id -u node)"
+        assert_ssh "$ssh_dir/ssh_config" 'Node quick-start runtime is available' 'node --version'
         if [[ "$managed_id" != "$(id -u)" ]]; then
             pass 'collision selects another UID'
         else
             fail 'collision selects another UID'
         fi
     fi
-    assert_ssh "$ssh_dir/config" 'mapped user can create project files' 'touch /home/jailbox/project/owner-check'
+    assert_ssh "$ssh_dir/ssh_config" 'mapped user can create project files' 'touch /home/jailbox/project/owner-check'
     assert_eq 'new project files belong to host user' "$(id -u):$(id -g)" "$(stat -c '%u:%g' "$project_dir/owner-check")"
-    assert_runtime_dir_valid "$ssh_dir/config" "authentication mount is read-only, private, and owned by runtime UID"
+    assert_runtime_dir_valid "$ssh_dir/ssh_config" "authentication mount is read-only, private, and owned by runtime UID"
     # shellcheck disable=SC2016 # The SSH shell expands the remote variable.
-    assert_ssh "$ssh_dir/config" 'relay-off exposes immutable path rules without advisory hooks' \
+    assert_ssh "$ssh_dir/ssh_config" 'relay-off exposes immutable path rules without advisory hooks' \
         'grep -Fxq "Git relay: off" /run/jailbox/path-policy.txt &&
         ! chmod u+w /run/jailbox/path-policy.txt 2>/dev/null &&
         keys=$(git -C /home/jailbox/project config --local --name-only --list) &&
         ! printf "%s\n" "$keys" | grep -q "^hook[.]jailbox-path-permissions"'
-    assert_ssh "$ssh_dir/config" "home dir exists"  "test -d /home/jailbox"
-    assert_rootfs_read_only "$ssh_dir/config" "rootfs is read-only"
-    assert_host_container_sockets_absent "$ssh_dir/config"
-    assert_zero_effective_capabilities "$ssh_dir/config"
-    if assert_ssh_forwarding_disabled "$ssh_dir/config" "$ctr"; then
+    assert_ssh "$ssh_dir/ssh_config" "home dir exists"  "test -d /home/jailbox"
+    assert_rootfs_read_only "$ssh_dir/ssh_config" "rootfs is read-only"
+    assert_host_container_sockets_absent "$ssh_dir/ssh_config"
+    assert_zero_effective_capabilities "$ssh_dir/ssh_config"
+    if assert_ssh_forwarding_disabled "$ssh_dir/ssh_config" "$ctr"; then
         pass 'server denies requested agent forwarding and disables X11 forwarding'
     else
         fail 'SSH forwarding policy'
     fi
     # Last: mutates effective read-only and other host-module globals (safe in this
     # per-stage subshell, but keep it after the plain container assertions).
-    assert_readonly_mount_validation "$ssh_dir/config" "$project_dir"
+    assert_readonly_mount_validation "$ssh_dir/ssh_config" "$project_dir"
 
     # Keep the normal-input wrapper tagged through project cleanup. Debian's
     # restrictive-input build above remains the one used for contract checks.
@@ -382,30 +350,17 @@ run_case() {
     fi
 }
 
-test_validate_dev_image() (
-    # shellcheck source=src/host/core/resources/images.sh
-    source "$JAILBOX_DIR/src/host/core/resources/images.sh"
-    PROJECT_DEV_IMAGE="$1" validate_dev_image
-)
+test_validate_dev_image() {
+    "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-validate "$1" ''
+}
 
-wrapper_install_cache_bust() (
-    # Preparation and the CLI must identify the same wrapper build inputs.
-    SCRIPT_DIR=$JAILBOX_DIR/src
-    # shellcheck source=src/host/core/resources/images.sh
-    source "$JAILBOX_DIR/src/host/core/resources/images.sh"
-    jailbox_install_cache_bust
-)
+wrapper_install_cache_bust() {
+    "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-cache "$JAILBOX_DIR/src/container"
+}
 
-test_build_wrapper() (
-    SCRIPT_DIR=$JAILBOX_DIR/src
-    # shellcheck source=src/host/core/configuration/version.sh
-    source "$SCRIPT_DIR/host/core/configuration/version.sh"
-    # shellcheck source=src/host/core/configuration/helpers.sh
-    source "$SCRIPT_DIR/host/core/configuration/helpers.sh"
-    # shellcheck source=src/host/core/resources/images.sh
-    source "$SCRIPT_DIR/host/core/resources/images.sh"
-    build_wrapper_image "$1" "$2" "$(id -u)" "$3" "$4"
-)
+test_build_wrapper() {
+    "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-wrapper "$JAILBOX_DIR/src" "$1" "$2" "$(id -u)" "$3" "$4"
+}
 
 # shellcheck source=tests/lib/stage-pool.sh
 source "$JAILBOX_DIR/tests/lib/stage-pool.sh"

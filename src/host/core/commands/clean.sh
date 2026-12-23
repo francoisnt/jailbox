@@ -9,7 +9,7 @@ clean_jailbox() {
     done < <(project_cleanup_images)
 
     # Every target is probed before anything is removed.
-    resolve_project_resources present "${images[@]}"
+    resolve_project_resources present "${images[@]}" || return 1
     printf 'Warning: %s It also removes the three derived image names.\n' "$CLEAN_WARNING" >&2
     retire_forwarding || return 1
     remove_git_relay_review || return 1

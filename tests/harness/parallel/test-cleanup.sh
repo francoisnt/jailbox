@@ -18,8 +18,6 @@ source "$JAILBOX_DIR/src/host/core/checks/host.sh"
 SCRIPT_DIR="$JAILBOX_DIR/src"
 # shellcheck source=src/host/core/configuration/helpers.sh
 source "$SCRIPT_DIR/host/core/configuration/helpers.sh"
-# shellcheck source=src/host/core/checks/compatibility.sh
-source "$JAILBOX_DIR/src/host/core/checks/compatibility.sh"
 # shellcheck disable=SC1091
 source "$JAILBOX_DIR/tests/lib/resource-ledger.sh"
 
@@ -105,18 +103,17 @@ ledger_record_project_resources "$project"
 
 recorded=$(ledger_entries "$LEDGER_FILE")
 missing=""
-# The ledger must cover everything a launch of this project can leave behind:
-# every digest-inventory member, the home volume outside it, and the images
-# that can remain after stop or an interrupted clean.
+# Check exact records so a proxy or internal network cannot mask a missing
+# development container or plain network with the same prefix.
 PROJECT_DIR="$project"
 initialize_project_names
-expected=$(config_digest_inventory)
-while IFS= read -r target; do
-    case "$recorded" in
-        *"${target%%:*} ${target#*:}"*) ;;
-        *) missing="${missing:+$missing, }$target" ;;
-    esac
-done <<< "$expected"$'\n'"volume:$VOLUME_NAME"
+for target in "container $CONTAINER_NAME" "container $PROXY_NAME" \
+    "network $NETWORK_NAME" "network $NETWORK_NAME-internal" "network $NETWORK_NAME-external" \
+    "volume $VOLUME_NAME"; do
+    if ! grep -Fxq -- "$target" <<< "$recorded"; then
+        missing="${missing:+$missing, }$target"
+    fi
+done
 if [ -z "$missing" ]; then
     pass "the ledger covers every resource a launch of the fixture can create"
 else

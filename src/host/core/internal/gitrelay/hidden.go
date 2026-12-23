@@ -5,26 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
-// hiddenInspection uses effective ignore configuration, unlike the isolated
-// relay preparation commands. These local, read-only queries do not need
-// configured programs, optional index writes, or any remote transport.
-// An empty monitor disables it on every supported Git: before Git 2.36,
-// core.fsmonitor=false names a program called "false" to run.
 func hiddenInspection(ctx context.Context, git, root string, args ...string) ([]byte, error) {
-	cmd := gitCommand(ctx, git, root, "", append([]string{
-		"--no-replace-objects",
-		"-c", "core.fsmonitor=", "-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.untrackedCache=false",
-	}, args...)...)
+	cmd := localInspection(ctx, git, root, args...)
 	var env []string
 	for _, entry := range cmd.Env {
 		if !strings.HasPrefix(entry, "GIT_CONFIG_GLOBAL=") && !strings.HasPrefix(entry, "GIT_CONFIG_NOSYSTEM=") {
@@ -36,17 +27,8 @@ func hiddenInspection(ctx context.Context, git, root string, args ...string) ([]
 			env = append(env, key+"="+value)
 		}
 	}
-	cmd.Env = append(env, "GIT_OPTIONAL_LOCKS=0")
-	var diagnostics bytes.Buffer
-	cmd.Stderr = &diagnostics
-	output, err := cmd.Output()
-	// Git may succeed with only part of its ignore policy after warning
-	// about an unreadable source. A diagnostic makes the result unusable,
-	// including a status that would ordinarily mean absence.
-	if diagnostics.Len() != 0 {
-		return nil, errors.New("Git reported a diagnostic during inspection")
-	}
-	return output, err
+	cmd.Env = env
+	return inspectionOutput(cmd)
 }
 
 func exitCode(err error, code int) bool {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -13,13 +14,26 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/configuration"
 	"github.com/francoisnt/jailbox/host/core/internal/forwarding"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	hostpathpolicy "github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/host/core/internal/readiness"
+	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/host/core/internal/sshport"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
+
+// Bash ignores HUP, INT and TERM together during rollback. Go preserves
+// inherited ignores for HUP and INT but installs its own TERM handler.
+// Restore the whole set for both this helper and its children.
+func operationContext() (context.Context, context.CancelFunc) {
+	if signal.Ignored(syscall.SIGHUP) && signal.Ignored(syscall.SIGINT) {
+		signal.Ignore(syscall.SIGTERM)
+		return context.WithCancel(context.Background())
+	}
+	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+}
 
 func main() {
 	if filepath.Base(os.Args[0]) == "git-remote-jailbox" {
@@ -52,6 +66,19 @@ func main() {
 	}
 	var err error
 	switch args[1] {
+	case "inventory":
+		ctx, cancel := operationContext()
+		err = inventory.Run(ctx, args[2:])
+		cancel()
+	case "resource":
+		ctx, cancel := operationContext()
+		err = resources.Run(ctx, args[0], args[2:])
+		cancel()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 0 {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(exit.ExitCode())
+		}
 	case "launch-inputs":
 		if len(args) != 12 {
 			err = errors.New("invalid launch input arguments")
@@ -75,7 +102,7 @@ func main() {
 		_, err = fmt.Println(hostinputs.Digest(project, workspace, pair, args[7], args[8], args[9], args[10]))
 	case "version":
 		return
-	case "observe-project", "network-policy", "container-policy", "ssh-container", "ssh-publication":
+	case "digest-policy", "observe-project", "network-policy", "container-policy", "ssh-container", "ssh-publication":
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 		err = compatibility.Run(ctx, args[1], args[2:], os.Stdin, os.Stdout)
 		cancel()

@@ -1,11 +1,11 @@
 #!/bin/bash
-# Stub local port probes while running every other operation in the actual core.
+# Stub local port probes and selected failures at the private core boundary.
 set -euo pipefail
 case "${1:-} ${2:-}" in
     'dev select-ssh-port') printf '%s\n' "${CONVERGENCE_PORT:-50222}" ;;
     'dev check-ssh-port') printf '%s\n' "${CONVERGENCE_PORT_FREE:-true}" ;;
-    'dev git-identity')
-        if [[ ${CONVERGENCE_FAIL_IDENTITY:-} = true ]]; then printf partial; exit 42; fi
+    'dev resource')
+        if [[ "$3" = home-remove && ${CONVERGENCE_FAIL_RECORD_REMOVAL:-} = true ]]; then exit 46; fi
         exec "$CONVERGENCE_REAL_CORE" "$@"
         ;;
     'dev launch-inputs')

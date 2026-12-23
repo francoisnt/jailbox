@@ -44,9 +44,8 @@ trap 'rm -rf -- "$tmp"' EXIT
             CONFIG_DIGEST=$(printf '%064d' 1)
             CONFIG_DIGEST_LABEL_ARGS=(--label fixture)
             VOLUME_NAME=fixture-home
-            config_digest_inventory() { printf 'container:fixture\n'; }
-            RESOURCE_STATUS[container:fixture]=present
-            RESOURCE_DIGEST[container:fixture]=$(printf '%064d' 2)
+            CONTAINER_NAME=fixture PROXY_NAME=proxy NETWORK_NAME=net
+            RESOURCE_SNAPSHOT='{"Containers":{"fixture":{"Data":{"Config":{"Labels":{}}}},"proxy":{}},"Networks":{"net":{},"net-internal":{},"net-external":{}}}'
             print_attachment_digest_context() { printf 'advisory context\n'; return "$context_status"; }
             if require_compatible_project_resources attach; then printf 'unexpected success\n'; fi
             printf 'unexpected continuation\n'

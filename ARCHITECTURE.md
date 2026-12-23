@@ -105,8 +105,12 @@ orchestrator is planned, so the machine interface has a concrete consumer.
 | Maintenance and tests | Package releases, check declarations, construct fixtures, verify behavior | `scripts/` and `tests/` |
 
 Core is organized by command and resource. `commands/` owns public handlers,
-sequencing, and rollback; `resources/` owns detailed observations and explicit
-operations for containers, networks, homes, SSH, images, and runtime files.
+sequencing and rollback. Go packages under `internal/` own observations and
+operations. `inventory` handles status and recovery, `resources` handles
+launch operations and `podman` supplies structured engine data.
+`compatibility` checks the project snapshot and `readiness` probes live
+services. The shell modules in `resources/` connect these operations to
+command state.
 The Go package `internal/configuration/` reads the environment, derives
 resource names, validates project paths and computes the compatibility digest.
 It uses the same generated keys and defaults as the frontend
@@ -582,8 +586,10 @@ healthy cannot also be the sole evidence that its verdict was right.
 The lifecycle matrix derives commands from public declarations and requires
 complete contracts and fault scenarios before scheduling them. It constructs
 states, runs each command, checks non-mutation where required, observes
-attachment behavior, and executes recovery. Fault tests use tool wrappers and
-barriers to interrupt selected external-operation boundaries. They do not cover
+attachment behavior, and executes recovery. The matrix builds a separate core with the
+`jailbox_matrix` tag. Named Go operations and wrappers for the remaining
+shell calls share a trace and a barrier for interrupting the command.
+Release checks reject builds containing these hooks. They do not cover
 every instruction, internal filesystem write, or possible race.
 
 Constructed-state and targeted-failure observations exercise status,

@@ -216,6 +216,13 @@ copy.
   connection. Any sandbox process can send readiness probes or request
   a Git transfer for a host-defined remote or the `jailbox-check` endpoint.
   The host controls which programs, repositories and settings those requests use.
+- A sandbox request can read host checkout history for `jailbox-check`.
+  With `GIT_RELAY_PROJECT_CONFIG=true`, the relay also compares the selected
+  remote's connection and authentication settings with those allowed at launch.
+  These inspections leave the checkout unchanged and run no configured programs
+  or hooks. They never contact a remote, even to fetch missing objects.
+  A failed inspection stops the request. A separately authorized transfer can
+  contact its remote and use the permitted credentials and helpers.
 - The relay checks the installation and SSH helper against the project tree
   and writable mounts. It also checks the host Git path against writable mounts.
 - If the connection drops, the service reconnects to the original container
@@ -308,9 +315,7 @@ copy.
   `GIT_RELAY_PROJECT_CONFIG=true` is unsupported while another sandbox can
   modify the host repository's Git configuration, including through a linked
   worktree with `GIT_RELAY=off`. That direct mount can expose writable Git
-  metadata shared by the worktrees. Even with `GIT_RELAY_PROJECT_CONFIG=false`,
-  another sandbox can use that access to change the Git name and email
-  copied when jailbox creates a container with the relay.
+  metadata shared by the worktrees.
   Review also refuses worktrees inside the project's relay state, including
   its sandbox clone.
   With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the

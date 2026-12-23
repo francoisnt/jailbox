@@ -5,16 +5,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lifecycle-logging.sh"
 
 lifecycle_setup() {
     local tool variable asset
-    # Reuse production existence semantics; fixture expectations and survivor
-    # assertions remain independent of this primitive observation.
-    # shellcheck source=src/host/core/resources/inventory.sh
-    source "$ROOT/src/host/core/resources/inventory.sh"
     FIXTURE="$1"
     LOG="$2"
     PROJECT="$FIXTURE/project"
     mkdir -p "$PROJECT" "$LOG" "$FIXTURE/bin" "$FIXTURE/real"
-    # Fault coverage includes publishing the host Git identity into the sandbox.
-    # Supply it independently of the developer's or CI runner's configuration.
+    # Host fixture commits use an isolated identity.
     export GIT_CONFIG_GLOBAL="$FIXTURE/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=0
     unset GIT_CONFIG_PARAMETERS
     printf '[user]\n\tname = Jailbox Test\n\temail = jailbox-test@example.invalid\n' > "$GIT_CONFIG_GLOBAL"
@@ -38,7 +33,7 @@ lifecycle_setup() {
     cp -p "$ROOT/src/jailcore" "$runtime/jailcore"
     for asset in host container public-api.sh; do ln -s "$ROOT/src/$asset" "$runtime/$asset"; done
     for asset in linux-amd64 linux-arm64; do ln -s "$ROOT/src/libexec/$asset" "$runtime/libexec/$asset"; done
-    ln -s "$ROOT/src/libexec/jailbox-core" "$LIFECYCLE_REAL_BIN/jailbox-core"
+    ln -s "${LIFECYCLE_MATRIX_CORE:-$ROOT/src/libexec/jailbox-core}" "$LIFECYCLE_REAL_BIN/jailbox-core"
     ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$runtime/libexec/jailbox-core"
     LIFECYCLE_CLI="$runtime/jailcore"
     ledger_begin_run lifecycle-worker
@@ -98,7 +93,7 @@ cli() {
 }
 exists() {
     local result=0
-    jailbox_resource_exists "$1" "$2" --diagnostics || result=$?
+    podman "$1" exists "$2" || result=$?
     case "$result" in
         0|1) return "$result" ;;
         *) matrix_die "could not inspect $1 $2 (exit $result)" ;;
@@ -396,6 +391,12 @@ construct() {
             expect_success up
             seed_home
             case "$key" in
+                running|stopped|networks-only|mode-and-digest)
+                    ssh -F "$GENERATION/ssh_config" "$PREFIX" \
+                        'git config --global user.name Retained && git config --global user.email removed@example.invalid && git config --global --unset user.email' ||
+                        matrix_die 'could not customize sandbox Git settings' ;;
+            esac
+            case "$key" in
                 stopped|stopped-egress|stopped-ephemeral|ssh-*) podman stop "$PREFIX" >/dev/null ;;
             esac
             case "$key" in
@@ -613,6 +614,15 @@ run_row() {
         fi
         assert_service
         assert_marker "$retained"
+        case "$key" in
+            running|stopped|networks-only)
+                [[ $(ssh -F "$GENERATION/ssh_config" "$PREFIX" 'git config --global --list') = user.name=Retained ]] ||
+                    matrix_die 'launch changed a retained Git preference or restored a deleted email' ;;
+            mode-and-digest)
+                # shellcheck disable=SC2016 # Inspect the replacement sandbox home.
+                ssh -F "$GENERATION/ssh_config" "$PREFIX" 'test ! -e "$HOME/.gitconfig"' ||
+                    matrix_die 'replacement home received Git settings' ;;
+        esac
         if [[ "$retained" = keep ]]; then
             podman volume inspect "$HOME_VOLUME" --format '{{json .Labels}}' > "$LOG/$CASE_KEY/home-labels-after"
             cmp -s "$LOG/$CASE_KEY/home-labels-before" "$LOG/$CASE_KEY/home-labels-after" || matrix_die 'reuse rewrote home metadata'

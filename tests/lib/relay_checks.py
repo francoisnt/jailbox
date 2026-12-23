@@ -2,6 +2,7 @@
 
 import json
 
+from lifecycle_reconnection import Reconnection
 from relay_additional import seed_case
 from relay_fixture import write_file
 from relay_retained import refused, require, same_host
@@ -43,15 +44,23 @@ def exercise_checks(fixture):
         case.refuse_launch("up", "a host Git remote already uses jailbox-check")
         case.host("remote", "remove", "jailbox-check")
         case.host("config", "user.name", "Host Project")
-        case.cli("up", timeout=600)
-        require(
-            case.value("git", "config", "--global", "--list")
-            == "user.name=Host Project\nuser.email=relay-fixture@example.invalid",
-            "relay did not copy the project name and global email",
+        work = fixture.root / f"tunnel-{mode}"
+        work.mkdir(mode=0o700)
+        state = fixture.root / "state/jailbox/projects" / case.container.rsplit("-", 1)[1]
+        tunnel = Reconnection(
+            work, fixture.root / "bin/jailcore", case.project, case.container, state, env=case.env
         )
+        case.env = tunnel.env
+        case.cli("up", timeout=600)
+        settings = case.git("config", "--list").stdout.splitlines()
+        require(
+            not any(setting.startswith(("user.name=", "user.email=")) for setting in settings),
+            "relay imported a host identity",
+        )
+        case.shell('test ! -e "$HOME/.gitconfig"')
         require(case.git_series("Fedora") >= (2, 54), "Fedora fixture needs Git 2.54 or newer")
-        case.git("config", "--local", "user.name", "Check Fixture")
-        case.git("config", "--local", "user.email", "check-fixture@example.invalid")
+        case.git("config", "--global", "user.name", "Check Fixture")
+        case.git("config", "--global", "user.email", "check-fixture@example.invalid")
         rules = case.value("cat", "/run/jailbox/path-policy.txt")
         require("git push jailbox-check HEAD" in rules and "committed history only" in rules, rules)
 
@@ -65,7 +74,9 @@ def exercise_checks(fixture):
         host, server = case.host_state(), case.server_refs()
         check_url = case.value("git", "remote", "get-url", "jailbox-check")
         origin_url = case.value("git", "remote", "get-url", "origin")
-        case.git(
+        # Keep the check active. Retry the very same commit after automatic
+        # reconnection, including when Git supports the configured pre-commit hook.
+        commit = (
             "-c",
             f"url.{origin_url}.insteadOf={check_url}",
             "-c",
@@ -77,6 +88,26 @@ def exercise_checks(fixture):
             "-qm",
             "pinned check transport",
         )
+        before = case.value("git", "rev-parse", "HEAD")
+        dropped = tunnel.drop()
+        try:
+            failure = fixture.podman(
+                "exec",
+                "-w",
+                "/home/jailbox/project",
+                case.container,
+                "git",
+                *commit,
+                check=False,
+                audit=True,
+            )
+            refused(failure, "the jailbox commit check did not pass")
+        finally:
+            tunnel.recover(*dropped)
+        require(before == case.value("git", "rev-parse", "HEAD"), "offline commit succeeded")
+        case.git(*commit)
+        case.git("push", "jailbox-check", "HEAD")
+        case.check_author("Check Fixture", "check-fixture@example.invalid")
         require(case.server_refs() == server, "the hook sent a check commit to the real remote")
 
         case.git("switch", "-qc", "review-work")

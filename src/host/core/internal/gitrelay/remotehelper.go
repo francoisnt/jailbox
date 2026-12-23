@@ -246,8 +246,8 @@ func trustedReviewHistory(ctx context.Context, git, project, review string, mirr
 	if err != nil {
 		return nil, nil, err
 	}
-	output, err := gitCommand(ctx, git, project, "", "--no-replace-objects", "for-each-ref",
-		"--format=%(objectname) %(objecttype) %(*objectname) %(*objecttype) %(refname)", "refs/heads/", "refs/tags/", "refs/remotes/").Output()
+	output, err := inspectionOutput(localInspection(ctx, git, project, "--git-dir=.git", "for-each-ref",
+		"--format=%(objectname) %(objecttype) %(*objectname) %(*objecttype) %(refname)", "refs/heads/", "refs/tags/", "refs/remotes/"))
 	if err != nil {
 		return nil, nil, errors.New("could not list host repository history")
 	}
@@ -283,7 +283,7 @@ func trustedReviewHistory(ctx context.Context, git, project, review string, mirr
 			add(id)
 		}
 	}
-	output, err = gitCommand(ctx, git, project, "", "rev-parse", "--path-format=absolute", "--git-path", "objects").Output()
+	output, err = inspectionOutput(localInspection(ctx, git, project, "--git-dir=.git", "rev-parse", "--path-format=absolute", "--git-path", "objects"))
 	path := strings.TrimSuffix(string(output), "\n")
 	if err != nil || !filepath.IsAbs(path) {
 		return nil, nil, errors.New("could not locate the host repository's Git objects")
@@ -303,7 +303,7 @@ func reviewTrackingPrefixes(ctx context.Context, git, project, review string) ([
 	if review != "" {
 		prefixes = append(prefixes, "refs/remotes/"+review+"/")
 	}
-	output, err := gitCommand(ctx, git, project, "", "config", "--null", "--includes", "--get-regexp", `^remote\..*\.url$`).Output()
+	output, err := inspectionOutput(localInspection(ctx, git, project, "--git-dir=.git", "config", "--null", "--includes", "--get-regexp", `^remote\..*\.url$`))
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 && len(output) == 0 {

@@ -73,14 +73,10 @@ test_anchor_and_empty_regression() {
     output_file=$(mktemp)
     (
         SCRIPT_DIR=$JAILBOX_DIR/src
-        core_tool() {
-            [[ "$1" = readiness && "$4" = session ]] || return 99
-            printf '%s\n' "${@:7}" > "$output_file"
-            printf 'ok\n'
-        }
+        export READINESS_CALLS="$output_file" READINESS_PAYLOAD="$transport/payload" READINESS_REPLY=$'ok\n'
         check_readonly_mounts
     )
-    if grep -Fxq / "$output_file"; then pass "empty protected set still validates root mount"; else fail "empty protected set still validates root mount"; fi
+    if grep -Fq "'/'" "$output_file"; then pass "empty protected set still validates root mount"; else fail "empty protected set still validates root mount"; fi
     rm -f "$output_file"
     if [ ! -e "$PROJECT_DIR/.env" ] && [ ! -e "$PROJECT_DIR/.github/workflows" ]; then pass "no legacy built-ins or stubs"; else fail "no legacy built-ins or stubs"; fi
     rm -rf "$PROJECT_DIR" "$external"
@@ -131,7 +127,15 @@ test_directory_symlink_targets() {
     pass 'contained links add neither restrictions nor discovery requirements'
     rm -rf "$PROJECT_DIR" "$external"
 }
-podman() { printf '%s\n' "$@" > "$PROJECT_DIR/build-args"; }
+transport=$(fixture_dir)
+trap 'rm -rf "$transport"' EXIT
+printf '#!/bin/bash\nexec %q -I -B %q\n' "$(command -v python3)" "$JAILBOX_DIR/tests/fixtures/readiness-ssh.py" > "$transport/ssh"
+cat > "$transport/podman" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$@" > "$PROJECT_DIR/build-args"
+STUB
+chmod 755 "$transport/ssh" "$transport/podman"
+export PATH="$transport:$PATH" PROJECT_DIR
 
 test_containerfile_state() {
     local external external_link output output_file

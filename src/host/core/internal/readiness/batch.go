@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/host/core/internal/fault"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
@@ -166,6 +167,10 @@ func validSessionToken(token string) bool {
 }
 
 func Run(ctx context.Context, release string, args []string, output, stderr io.Writer) error {
+	return run(ctx, release, args, output, stderr, (*exec.Cmd).Run)
+}
+
+func run(ctx context.Context, release string, args []string, output, stderr io.Writer, execute func(*exec.Cmd) error) error {
 	if len(args) < 4 || !version.MatchString(release) {
 		return errors.New("invalid readiness invocation")
 	}
@@ -193,7 +198,11 @@ func Run(ctx context.Context, release string, args []string, output, stderr io.W
 	cmd.Stderr = stderr
 	transcript := readiness.Buffer{Limit: readiness.MaxChecks * (2*readiness.OutputLimit + 256)}
 	cmd.Stdout = &transcript
-	err = cmd.Run()
+	if b.label == "launch" {
+		err = fault.Do("launch-write-probes", func() error { return execute(cmd) })
+	} else {
+		err = execute(cmd)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

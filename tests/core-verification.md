@@ -9,6 +9,36 @@ specified fixture expectations. No public state protocol is added.
 
 Machine tests call `src/jailcore` directly. The frontend suites separately cover file composition, consent, the workspace check on creation and resume, and terminal attachment after editor failure. See [frontend verification](frontend-verification.md). The lifecycle matrix continues to exercise the declared core operations.
 
+## Resource checks
+
+[Go resource tests](../src/host/core/internal/resources/) supply independent
+expectations for the arguments passed to Podman, SSH settings, staged
+credentials and proxy files. They inject command errors, including failed
+commands returning usable output. [Signal tests](unit/resource-signals.py)
+run the core with a stand-in Podman in a private process group. They check
+that Podman can finish after an interrupt, rollback ignores repeated signals
+and warnings reach the caller directly. Runtime inspects real detached launches.
+The matrix records each persistent operation by name in a separate tagged
+build. The shared state directory is created once. Its failure stops all
+dependent file creation. Publication and cleanup still have separate faults.
+
+[Compatibility tests](../src/host/core/internal/compatibility/) check recorded
+mounts, network membership, published ports and labels. The attachment and
+convergence suites still run through the command boundary. They check failed
+inspections, invalid receipts and missing payloads, refusal before a session
+or connection record, and preservation of existing resources on failure.
+A missing template exercises a direct file read where a failed `cat` used to
+supply plausible output. The SSH and Podman doubles exercise the separate
+case of an external command returning output and failure together.
+
+A local Linux sample ran the real Git fixtures twice with Go 1.27.4.
+Checkout inspection in both modes took 0.85 and 0.80 seconds, host review
+with changed programs took 0.74 and 0.75 seconds, and direct push after a
+credential rewrite took 0.40 and 0.45 seconds. These times include fixture
+setup and concurrent local load. They do not establish a speedup. Keep these
+tests serial. The test process sets Git configuration, `RELAY_TEST_GLOBAL`
+and `RELAY_TEST_DIR` for its child processes. Some cases also replace `PATH`.
+
 ## Coverage inventory
 
 Portable suites are identified by globally unique basenames; find their files
@@ -26,13 +56,14 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Machine defaults, environment grammar, compatibility digest and path validation | [Go configuration tests](../src/host/core/internal/configuration/), `validate-command.sh` and `schema-consumer.sh` |
 | Project identity and SSH state layout | Go project naming tests, `project-state.sh`, `lifecycle.sh` and `machine-inventory.sh` compare against independent fixture names and check failed helper output before Podman |
 | Setup, retention defaults and reporting through both launch interfaces | `home-setup.sh`, connection records and launch summaries, headless and editor workflows |
-| Resource absence, fresh inventory, failed producers with plausible output, exact status framing | `resource-inventory.sh`, `resource-detection.sh`, `machine-inventory.sh`, all matrix status observations |
+| Resource absence, fresh inventory, failed producers with plausible output, exact status framing | [Go inventory tests](../src/host/core/internal/inventory/) cover every presence combination and failure before removal. `resource-inventory.sh`, `resource-detection.sh`, `machine-inventory.sh`, all matrix status observations |
 | Running versus stopped versus unsupported container state; structure, hardening, mounts, and failed inspections | `resource-detection.sh`, `convergence.sh`, `validation-batches.sh`, runtime security, constructed matrix and health variants |
 | Ordinary/internal/external network suitability, attachment identity, recreated networks, unrelated members, subnet collision | `network.sh`, `network-attachments.sh`, `convergence.sh`, corresponding matrix rows and runtime egress |
 | Persistent/ephemeral/legacy/empty/corrupt/newline home metadata, ownership, data retention and recovery precedence | `resource-detection.sh`, `lifecycle.sh`, all home and combined-defect matrix rows; marker assertions before/after interrupted recovery |
-| SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `ssh-generation.sh`, `project-state.sh`, `ssh-config.sh`, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
+| SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `ssh-generation.sh`, `project-state.sh`, Go credential tests and the live host-key mismatch check, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
 | A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime-restart.sh` with simulated Podman, real mount checks in runtime |
-| Runtime files, safe publication, cleanup ownership and failure propagation | `runtime-mounts.sh`, `lifecycle-git.sh`, `test-cleanup.sh`, existing fault-role requirements and interrupted cleanup assertions |
+| Developer-owned Git settings | `lifecycle-git.sh` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects the old mount. |
+| Runtime files, safe publication, cleanup ownership and failure propagation | `runtime-mounts.sh`, `test-cleanup.sh`, existing fault-role requirements and interrupted cleanup assertions |
 | Effective filter equivalence, configuration file safety and live SSH proxy delivery | `network.sh`, `ssh-generation.sh`, `ssh-session.sh`, runtime egress, editor task inheritance |
 | Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `readonly-paths.sh`, `convergence.sh`, runtime mounts and lifecycle cleanup |
 | Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.sh`, `attachment.sh` |

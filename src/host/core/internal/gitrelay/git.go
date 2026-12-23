@@ -1,7 +1,9 @@
 package gitrelay
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"strings"
 )
@@ -23,4 +25,30 @@ func gitCommand(ctx context.Context, git, directory, protocols string, args ...s
 		cmd.Env = append(cmd.Env, alternateObjectEnvironment(directories))
 	}
 	return cmd
+}
+
+// These local, read-only queries do not need
+// configured programs, optional index writes, or any remote transport.
+// An empty monitor disables it on every supported Git: before Git 2.36,
+// core.fsmonitor=false names a program called "false" to run.
+func localInspection(ctx context.Context, git, root string, args ...string) *relayCommand {
+	cmd := gitCommand(ctx, git, root, "", append([]string{
+		"--no-replace-objects", "-c", "core.fsmonitor=", "-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.untrackedCache=false",
+	}, args...)...)
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+	return cmd
+}
+
+func inspectionOutput(cmd *relayCommand) ([]byte, error) {
+	var diagnostics bytes.Buffer
+	cmd.Stderr = &diagnostics
+	output, err := cmd.Output()
+	// Git may succeed with only part of its ignore policy after warning
+	// about an unreadable source. A diagnostic makes the result unusable,
+	// including a status that would ordinarily mean absence.
+	if diagnostics.Len() != 0 {
+		return nil, errors.New("Git reported a diagnostic during inspection")
+	}
+	return output, err
 }

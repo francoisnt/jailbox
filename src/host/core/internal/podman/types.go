@@ -110,3 +110,16 @@ type Volume struct {
 	Labels     Field[map[string]string]
 	Mountpoint string
 }
+
+// Retention defaults unlabelled homes to persistent. A malformed label
+// requires explicit recovery and never authorizes automatic deletion.
+func Retention(labels map[string]string) string {
+	v, ok := labels["jailbox.ephemeral-home"]
+	if !ok {
+		return "false"
+	}
+	if v == "true" || v == "false" {
+		return v
+	}
+	return "corrupt"
+}

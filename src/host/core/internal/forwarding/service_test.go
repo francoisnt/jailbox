@@ -655,3 +655,21 @@ func TestRelayDisabledInCurrentForwardingLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestForwardingProofOutput(t *testing.T) {
+	expected := strings.Repeat("c", 64)
+	for _, tc := range []struct {
+		command string
+		ok      bool
+	}{
+		{`printf '%s\n' "$1"`, true},
+		{`printf '%s\n' "$1"; exit 1`, false},
+		{`printf '%s\n' "$1"; printf '%0100000d' 0`, false},
+		{`printf 'wrong\n'`, false},
+	} {
+		cmd := exec.Command("sh", "-c", tc.command, "sh", expected)
+		if verifyProof(cmd, expected) != tc.ok {
+			t.Errorf("unexpected proof result for %q", tc.command)
+		}
+	}
+}

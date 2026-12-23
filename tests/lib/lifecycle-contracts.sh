@@ -92,17 +92,17 @@ lifecycle_fault_event_applies() {
     case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}:$policy" in
         launch:git-relay-resume)
             [[ "$event" = jailbox-core\ dev\ retire\ * || "$event" = jailbox-core\ dev\ git-quiesce\ * ||
-                "$event" = jailbox-core\ dev\ publish\ * || "$event" = podman\ start\ * ||
+                "$event" = jailbox-core\ dev\ publish\ * || "$event" = resource\ development-start || "$event" = resource\ proxy-start ||
                 "$event" = jailbox-core\ dev\ start\ * ]]
             ;;
-        launch:resume) [[ "$event" = podman\ start\ * ]] ;;
-        launch:plain-network) [[ "$event" = podman\ network\ create\ * && "$event" = *-net ]] ;;
+        launch:resume) [[ "$event" = resource\ development-start || "$event" = resource\ proxy-start ]] ;;
+        launch:plain-network) [[ "$event" = resource\ plain-network ]] ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
             [[ ( "$policy" = git-relay-new && ( "$event" = jailbox-core\ dev\ publish\ * || "$event" = jailbox-core\ dev\ start\ * ) ) ||
                 "$event" = jailbox-core\ dev\ git-clone\ * || "$event" = jailbox-core\ dev\ git-prepare\ * ||
                 "$event" = jailbox-core\ dev\ path-policy-file\ * ||
                 "$event" = git\ *\ clone\ * || "$event" = git\ remote\ add\ jailbox\ jailbox::* || ( "$event" = mkdir\ * && "$event" = */git-relay ) ||
-                "$event" = podman\ run\ *\ --cidfile\ * || "$event" = ssh\ *'jailbox-container\ dev\ git-config' ]]
+                "$event" = resource\ development-container || "$event" = resource\ sandbox-local-remote-configuration ]]
             ;;
         clean:git-relay)
             [[ "$event" = jailbox-core\ dev\ git-clean\ * || "$event" = rm\ -rf\ --\ * ]]
@@ -111,19 +111,19 @@ lifecycle_fault_event_applies() {
         # From home creation on, the temporary home exists and recovery must
         # delete it, unlike the persistent home of the covering sweep.
         launch:new-ephemeral)
-            [[ "$event" = podman\ volume\ create\ * || "$event" = podman\ run\ *\ --cidfile\ * ||
-                "$event" = ssh\ * ]]
+            [[ "$event" = resource\ home-creation-and-ownership || "$event" = resource\ development-container ||
+                "$event" = resource\ launch-write-probes || "$event" = resource\ proxy-session-configuration ]]
             ;;
         reset:false)
-            [[ "$event" = podman\ volume\ rm\ * || "$event" = rm\ -rf\ --\ */home-setup-complete ||
-                "$event" = rm\ -rf\ --\ */ssh-generation\ * ]]
+            [[ "$event" = resource\ remove\ volume\ * || "$event" = resource\ setup-record-removal ||
+                "$event" = resource\ ssh-removal ]]
             ;;
         stop:true)
-            [[ "$event" = podman\ volume\ rm\ * || "$event" = rm\ -rf\ --\ */ssh-generation\ * ]]
+            [[ "$event" = resource\ remove\ volume\ * || "$event" = resource\ ssh-removal ]]
             ;;
-        clean:true) [[ "$event" = podman\ volume\ rm\ * ]] ;;
+        clean:true) [[ "$event" = resource\ remove\ volume\ * ]] ;;
         clean:false)
-            [[ "$event" = podman\ volume\ rm\ * || "$event" = podman\ image\ rm\ * || "$event" = rm\ -rf\ --\ * ]]
+            [[ "$event" = resource\ remove\ volume\ * || "$event" = resource\ remove\ image\ * || "$event" = rm\ -rf\ --\ * ]]
             ;;
         *) return 0 ;;
     esac
@@ -144,26 +144,26 @@ lifecycle_fault_requirements() {
                 'retirement|1|^jailbox-core dev retire '
                 'transfer-drain|1|^jailbox-core dev git-quiesce .*/git-relay$'
                 'replacement-state|1|^jailbox-core dev publish '
-                'development-start|1|^podman start jailbox-project-[[:xdigit:]]+$'
+                'development-start|1|^resource development-start$'
                 'forwarding-transport-start|1|^jailbox-core dev start '
             )
             ;;
         launch:resume)
             requirements=(
-                'development-start|1|^podman start jailbox-project-[[:xdigit:]]+$'
-                'proxy-start|1|^podman start .*-proxy$'
+                'development-start|1|^resource development-start$'
+                'proxy-start|1|^resource proxy-start$'
             )
             ;;
         launch:plain-network)
-            requirements=('plain-network|1|^podman network create .* [^ ]+-net$')
+            requirements=('plain-network|1|^resource plain-network$')
             ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
             requirements=(
                 'clone-preparation|1|^jailbox-core dev git-clone '
                 'rules-publication|1|^jailbox-core dev path-policy-file '
                 'relay-cache-and-registration|1|^jailbox-core dev git-prepare '
-                'post-registration-launch|1|^podman run .* --cidfile '
-                'sandbox-local-remote-configuration|1|^ssh .*jailbox-container\\ dev\\ git-config$'
+                'post-registration-launch|1|^resource development-container$'
+                'sandbox-local-remote-configuration|1|^resource sandbox-local-remote-configuration$'
             )
             if [[ "$policy" != git-relay-existing ]]; then
                 requirements+=('review-remote-creation|1|^git remote add jailbox jailbox::')
@@ -191,74 +191,71 @@ lifecycle_fault_requirements() {
             ;;
         launch:new-ephemeral)
             requirements=(
-                'home-creation-and-ownership|1|^podman volume create .* --opt o=uid=0\\,gid=0 '
-                'development-container|1|^podman run .* --cidfile '
-                'launch-write-probes|1|^ssh .*jailbox-container.*readiness.*launch$'
-                'proxy-session-configuration|1|^ssh .*jailbox-manage-proxy.*enable'
+                'home-creation-and-ownership|1|^resource home-creation-and-ownership$'
+                'development-container|1|^resource development-container$'
+                'launch-write-probes|1|^resource launch-write-probes$'
+                'proxy-session-configuration|1|^resource proxy-session-configuration$'
             )
             ;;
         launch:false|launch:none)
             requirements=(
-                'internal-network|1|^podman network create .* [^ ]+-net-internal$'
-                'external-network|1|^podman network create .* [^ ]+-net-external$'
-                'proxy-container|1|^podman run .* --name [^ ]+-proxy '
-                'development-container|1|^podman run .* --cidfile '
-                'state-directories|4|^mkdir -p '
-                'proxy-filter-permissions|1|^chmod 644 .*/tinyproxy-filter$'
-                'proxy-config-permissions|1|^chmod 644 .*/tinyproxy[.]conf$'
-                'gitconfig-allocation|1|^mktemp .*/gitconfig[.]tmp[.]'
-                'gitconfig-staging-permissions|1|^chmod 600 .*/gitconfig[.]tmp[.]'
-                'gitconfig-publication|1|^mv .*/gitconfig[.]tmp[.].* /.*gitconfig$'
-                'ssh-allocation|1|^mktemp -d .*/[.]ssh-generation[.]'
-                'ssh-server-directory|1|^mkdir .*/[.]ssh-generation[.][^ /]+/server$'
-                'ssh-client-key|1|^ssh-keygen .* -C jailbox-client '
-                'ssh-server-key|1|^ssh-keygen .* -C jailbox-server '
-                'ssh-authorization|1|^cp .*/server/authorized_keys$'
-                'ssh-private-permissions|1|^chmod 600 .*/server/authorized_keys$'
-                'ssh-public-permissions|1|^chmod 644 .*/server/ssh_host_ed25519_key[.]pub$'
+                'internal-network|1|^resource internal-network$'
+                'external-network|1|^resource external-network$'
+                'proxy-container|1|^resource proxy-container$'
+                'development-container|1|^resource development-container$'
+                'state-directories|1|^resource state-directories$'
+                'proxy-filter-permissions|1|^resource proxy-filter-permissions$'
+                'proxy-config-permissions|1|^resource proxy-config-permissions$'
+                'ssh-allocation|1|^resource ssh-allocation$'
+                'ssh-server-directory|1|^resource ssh-server-directory$'
+                'ssh-client-key|1|^resource ssh-client-key$'
+                'ssh-server-key|1|^resource ssh-server-key$'
+                'ssh-authorization|1|^resource ssh-authorization$'
+                'ssh-private-permissions|1|^resource ssh-private-permissions$'
+                'ssh-public-permissions|1|^resource ssh-public-permissions$'
                 'rules-publication|1|^jailbox-core dev path-policy-file '
                 'stored-ssh-port|1|^jailbox-core dev store-ssh-port '
-                'ssh-publication|1|^mv .*/[.]ssh-generation[.].* /.*ssh-generation$'
-                'ssh-staging-cleanup|1|^rm .*/[.]ssh-generation[.][^ /]+$'
-                'launch-write-probes|1|^ssh .*jailbox-container.*readiness.*launch$'
-                'proxy-session-configuration|1|^ssh .*jailbox-manage-proxy.*enable'
+                'ssh-publication|1|^resource ssh-publication$'
+                'ssh-staging-cleanup|1|^resource ssh-staging-cleanup$'
+                'launch-write-probes|1|^resource launch-write-probes$'
+                'proxy-session-configuration|1|^resource proxy-session-configuration$'
             )
             if [[ "$policy" != false ]]; then
                 requirements+=(
-                    'home-creation-and-ownership|1|^podman volume create .* --opt o=uid=0\\,gid=0 '
+                    'home-creation-and-ownership|1|^resource home-creation-and-ownership$'
                 )
             fi
             ;;
         stop:true|reset:false)
             requirements=(
-                'home-removal|1|^podman volume rm .*-home$'
-                'ssh-removal|1|^rm -rf -- .*/ssh-generation '
+                'home-removal|1|^resource remove volume .*-home$'
+                'ssh-removal|1|^resource ssh-removal$'
             )
             if [[ "$contract" = reset ]]; then
-                requirements+=('setup-record-removal|1|^rm -rf -- .*/home-setup-complete$')
+                requirements+=('setup-record-removal|1|^resource setup-record-removal$')
             fi
             ;;
         clean:true)
-            requirements=('home-removal|1|^podman volume rm .*-home$')
+            requirements=('home-removal|1|^resource remove volume .*-home$')
             ;;
         stop:false|clean:false)
             requirements=(
-                'development-stop|1|^podman stop jailbox-project-[[:xdigit:]]+$'
-                'proxy-stop|1|^podman stop .*-proxy$'
-                'development-removal|1|^podman rm jailbox-project-[[:xdigit:]]+$'
-                'proxy-removal|1|^podman rm .*-proxy$'
-                'internal-network-removal|1|^podman network rm .*-net-internal$'
-                'external-network-removal|1|^podman network rm .*-net-external$'
+                'development-stop|1|^resource stop jailbox-project-[[:xdigit:]]+$'
+                'proxy-stop|1|^resource stop .*-proxy$'
+                'development-removal|1|^resource remove container jailbox-project-[[:xdigit:]]+$'
+                'proxy-removal|1|^resource remove container .*-proxy$'
+                'internal-network-removal|1|^resource remove network .*-net-internal$'
+                'external-network-removal|1|^resource remove network .*-net-external$'
             )
             if [[ "$contract" = clean ]]; then
                 requirements+=(
-                    'home-removal|1|^podman volume rm .*-home$'
-                    'development-image-removal|1|^podman image rm .*-image$'
-                    'proxy-image-removal|1|^podman image rm .*-proxy$'
+                    'home-removal|1|^resource remove volume .*-home$'
+                    'development-image-removal|1|^resource remove image .*-image$'
+                    'proxy-image-removal|1|^resource remove image .*-proxy$'
                     'state-removal|1|^rm -rf -- .*/projects/[[:xdigit:]]+$'
                 )
             else
-                requirements+=('ssh-removal|1|^rm -rf -- .*/ssh-generation ')
+                requirements+=('ssh-removal|1|^resource ssh-removal$')
             fi
             ;;
         *) printf 'Unknown fault coverage scenario: %s:%s\n' "$command" "$policy" >&2; return 1 ;;

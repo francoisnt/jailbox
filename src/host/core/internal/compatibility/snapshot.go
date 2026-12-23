@@ -25,6 +25,8 @@ type snapshot struct {
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var internalSubnet = regexp.MustCompile(`^10\.240\.([1-9]|[1-9][0-9]|1[0-9][0-9]|200)\.0/24$`)
 
+func ValidInternalSubnet(value string) bool { return internalSubnet.MatchString(value) }
+
 func observe(ctx context.Context, engine podman.Engine, stderr io.Writer, containers, networks, volumes []string) snapshot {
 	var state snapshot
 	var group sync.WaitGroup
@@ -46,6 +48,18 @@ func observe(ctx context.Context, engine podman.Engine, stderr io.Writer, contai
 	return state
 }
 
+func lifecycleState(state *podman.ContainerState) string {
+	if state == nil || state.Status == "" || strings.ContainsAny(state.Status, "\n\r\t\x00") {
+		return "unreadable"
+	}
+	switch state.Status {
+	case "running", "exited", "stopped", "created", "configured":
+		return "usable:" + state.Status
+	default:
+		return "unsupported:" + state.Status
+	}
+}
+
 // Only the metadata used to orchestrate checks is returned to Bash. Exact
 // engine strings, such as mount sources, are compared in Go.
 func facts(out io.Writer, state snapshot, external string) error {
@@ -55,20 +69,14 @@ func facts(out io.Writer, state snapshot, external string) error {
 		if err != nil {
 			result = "failed"
 		} else if ctr != nil {
-			hash, lifecycle := "unreadable", "unreadable"
-			if ctr.Config != nil && ctr.Config.Labels.Set {
-				hash = digestLabel(ctr.Config.Labels.Value)
-			}
-			if ctr.State != nil && ctr.State.Status != "" && !strings.ContainsAny(ctr.State.Status, "\n\r\t\x00") {
-				lifecycle = ctr.State.Status
-			}
+			lifecycle := lifecycleState(ctr.State)
 			address := ""
 			if ctr.NetworkSettings != nil {
 				if endpoint := ctr.NetworkSettings.Networks[external]; endpoint != nil && gateway.MatchString(endpoint.Gateway) {
 					address = endpoint.Gateway
 				}
 			}
-			result = strings.Join([]string{"present", hash, lifecycle, address}, "\t")
+			result = strings.Join([]string{"present", lifecycle, address}, "\t")
 		}
 		if _, err := fmt.Fprintf(out, "container:%s\t%s\n", name, result); err != nil {
 			return err
@@ -84,7 +92,7 @@ func facts(out io.Writer, state snapshot, external string) error {
 			if len(network.Subnets) == 1 && internalSubnet.MatchString(network.Subnets[0].Subnet) {
 				subnet = network.Subnets[0].Subnet
 			}
-			result = strings.Join([]string{"present", digestLabel(network.Labels), subnet}, "\t")
+			result = strings.Join([]string{"present", subnet}, "\t")
 		}
 		if _, err := fmt.Fprintf(out, "network:%s\t%s\n", name, result); err != nil {
 			return err
@@ -99,15 +107,7 @@ func facts(out io.Writer, state snapshot, external string) error {
 			retention, generation := "unreadable", "invalid"
 			if volume.Labels.Set {
 				labels := volume.Labels.Value
-				retention = "false"
-				if value, ok := labels["jailbox.ephemeral-home"]; ok {
-					switch value {
-					case "true", "false":
-						retention = value
-					default:
-						retention = "corrupt"
-					}
-				}
+				retention = podman.Retention(labels)
 				value, set := labels["jailbox.home-generation"]
 				switch {
 				case !set || value == "plain":
@@ -125,7 +125,7 @@ func facts(out io.Writer, state snapshot, external string) error {
 	return nil
 }
 
-// Classify the full label before exposing facts to Bash. A label with
+// Classify the full label. A label with
 // trailing newlines or separators cannot be reduced to a valid digest.
 func digestLabel(labels map[string]string) string {
 	value := labels["jailbox.config-digest"]
@@ -161,6 +161,30 @@ func writeResult(out io.Writer, err error) error {
 		_, err = fmt.Fprintln(out, "ok")
 	}
 	return err
+}
+
+// A partial launch can create missing dependencies only before their consumers.
+func dependencies(s snapshot, dev, proxy, network, home string, egress bool) error {
+	d, p := s.Containers[dev].Data != nil, s.Containers[proxy].Data != nil
+	if !d && !p {
+		return nil
+	}
+	selected := network
+	if egress {
+		selected += "-internal"
+	} else if p {
+		return refused("proxy container exists outside requested egress mode")
+	}
+	if s.Networks[selected].Data == nil {
+		return refused("required network is missing beneath a surviving container")
+	}
+	if egress && s.Networks[network+"-external"].Data == nil {
+		return refused("external proxy network is missing beneath a surviving container")
+	}
+	if d && s.Volumes[home].Data == nil {
+		return refused("development container has no home volume")
+	}
+	return nil
 }
 
 func networkPolicy(state snapshot, dev, proxy, network string) (string, error) {
@@ -275,9 +299,16 @@ func Run(ctx context.Context, operation string, args []string, in io.Reader, out
 		return fmt.Errorf("could not read project observation: %w", err)
 	}
 	switch operation {
+	case "digest-policy":
+		if len(args) == 4 {
+			return writeResult(out, checkDigest(state, args[0], args[1], args[2], args[3]))
+		}
 	case "network-policy":
-		if len(args) == 3 {
+		if len(args) == 5 {
 			subnet, err := networkPolicy(state, args[0], args[1], args[2])
+			if err == nil {
+				err = dependencies(state, args[0], args[1], args[2], args[3], args[4] != "")
+			}
 			if err == nil {
 				_, err = fmt.Fprintln(out, "ok", subnet)
 				return err
@@ -304,4 +335,58 @@ func Run(ctx context.Context, operation string, args []string, in io.Reader, out
 		}
 	}
 	return errors.New("invalid project observation operation or arguments")
+}
+
+// Check all network roles, including survivors of a different egress mode.
+// The home has a separate retention policy and carries no configuration digest.
+func checkDigest(s snapshot, want, dev, proxy, network string) error {
+	if !digest.MatchString(want) {
+		return errors.New("invalid configuration digest")
+	}
+	var reasons []string
+	for _, name := range []string{dev, proxy, network, network + "-internal", network + "-external"} {
+		kind := "network"
+		entries := s.Networks
+		if name == dev || name == proxy {
+			kind = "container"
+			entries = s.Containers
+		}
+		entry, ok := entries[name]
+		if !ok || entry.Error != "" {
+			return fmt.Errorf("could not determine whether %s '%s' exists with Podman", kind, name)
+		}
+		if entry.Data == nil {
+			continue
+		}
+		var labels map[string]string
+		if kind == "container" {
+			c, err := podman.Decode[podman.Container](entry)
+			if err != nil || c.Config == nil || !c.Config.Labels.Set {
+				return fmt.Errorf("could not inspect configuration digest on container '%s'; no sandbox resources were changed", name)
+			}
+			labels = c.Config.Labels.Value
+		} else {
+			n, err := podman.Decode[podman.Network](entry)
+			if err != nil {
+				return fmt.Errorf("could not inspect configuration digest on network '%s'", name)
+			}
+			labels = n.Labels
+		}
+		var reason string
+		switch digestLabel(labels) {
+		case want:
+			continue
+		case "missing":
+			reason = "no configuration digest label"
+		case "invalid":
+			reason = "a malformed configuration digest label"
+		default:
+			reason = "a digest from a different configuration or jailbox version"
+		}
+		reasons = append(reasons, fmt.Sprintf("%s '%s' carries %s", kind, name, reason))
+	}
+	if len(reasons) > 0 {
+		return refusal(strings.Join(reasons, "; "))
+	}
+	return nil
 }

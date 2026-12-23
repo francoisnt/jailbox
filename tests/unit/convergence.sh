@@ -68,14 +68,6 @@ for hidden in ../outside missing-mask; do
     [[ ! -s "$CONVERGENCE_LOG" && ! -e "$GENERATION" ]]
 done
 
-
-# A writer failure after allocation must stop launch and leave no staging file.
-: > "$CONVERGENCE_LOG"
-CONVERGENCE_FAIL_IDENTITY=true expect_failure "Run 'jailbox stop'"
-if grep -Eq '^(run|volume create)' "$CONVERGENCE_LOG"; then exit 1; fi
-[[ -z $(find "$XDG_STATE_HOME" -name 'gitconfig*') ]]
-[[ -z $(find "$CONVERGENCE_ENGINE" -name 'network.*' -o -name 'container.*') ]]
-
 # The actual CLI must deliver helper failures to its rollback owner, including
 # engine mutations that succeed before reporting an error.
 for kind in network volume; do
@@ -95,14 +87,10 @@ CONVERGENCE_SSH_LOG="$FIXTURE/create-ssh" CONVERGENCE_IMAGE_MISSING=true expect_
 grep -q '^readiness session launch ' "$FIXTURE/create-ssh"
 grep -q '^pull localhost/convergence$' "$CONVERGENCE_LOG"
 [[ -f "$GENERATION/key" ]]
-mounted_gitconfig="${GENERATION%/*}/gitconfig"
-[[ $(git config --file "$mounted_gitconfig" user.name) = 'Convergence Test' ]]
-git config --global user.name Changed
-git config --global --unset user.email
 printf retained > "$CONVERGENCE_ENGINE/home/marker"
 before=$(snapshot)
 : > "$CONVERGENCE_LOG"
-CONVERGENCE_FAIL_IDENTITY=true CONVERGENCE_SSH_LOG="$FIXTURE/reuse-ssh" expect_success
+CONVERGENCE_SSH_LOG="$FIXTURE/reuse-ssh" expect_success
 grep -q '^readiness session full ' "$FIXTURE/reuse-ssh"
 if grep -q '^readiness session launch ' "$FIXTURE/reuse-ssh"; then exit 1; fi
 [[ "$before" == "$(snapshot)" ]]
@@ -144,7 +132,7 @@ before=$(snapshot)
 CONVERGENCE_FAIL_START=$PREFIX expect_failure 'could not start development container'
 grep -q 'sandbox convergence failed' "$FIXTURE/output"
 [[ "$before" == "$(snapshot)" ]]
-CONVERGENCE_FAIL_IDENTITY=true CONVERGENCE_SSH_LOG="$FIXTURE/resume-ssh" expect_success
+CONVERGENCE_SSH_LOG="$FIXTURE/resume-ssh" expect_success
 grep -q '^readiness session launch ' "$FIXTURE/resume-ssh"
 if grep -Eq '^(build|probe)' "$CONVERGENCE_LOG"; then exit 1; fi
 [[ "$keys" == "$(find "$GENERATION" -type f -exec cksum {} + | sort)" ]]
@@ -165,8 +153,6 @@ launch stop > /dev/null
 [[ $(cat "$CONVERGENCE_ENGINE/home/marker") == retained ]]
 expect_success
 if grep -q '^volume create' "$CONVERGENCE_LOG"; then exit 1; fi
-[[ $(git config --file "$mounted_gitconfig" --list) = user.name=Changed ]]
-git config --global --unset user.name
 echo 'PASS: recreated network refusal names working stop/up recovery and persistent-home retention'
 
 # Partial generation damage must identify the missing material and recover
@@ -183,7 +169,6 @@ launch stop > /dev/null
 expect_success
 if grep -q '^volume create' "$CONVERGENCE_LOG"; then exit 1; fi
 [[ -s "$GENERATION/known_hosts" && $(cat "$CONVERGENCE_ENGINE/home/marker") == retained ]]
-[[ ! -e "$mounted_gitconfig" ]]
 echo 'PASS: partial SSH generation refusal names working recovery without deleting persistent home'
 
 # A wrong-mode state directory survives stop: the message must name the manual

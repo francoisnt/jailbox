@@ -200,7 +200,8 @@ check_generated_files() {
 
 run_go_tests() (
     cd "$JAILBOX_DIR/src" || return 1
-    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -count=1 ./...
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -count=1 ./... || return $?
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault
 )
 
 cross_go_vet() (

@@ -24,10 +24,16 @@ for container in running stopped absent; do
                     OBSERVED_DEV_STATE=$container
                     GIT_RELAY_ACTIVE=true GIT_RELAY_GIT=/usr/bin/git
                     SSH_DIR="$fixture/state" PROJECT_DIR="$fixture/project"
-                    forwarding_state_present() { return "$fixture_probe"; }
+                    mkdir -p "$SSH_DIR"
+                    rm -f "$SSH_DIR/forwarding"
+                    case "$fixture_probe" in
+                        0) touch "$SSH_DIR/forwarding" ;;
+                        2) SSH_DIR="$SSH_DIR/invalid"; touch "$SSH_DIR" ;;
+                    esac
                     require_forwarding_health() { return 0; }
                     refuse_sandbox() { printf 'refuse\n'; exit 0; }
                     core_tool() {
+                        if [[ "$1" = resource ]]; then "$ROOT/src/libexec/jailbox-core" dev "$@" 2>/dev/null; return $?; fi
                         [[ "$1" = recovery-plan ]] || fail 'eligibility mutated forwarding state'
                         [[ "$manifest" != incompatible ]] || return 1
                     }
@@ -49,7 +55,8 @@ done
 
 (
     OBSERVED_DEV_STATE=running GIT_RELAY_ACTIVE=true
-    forwarding_state_present() { return 0; }
+    SSH_DIR="$fixture/state"
+    touch "$SSH_DIR/forwarding"
     require_forwarding_health() { return 1; }
     refuse_sandbox() { exit 1; }
     if validate_forwarding_reuse; then fail 'running unhealthy service accepted'; fi

@@ -39,6 +39,8 @@ done
 cp "$tmp/ssh-calls" "$tmp/ssh-before"
 mkdir -p "$tmp/invalid-install/container/checks/validate-session.sh"
 for install in "$tmp/missing-install" "$tmp/invalid-install"; do
+    mkdir -p "$install"
+    ln -s "$ROOT/src/libexec" "$install/libexec"
     # shellcheck disable=SC2030 # Invalid installations are isolated fixtures.
     if (SCRIPT_DIR=$install; validate_running_development) > "$tmp/out" 2>&1; then fail 'accepted unreadable local payload'; fi
     grep -Fq 'could not read local validation payload' "$tmp/out" || fail 'misreported local payload failure'

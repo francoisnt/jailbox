@@ -11,9 +11,12 @@ inventory_podman() {
             return 1
             ;;
         "container:inspect:$TEST_PREFIX")
-            [[ "$#" = 5 && "$4" = --format && "$5" = '{{.State.Running}}' ]] || return 98
+            [[ "$#" = 3 ]] || return 98
             if [[ "$TEST_FAULT" = inspect ]]; then printf '%s' "$TEST_PARTIAL"; return 125; fi
-            printf '%s\n' "$TEST_RUNNING"
+            case "$TEST_RUNNING" in
+                true|false) printf '[{"Name":"%s","State":{"Running":%s}}]\n' "$3" "$TEST_RUNNING" ;;
+                *) printf '%s\n' "$TEST_RUNNING" ;;
+            esac
             ;;
         *) echo 'unexpected Podman operation' >&2; return 99 ;;
     esac

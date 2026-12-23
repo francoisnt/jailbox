@@ -174,12 +174,16 @@ func (u *upstream) command(ctx context.Context, args ...string) *relayCommand {
 // settings, in host order with repeated and empty values. Reading
 // configuration runs no programs.
 func projectSettings(ctx context.Context, git, project, remote string, environ []string) ([][2]string, error) {
-	cmd := newRelayCommand(ctx, git, "config", "--includes", "--list", "-z")
+	// Git config silently falls back to non-project settings when the
+	// checkout disappears. Require the launch root, including for worktrees.
+	if _, err := os.Stat(project + "/.git"); err != nil {
+		return nil, fmt.Errorf("could not inspect host checkout for %s", remote)
+	}
+	cmd := newRelayCommand(ctx, git, "--git-dir=.git", "config", "--includes", "--list", "-z")
 	cmd.Dir, cmd.Env = project, append(upstreamEnvironment(environ, true), configEnvironment(environ)...)
-	var diagnostics bytes.Buffer
-	cmd.Stderr = &diagnostics
-	output, err := cmd.Output()
-	if err != nil || diagnostics.Len() != 0 {
+	cmd.Env = append(cmd.Env, "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	output, err := inspectionOutput(cmd)
+	if err != nil {
 		return nil, fmt.Errorf("could not read the host repository's Git settings for %s", remote)
 	}
 	return decodeConnectionSettings(output, remote, false)

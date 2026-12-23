@@ -39,11 +39,6 @@ for identity in absent configured; do
         lifecycle_setup "$test_root/$identity-worker" "$test_root/$identity-log"
         [[ $(git -C "$PROJECT" config --get user.name) = 'Jailbox Test' ]]
         [[ $(git -C "$PROJECT" config --get user.email) = jailbox-test@example.invalid ]]
-        output="$XDG_STATE_HOME/generated/gitconfig"
-        PROJECT_DIR=$PROJECT
-        generate_minimal_gitconfig "$output"
-        [[ $(git config --file "$output" user.name) = 'Jailbox Test' ]]
-        [[ $(git config --file "$output" user.email) = jailbox-test@example.invalid ]]
         if [[ "$identity" = configured ]]; then
             cmp "$HOME/before" "$HOME/.gitconfig"
         else
@@ -51,4 +46,4 @@ for identity in absent configured; do
         fi
     )
 done
-printf 'PASS: matrix setup publishes a dummy Git identity without depending on or changing host configuration\n'
+printf 'PASS: matrix setup uses a dummy Git identity without depending on or changing host configuration\n'

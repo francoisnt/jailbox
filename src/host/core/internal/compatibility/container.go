@@ -328,9 +328,7 @@ func development(c *podman.Container, args []string) error {
 		}
 	}
 	for _, m := range c.Mounts {
-		gitConfig := m.Destination == home+"/.gitconfig" && m.Type == "bind" &&
-			is(m.RW, false) && is(m.Source, parent(generation)+"/gitconfig")
-		if !allowed[m.Destination] && !gitConfig {
+		if !allowed[m.Destination] {
 			return containerProperty(c.Name, "mount inventory", false)
 		}
 	}

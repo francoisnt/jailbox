@@ -33,7 +33,7 @@ def container(name, path):
             mount_records.append(
                 {
                     "Type": "bind" if source.startswith("/") else "volume",
-                    "Source": source,
+                    "Source": source if source.startswith("/") else str(ROOT / "home"),
                     "Name": "" if source.startswith("/") else source,
                     "Destination": destination,
                     "RW": "ro" not in options,
@@ -56,6 +56,16 @@ def container(name, path):
     if not proxy:
         if DEFECT == "Mounts":
             mount_records = []
+        elif DEFECT == "legacy-identity":
+            generation = Path(os.environ["CONVERGENCE_GENERATION"])
+            mount_records.append(
+                {
+                    "Type": "bind",
+                    "Destination": "/home/jailbox/.gitconfig",
+                    "Source": str(generation.parent / "gitconfig"),
+                    "RW": False,
+                }
+            )
         elif DEFECT.startswith('.Destination "'):
             mount_records = [
                 mount

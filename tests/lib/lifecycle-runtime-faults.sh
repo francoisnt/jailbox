@@ -324,7 +324,7 @@ run_mutation_faults() {
                 cmp -s "$LOG/$CASE_KEY/networks-before" "$LOG/$CASE_KEY/networks-after" || matrix_die 'interrupted resume replaced networks'
                 filesystem_snapshot "$GENERATION" > "$LOG/$CASE_KEY/generation-after"
                 cmp -s "$LOG/$CASE_KEY/generation-before" "$LOG/$CASE_KEY/generation-after" || matrix_die 'interrupted resume changed credentials'
-                if grep -Eq '^podman (stop|rm) ' "$LOG/$CASE_KEY/events"; then matrix_die 'interrupted resume removed or stopped survivors'; fi
+                if grep -Eq '^resource (stop|remove|rollback)' "$LOG/$CASE_KEY/events"; then matrix_die 'interrupted resume removed or stopped survivors'; fi
                 [[ "$result" != 0 ]] || assert_service
             elif [[ "$result" = 0 || "$event" = jailbox-core\ dev\ store-ssh-port\ * ]]; then
                 # Some idempotent operations can confirm success even
@@ -515,8 +515,8 @@ run_failed_resume() {
             if lifecycle_capture cli up; then matrix_die 'injected readiness failure succeeded'; fi
             cp "$LIFECYCLE_EVENTS" "$LOG/$CASE_KEY/events"
             unset LIFECYCLE_FAIL_SSH LIFECYCLE_EVENTS
-            grep -Fxq "podman start $PREFIX" "$LOG/$CASE_KEY/events" || matrix_die 'readiness failure did not follow survivor start'
-            if grep -Eq '^podman (stop|rm) ' "$LOG/$CASE_KEY/events"; then matrix_die 'failed resume attempted to stop or remove a survivor/dependency'; fi
+            grep -Fxq "resource development-start" "$LOG/$CASE_KEY/events" || matrix_die 'readiness failure did not follow survivor start'
+            if grep -Eq '^resource (stop|remove|rollback)' "$LOG/$CASE_KEY/events"; then matrix_die 'failed resume attempted to stop or remove a survivor/dependency'; fi
             [[ $(podman container inspect "$PREFIX" --format '{{.Id}}') = "$before_id" ]] || matrix_die 'failed resume replaced survivor'
             filesystem_snapshot "$GENERATION" > "$LOG/$CASE_KEY/generation-after"
             cmp -s "$LOG/$CASE_KEY/generation-before" "$LOG/$CASE_KEY/generation-after" || matrix_die 'failed resume changed SSH generation'
@@ -551,7 +551,7 @@ run_removal_failure() {
     expect_success up
     # Locate the development creation operation by its exact --name argument,
     # independently of helper launches and proxy creation.
-    point=$(awk -v name="$PREFIX" '$1 == "podman" && $2 == "run" { for (i=3;i<NF;i++) if ($i == "--name" && $(i+1) == name) print NR }' "$LIFECYCLE_EVENTS")
+    point=$(awk '$0 == "resource development-container" { print NR }' "$LIFECYCLE_EVENTS")
     cp "$LIFECYCLE_EVENTS" "$LOG/$CASE_KEY/reference"
     unset LIFECYCLE_EVENTS
     [[ "$point" =~ ^[0-9]+$ ]] || matrix_die 'development creation event missing'

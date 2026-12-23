@@ -7,7 +7,7 @@ from pathlib import Path
 import shlex
 import sys
 
-from relay_fixture import ROOT, write_file
+from relay_fixture import DEV_IMAGE, ROOT, write_file
 from relay_retained import REF_FORMAT, RelayCase, refused, require, same_host
 
 
@@ -151,6 +151,7 @@ def exercise_transports(fixture, project, repositories):
     case.container = fixture.register_project(project)
     case.env = fixture.project_config(EGRESS_ALLOW_0="relay-fixture.invalid")
     case.cli("up", timeout=600)
+    case.configure_author()
     host = case.host_state()
     for repo, name in zip(repositories, ("origin", "https-fixture")):
 
@@ -229,6 +230,32 @@ def exercise_transports(fixture, project, repositories):
     case.cli("--clean")
 
 
+def check_launch_scope(case):
+    # An already open session and host review must enforce launch permissions
+    # independently of any later frontend consent or attachment checks.
+    case.host("config", "remote.origin.proxy", "https://changed.invalid")
+    try:
+        for action in (("fetch", "origin"), ("push", "origin", "HEAD:refs/heads/not-authorized")):
+            result = case.fixture.podman(
+                "exec",
+                "-w",
+                "/home/jailbox/project",
+                case.container,
+                "git",
+                *action,
+                check=False,
+                audit=True,
+                timeout=45,
+            )
+            refused(result, "Git permissions changed")
+        refused(
+            case.cli("review-prepare", "conditional-work", check=False), "Git permissions changed"
+        )
+        case.fixture.check_product_logs()
+    finally:
+        case.host("config", "--unset", "remote.origin.proxy")
+
+
 def exercise_project_config(fixture):
     case = seed_case(fixture, "conditional", "https")
     # This case has no SSH remote. Only the directory-conditional helper can
@@ -257,6 +284,7 @@ def exercise_project_config(fixture):
         )
         case.env = fixture.project_config(GIT_RELAY_PROJECT_CONFIG="true")
         case.cli("up", timeout=600)
+        case.configure_author()
         case.git("fetch", "origin")
         case.shell(
             "umask 077; mkdir -p .git/hooks && printf '#!/bin/sh\\nprintf ran > sandbox-hook-marker\\n' > .git/hooks/pre-push && chmod 700 .git/hooks/pre-push"
@@ -274,7 +302,22 @@ def exercise_project_config(fixture):
         assert_ref_update(case, refs, case.remote, "refs/heads/conditional-work", published)
         same_host(host, case.host_state())
         check_isolation(case)
+        check_launch_scope(case)
         case.cli("stop")
+        write_file(
+            case.project / "jailbox.conf",
+            f"DEV_IMAGE={DEV_IMAGE}\nGIT_RELAY=direct\nGIT_RELAY_PROJECT_CONFIG=true\nEPHEMERAL_HOME=true\n",
+            0o600,
+        )
+        fixture.run(
+            fixture.root / "bin/jailbox",
+            "--no-editor",
+            cwd=case.project,
+            input_text="yes\nyes\n",
+            audit=True,
+            timeout=600,
+        )
+        check_launch_scope(case)
         case.cli("--clean")
     finally:
         failed = sys.exc_info()[0] is not None
@@ -294,6 +337,7 @@ def exercise_project_config(fixture):
 def exercise_push_rules(fixture):
     case = seed_case(fixture, "push-rules")
     case.cli("up", timeout=600)
+    case.configure_author()
     host = case.host_state()
     base = case.value("git", "rev-parse", "HEAD")
     case.git("switch", "-c", "feature")
@@ -360,6 +404,7 @@ def exercise_remotes(fixture):
     new_tip = advance(fixture, replacement, "replacement-main")
     case.host("remote", "add", "removed", case.remote.url)
     case.cli("up", timeout=600)
+    case.configure_author()
     case.git("remote", "add", "personal", "/tmp/personal.git")
     case.git("remote", "add", "added", "/tmp/conflicting.git")
     case.git("switch", "-c", "remote-work")
@@ -444,6 +489,7 @@ def exercise_review(fixture):
     case = seed_case(fixture, "review")
     case.env = fixture.project_config(GIT_RELAY="hold", REVIEW_REQUIRED_PATHS_0="reviewed")
     case.cli("up", timeout=600)
+    case.configure_author()
     case.git("switch", "-c", "held-review")
     case.shell("printf reviewed > reviewed && git add reviewed && git commit -qm review")
     held = case.value("git", "rev-parse", "HEAD")
@@ -601,6 +647,7 @@ def exercise_review(fixture):
         == main_review_refs,
         "linked fetch changed main registration",
     )
+    worktree.configure_author()
     worktree.shell("printf linked-approval > reviewed && git commit -qam 'linked approval'")
     linked_candidate = worktree.value("git", "rev-parse", "HEAD")
     prepared = json.loads(worktree.cli("review-prepare").stdout)

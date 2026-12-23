@@ -594,9 +594,9 @@ func TestHostReviewApplyAfterStopDrainsBeforeDirectMount(t *testing.T) {
 	t.Setenv("RELAY_TEST_HOST_PROJECT", r.project)
 	wrapper := filepath.Join(r.root, "review-git")
 	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
-if [ "$PWD" = "$RELAY_TEST_HOST_PROJECT" ] && [ "${2-}" = for-each-ref ]; then
-    exec "$RELAY_TEST_HOST_GIT_GATE" "$@"
-fi
+case "$PWD $* " in
+    "$RELAY_TEST_HOST_PROJECT "*' for-each-ref '*) exec "$RELAY_TEST_HOST_GIT_GATE" "$@" ;;
+esac
 exec "$RELAY_TEST_HOST_GIT" "$@"
 `), 0700); err != nil {
 		t.Fatal(err)

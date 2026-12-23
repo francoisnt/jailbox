@@ -119,10 +119,13 @@ Keep host orchestration in `src/host/`, container behavior in `src/container/`,
 maintenance tooling in `scripts/`, and test code in `tests/`.
 Frontend implementation lives in `src/host/frontend/`, machine implementation in
 `src/host/core/`. Core command handlers and operation orchestration live in
-`commands/`, resource detection and explicit operations in `resources/`,
+`commands/`, resource detection and explicit operations in Go under `internal/resources/`,
+`internal/inventory/` and the shared `internal/podman/` adapter,
 version lookup and Bash adapters in `configuration/`, machine configuration,
 resource naming, path validation and digest calculation in
-`internal/configuration/`, and cross-resource validation in `checks/`. Core module loading
+`internal/configuration/`, and cross-resource validation in `internal/compatibility/` and
+`internal/readiness/`. Bash modules in `resources/` and `checks/` pass command
+state to Go and sequence checks during the migration. Core module loading
 belongs to `entry.sh`; resource modules do not call public command handlers.
 Shared detectors preserve command-specific inspection scope: status is inventory,
 not attachment readiness, and recovery does not require valid launch policy.
@@ -328,7 +331,13 @@ documented security-model change:
 - Project-scoped runtime state outside the project tree.
 - Fresh SSH credentials and strict host-key checking.
 - With the Git relay active, host Git never runs in a directory the sandbox
-  can write. Without the relay, the sandbox can modify the host repository's
+  can write. Sandbox requests may inspect only host history needed by
+  `jailbox-check` and, with `GIT_RELAY_PROJECT_CONFIG=true`, the selected
+  remote's connection and authentication settings against launch permissions.
+  These inspections must leave the checkout unchanged, run no configured
+  programs or hooks, and never contact remotes or fetch missing objects.
+  Fail the request if inspection fails. Authorized transfers are separate.
+  Without the relay, the sandbox can modify the host repository's
   Git metadata. In that checkout, permit only read-only host Git inspections
   for hidden-path validation. They must not run configured programs, fetch
   missing objects or contact remotes. An inspection failure must block launch.

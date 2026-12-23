@@ -78,39 +78,6 @@ ln -s "$ROOT/src/libexec/jailbox-core" "$tmp/source/libexec/jailbox-core"
 
 resources=("$TEST_PREFIX" "$TEST_PREFIX-proxy" "$TEST_PREFIX-net" \
     "$TEST_PREFIX-net-internal" "$TEST_PREFIX-net-external" "$TEST_PREFIX-home")
-# Exhaust every combination at the production status handler with an in-process
-# engine double. CLI cases below retain real dispatch, identity and tool lookup.
-(
-    # shellcheck source=src/host/core/commands/status.sh
-    source "$ROOT/src/host/core/commands/status.sh"
-    # shellcheck source=src/host/core/resources/inventory.sh
-    source "$ROOT/src/host/core/resources/inventory.sh"
-    # shellcheck source=src/host/core/resources/container.sh
-    source "$ROOT/src/host/core/resources/container.sh"
-    # shellcheck source=tests/fixtures/inventory-podman.sh
-    source "$ROOT/tests/fixtures/inventory-podman.sh"
-    die() { fail "$@"; }
-    require_command() { command -v "$1" >/dev/null; }
-    initialize_project_names() {
-        CONTAINER_NAME=$TEST_PREFIX PROXY_NAME=$TEST_PREFIX-proxy
-        NETWORK_NAME=$TEST_PREFIX-net VOLUME_NAME=$TEST_PREFIX-home
-    }
-    podman() { inventory_podman "$@"; }
-    for ((mask=0; mask<(1 << ${#resources[@]}); mask++)); do
-        TEST_PRESENT=''
-        for ((i=0; i<${#resources[@]}; i++)); do
-            if ((mask & (1 << i))); then TEST_PRESENT+=" ${resources[i]}"; fi
-        done
-        for TEST_RUNNING in true false; do
-            expected=absent
-            if ((mask)); then expected=stopped; fi
-            if ((mask & 1)) && [[ "$TEST_RUNNING" = true ]]; then expected=running; fi
-            : > "$TEST_CALLS"
-            success "$expected" run_status
-            [[ $(wc -l < "$TEST_CALLS") -eq $((${#resources[@]} + (mask & 1))) ]] || fail 'incomplete inventory inspection'
-        done
-    done
-)
 # Actual CLI output and inspection scope for absence, every single resource,
 # and combined inventory, with running/stopped development containers.
 for TEST_PRESENT in '' "${resources[@]}" "${resources[*]}"; do

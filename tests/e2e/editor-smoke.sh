@@ -993,7 +993,10 @@ run_stage() {
             # Keep the successful home for subsequent editor tests in this stage.
             cp "$LOG_DIR/$stage.persistent.conf" jailbox.conf || exit $?
             # shellcheck disable=SC2016 # Expanded by the sandbox setup script.
-            printf '%s\n' '#!/bin/sh' 'touch "$HOME/.jailbox-test-home-setup"' > setup-home.sh || exit $?
+            printf '%s\n' '#!/bin/sh' 'set -e' \
+                'git config --global user.name "Sandbox Editor Fixture"' \
+                'git config --global user.email editor-sandbox@example.invalid' \
+                'touch "$HOME/.jailbox-test-home-setup"' > setup-home.sh || exit $?
         fi
         "$JAILBOX_DIR/src/jailbox"
     ) 2>&1; then

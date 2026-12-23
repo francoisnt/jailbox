@@ -35,7 +35,7 @@ def wait_for(observe, failure, timeout=20):
 
 
 class Reconnection:
-    def __init__(self, work, cli, project, prefix, state):
+    def __init__(self, work, cli, project, prefix, state, env=None):
         self.work = work
         self.cli = cli
         self.project = project
@@ -45,12 +45,19 @@ class Reconnection:
         self.bin = work / "bin"
         self.bin.mkdir(mode=0o700)
         self.bin.chmod(0o700)
-        for name in ("podman", "ssh", "upload-pack"):
+        if env is None:
+            env = os.environ
+            self.podman_path = Path(env["LIFECYCLE_REAL_BIN"]) / "podman"
+            tools = ("podman", "ssh", "upload-pack")
+        else:
+            # The Fedora relay case has its own isolated Podman environment.
+            tools = ("ssh",)
+            self.podman_path = Path(shutil.which("podman", path=env["PATH"]))
+            real = Path(shutil.which("ssh", path=env["PATH"])).parent
+            env = dict(env, LIFECYCLE_REAL_BIN=str(real))
+        for name in tools:
             (self.bin / name).symlink_to(FIXTURES / "reconnection/tool.py")
-        self.env = dict(
-            os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", MATRIX_RECONNECT=str(work)
-        )
-        self.podman_path = Path(os.environ["LIFECYCLE_REAL_BIN"]) / "podman"
+        self.env = dict(env, PATH=f"{self.bin}:{env['PATH']}", MATRIX_RECONNECT=str(work))
 
     def run(self, *args, success=True, timeout=30):
         print(f"$ {shlex.join(map(str, args))}", flush=True)
@@ -191,10 +198,32 @@ def relay(case, mode):
     case.launch()
     if mode == "hold":
         case.jailbox("exec", "git", "fetch", "origin")
+    commit = (
+        "git",
+        "-c",
+        "user.name=Reconnect",
+        "-c",
+        "user.email=retry@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "retry after reconnection",
+    )
+    version = case.sandbox("git", "--version").stdout.split()[2]
+    hooks = tuple(map(int, version.split(".")[:2])) >= (2, 54)
+    refs = ("git", "--git-dir", case.destination, "show-ref")
+    original = case.run(*refs).stdout
     # Drop an idle tunnel and show both types of callers fail promptly.
     idle = case.drop()
     case.disconnected("git", "fetch", "origin")
+    case.disconnected("git", "push", "jailbox-check", "HEAD")
+    if hooks:
+        case.sandbox(*commit, success=False)
     case.recover(*idle)
+    case.jailbox("exec", *commit)
+    case.jailbox("exec", "git", "push", "jailbox-check", "HEAD")
+    require(case.run(*refs).stdout == original, "retry published to the upstream")
+
     case.jailbox("exec", "git", "fetch", "origin")
 
     if mode == "hold":

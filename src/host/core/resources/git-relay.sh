@@ -7,8 +7,6 @@ GIT_RELAY_GIT=''
 RELAY_LAUNCH_COMMIT=''
 # Private jailbox-container git-config exit status.
 GIT_RELAY_CONFIG_COLLISION_STATUS=3
-GIT_RELAY_OFF_SUGGESTION='Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata'
-
 initialize_git_relay_state() {
     GIT_RELAY_ACTIVE=false
     GIT_RELAY_GIT=''
@@ -27,40 +25,15 @@ quiesce_git_relay() {
 # Decide whether the relay applies. Off keeps the project mount; a project
 # outside any Git checkout has nothing to relay. Layout errors fail here.
 detect_git_relay() {
-    local git='' result probe=0
     GIT_RELAY_ACTIVE=false
     GIT_RELAY_GIT=''
     [[ "$GIT_RELAY" != off ]] || return 0
-    git_checkout_marker_exists || probe=$?
-    case "$probe" in
-        0) ;;
-        1) return 0 ;;
-        *) die "could not inspect project Git checkout; check directory permissions and Git metadata. $GIT_RELAY_OFF_SUGGESTION" ;;
-    esac
-    if git=$(type -P git); then
-        git=$(realpath -- "$git") || return 1
-    fi
-    result=$(core_tool git-detect "$PROJECT_DIR" "$git") || return 1
-    case "$result" in
-        none) return 0 ;;
-        relay) ;;
+    GIT_RELAY_GIT=$(core_tool git-detect "$PROJECT_DIR") || return 1
+    case "$GIT_RELAY_GIT" in
+        none) GIT_RELAY_GIT='' ;;
+        /*) GIT_RELAY_ACTIVE=true ;;
         *) die 'invalid Git relay detection result' ;;
     esac
-    GIT_RELAY_GIT=$git
-    GIT_RELAY_ACTIVE=true
-}
-
-# A non-Git project does not need a Git executable or a core helper call.
-# Distinguish an unobservable ancestor from an absent marker.
-git_checkout_marker_exists() {
-    local dir=$PROJECT_DIR
-    while :; do
-        [[ -d "$dir" && -x "$dir" ]] || return 2
-        [[ ! -e "$dir/.git" && ! -L "$dir/.git" ]] || return 0
-        [[ "$dir" != / ]] || return 1
-        dir=${dir%/*}
-        dir=${dir:-/}
-    done
 }
 
 # Hidden launch inputs are checked in both Git modes, including reuse.
@@ -115,9 +88,7 @@ prepare_git_relay() {
 # effect. Never interpret the writable clone's configuration on the host.
 sync_git_relay_config() {
     [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
-    local helper
-    helper=$(container_helper_command) || return 1
-    validation_ssh "$helper git-config"
+    core_tool resource relay-session "$SSH_CONFIG" "$CONTAINER_NAME" git-config
 }
 
 report_check_remote_collision_recovery() {
@@ -141,8 +112,7 @@ warn_git_remote_helper_path() {
 # again on running reuse and if a home setup script may have changed files.
 reconcile_clone_permissions() {
     [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
-    local helper
-    if helper=$(container_helper_command) && validation_ssh "$helper reconcile-permissions" </dev/null; then
+    if core_tool resource relay-session "$SSH_CONFIG" "$CONTAINER_NAME" reconcile-permissions; then
         return 0
     fi
     printf 'Warning: could not reconcile sandbox project file permissions.\n' >&2 || true

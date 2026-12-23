@@ -330,12 +330,10 @@ configure_network() {
     else
         if ! observed_resource_present "network:$NETWORK_NAME"; then
             record_launch_resource_attempt "network:$NETWORK_NAME"
-            podman network create "${CONFIG_DIGEST_LABEL_ARGS[@]}" "$NETWORK_NAME" || return 1
+            core_tool resource create-plain-network "$NETWORK_NAME" "${CONFIG_DIGEST_LABEL_ARGS[1]}" || return 1
         fi
         NETWORK_STATE[selected_network]="$NETWORK_NAME"
-        NETWORK_SSH_SESSION_ENV=()
         NETWORK_STATE[proxy_url]=""
-        NETWORK_STATE[no_proxy]=""
     fi
 }
 
@@ -352,9 +350,8 @@ configure_proxy_network() {
     # topology trades transparent filtering for a simpler, capability-free
     # model: tools must cooperate with proxy configuration (HTTP_PROXY /
     # HTTPS_PROXY env, curlrc, wgetrc) to reach allowed hosts.
-    local internal_net external_net effective_egress_allow proxy_internal_ip proxy_internal_subnet
+    local internal_net external_net proxy_internal_ip proxy_internal_subnet
 
-    effective_egress_allowlist effective_egress_allow || return 1
     NETWORK_STATE[filter_file]="$SSH_DIR/tinyproxy-filter"
 
     internal_net="${NETWORK_NAME}-internal"
@@ -363,7 +360,7 @@ configure_proxy_network() {
     ensure_internal_network "$internal_net" || return 1
     if ! observed_resource_present "network:$external_net"; then
         record_launch_resource_attempt "network:$external_net"
-        podman network create "${CONFIG_DIGEST_LABEL_ARGS[@]}" "$external_net" || return 1
+        core_tool resource create-external-network "$external_net" "${CONFIG_DIGEST_LABEL_ARGS[1]}" || return 1
     fi
 
     # Derive the proxy address from the network's actual subnet rather than
@@ -378,20 +375,16 @@ configure_proxy_network() {
 
     NETWORK_STATE[proxy_conf_file]="$SSH_DIR/tinyproxy.conf"
     if [ "$OBSERVED_PROXY_STATE" = absent ]; then
-        prepare_proxy_files || return 1
-        render_tinyproxy_filter "${NETWORK_STATE[filter_file]}" "${effective_egress_allow[@]}" || return 1
-        render_tinyproxy_conf "${NETWORK_STATE[proxy_conf_file]}" "$proxy_internal_subnet" || return 1
+        prepare_proxy_files "$proxy_internal_subnet" || return 1
         record_launch_resource_attempt "container:$PROXY_NAME"
 
-        start_proxy_container "$internal_net" "$external_net" "$proxy_internal_ip" "${#effective_egress_allow[@]}" || return 1
+        start_proxy_container "$internal_net" "$external_net" "$proxy_internal_ip" || return 1
     elif [ "$OBSERVED_PROXY_STATE" != running ]; then
-        podman start "$PROXY_NAME" || return 1
+        core_tool resource start-proxy "$PROXY_NAME" || return 1
     fi
 
     NETWORK_STATE[selected_network]="$internal_net"
-    NETWORK_STATE[internal_network]="$internal_net"
     NETWORK_STATE[proxy_url]="http://$proxy_internal_ip:8888"
-    configure_proxy_env
 }
 
 initialize_convergence_state() {
@@ -441,9 +434,9 @@ restore_launch_image_tags() {
             failed=true
         elif [[ "$current" != "$previous" ]]; then
             if [[ -n "$previous" ]]; then
-                podman image tag "$previous" "$tag" && continue
+                core_tool resource restore-tag "$previous" "$tag" && continue
             else
-                podman image untag "$current" "$tag" && continue
+                core_tool resource remove-tag "$current" "$tag" && continue
             fi
             printf "Error: rollback could not restore project image tag '%s'.\n" "$tag" >&2
             failed=true
@@ -522,7 +515,7 @@ rollback_launch() {
             probe=0
             jailbox_resource_exists container "$name" || probe=$?
             [ "$probe" -ne 1 ] || continue
-            if [ "$probe" -ne 0 ] || ! podman rm -f "$name"; then
+            if [ "$probe" -ne 0 ] || ! core_tool resource rollback-remove container "$name"; then
                 failed=true
                 printf "Error: cleanup could not remove '%s'; dependencies retained.\n" "$name" >&2
             fi
@@ -538,7 +531,7 @@ rollback_launch() {
             if [ "$name" = "$CONTAINER_NAME" ]; then dev_retained=true; else proxy_retained=true; fi
         fi
         if [ "$probe" -eq 0 ]; then
-            state=$(podman container inspect "$name" --format '{{.State.Status}}' 2>/dev/null) || state=unknown
+            state=$(core_tool inventory state "$name" 2>/dev/null) || state=unknown
             printf "Retained container '%s': %s.\n" "$name" "$state" >&2
         fi
     done
@@ -559,7 +552,7 @@ rollback_launch() {
         fi
         probe=0
         jailbox_resource_exists "$kind" "$name" || probe=$?
-        if [ "$probe" -eq 1 ] || { [ "$probe" -eq 0 ] && podman "$kind" rm "$name"; }; then
+        if [ "$probe" -eq 1 ] || { [ "$probe" -eq 0 ] && core_tool resource rollback-remove "$kind" "$name"; }; then
             [[ "$kind" != volume ]] || home_removed=true
         else
             failed=true

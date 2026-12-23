@@ -1,0 +1,201 @@
+package resources
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/host/core/internal/podmantest"
+)
+
+func TestImageInspection(t *testing.T) {
+	id := strings.Repeat("d", 64)
+	row := `[{"Id":"` + id + `","Architecture":"arm64"}]`
+	failed := errors.New("image inspection failed")
+	for _, tc := range []struct {
+		reply string
+		err   error
+		ok    bool
+	}{
+		{row, nil, true}, {row, failed, false}, {"", nil, false}, {"[]", nil, false}, {`[{"Id":"partial"}]`, nil, false}, {`[{},{}]`, nil, false},
+	} {
+		o := operations{diagnostic: io.Discard, engine: podmantest.Engine{Run: func(...string) ([]byte, error) { return []byte(tc.reply), tc.err }}}
+		image, err := o.inspectImage(t.Context(), "image")
+		if (err == nil) != tc.ok || tc.ok && (image.ID != id || image.Architecture != "arm64") {
+			t.Errorf("image %v, %v", image, err)
+		}
+	}
+}
+
+func TestManagedUser(t *testing.T) {
+	for _, reply := range []string{"1002\n1002\n", "1002\n1002", "1002\n1002\n\n", "", "0\n0\n", "01002\n01002\n", "1002\n1003\n", "60001\n60001\n", "1002\n1002\nnoise"} {
+		for _, status := range []error{nil, errors.New("probe failed")} {
+			o := operations{diagnostic: io.Discard, engine: podmantest.Engine{Run: func(args ...string) ([]byte, error) {
+				if !slices.Equal(args[:9], []string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--entrypoint", "/bin/sh", "wrapper"}) {
+					t.Fatal(args)
+				}
+				return []byte(reply), status
+			}}}
+			id, err := o.managed(t.Context(), "wrapper")
+			if (err == nil) != (reply == "1002\n1002\n" && status == nil) || err == nil && id != "1002" {
+				t.Errorf("managed user from %q (%v) returned %q, %v", reply, status, id, err)
+			}
+		}
+	}
+}
+
+func writeFixture(t *testing.T, file, data string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(data), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(file, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWrapperCache(t *testing.T) {
+	dir := t.TempDir()
+	root := dir + "/image-[inputs]"
+	writeFixture(t, root+"/setup.sh", "setup", 0600)
+	link := dir + "/container"
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	before, err := cacheKey(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"checks/validate-session.sh", "checks/future/check.sh", "cmd/program.go", "internal/pkg/package.go", "setup.sh", "runtime/bin/tool", "runtime/lib/jailbox/readonly-mount.awk", "tinyproxy/Containerfile"} {
+		writeFixture(t, root+"/"+name, "changed", 0600)
+		after, err := cacheKey(link)
+		excluded := strings.HasPrefix(name, "checks/") || strings.HasSuffix(name, ".go")
+		if err != nil || (after == before) != excluded {
+			t.Fatalf("cache for %s: %v", name, err)
+		}
+		before = after
+	}
+}
+
+func TestWrapperBuild(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", dir)
+	// A real copy into a private build context must select the image's
+	// architecture and remove the staged helper even when the build fails.
+	writeFixture(t, dir+"/podman", `#!/bin/sh
+case "$*" in
+    "image exists base") exit 0 ;;
+    "image inspect base") echo "$IMAGE_INFO"; exit 0 ;;
+esac
+for last do :; done
+cat "$last/jailbox-container"
+printf '%s\n' "$@"
+exit 42
+`, 0700)
+	for _, name := range []string{"setup.sh", "Containerfile.wrapper", "runtime/bin/tool", "select-user-id.awk"} {
+		writeFixture(t, dir+"/container/"+name, "source", 0600)
+	}
+	for _, arch := range []string{"amd64", "arm64", "386"} {
+		writeFixture(t, dir+"/libexec/linux-"+arch+"/jailbox-container", arch+" helper\n", 0700)
+		var out strings.Builder
+		id := strings.Repeat("f", 64)
+		t.Setenv("IMAGE_INFO", fmt.Sprintf(`[{"Id":"%s","Architecture":"%s"}]`, id, arch))
+		o := operations{out: &out, diagnostic: io.Discard, engine: podman.CLI{}, execute: (*exec.Cmd).Run}
+		err := o.prepare(t.Context(), "dev", []string{dir, "base", "wrapper", "1000", "false", "dev", "apk"})
+		if err == nil || !strings.Contains(err.Error(), "Stage:           dev") || !strings.Contains(err.Error(), "Fix:") || strings.Contains(out.String(), "Fix:") {
+			t.Fatalf("diagnostic %v stdout %q", err, out.String())
+		}
+		if arch == "386" {
+			if !strings.Contains(err.Error(), "unsupported development image architecture: 386") || strings.Contains(out.String(), "helper") {
+				t.Fatal(err)
+			}
+			continue
+		}
+		for _, part := range []string{arch + " helper\n", "--arch\n" + arch + "\n", "DEV_IMAGE=" + id + "\n", "JAILBOX_VERSION=dev\n", "USER_ID=1000\n"} {
+			if !strings.Contains(out.String(), part) {
+				t.Fatalf("missing %q in %q", part, out.String())
+			}
+		}
+		files, err := filepath.Glob(dir + "/jailbox-wrapper.*")
+		if err != nil || len(files) > 0 {
+			t.Fatalf("staging files %q, %v", files, err)
+		}
+	}
+}
+
+func TestValidateImage(t *testing.T) {
+	missing := exec.Command("sh", "-c", "exit 127").Run()
+	unavailable := exec.Command("sh", "-c", "exit 126").Run()
+	noManager := exec.Command("false").Run()
+	for _, tc := range []struct {
+		probes        []error
+		want, problem string
+	}{
+		{[]error{nil, nil}, "apk", ""},
+		{[]error{missing, nil, nil}, "apk", ""},
+		{[]error{missing, unavailable}, "", "no usable shell"},
+		{[]error{nil, noManager}, "", "no supported package manager"},
+	} {
+		calls := 0
+		o := operations{diagnostic: io.Discard, engine: podmantest.Engine{Run: func(args ...string) ([]byte, error) {
+			if calls >= len(tc.probes) {
+				t.Fatal("unexpected probe", args)
+			}
+			shell := "/bin/sh"
+			if calls > 0 && tc.probes[0] != nil {
+				shell = "bash"
+			}
+			if !slices.Equal(args[:8], []string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", shell, "dev"}) {
+				t.Fatal(args)
+			}
+			calls++
+			return []byte("apk\n"), tc.probes[calls-1]
+		}}}
+		got, err := o.validateImage(t.Context(), "dev", "builder")
+		if got != tc.want || calls != len(tc.probes) || (err == nil) != (tc.problem == "") ||
+			err != nil && (!strings.Contains(err.Error(), tc.problem) || !strings.Contains(err.Error(), "Stage: builder")) {
+			t.Fatalf("probes %v returned %q, %v after %d calls", tc.probes, got, err, calls)
+		}
+	}
+}
+
+func TestImageEngineFailure(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root+"/container/setup.sh", "source", 0600)
+	_, failure := exec.Command("sh", "-c", "echo registry unreachable >&2; exit 125").Output()
+	for _, tc := range []struct {
+		operation string
+		args      []string
+		failAt    int
+	}{
+		{"image-validate", []string{"base", ""}, 1},
+		{"image-validate", []string{"base", ""}, 2},
+		{"image-user", []string{"base"}, 1},
+		{"image-prepare", []string{root, "base", "tag", "1000", "true", "", "apk"}, 1},
+	} {
+		var diagnostics strings.Builder
+		calls := 0
+		o := operations{diagnostic: &diagnostics, out: io.Discard, engine: podmantest.Engine{Run: func(...string) ([]byte, error) {
+			calls++
+			if calls < tc.failAt {
+				return nil, nil
+			}
+			return []byte("apk\n"), failure
+		}}}
+		err := o.image(t.Context(), "dev", tc.operation, tc.args)
+		if !errors.Is(err, failure) || calls != tc.failAt || diagnostics.String() != "registry unreachable\n" || strings.Contains(err.Error(), "distroless") {
+			t.Fatalf("%s failed after %d calls: %v, %q", tc.operation, calls, err, diagnostics.String())
+		}
+	}
+}

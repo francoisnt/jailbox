@@ -12,7 +12,7 @@ OBSERVED_PROXY_STATE=absent
 RESOURCE_SNAPSHOT=''
 RESOURCE_PROXY_GATEWAY=''
 # Setup failure recovery can refresh the snapshot in the EXIT trap.
-declare -gA RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
+declare -gA RESOURCE_STATUS=() RESOURCE_DETAIL=() RESOURCE_STATE=()
 
 initialize_compatibility_observation() {
     OBSERVED_RESOURCES=()
@@ -20,14 +20,14 @@ initialize_compatibility_observation() {
     OBSERVED_PROXY_STATE=absent
     RESOURCE_SNAPSHOT=''
     RESOURCE_PROXY_GATEWAY=''
-    RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
+    RESOURCE_STATUS=() RESOURCE_DETAIL=() RESOURCE_STATE=()
 }
 
 refresh_compatibility_observation() {
-    local response record target status value extra state
+    local response record target status value extra
     local -a volumes=() observation=()
     RESOURCE_SNAPSHOT=''
-    RESOURCE_STATUS=() RESOURCE_DIGEST=() RESOURCE_DETAIL=() RESOURCE_STATE=()
+    RESOURCE_STATUS=() RESOURCE_DETAIL=() RESOURCE_STATE=()
     RESOURCE_PROXY_GATEWAY=''
     [[ ${1:-} = structure ]] || volumes=("$VOLUME_NAME")
     response=$(core_tool observe-project "$CONTAINER_NAME" "$PROXY_NAME" "$NETWORK_NAME" "${volumes[@]}") || return 1
@@ -35,7 +35,7 @@ refresh_compatibility_observation() {
     mapfile -t observation <<< "$response" || return 1
     [[ ${#observation[@]} -gt 1 && -n "${observation[0]}" ]] || die 'invalid project observation'
     for record in "${observation[@]:1}"; do
-        IFS=$'\t' read -r target status value extra state <<< "$record" || return 1
+        IFS=$'\t' read -r target status value extra <<< "$record" || return 1
         [[ "$target" =~ ^(container|network|volume):[a-z0-9-]+$ ]] || die 'invalid project observation'
         if [[ "$status" = failed && "$target" != volume:* && ${1:-} != structure ]]; then
             die "could not determine whether ${target%%:*} '${target#*:}' exists with Podman; resolve the inspection failure before choosing recovery"
@@ -43,11 +43,10 @@ refresh_compatibility_observation() {
         RESOURCE_STATUS[$target]=$status
         case "$target" in
             container:*)
-                RESOURCE_DIGEST[$target]=$value
-                RESOURCE_STATE[$target]=$extra
-                if [[ "$target" = "container:$PROXY_NAME" ]]; then RESOURCE_PROXY_GATEWAY=$state; fi
+                RESOURCE_STATE[$target]=$value
+                if [[ "$target" = "container:$PROXY_NAME" ]]; then RESOURCE_PROXY_GATEWAY=$extra; fi
                 ;;
-            network:*) RESOURCE_DIGEST[$target]=$value; RESOURCE_DETAIL[$target]=$extra ;;
+            network:*) RESOURCE_DETAIL[$target]=$value ;;
             volume:*) RESOURCE_DETAIL[$target]=$value; RESOURCE_STATE[$target]=$extra ;;
         esac
     done
@@ -139,7 +138,6 @@ inspect_sandbox_compatibility() {
     if [ "$OBSERVED_DEV_STATE" = absent ]; then
         require_ssh_generation_absent || { sandbox_stop_guidance >&2; return 1; }
     else
-        observed_resource_present "volume:$VOLUME_NAME" || refuse_sandbox 'development container has no home volume'
         LOCAL_PORT=$(inspect_development_ssh_port) || return 1
         validate_ssh_resume || { sandbox_stop_guidance >&2; return 1; }
     fi
@@ -177,65 +175,16 @@ validate_sandbox_structure() {
     done
 }
 
-# Every independently surviving policy-bearing resource, including the network
-# roles this configuration's network mode does not request: a stale network
-# left by the other mode is just as incompatible as one in use.
-config_digest_inventory() {
-    printf '%s\n' \
-        "container:$CONTAINER_NAME" \
-        "container:$PROXY_NAME" \
-        "network:$NETWORK_NAME" \
-        "network:${NETWORK_NAME}-internal" \
-        "network:${NETWORK_NAME}-external"
-}
-
-config_digest_incompatibility() {
-    local recorded
-
-    recorded="$1"
-    case "$recorded" in
-        ""|"missing") printf 'no configuration digest label\n' ;;
-        *)
-            if is_config_digest_value "$recorded"; then
-                printf 'a digest from a different configuration or jailbox version\n'
-            else
-                printf 'a malformed configuration digest label\n'
-            fi
-            ;;
-    esac
-}
-
-# The reuse gate. Every inventory member that already exists must carry
-# exactly the current digest; missing, malformed, inconsistent, and mismatched
-# labels all refuse here, before anything is created, removed, or reused.
+# Policy is evaluated against this phase's snapshot, before any mutation.
 require_compatible_project_resources() {
-    local target kind name recorded reason guidance summary policy
-    local -a incompatible=()
-
-    assert_config_digest_ready
-    while IFS= read -r target; do
-        kind="${target%%:*}"
-        name="${target#*:}"
-        case "${RESOURCE_STATUS[$target]-}" in
-            present) ;;
-            absent) continue ;;
-            *) die "could not determine whether $kind '$name' exists with Podman" ;;
-        esac
-
-        recorded=${RESOURCE_DIGEST[$target]-unreadable}
-        [[ "$recorded" != unreadable ]] ||
-            die "could not inspect configuration digest on $kind '$name'; no sandbox resources were changed"
-        [ "$recorded" = "$CONFIG_DIGEST" ] && continue
-        reason=$(config_digest_incompatibility "$recorded")
-        incompatible+=("$kind '$name' carries $reason")
-    done < <(config_digest_inventory)
-
-    [ -z "${incompatible[*]-}" ] && return 0
-
-    summary=""
-    for reason in "${incompatible[@]}"; do
-        summary="${summary:+$summary; }$reason"
-    done
+    local summary guidance policy
+    assert_config_digest_ready || return 1
+    summary=$(core_tool digest-policy "$CONFIG_DIGEST" "$CONTAINER_NAME" "$PROXY_NAME" "$NETWORK_NAME" <<< "$RESOURCE_SNAPSHOT") || return 1
+    case "$summary" in
+        ok) return 0 ;;
+        'refuse '*) summary=${summary#refuse } ;;
+        *) die 'invalid digest inspection result' ;;
+    esac
     guidance=""
     if [[ ${1:-} = attach ]]; then
         guidance="$ATTACH_POLICY_GUIDANCE "

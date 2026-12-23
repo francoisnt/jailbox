@@ -164,6 +164,14 @@ main() (
 
     # Private worker entry point: the caller has already chosen the host
     # target and owns the unpublished output directory.
+    if [[ ${1:-} = --matrix-core && $# = 2 ]]; then
+        output=$2
+        cd "$ROOT/src" || return 1
+        CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go build -mod=readonly -trimpath -tags jailbox_matrix \
+            -ldflags '-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:dev:' \
+            -o "$output" ./host/core/cmd/jailbox-core || return 1
+        return
+    fi
     if [[ ${1:-} = --compile && $# = 3 ]]; then
         for platform in "${core_platforms[@]}"; do
             if [[ "$2" = "$platform" ]]; then

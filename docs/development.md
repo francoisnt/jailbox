@@ -214,25 +214,67 @@ deciding whether to delete anything.
 
 When the project root is the top level of a Git checkout or linked worktree,
 the sandbox works in its own clone instead of the host checkout. Native Git,
-editors and agents commit, branch, fetch and push there as usual, with the
-host Git identity. The clone lives in jailbox state outside the project and is
+editors and agents commit, branch, fetch and push there as usual.
+The clone lives in jailbox state outside the project and is
 mounted at the project path; the host project and its `.git` are not mounted.
 A project outside any checkout keeps the plain project mount. A project root
 below a checkout's top level fails launch. These checks and the relay need
 host Git 2.34 or newer. For a new repository, review and commit the intended
 files on a branch before launching.
 
-When creating a container, jailbox copies only `user.name` and `user.email`
-into a read-only Git config. With the relay, each setting comes from the host
-checkout and falls back to your global setting. With a direct mount, including
-outside Git, jailbox reads only global files and skips includes. Git inside a
-directly mounted checkout can still use its local settings. Jailbox omits
-unavailable fields and mounts nothing if both are missing.
+Jailbox no longer copies your host Git name and email. Launch works without
+a commit identity. Removing the old read-only mount can reveal an older
+`~/.gitconfig` in a retained home or leave Git without an identity. Check
+both roles inside the sandbox before committing.
 
-Reusing or resuming a container keeps the same copy. Run `jailbox stop` and
-launch again to refresh it. Even with `GIT_RELAY_PROJECT_CONFIG=false`, another
-sandbox that can edit shared Git settings through a sibling worktree can
-change the name or email copied at the next launch.
+```bash
+git var GIT_AUTHOR_IDENT
+git var GIT_COMMITTER_IDENT
+```
+
+If either is missing or wrong, set your preferences in the sandbox and
+repeat the checks. You can do this without resetting your home.
+
+```bash
+git config --global user.name "Agent"
+git config --global user.email "agent@example.invalid"
+```
+
+Direct mounts expose repository-local settings, which can override those
+defaults. Use `git config --show-origin --get user.name` and the same command
+with `user.email` to find the source. Also check Git environment variables
+such as `GIT_AUTHOR_EMAIL`, which can override the configured author email.
+
+Reuse and resume keep home settings. With `EPHEMERAL_HOME=true`, `jailbox stop`
+deletes them. For automatic setup in each new home, review the
+[setup permissions](#host-permissions) and [home retention rules](#reproducible-home-setup).
+One option is a dedicated identity in your executable `HOME_SETUP_SCRIPT`.
+
+```sh
+#!/bin/sh
+set -eu
+git config --global user.name "Agent"
+git config --global user.email "agent@example.invalid"
+```
+
+Alternatively, use an approved `SETUP_INPUT_SCRIPT` on the host to send
+only your chosen name and email, one line each.
+
+```sh
+#!/bin/sh
+printf '%s\n' 'Chosen Name' 'chosen@example.invalid'
+```
+
+Pair it with this `HOME_SETUP_SCRIPT`, which reads both lines as data.
+
+```sh
+#!/bin/sh
+set -eu
+IFS= read -r name
+IFS= read -r email
+git config --global user.name "$name"
+git config --global user.email "$email"
+```
 
 The first launch creates the clone from the host's current branch, including
 unpublished commits. Only committed work is copied: staged, unstaged and
@@ -664,7 +706,7 @@ jailbox follows a clean layered approach:
 
 **What jailbox avoids**:
 - Mutating host `~/.ssh/config`
-- Mounting host `~/.gitconfig`; only `user.name` and `user.email` are copied into a generated config
+- Mounting your host `~/.gitconfig` or copying your Git identity
 - Mounting runtime sockets
 - Dynamic sshd_config rewriting
 - Overwriting `.vscode/settings.json`

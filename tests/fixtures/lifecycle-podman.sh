@@ -8,11 +8,15 @@ resource_file() {
 case "$1 $2" in
     "network ls"|"volume ls")
         [ "${FAKE_PODMAN_EXISTS_ERROR_KIND:-}" != "$1" ] || exit 125
+        printf '['
+        separator=''
         for resource in "$state/$1."*; do
             [ -f "$resource" ] || continue
             resource=${resource##*/}
-            printf '%s\n' "${resource#*.}"
+            printf '%s{"name":"%s"}' "$separator" "${resource#*.}"
+            separator=,
         done
+        printf ']\n'
         ;;
     "container exists"|"volume exists"|"network exists"|"image exists")
         [ "${FAKE_PODMAN_EXISTS_ERROR_KIND:-}" != "$1" ] || exit 125
@@ -23,34 +27,8 @@ case "$1 $2" in
         ;;
     "container inspect"|"volume inspect"|"network inspect")
         [ "${FAKE_PODMAN_INSPECT_ERROR_KIND:-}" != "$1" ] || exit 125
-        if [[ " $* " != *' --format '* ]]; then
-            kind=$1; shift 2
-            exec "$LABEL_FIXTURE_PYTHON" -I -B "$LABEL_INSPECTION_FIXTURE" "$kind" "$@"
-        fi
-        file=$(resource_file "$1" "$3")
-        [ -f "$file" ] || exit 1
-        if [ "$1" = volume ]; then
-            if [ "$5" = '{{.Mountpoint}}' ]; then
-                printf '%s/home-contents\n' "$state"
-                exit 0
-            fi
-            setup=false
-            [[ "$5" != *jailbox.home-generation* ]] || setup=true
-            awk -F= -v setup="$setup" '
-                $1 == "jailbox.ephemeral-home" {
-                    if ($0 == "jailbox.ephemeral-home=true") policy="true";
-                    else if ($0 == "jailbox.ephemeral-home=false") policy="false";
-                    else policy="corrupt";
-                }
-                $1 == "jailbox.home-generation" { generation=$2 }
-                END {
-                    if (setup == "true") print policy "|" generation "|";
-                    else print policy;
-                }
-            ' "$file"
-        else
-            cat "$file"
-        fi
+        kind=$1; shift 2
+        exec "$LABEL_FIXTURE_PYTHON" -I -B "$LABEL_INSPECTION_FIXTURE" "$kind" "$@"
         ;;
     "volume create")
         [ "$3" = --label ] || exit 1

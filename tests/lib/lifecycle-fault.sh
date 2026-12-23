@@ -17,19 +17,7 @@ case "$name" in
                 done
             fi
         fi
-        case "${1:-} ${2:-}" in
-            'network create'|'network rm'|'volume create'|'volume rm'|'image rm'|'unshare chown') mutation=true ;;
-            *)
-                case "${1:-}" in
-                    start|stop|rm) mutation=true ;;
-                    run)
-                        case " $* " in *' --rm '*) ;; *) mutation=true ;; esac
-                        ;;
-                esac ;;
-        esac
-        ;;
-    ssh-keygen)
-        case " $* " in *"$XDG_STATE_HOME/"*' -N '*) mutation=true ;; esac
+        if [[ ${1:-} = rm && ${LIFECYCLE_FAIL_REMOVE:-false} = true ]]; then exit 125; fi
         ;;
     mkdir|cp|chmod|mv|rm|mktemp)
         case " $* " in *"$XDG_STATE_HOME/"*) mutation=true ;; esac
@@ -49,7 +37,6 @@ case "$name" in
         fi
         ;;
     ssh)
-        case " $* " in *'jailbox-container dev readiness launch '*|*'jailbox-manage-proxy enable'*|*'jailbox-manage-proxy disable'*|*'jailbox-container dev git-config '*) mutation=true ;; esac
         if [[ -n ${LIFECYCLE_SETUP_FRAME:-} && ${!#} = "/usr/local/lib/jailbox/jailbox-container dev exec /home/jailbox/project $LIFECYCLE_SETUP_FRAME" ]]; then
             mutation=true
         fi
@@ -58,7 +45,7 @@ case "$name" in
 esac
 if [[ ${LIFECYCLE_READONLY:-false} = true ]]; then
     case "$name:$*" in
-        podman:build*|podman:pull*|podman:run*|podman:network\ connect*|podman:network\ disconnect*) mutation=true ;;
+        podman:stop*|podman:rm*|podman:start*|podman:*\ create\ *|podman:*\ rm\ *|podman:build*|podman:pull*|podman:run*|podman:network\ connect*|podman:network\ disconnect*) mutation=true ;;
     esac
     if [[ "$mutation" = true ]]; then
         printf 'read-only observer attempted mutation: %s %s\n' "$name" "$*" >&2
@@ -76,11 +63,6 @@ if [[ "$mutation" = true && -n ${LIFECYCLE_EVENTS:-} ]]; then
         printf '\n'
     } >> "$LIFECYCLE_EVENTS"
     [[ "$count" != "${LIFECYCLE_FAULT_AT:-0}" ]] || selected=true
-fi
-# Simulate a refused removal, recording the attempt above without deleting the
-# real container. Rollback must retain its dependencies and authentication.
-if [[ "$name" = podman && ${1:-} = rm && ${LIFECYCLE_FAIL_REMOVE:-false} = true ]]; then
-    exit 125
 fi
 if [[ "$mutation" != true || -z ${LIFECYCLE_EVENTS:-} ]]; then exec "$real" "$@"; fi
 if [[ "$selected" = true && ${LIFECYCLE_FAULT_MODE:-} = before ]]; then exit 125; fi

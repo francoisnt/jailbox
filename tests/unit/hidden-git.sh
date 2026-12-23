@@ -119,10 +119,6 @@ assert_no_mutation
     # shellcheck source=tests/lib/core.sh
     source "$ROOT/tests/lib/core.sh" "$ROOT/src"
     PROJECT_DIR="$project"
-    git_checkout_marker_exists() { return 2; }
-    if (GIT_RELAY=hold; detect_git_relay) > "$FIXTURE/stdout" 2> "$FIXTURE/output"; then exit 1; fi
-    [[ ! -s "$FIXTURE/stdout" ]]
-    grep -Fq 'check directory permissions and Git metadata. Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata' "$FIXTURE/output"
     core_tool() { return 42; }
     HIDDEN_PATHS=()
     validate_hidden_git_paths

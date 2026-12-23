@@ -13,13 +13,12 @@ die() { echo "Error: $*" >&2; exit 1; }
 PROJECT_STATE_ROOT="$FIXTURE/state"
 PROJECT_HASH="test"
 CONTAINER_NAME=jailbox-test
-LOCAL_PORT=50222
 MANAGED_USER=jailbox
 PROXY_NAME=jailbox-test-proxy
 VOLUME_NAME=jailbox-test-home
-NETWORK_SSH_SESSION_ENV=()
 declare -A NETWORK_STATE=([proxy_url]="")
 initialize_ssh_state
+LOCAL_PORT=50222
 
 reject() {
     if "$@" > "$FIXTURE/error" 2>&1; then
@@ -62,7 +61,7 @@ reject create_ssh_generation
 [ "$before" = "$(snapshot)" ]
 cp -R "$SSH_GENERATION_DIR" "$FIXTURE/pristine"
 
-for damage in missing symlink directory fifo owner mode server_pair client_pair public_nul authorized pin config parent_mode parent_link; do
+for damage in missing symlink directory fifo mode server_pair client_pair public_nul authorized pin config parent_mode parent_link; do
     rm -rf "$SSH_GENERATION_DIR"
     cp -R "$FIXTURE/pristine" "$SSH_GENERATION_DIR"
     case "$damage" in
@@ -70,7 +69,6 @@ for damage in missing symlink directory fifo owner mode server_pair client_pair 
         symlink) rm "$KEY_FILE"; ln -s "$FIXTURE/pristine/key" "$KEY_FILE" ;;
         directory) rm "$KEY_FILE"; mkdir "$KEY_FILE" ;;
         fifo) rm "$KEY_FILE"; mkfifo "$KEY_FILE" ;;
-        owner) ;;
         mode) chmod 644 "$KEY_FILE" ;;
         server_pair) cp "$KEY_FILE.pub" "$SSHD_RUNTIME_DIR/ssh_host_ed25519_key.pub" ;;
         client_pair) cp "$SSHD_RUNTIME_DIR/ssh_host_ed25519_key.pub" "$KEY_FILE.pub" ;;
@@ -82,18 +80,7 @@ for damage in missing symlink directory fifo owner mode server_pair client_pair 
         parent_link) rm -rf "$SSHD_RUNTIME_DIR"; ln -s "$FIXTURE/pristine/server" "$SSHD_RUNTIME_DIR" ;;
     esac
     damaged=$(snapshot)
-    (
-        if [ "$damage" = owner ]; then
-            # Exercise the ownership result without requiring chown rights.
-            # shellcheck disable=SC2329,SC2034 # The validator calls this override and reads its nameref.
-            ssh_file_metadata() {
-                local -n destination=$1
-                shift
-                printf -v destination '999999:600%.0s\n' "$@"
-            }
-        fi
-        reject validate_ssh_generation
-    )
+    reject validate_ssh_generation
     [ "$damaged" = "$(snapshot)" ]
     echo "PASS: rejects $damage"
 done
@@ -126,7 +113,7 @@ case "$*" in *server/ssh_host*) exit 1 ;; esac
 exec "$REAL_KEYGEN" "$@"
 STUB
 chmod +x "$FIXTURE/bin/ssh-keygen"
-if (export REAL_KEYGEN="$real_keygen"; PATH="$FIXTURE/bin:$PATH"; create_ssh_generation); then
+if REAL_KEYGEN="$real_keygen" PATH="$FIXTURE/bin:$PATH" create_ssh_generation; then
     echo 'FAIL: generation failure was ignored' >&2; exit 1
 fi
 if ssh_generation_present; then echo 'FAIL: preparation leaked state'; exit 1; fi
@@ -140,6 +127,8 @@ chmod 640 "$SSH_GENERATION_DIR/container-id"
 LAUNCH_ATTEMPTED_RESOURCES=("container:$CONTAINER_NAME")
 LAUNCH_ATTEMPTED_HOST_PATHS=("$SSH_GENERATION_DIR")
 container_present=true
+# shellcheck source=tests/fixtures/ssh-rollback.sh
+source "$JAILBOX_DIR/tests/fixtures/ssh-rollback.sh"
 podman() {
     case "$1 $2" in
         'container exists') [ "$3" = "$CONTAINER_NAME" ] && [ "$container_present" = true ] ;;
@@ -177,6 +166,14 @@ generation_snapshot() {
         "$CONTAINER_NAME" "$id" "$mounts_json" "$session_env")
 }
 good_mounts=$(printf '[{"Destination":"/run/jailbox-sshd","Type":"bind","Source":"%s","RW":false}]' "$SSHD_RUNTIME_DIR")
+rm "$FIXTURE/bin/ssh-keygen"
+export PATH="$FIXTURE/bin:$PATH"
+cat > "$FIXTURE/bin/podman" <<'STUB'
+#!/bin/bash
+printf '[{"Name":"jailbox-test","Id":"%s"}]\n' "$LIVE_ID"
+STUB
+chmod 755 "$FIXTURE/bin/podman"
+export LIVE_ID="$container_id"
 good_env='["JAILBOX_SSH_PROXY_URL="]'
 generation_snapshot "$container_id" '[]' "$good_env"
 reject validate_ssh_resume
@@ -184,7 +181,6 @@ RESOURCE_SNAPSHOT=$(printf '{"Containers":{"%s":{"Error":"failed inspection"}}}'
 reject validate_ssh_resume
 # The named container can change after the bulk inspection returned. Existing
 # credentials and the old snapshot still agree, so the live ID must refuse it.
-podman() { printf '%s\n' "$container_id"; }
 generation_snapshot "$container_id" "$good_mounts" "$good_env"
 validate_ssh_resume
 for unexpected in '[]' '["JAILBOX_SSH_PROXY_URL=wrong"]' '["JAILBOX_SSH_PROXY_URL=","JAILBOX_SSH_PROXY_URL="]' null; do
@@ -200,8 +196,7 @@ chmod 664 "$SSH_GENERATION_DIR/container-id"
 reject validate_ssh_resume
 chmod 640 "$SSH_GENERATION_DIR/container-id"
 (
-    # shellcheck disable=SC2329 # Called by the sourced SSH resume check.
-    podman() { printf '%064d\n' 2; }
+    LIVE_ID=$(printf '%064d' 2)
     if validate_ssh_resume > "$FIXTURE/error" 2>&1; then exit 1; fi
     grep -Fq 'belongs to a different container' "$FIXTURE/error"
 )

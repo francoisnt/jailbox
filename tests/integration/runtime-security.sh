@@ -138,20 +138,13 @@ assert_ssh_forwarding_disabled() (
 )
 
 # Image validation probes run before jailbox runtime hardening applies, so
-# podman_probe must supply its own constraints: no network and no capabilities.
-# Sourcing happens inside the command substitutions because resources/images.sh
-# defines jailbox_install_cache_bust, which would otherwise shadow this
-# harness's version of that helper.
+# The production image probe must supply its own constraints: no network and no capabilities.
 assert_probe_hardening() {
     local image="$1"
     local interfaces capabilities
 
     interfaces=$(
-        # shellcheck source=src/host/core/resources/images.sh
-        source "$JAILBOX_DIR/src/host/core/resources/images.sh"
-        # shellcheck source=src/host/core/commands/validate.sh
-        source "$JAILBOX_DIR/src/host/core/commands/validate.sh"
-        podman_probe --entrypoint /bin/sh "$image" -c 'ls /sys/class/net' 2>/dev/null || true
+        "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-probe --entrypoint /bin/sh "$image" -c 'ls /sys/class/net' 2>/dev/null || true
     )
     if [ "$interfaces" = "lo" ]; then
         pass "dev-image probe has no network interfaces"
@@ -160,11 +153,7 @@ assert_probe_hardening() {
     fi
 
     capabilities=$(
-        # shellcheck source=src/host/core/resources/images.sh
-        source "$JAILBOX_DIR/src/host/core/resources/images.sh"
-        # shellcheck source=src/host/core/commands/validate.sh
-        source "$JAILBOX_DIR/src/host/core/commands/validate.sh"
-        podman_probe --entrypoint /bin/sh "$image" -c 'grep ^CapEff: /proc/self/status' 2>/dev/null || true
+        "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-probe --entrypoint /bin/sh "$image" -c 'grep ^CapEff: /proc/self/status' 2>/dev/null || true
     )
     case "$capabilities" in
         *0000000000000000)
@@ -294,18 +283,33 @@ assert_generation_restart() {
         assert_eq 'restart preserves every authentication/config byte' "$before" "$after"
     else
         fail 'same generation restarts with strict pinned authentication'
+        return 1
     fi
 
-    cp "$ssh_dir/known_hosts" "$ssh_dir/saved-pin"
-    ssh-keygen -t ed25519 -f "$ssh_dir/wrong-server" -N '' -q
-    printf '[localhost]:%s %s\n' "$(awk '/^[[:space:]]*Port / {print $2}' "$config")" \
-        "$(cat "$ssh_dir/wrong-server.pub")" > "$ssh_dir/known_hosts"
-    if ssh_run "$config" true >/dev/null 2>&1; then
-        fail 'wrong pinned server key refuses connection'
-    else
-        pass 'wrong pinned server key refuses connection'
-    fi
-    cp "$ssh_dir/saved-pin" "$ssh_dir/known_hosts"
+    # Keep the generated client configuration and pin intact. Replace the
+    # live server key, then restore it and confirm authentication again.
+    local key="$runtime_dir/ssh_host_ed25519_key"
+    podman stop "$ctr" >/dev/null || return 1
+    mv "$key" "$ssh_dir/saved-server" || return 1
+    mv "$key.pub" "$ssh_dir/saved-server.pub" || return 1
+    ssh-keygen -t ed25519 -f "$key" -N '' -q || return 1
+    chmod 644 "$key.pub" || return 1
+    start_runtime_fixture "$ctr" "$config" || return 1
+    local attempt
+    for ((attempt=0; attempt<30; attempt++)); do
+        if LC_ALL=C ssh_run "$config" true > "$ssh_dir/mismatch" 2>&1; then
+            fail 'wrong live server key accepted'; return 1
+        fi
+        if grep -Fq 'REMOTE HOST IDENTIFICATION HAS CHANGED' "$ssh_dir/mismatch"; then break; fi
+        sleep 1
+    done
+    if ((attempt == 30)); then cat "$ssh_dir/mismatch" >&2; fail 'missing host key mismatch'; return 1; fi
+    podman stop "$ctr" >/dev/null || return 1
+    mv "$ssh_dir/saved-server" "$key" || return 1
+    mv "$ssh_dir/saved-server.pub" "$key.pub" || return 1
+    start_runtime_fixture "$ctr" "$config" || return 1
+    wait_for_ssh "$config" || { fail 'restored host key failed'; return 1; }
+    pass 'generated SSH settings reject a different live server key and accept the restored key'
 
     podman stop "$ctr" >/dev/null || { fail 'stop before exposed-key test'; return 1; }
     chmod 644 "$runtime_dir/ssh_host_ed25519_key"

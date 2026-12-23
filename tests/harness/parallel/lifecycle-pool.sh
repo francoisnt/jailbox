@@ -322,7 +322,7 @@ record_focused_traces() {
 cp "$ROOT/tests/fixtures/lifecycle-matrix/up.trace" "$TEST_ROOT/focused-up.trace"
 {
     cat "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace"
-    printf '%s\n' 'podman volume rm jailbox-project-abc-home' 'podman image rm jailbox-project-abc-image' \
+    printf '%s\n' 'resource remove volume jailbox-project-abc-home' 'resource remove image jailbox-project-abc-image' \
         'rm -rf -- /state/jailbox/projects/abc'
 } > "$TEST_ROOT/focused-cleanup.trace"
 record_focused_traces
@@ -376,13 +376,13 @@ if grep -Fxq interrupt.up.none.2.after "$TEST_ROOT/faults"; then exit 1; fi
 pass
 
 TEST_CASE='focused fault scenarios retain original trace positions'
-printf '%s\n' 'mkdir /state' 'podman start jailbox-project-abc-proxy' \
-    'ssh sandbox jailbox-manage-proxy enable url' 'podman start jailbox-project-abc' > "$TEST_ROOT/trace"
+printf '%s\n' 'mkdir /state' 'resource proxy-start' \
+    'ssh sandbox jailbox-manage-proxy enable url' 'resource development-start' > "$TEST_ROOT/trace"
 lifecycle_fault_cases "$TEST_ROOT/trace" up resume > "$TEST_ROOT/faults"
 [[ $(wc -l < "$TEST_ROOT/faults") = 6 ]]
 grep -Fxq interrupt.up.resume.2.before "$TEST_ROOT/faults"
 grep -Fxq interrupt.up.resume.4.barrier "$TEST_ROOT/faults"
-printf '%s\n' 'podman network create --label digest=abc jailbox-project-abc-net' \
+printf '%s\n' 'resource plain-network' \
     'podman network create --internal jailbox-project-abc-net-internal' 'mkdir /state' > "$TEST_ROOT/trace"
 lifecycle_fault_cases "$TEST_ROOT/trace" up plain-network > "$TEST_ROOT/faults"
 [[ $(wc -l < "$TEST_ROOT/faults") = 3 ]]
@@ -390,14 +390,14 @@ grep -Fxq interrupt.up.plain-network.1.after "$TEST_ROOT/faults"
 pass
 
 TEST_CASE='home sweeps retain all three faults at the selected operations'
-printf '%s\n' 'podman run -d --name jailbox-project-abc-proxy' \
-    'podman volume create --label policy jailbox-project-abc-home' \
-    'podman run -d --name jailbox-project-abc --cidfile /state/container-id' \
-    'ssh-keygen -t ed25519 -f /state/key' 'ssh -F /state/config jailbox-project-abc /usr/local/lib/jailbox/jailbox-container\ dev\ readiness\ launch' \
-    'ssh -F /state/config jailbox-project-abc jailbox-manage-proxy\ enable\ http://proxy' > "$TEST_ROOT/launch-trace"
-printf '%s\n' 'podman rm jailbox-project-abc' 'podman volume rm jailbox-project-abc-home' \
-    'rm -rf -- /state/ssh-generation /state/key' 'rm -rf -- /state/jailbox/projects/abc' > "$TEST_ROOT/cleanup-trace"
-printf '%s\n' 'rm -rf -- /state/home-setup-complete' >> "$TEST_ROOT/cleanup-trace"
+printf '%s\n' 'resource proxy-container' \
+    'resource home-creation-and-ownership' \
+    'resource development-container' \
+    'ssh-keygen -t ed25519 -f /state/key' 'resource launch-write-probes' \
+    'resource proxy-session-configuration' > "$TEST_ROOT/launch-trace"
+printf '%s\n' 'resource remove container jailbox-project-abc' 'resource remove volume jailbox-project-abc-home' \
+    'resource ssh-removal' 'rm -rf -- /state/jailbox/projects/abc' > "$TEST_ROOT/cleanup-trace"
+printf '%s\n' 'resource setup-record-removal' >> "$TEST_ROOT/cleanup-trace"
 for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
     case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}" in
         launch) trace=launch-trace; policy=new-ephemeral; points=(2 3 5 6) ;;
@@ -417,8 +417,8 @@ pass
 
 TEST_CASE='clean sweeps break only the removals stop does not share'
 cp "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace" "$TEST_ROOT/clean-trace"
-printf '%s\n' 'podman volume rm jailbox-project-abc-home' 'podman image rm jailbox-project-abc-image' \
-    'podman image rm jailbox-project-abc-proxy' 'rm -rf -- /state/jailbox/projects/abc' >> "$TEST_ROOT/clean-trace"
+printf '%s\n' 'resource remove volume jailbox-project-abc-home' 'resource remove image jailbox-project-abc-image' \
+    'resource remove image jailbox-project-abc-proxy' 'rm -rf -- /state/jailbox/projects/abc' >> "$TEST_ROOT/clean-trace"
 for point in 7 8 9 10; do
     for fault in before after barrier; do printf 'interrupt.--clean.false.%s.%s\n' "$point" "$fault"; done
 done > "$TEST_ROOT/expected-faults"
@@ -535,6 +535,7 @@ TEST_CASE='the coordinator consolidates complete coverage and cleans every worke
 tree="$TEST_ROOT/coordinator"
 mkdir -p "$tree/tests/lib" "$tree/tests/integration" "$tree/src/host" "$tree/bin"
 mkdir -p "$tree/scripts/lib"
+printf 'exit 0\n' > "$tree/scripts/build-programs.sh"
 cp "$ROOT/scripts/lib/"{process-pool,worker-resources}.sh "$tree/scripts/lib/"
 cp "$ROOT/tests/integration/lifecycle-state.sh" "$tree/tests/integration/"
 cp "$ROOT/tests/lib/"{logging,resource-ledger,lifecycle-matrix,lifecycle-jobs,lifecycle-contracts,lifecycle-assertions}.sh "$tree/tests/lib/"

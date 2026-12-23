@@ -197,15 +197,15 @@ func TestIndependentCloneKeepsCommittedBranch(t *testing.T) {
 
 func TestCheckoutGitVersionAdvice(t *testing.T) {
 	f := newCloneFixture(t)
-	const advice = "2.34 or newer; install or upgrade Git and check PATH. Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata"
-	if _, err := DetectCheckout(context.Background(), "", f.project); err == nil || !strings.Contains(err.Error(), advice) {
+	const advice = "2.34 or newer; install or upgrade Git and check PATH"
+	if _, err := DetectCheckout(context.Background(), "", f.project); err == nil || !strings.Contains(err.Error(), advice) || strings.Contains(err.Error(), "GIT_RELAY=off") {
 		t.Fatalf("missing Git guidance: %v", err)
 	}
 	oldGit := filepath.Join(f.root, "old-git")
 	if err := os.WriteFile(oldGit, []byte("#!/bin/sh\nprintf 'git version 2.33.9\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DetectCheckout(context.Background(), oldGit, f.project); err == nil || !strings.Contains(err.Error(), advice) {
+	if _, err := DetectCheckout(context.Background(), oldGit, f.project); err == nil || !strings.Contains(err.Error(), advice) || strings.Contains(err.Error(), "GIT_RELAY=off") {
 		t.Fatalf("old Git guidance: %v", err)
 	}
 }
@@ -223,7 +223,7 @@ func TestCheckoutLayoutAndLinkedWorktree(t *testing.T) {
 	if err := os.Mkdir(sub, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DetectCheckout(context.Background(), f.git, sub); err == nil || !strings.Contains(err.Error(), "top level") {
+	if _, err := DetectCheckout(context.Background(), f.git, sub); err == nil || !strings.Contains(err.Error(), "top level") || strings.Contains(err.Error(), "GIT_RELAY=off") {
 		t.Fatalf("subdirectory accepted: %v", err)
 	}
 	linked := filepath.Join(f.root, "linked worktree")

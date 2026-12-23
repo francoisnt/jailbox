@@ -5,8 +5,6 @@ export CONVERGENCE_REAL_SLEEP
 CONVERGENCE_REAL_SLEEP=$(command -v sleep)
 export SETUP_TEST_REAL_MV
 SETUP_TEST_REAL_MV=$(command -v mv)
-export SETUP_TEST_REAL_RM
-SETUP_TEST_REAL_RM=$(command -v rm)
 # shellcheck source=tests/lib/convergence-fixture.sh
 source "$ROOT/tests/lib/convergence-fixture.sh"
 
@@ -133,18 +131,11 @@ if cmp -s "$FIXTURE/first-record" "$record"; then
     printf 'Recreated home reused the original completion record\n' >&2
     exit 1
 fi
-cat > "$FIXTURE/bin/rm" <<'BLOCK'
-#!/bin/bash
-if [[ ${!#} = */home-setup-complete ]]; then exit 46; fi
-exec "$SETUP_TEST_REAL_RM" "$@"
-BLOCK
-chmod 755 "$FIXTURE/bin/rm"
-if launch stop; then
+if CONVERGENCE_FAIL_RECORD_REMOVAL=true launch stop; then
     printf 'Stop succeeded despite failure to remove completion record\n' >&2
     exit 1
 fi
 [[ ! -e "$volume" && -f "$record" ]]
-"$SETUP_TEST_REAL_RM" "$FIXTURE/bin/rm"
 launch stop
 [[ ! -e "$record" ]]
 

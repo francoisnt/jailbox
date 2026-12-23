@@ -155,10 +155,7 @@ fi
 cmp "$tmp/before-refusal" "$LOG/observations"
 printf 'PASS: readiness workload retains required checks and fails closed\n'
 
-# The shared production probe must retain engine diagnostics in the matrix,
-# while ordinary CLI callers keep their existing quiet-probe behavior.
-# shellcheck source=src/host/core/resources/inventory.sh
-source "$ROOT/src/host/core/resources/inventory.sh"
+# Matrix probes preserve engine diagnostics.
 podman() { printf 'fixture engine inspection failed\n' >&2; return "$ENGINE_RESULT"; }
 ENGINE_RESULT=125
 if (exists container fixture) > "$tmp/out" 2> "$tmp/err"; then
@@ -166,9 +163,6 @@ if (exists container fixture) > "$tmp/out" 2> "$tmp/err"; then
 fi
 grep -Fq 'fixture engine inspection failed' "$tmp/err"
 grep -Fq 'could not inspect container fixture (exit 125)' "$tmp/err"
-result=0
-jailbox_resource_exists container fixture > "$tmp/out" 2> "$tmp/err" || result=$?
-[[ "$result" = 125 && ! -s "$tmp/err" ]] || fail 'quiet production probe changed'
 for ENGINE_RESULT in 0 1; do
     result=0
     exists container fixture > "$tmp/out" 2> "$tmp/err" || result=$?

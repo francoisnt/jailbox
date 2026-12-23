@@ -87,7 +87,7 @@ exec {ready}>&-
 exec {release}>&-
 pass
 
-TEST_CASE='failed removal is logged without reaching the engine'
+TEST_CASE='failed removal does not reach the engine'
 unset LIFECYCLE_FAULT_MODE LIFECYCLE_FAULT_AT
 export LIFECYCLE_BACKEND_LOG="$FIXTURE/backend"
 cp "$ROOT/tests/fixtures/lifecycle-matrix/podman.sh" "$FIXTURE/real/podman"
@@ -99,7 +99,7 @@ export LIFECYCLE_FAIL_REMOVE=true
 result=0
 "$FIXTURE/bin/podman" rm -f fixture-dev || result=$?
 [[ "$result" = 125 && ! -s "$LIFECYCLE_BACKEND_LOG" ]]
-grep -Fxq 'podman rm -f fixture-dev' "$LIFECYCLE_EVENTS"
+[[ ! -s "$LIFECYCLE_EVENTS" ]]
 unset LIFECYCLE_FAIL_REMOVE
 pass
 
@@ -267,55 +267,52 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
         if [[ "$policy" != git-relay-existing ]]; then
             printf '%s\n' 'git remote add jailbox jailbox::0123456789ab' >> "$FIXTURE/coverage"
         fi
-        printf '%s\n' 'podman run --name fixture --cidfile /state/container-id' >> "$FIXTURE/coverage"
+        printf '%s\n' 'resource development-container' >> "$FIXTURE/coverage"
         if [[ "$policy" = git-relay-new ]]; then
             printf '%s\n' 'jailbox-core dev publish /project /state/forwarding /usr/bin/git' \
                 'jailbox-core dev start /state/forwarding abc /ssh fixture' >> "$FIXTURE/coverage"
         fi
-        # The remote command is one SSH argument, escaped by the trace's %q.
-        remote_event='ssh -F /ssh fixture /usr/local/lib/jailbox/jailbox-container\ dev\ git-config'
+        remote_event='resource sandbox-local-remote-configuration'
         printf '%s\n' "$remote_event" >> "$FIXTURE/coverage"
         lifecycle_fault_event_applies "$command" "$policy" "$remote_event"
     elif [[ "$policy" = git-relay-resume ]]; then
         printf '%s\n' 'jailbox-core dev retire /state/forwarding' 'jailbox-core dev git-quiesce /state/git-relay' \
             'jailbox-core dev publish /project /state/forwarding /usr/bin/git' \
-            'podman start jailbox-project-abc' 'jailbox-core dev start /state/forwarding abc /ssh fixture' > "$FIXTURE/coverage"
+            'resource development-start' 'jailbox-core dev start /state/forwarding abc /ssh fixture' > "$FIXTURE/coverage"
     elif [[ "$policy" = git-relay ]]; then
         printf '%s\n' 'jailbox-core dev git-clean /state/git-relay --retire-launch' \
             'rm -rf -- /state/jailbox/projects/abc' > "$FIXTURE/coverage"
     elif [[ "$policy" = resume ]]; then
-        printf '%s\n' 'podman start jailbox-project-abc-proxy' 'podman start jailbox-project-abc' > "$FIXTURE/coverage"
+        printf '%s\n' 'resource proxy-start' 'resource development-start' > "$FIXTURE/coverage"
     elif [[ "$policy" = plain-network ]]; then
-        printf '%s\n' 'podman network create --label digest=abc jailbox-project-abc-net' > "$FIXTURE/coverage"
+        printf '%s\n' 'resource plain-network' > "$FIXTURE/coverage"
     elif [[ "$policy" = home-setup ]]; then
         printf '%s\n' 'ssh -F /ssh -T jailbox-project-abc /usr/local/lib/jailbox/jailbox-container\ dev\ exec\ /home/jailbox/project\ Zml4dHVyZQA=' \
             'mv -f -- /state/.home-setup-complete.temp /state/home-setup-complete' > "$FIXTURE/coverage"
     elif [[ "$policy" = new-ephemeral ]]; then
-        grep -E -- '--cidfile|^ssh ' "$FIXTURE/up-trace" > "$FIXTURE/coverage"
-        LIFECYCLE_EVENTS="$FIXTURE/coverage" "$FIXTURE/bin/podman" volume create \
-            --label policy --opt o=uid=0,gid=0 home
+        grep -E -- '^resource (development-container|launch-write-probes|proxy-session-configuration)$' "$FIXTURE/up-trace" > "$FIXTURE/coverage"
+        printf '%s\n' 'resource home-creation-and-ownership' >> "$FIXTURE/coverage"
     elif [[ "$command" = reset ]]; then
-        printf '%s\n' 'podman volume rm jailbox-project-abc-home' 'rm -rf -- /state/home-setup-complete' \
-            'rm -rf -- /state/ssh-generation /state/key' > "$FIXTURE/coverage"
+        printf '%s\n' 'resource remove volume jailbox-project-abc-home' 'resource setup-record-removal' \
+            'resource ssh-removal' > "$FIXTURE/coverage"
     elif [[ "$policy" = true ]]; then
-        printf '%s\n' 'podman volume rm jailbox-project-abc-home' > "$FIXTURE/coverage"
+        printf '%s\n' 'resource remove volume jailbox-project-abc-home' > "$FIXTURE/coverage"
         if [[ "$command" = stop ]]; then
-            printf '%s\n' 'rm -rf -- /state/ssh-generation /state/key' >> "$FIXTURE/coverage"
+            printf '%s\n' 'resource ssh-removal' >> "$FIXTURE/coverage"
         fi
     elif [[ "$command" = up ]]; then
         cp "$FIXTURE/up-trace" "$FIXTURE/coverage"
         if [[ "$policy" != false ]]; then
-            LIFECYCLE_EVENTS="$FIXTURE/coverage" "$FIXTURE/bin/podman" volume create \
-                --label policy --opt o=uid=0,gid=0 home
+            printf '%s\n' 'resource home-creation-and-ownership' >> "$FIXTURE/coverage"
         fi
     else
         cp "$FIXTURE/cleanup-trace" "$FIXTURE/coverage"
         if [[ "$command" = --clean ]]; then
-            printf '%s\n' 'podman volume rm jailbox-project-abc-home' >> "$FIXTURE/coverage"
-            printf '%s\n' 'podman image rm jailbox-project-abc-image' 'podman image rm jailbox-project-abc-proxy' \
+            printf '%s\n' 'resource remove volume jailbox-project-abc-home' >> "$FIXTURE/coverage"
+            printf '%s\n' 'resource remove image jailbox-project-abc-image' 'resource remove image jailbox-project-abc-proxy' \
                 'rm -rf -- /state/jailbox/projects/abc' >> "$FIXTURE/coverage"
         else
-            printf '%s\n' 'rm -rf -- /state/ssh-generation /state/key' >> "$FIXTURE/coverage"
+            printf '%s\n' 'resource ssh-removal' >> "$FIXTURE/coverage"
         fi
     fi
     lifecycle_require_fault_coverage "$FIXTURE/coverage" "$command" "$policy"
@@ -330,8 +327,8 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
     done
 done
 # Duplicating the proxy launch must not replace development-container coverage.
-sed '/--cidfile/d' "$FIXTURE/up-trace" > "$FIXTURE/reduced"
-printf '%s\n' 'podman run -d --name jailbox-project-abc-proxy --read-only' >> "$FIXTURE/reduced"
+sed '/development-container/d' "$FIXTURE/up-trace" > "$FIXTURE/reduced"
+printf '%s\n' 'resource proxy-container' >> "$FIXTURE/reduced"
 if lifecycle_require_fault_coverage "$FIXTURE/reduced" up false 2>/dev/null; then exit 1; fi
 if lifecycle_require_fault_coverage "$FIXTURE/up-trace" up true 2>/dev/null; then exit 1; fi
 cp "$FIXTURE/up-trace" "$FIXTURE/extended"

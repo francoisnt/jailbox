@@ -2,8 +2,10 @@
 # Exercise host callers with real payloads across simulated transport boundaries.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=src/host/core/resources/ssh.sh
-source "$ROOT/src/host/core/resources/ssh.sh"
+# shellcheck source=src/host/core/configuration/helpers.sh
+source "$ROOT/src/host/core/configuration/helpers.sh"
+# shellcheck source=src/host/core/configuration/version.sh
+source "$ROOT/src/host/core/configuration/version.sh"
 # shellcheck source=src/host/core/resources/ssh.sh
 source "$ROOT/src/host/core/resources/ssh.sh"
 # shellcheck source=src/host/core/checks/attachment.sh
@@ -51,6 +53,11 @@ podman() {
     [[ "$transport_status" = 0 ]] || return "$transport_status"
     env "PATH=$tmp/bin:$PATH" "$4" sh -c "$8" "${@:9}"
 }
+export -f podman
+export tmp PROXY_NAME transport_status
+printf '#!%s\npodman "$@"\n' "$BASH" > "$tmp/podman"
+chmod 755 "$tmp/podman"
+export PATH="$tmp:$PATH"
 printf 'Iface Destination Gateway\neth0 00000000 0100590A\n' > "$tmp/routes"
 validate_proxy_ready
 [[ $(wc -l < "$tmp/calls") = 1 ]] || fail 'healthy proxy did not complete both checks'
@@ -68,6 +75,7 @@ for scenario in bad-route transport missing directory; do
             missing|directory)
                 SCRIPT_DIR="$tmp/$scenario"
                 mkdir -p "$SCRIPT_DIR/container/checks"
+                ln -s "$ROOT/src/libexec" "$SCRIPT_DIR/libexec"
                 if [[ "$scenario" = directory ]]; then mkdir "$SCRIPT_DIR/container/checks/proxy-route.awk"; fi
                 ;;
         esac

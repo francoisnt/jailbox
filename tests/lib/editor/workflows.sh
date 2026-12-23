@@ -185,6 +185,8 @@ verify_editor_git_relay() (
     [[ $(git rev-parse HEAD) = "$tip" && ! -e editor-work.txt ]] || return 1
     PATH="$JAILBOX_DIR/src:$PATH" git fetch -q jailbox || return 1
     tip=$(git --git-dir="$log/origin.git" rev-parse refs/heads/editor-work) || return 1
+    [[ $(git --git-dir="$log/origin.git" show -s --format='%ae %ce' "$tip") = \
+        'editor-sandbox@example.invalid editor-sandbox@example.invalid' ]] || return 1
     [[ $(git rev-parse refs/remotes/jailbox/editor-work) = "$tip" ]] || return 1
     cleanup_editor_workspace "$project" "$ctr" || return 1
     "$JAILBOX_DIR/src/jailbox" stop || return 1

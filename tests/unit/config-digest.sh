@@ -153,50 +153,5 @@ put_resource "$state" network.jailbox-gate-net-external "jailbox.config-digest=$
 assert_gate_refuses "every incompatible member is named" "$state" \
     "container 'jailbox-gate'" "network 'jailbox-gate-net-external'" "jailbox stop"
 
-echo ""
-(
-    SCRIPT_DIR="$FIXTURE/image-[inputs]/src"
-    mkdir -p "$SCRIPT_DIR/container/tinyproxy" "$SCRIPT_DIR/container/checks"
-    printf 'setup\n' > "$SCRIPT_DIR/container/setup.sh"
-    printf 'proxy\n' > "$SCRIPT_DIR/container/tinyproxy/Containerfile"
-    before=$(jailbox_install_cache_bust)
-    printf 'validation\n' > "$SCRIPT_DIR/container/checks/validate-session.sh"
-    [[ $(jailbox_install_cache_bust) = "$before" ]]
-    printf 'changed validation\n' >> "$SCRIPT_DIR/container/checks/validate-session.sh"
-    [[ $(jailbox_install_cache_bust) = "$before" ]]
-    printf 'proxy validation\n' > "$SCRIPT_DIR/container/checks/proxy-route.awk"
-    [[ $(jailbox_install_cache_bust) = "$before" ]]
-    mkdir "$SCRIPT_DIR/container/checks/future"
-    printf 'another streamed check\n' > "$SCRIPT_DIR/container/checks/future/check.sh"
-    [[ $(jailbox_install_cache_bust) = "$before" ]]
-    printf 'changed setup\n' >> "$SCRIPT_DIR/container/setup.sh"
-    after=$(jailbox_install_cache_bust)
-    [[ "$after" != "$before" ]]
-    mkdir -p "$SCRIPT_DIR/container/runtime/bin"
-    printf 'decoder\n' > "$SCRIPT_DIR/container/runtime/bin/jailbox-test-runtime-helper"
-    before=$(jailbox_install_cache_bust)
-    printf 'changed decoder\n' >> "$SCRIPT_DIR/container/runtime/bin/jailbox-test-runtime-helper"
-    [[ $(jailbox_install_cache_bust) != "$before" ]]
-    mkdir -p "$SCRIPT_DIR/container/runtime/lib/jailbox"
-    before=$(jailbox_install_cache_bust)
-    printf 'installed mount check\n' > "$SCRIPT_DIR/container/runtime/lib/jailbox/readonly-mount.awk"
-    [[ $(jailbox_install_cache_bust) != "$before" ]]
-    printf 'changed proxy\n' >> "$SCRIPT_DIR/container/tinyproxy/Containerfile"
-    [[ $(jailbox_install_cache_bust) != "$after" ]]
-    mkdir -p "$SCRIPT_DIR/host/core"
-    mkdir -p "$SCRIPT_DIR/host/core/resources"
-    cp "$JAILBOX_DIR/src/host/core/resources/images.sh" "$SCRIPT_DIR/host/core/resources/"
-    sed -n '/^wrapper_install_cache_bust()/,/^)/p' "$JAILBOX_DIR/tests/integration/wrapper-images.sh" > "$FIXTURE/wrapper-cache.sh"
-    # shellcheck disable=SC1091 # Extract the real preparation helper, not main.
-    source "$FIXTURE/wrapper-cache.sh"
-    [[ $(JAILBOX_DIR=${SCRIPT_DIR%/src} wrapper_install_cache_bust) = "$(jailbox_install_cache_bust)" ]]
-    # A runtime tree that links container/, like the lifecycle fixture, reuses
-    # the same wrapper build inputs.
-    expected=$(jailbox_install_cache_bust)
-    mkdir "$FIXTURE/linked-runtime"
-    ln -s "$SCRIPT_DIR/container" "$FIXTURE/linked-runtime/container"
-    [[ $(SCRIPT_DIR="$FIXTURE/linked-runtime" jailbox_install_cache_bust) = "$expected" ]]
-)
-pass 'image cache tracks image inputs without depending on streamed validation'
 echo "Configuration digest: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

@@ -111,7 +111,24 @@ jailbox shell
 jailbox exec -- pwd
 ```
 
-With either workflow, commit your changes in the sandbox clone and run `jailbox review` from the host checkout.
+Before your first commit, check who Git will record in the sandbox terminal.
+
+```bash
+git var GIT_AUTHOR_IDENT
+git var GIT_COMMITTER_IDENT
+```
+
+Jailbox leaves your Git identity to you. If it is missing or wrong, set it
+inside the sandbox with your chosen values and repeat the checks.
+
+```bash
+git config --global user.name "Agent"
+git config --global user.email "agent@example.invalid"
+```
+
+See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) for
+overrides and automatic setup. Commit your changes in the sandbox clone
+and run `jailbox review` from the host checkout.
 
 Prefer a prebuilt image? Set `DEV_IMAGE=node:22-bookworm` in `jailbox.conf` for a Node.js
 development image, or select another [compatible image](docs/development.md#project-image-requirements).
@@ -121,10 +138,6 @@ level of your checkout. The first launch copies committed work, including
 unpublished commits, but not staged, unstaged or untracked changes. Launch
 configuration and build inputs still come from the host project. Projects
 outside Git use a direct mount of the host files instead.
-
-Each new container copies your Git name and email. To pick up changes, run
-`jailbox stop` and launch again. See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox)
-for which settings apply and how linked worktrees can affect them.
 
 By default, sandbox programs can write to their working tree and send data to the internet.
 Read-only files are still readable. Configure the restrictions below before

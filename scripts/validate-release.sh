@@ -33,6 +33,9 @@ verify_program() {
         [[ "$info" = *$'\t'"$setting"$'\n'* || "$info" = *$'\t'"$setting" ]] ||
             die "packaged program has invalid build settings for $platform"
     done
+    if [[ "$info" = *jailbox_matrix* ]] || LC_ALL=C grep -aqF LIFECYCLE_FAULT_AT "$binary"; then
+        die "packaged program for $platform includes lifecycle test hooks"
+    fi
     # Trimmed build info omits the linker version stamp. Match its delimited marker.
     LC_ALL=C grep -aqF "jailbox-build-version:${version#v}:" "$binary" ||
         die "packaged program for $platform is not stamped with ${version#v}"

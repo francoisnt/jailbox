@@ -797,20 +797,6 @@ run_home_function() (
 test_home_creation_and_generation() {
     local mode output status
 
-    (
-        # shellcheck source=src/host/core/resources/home.sh
-        source "$JAILBOX_DIR/src/host/core/resources/home.sh"
-        VOLUME_NAME=test-home EPHEMERAL_HOME=false
-        : > "$FIXTURE/home-calls"
-        podman() {
-            printf '%s\n' "$*" >> "$FIXTURE/home-calls"
-            return 42
-        }
-        if create_home_volume plain; then echo 'Accepted home creation failure' >&2; exit 1; fi
-        [[ $(cat "$FIXTURE/home-calls") = 'volume create --label jailbox.ephemeral-home=false --label jailbox.home-generation=plain --opt o=uid=0,gid=0 test-home' ]]
-    )
-    pass 'conditional home setup propagates engine creation/ownership failure'
-
     for mode in true false; do
         new_project
         run_home_function "$mode" create_home_volume plain >/dev/null

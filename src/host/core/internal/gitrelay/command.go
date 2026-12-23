@@ -51,7 +51,7 @@ func Run(operation string, args []string) (resultErr error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	count := map[string]int{
-		"git-identity": 2, "git-scope": 5, "git-detect": 2, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
+		"git-scope": 5, "git-detect": 1, "git-clone": 3, "git-hidden": 2, "git-prepare": 10, "git-transfer": 3, "git-proc-receive": 0,
 		"git-review-prepare": 2, "git-review-apply": 5,
 		"git-clean": 1, "git-quiesce": 1, "git-review-uninstall": 0, "git-validate-remotes": 2,
 	}
@@ -61,8 +61,6 @@ func Run(operation string, args []string) (resultErr error) {
 		return errors.New("invalid Git relay operation or arguments")
 	}
 	switch operation {
-	case "git-identity":
-		return writeIdentity(ctx, args[0], args[1] == "true", os.Stdout)
 	case "git-scope":
 		inputs, err := hostinputs.InspectGit(ctx, args[1], args[0], args[2] == "true", args[3] == "direct")
 		if err != nil {
@@ -85,7 +83,18 @@ func Run(operation string, args []string) (resultErr error) {
 		_, err = fmt.Println(digest)
 		return err
 	case "git-detect":
-		result, err := Detect(ctx, args[0], args[1])
+		git := hostGit()
+		if git != "" {
+			resolved, err := filepath.EvalSymlinks(git)
+			if err != nil || strings.ContainsAny(resolved, "\r\n") {
+				return errors.New("could not resolve Git executable; check PATH")
+			}
+			git = resolved
+		}
+		result, err := Detect(ctx, args[0], git)
+		if result == "relay" {
+			result = git
+		}
 		if err != nil {
 			return err
 		}

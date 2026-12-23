@@ -8,12 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/readiness"
 	"golang.org/x/sys/unix"
 )
 
@@ -379,4 +381,32 @@ func startRequest(conn *net.UnixConn, lifetime *os.File, generation string) (*ch
 		return nil, fmt.Errorf("could not start forwarding request: %w", err)
 	}
 	return child, nil
+}
+
+// A newly started tunnel must answer a fresh challenge through the sandbox.
+func waitForwarding(state, generation, config, host string) error {
+	for range 25 {
+		proof, err := check(state, generation)
+		if err == nil {
+			challenge, expected, ok := strings.Cut(proof, " ")
+			if !ok || expected == "" {
+				return errors.New("invalid relay proof")
+			}
+			cmd := exec.Command("ssh", "-F", config, "-T", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=2", host, "/usr/local/lib/jailbox/jailbox-container "+buildversion.Version+" probe "+challenge)
+			if verifyProof(cmd, expected) {
+				return nil
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return errors.New("host forwarding did not become ready")
+}
+
+func verifyProof(cmd *exec.Cmd, expected string) bool {
+	reply := readiness.Buffer{Limit: len(expected) + 1}
+	cmd.Stdout = &reply
+	if err := cmd.Run(); err != nil || reply.Extra {
+		return false
+	}
+	return strings.TrimSuffix(string(reply.Bytes()), "\n") == expected
 }

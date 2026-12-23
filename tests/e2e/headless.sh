@@ -235,8 +235,10 @@ run_e2e_case() {
     ledger_record_project_resources "$project_dir" || return 1
     export GIT_CONFIG_GLOBAL="$log_dir/$stage.gitconfig" GIT_CONFIG_NOSYSTEM=1
     git config --global user.name 'Runtime Fixture' || return 1
+    git config --global user.email runtime@example.invalid || return 1
     git -C "$project_dir" init -q
     git -C "$project_dir" config user.name 'Local Fixture' || return 1
+    git -C "$project_dir" config user.email local@example.invalid || return 1
     printf 'initial\n' > "$project_dir/README.txt"
     git -C "$project_dir" add README.txt
     git -C "$project_dir" \
@@ -346,8 +348,8 @@ EOF
     # Mounts
     # shellcheck disable=SC2016 # Expand in the sandbox.
     # shellcheck disable=SC2016 # Resolve Git inside the SSH session.
-    assert_ssh "$ssh_cfg" "$ctr" "direct mount copies only global Git identity read-only" \
-        'test "$(git config --global --list)" = "user.name=Runtime Fixture" && test ! -w "$HOME/.gitconfig"'
+    assert_ssh "$ssh_cfg" "$ctr" "direct mount leaves the home alone and exposes local Git settings" \
+        'test ! -e "$HOME/.gitconfig" && cd /home/jailbox/project && test "$(git config user.name)" = "Local Fixture" && test "$(git config user.email)" = local@example.invalid'
     assert_ssh "$ssh_cfg" "$ctr" "home writable" "test -w \"\$HOME\""
     assert_ssh "$ssh_cfg" "$ctr" "editor-style project write works with managed UID" \
         "printf '%s\n' edited > /home/jailbox/project/editor-write.txt"
@@ -458,7 +460,13 @@ EOF
     # shellcheck disable=SC2016
     assert_ssh "$ssh_cfg" "$ctr" "write home content before reuse" 'printf retained > "$HOME/retention-marker"'
     if [[ "$stage" = debian ]]; then
-        local previous_managed_id
+        local previous_managed_id creation flag
+        creation=$(podman container inspect "$ctr" --format '{{range .Config.CreateCommand}}{{println .}}{{end}}') || return 1
+        for flag in run -d --read-only --cap-drop=ALL --security-opt=no-new-privileges --http-proxy=false \
+            "$generation_dir/server:/run/jailbox-sshd:ro,Z" "$generation_dir/path-policy:/run/jailbox:ro,Z"; do
+            grep -Fxq -- "$flag" <<< "$creation" || { fail "missing launch argument $flag"; return 1; }
+        done
+        pass 'live development container uses the hardened launch arguments'
         previous_managed_id=$(e2e_ssh "$ssh_cfg" "$ctr" id -u) || return 1
         printf 'RUN useradd -m -u %s imageuser\n' "$previous_managed_id" >> "$project_dir/Containerfile"
         printf 'ENV REBUILD_TEST=changed\n'  >> "$project_dir/Containerfile"
@@ -525,8 +533,7 @@ EOF
     else
         fail "stop preserves the home volume"
     fi
-    # Stop ends the generation with its container; unrelated project runtime
-    # state, such as the generated gitconfig, stays in the state directory.
+    # The stored SSH port survives stop.
     generation_dir=$(dirname "$ssh_cfg")
     if [[ ! -e "$generation_dir" ]] && [[ -d "$(dirname "$generation_dir")" ]]; then
         pass "stop removes the SSH generation and preserves the project state directory"

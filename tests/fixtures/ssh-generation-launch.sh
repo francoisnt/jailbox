@@ -37,7 +37,9 @@ PROJECT_STATE_ROOT="$GENERATION_FIXTURE/launch-state"
 PROJECT_HASH="$GENERATION_FAILURE"
 CONTAINER_NAME=jailbox-test
 MANAGED_USER=jailbox
-NETWORK_SSH_SESSION_ENV=()
+declare -A NETWORK_STATE=([proxy_url]="")
+# shellcheck source=tests/fixtures/ssh-rollback.sh
+source "$GENERATION_REPO/tests/fixtures/ssh-rollback.sh"
 HOME_SETUP_SCRIPT=''
 GIT_RELAY_DIR=''
 FORWARD_RECOVERY=false

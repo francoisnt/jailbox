@@ -15,10 +15,14 @@ tracks_image_tag() {
 
 case "$kind $action" in
     'network ls'|'volume ls')
+        printf '['
+        separator=''
         for resource in "$state/$kind."*; do
             [[ -f "$resource" ]] || continue
-            printf '%s\n' "${resource##*/"$kind".}"
+            printf '%s{"name":"%s"}' "$separator" "${resource##*/"$kind".}"
+            separator=,
         done
+        printf ']\n'
         ;;
     'image exists')
         if tracks_image_tag "$name"; then
@@ -50,14 +54,14 @@ case "$kind $action" in
         esac
         ;;
     'image inspect')
-        if [[ ${5:-} = '{{.Architecture}}' ]]; then printf 'amd64\n'; exit 0; fi
         if tracks_image_tag "$name"; then
-            cat "$(image_tag_file "$name")"
+            image=$(cat "$(image_tag_file "$name")")
         elif [[ "$name" == *-proxy ]]; then
-            echo "$CONVERGENCE_PROXY_IMAGE"
+            image=$CONVERGENCE_PROXY_IMAGE
         else
-            echo "$CONVERGENCE_IMAGE"
+            image=$CONVERGENCE_IMAGE
         fi
+        printf '[{"Id":"%s","Architecture":"amd64"}]\n' "$image"
         ;;
     'image tag')
         printf '%s\n' "$*" >> "$log"

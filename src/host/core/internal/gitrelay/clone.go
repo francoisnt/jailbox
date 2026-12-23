@@ -32,9 +32,7 @@ func supportedGitVersion(output string) bool {
 	return majorErr == nil && minorErr == nil && (major > 2 || major == 2 && minor >= 34)
 }
 
-const offSuggestion = ". Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata"
-
-const gitVersionAdvice = "Git relay requires host Git 2.34 or newer; install or upgrade Git and check PATH" + offSuggestion
+const gitVersionAdvice = "Git relay requires host Git 2.34 or newer; install or upgrade Git and check PATH"
 
 // DetectCheckout distinguishes a non-Git project from an unusable checkout.
 // A .git file also identifies a linked worktree. Only host-selected paths are
@@ -53,7 +51,7 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 	}
 	marker, err := hostinputs.CheckoutMarkerRoot(root)
 	if err != nil {
-		return nil, errors.New("could not inspect project Git checkout; check directory permissions and Git metadata" + offSuggestion)
+		return nil, errors.New("could not inspect project Git checkout; check directory permissions and Git metadata")
 	}
 	if marker == "" {
 		return nil, nil
@@ -62,7 +60,7 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 		return nil, errors.New(gitVersionAdvice)
 	}
 	if atOrBelow(git, root) {
-		return nil, errors.New("host Git resolves inside the project; fix PATH" + offSuggestion)
+		return nil, errors.New("host Git resolves inside the project; fix PATH")
 	}
 	version, err := gitCommand(ctx, git, root, "", "--version").Output()
 	if err != nil || !supportedGitVersion(string(version)) {
@@ -70,14 +68,14 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 	}
 	top, err := gitCommand(ctx, git, root, "", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		return nil, errors.New("could not determine the Git checkout top level; check the checkout and permissions" + offSuggestion)
+		return nil, errors.New("could not determine the Git checkout top level; check the checkout and permissions")
 	}
 	topLevel, err := filepath.EvalSymlinks(strings.TrimSuffix(string(top), "\n"))
 	if err != nil {
-		return nil, errors.New("could not resolve the Git checkout top level; check the checkout and permissions" + offSuggestion)
+		return nil, errors.New("could not resolve the Git checkout top level; check the checkout and permissions")
 	}
 	if topLevel != root {
-		return nil, errors.New("select the Git checkout's top level" + offSuggestion)
+		return nil, errors.New("select the Git checkout's top level")
 	}
 	checkout := &Checkout{Root: root}
 	// A detached host HEAD does not prevent attaching to an existing clone.
@@ -109,7 +107,7 @@ func CreateClone(ctx context.Context, git string, checkout Checkout, destination
 		return errors.New("invalid Git clone preparation input")
 	}
 	if checkout.Branch == "" {
-		return errors.New("the host checkout has no current branch; check out a branch so jailbox can create the sandbox clone" + offSuggestion)
+		return errors.New("the host checkout has no current branch; check out a branch so jailbox can create the sandbox clone")
 	}
 	return prepareRepository(ctx, checkout.Root, destination, func(root, temporary string) error {
 		return prepareClone(ctx, git, checkout, root, temporary, remotes)

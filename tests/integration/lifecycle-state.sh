@@ -95,6 +95,7 @@ pool_cleanup() {
         if [[ -f "$child_ledger" && $(ledger_file_state "$child_ledger") != ended ]]; then safe=false; fi
     done
     if [[ "$safe" = true ]]; then
+        if [[ -n "$matrix_bin" ]]; then rm -rf -- "$matrix_bin" || result=1; fi
         ledger_sweep_own_run
         for log in "${worker_logs[@]}"; do
             [[ -f "$log/ledger" ]] || continue
@@ -119,8 +120,12 @@ pool_cleanup() {
     printf 'Lifecycle elapsed including setup and cleanup: %ss; summary: %s\n' "$elapsed" "$summary"
     exit "$result"
 }
+matrix_bin=''
 trap pool_cleanup EXIT
 trap 'exit 1' HUP INT TERM
+matrix_bin=$(mktemp -d /tmp/jailbox-matrix.XXXXXXXX) || die 'could not create matrix binary directory'
+export LIFECYCLE_MATRIX_CORE="$matrix_bin/jailbox-core"
+bash "$ROOT/scripts/build-programs.sh" --matrix-core "$LIFECYCLE_MATRIX_CORE" || die 'could not build matrix core'
 
 # Reserve disjoint first/fallback subnet pairs
 # within this pool. Subnets already used on the host also count as taken: an

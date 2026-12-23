@@ -111,6 +111,18 @@ class RelayCase:
     def git(self, *args, **kwargs):
         return self.sandbox("git", *args, **kwargs)
 
+    def configure_author(self):
+        self.shell(
+            "git config --local user.name 'Sandbox Fixture' && git config --local user.email sandbox@example.invalid"
+        )
+
+    def check_author(self, name, email):
+        require(
+            self.value("git", "log", "-1", "--format=%an <%ae>|%cn <%ce>")
+            == f"{name} <{email}>|{name} <{email}>",
+            "commit author or committer differs from the selected identity",
+        )
+
     def value(self, *args):
         return self.sandbox(*args).stdout.strip()
 
@@ -219,6 +231,7 @@ class RetainedRelay(RelayCase):
             READONLY_PATHS_0="protected",
             WRITABLE_PATHS_0="lane",
             HOME_SETUP_SCRIPT="relay-tracked-setup/home.sh",
+            SETUP_INPUT_SCRIPT="relay-setup/identity.sh",
         )
         self.env = self.direct
         self.exclude = self.project / ".git/info/exclude"
@@ -359,6 +372,7 @@ class RetainedRelay(RelayCase):
         self.shell(
             "dd if=/dev/urandom of=work bs=1048576 count=4 status=none && git add work && git commit -qm work"
         )
+        self.check_author("Agent", "agent@example.invalid")
         self.git("push", "-q", "-u", "origin", "relay", timeout=120)
         sent = self.sandbox("cat", "work", binary=True).stdout
         published = self.fixture.server_git(
@@ -489,6 +503,11 @@ class RetainedRelay(RelayCase):
             HOME_MARKER_SCRIPT.replace("committed-input", "changed-host-input"),
             0o755,
         )
+        write_file(
+            self.project / "relay-setup/identity.sh",
+            "#!/bin/sh\nprintf '%s\\n' 'Chosen $User' 'chosen@example.invalid'\n",
+            0o755,
+        )
         self.env = self.hold
         self.cli("up", timeout=600)
         require(
@@ -551,6 +570,7 @@ class RetainedRelay(RelayCase):
         self.shell("test ! -e host-only")
         self.shell("printf lane-work > lane/work && git add lane/work && git commit -qm lane-work")
         self.refuse_sandbox(("sh", "-c", "printf x >> unstaged.txt"), "Permission denied")
+        self.check_author("Chosen $User", "chosen@example.invalid")
         held = self.value("git", "rev-parse", "HEAD")
         self.refuse_sandbox(
             ("git", "push", "origin", "relay:refs/heads/held"),
@@ -588,6 +608,7 @@ class RetainedRelay(RelayCase):
         )
         self.host("push", "origin", "main")
         self.cli("up", timeout=600)
+        self.configure_author()
         rules = self.value("cat", "/run/jailbox/path-policy.txt")
         require("Agents: Do not edit protected files" in rules, "agent instruction missing")
         require("Git relay: direct" in rules, "relay mode missing from rules")
