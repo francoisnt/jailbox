@@ -411,9 +411,14 @@ The hook allows work that only needs approval so you can commit it for
 review. Automatic merge commits and older Git still need the manual check.
 A lost relay connection can temporarily block commits while the relay
 reconnects. If it stays unavailable, follow the
-[relay recovery steps](#use-git-in-the-sandbox). Use `git commit --no-verify` to commit anyway or
-to repair a refused last commit by amending it. VS Code and VSCodium show
-protected files as read-only in the isolated jailbox profile. See
+[relay recovery steps](#use-git-in-the-sandbox).
+
+Use `git commit --no-verify` to commit anyway or `git commit --amend --no-verify`
+to fix the last commit. Both commands also skip the project's `pre-commit`
+and `commit-msg` hooks. The relay still enforces publication rules.
+
+VS Code and VSCodium show protected files as read-only in the isolated
+jailbox profile. See
 [local file permissions and the launch rules](path-policy.md#filesystem-access).
 
 An ordinary review fetch leaves your local branches and working tree in
@@ -773,7 +778,7 @@ Follow the failing command’s diagnostic. Choose the check that fits your quest
 
 - Check file settings and local inputs with `jailbox --config jailbox.conf validate`. Substitute your selected file if needed.
 - Check environment settings and local inputs with `jailbox validate`.
-- List resource state with `jailbox status`.
+- List resource state with `jailbox status`. It reports `absent` after a successful `reset` or `--clean`. If you had a sandbox Git clone, `reset` keeps it and `--clean` deletes it.
 - Get manual SSH instructions with `jailbox ssh-config`.
 
 None of these proves attachment readiness. Machine callers can check it with

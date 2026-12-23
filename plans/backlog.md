@@ -16,21 +16,15 @@ commitments.
 
 ## Lifecycle safety
 
+### Finding a retained sandbox clone
+
+After `reset` and `--clean`, `status` reports `absent` in both cases. Only `reset` keeps the clone. Consider a simple way to tell developers whether a clone still exists without changing the machine inventory or running host Git in the clone.
+
 ### Recovery while preserving home data
 
-Consider a supported backup/export or documented manual recovery path when
-ordinary recovery requires deleting a home the user wants to keep, especially
-after corrupt retention metadata. Existing stop/up recovery preserves eligible
-persistent homes, but --clean deliberately deletes home and runtime state.
+Use home setup to recreate tools and preferences. Commit work frequently and push it when publication policy permits, or bring it to the host through review. Keep the existing protections for unpublished work. If recovery requires deleting a home with valuable files, prioritize practical manual instructions. Defer dedicated backup and restore tools until there is a demonstrated need.
 
-Start with practical recovery instructions before adding commands. Any later
-tooling must identify the exact volume, preserve content and relevant metadata,
-and verify a usable backup before proposing destructive cleanup. Define how to
-quiesce writers and handle unreadable files or failed export without claiming
-success. Restored home content remains sandbox-controlled; restoring it must
-not reuse old SSH credentials or bypass current policy and structure checks.
-Do not silently repair retention labels or infer that data may be discarded
-from corrupt metadata. Scope and command design remain future work.
+Any later tooling must identify the right volume, pause writers, preserve content and metadata and verify the backup before proposing deletion. Report unreadable files or failed exports. Corrupt retention labels never authorize deletion or silent repair. Treat restored contents as sandbox-controlled and keep fresh SSH credentials and current policy and structure checks.
 
 ### Named project instances
 
@@ -169,11 +163,7 @@ compare.
 
 ### New-home bootstrap
 
-`10-reproducible-home-setup-plan.md` owns new-home setup, optional opaque input
-from a project-configured host script, and an ephemeral-home default when setup is
-configured, with explicit retention settings taking precedence. It supports
-both persistent and ephemeral new homes. Reapplying setup to existing homes
-and every-launch hooks remain outside that plan.
+Plan 11.2.1 makes new homes persistent by default. Setup and its optional host input still run only for a new home. Reapplying setup to existing homes and running hooks on every launch remain deferred.
 
 ### Policy-aware project initialization
 
@@ -383,7 +373,7 @@ do not depend on resolving this investigation.
 
 ### Go migration and next release
 
-After 10.9.5, follow `11-go-migration-and-release-plan.md` through the frontend, core, container management, environment isolation, image compatibility and disposable VM assessment. Release the series together before VM frontend work.
+After 10.9.5, follow `11-go-migration-and-release-plan.md` starting with removal of general host command forwarding in 11.0. Release the series together before VM frontend work.
 
 ### VM execution (deferred)
 
@@ -395,21 +385,15 @@ sharing mechanism. VM implementation and its acceptance requirements are not
 part of the Go migration. Saved probe results and `debianimage/` remain design
 inputs, not proof of full platform support.
 
-## Host command forwarding
+## Git relay
+
+### Requests to disable the pre-commit check
+
+Keep the early warning for prohibited changes. Focus on reliable checks through the local relay. Revisit a setting to disable the hook only if developers ask for one. The existing `git commit --no-verify` workaround also skips the project's `pre-commit` and `commit-msg` hooks. The relay enforces publication independently.
 
 ### Shared child process exit detection
 
-Forwarding and the Git relay duplicate the Linux and macOS code for waiting until a child exits while keeping its process ID reserved. Share that operation in a private core package. Keep shutdown and cleanup specific to each caller. Verify that the caller can still reap the child after the wait.
-
-### Command forwarding to an isolated container
-
-Consider executing forwarded commands in a separate isolated container
-instead of directly on the host, where the command does not
-require host access. This could reduce host exposure while reusing the
-existing forwarding infrastructure. Assess which commands still need the
-host, how this fits relay-inactive projects, and how to keep forwarded
-execution separate from host approval. The design is deferred until there
-is a demonstrated need for it.
+The relay service and its Git process supervisor duplicate the Linux and macOS code for waiting until a child exits while keeping its process ID reserved. Share that operation in a private core package. Keep shutdown and cleanup specific to each caller. Verify that the caller can still reap the child after the wait.
 
 ### Forwarded commit signing with host approval
 
@@ -422,18 +406,9 @@ does not have. Until then, the `hold` mode of the Git relay
 
 ### Hand host branches to a running sandbox
 
-With the Git relay (`10.3-git-clone-relay-plan.md`), host commits made after
-the sandbox clone exists reach the sandbox only through a shared remote.
-The preferred approach is a fetch-only `jailbox-host` remote in the sandbox
-that exposes all host branches and tags. Developers and agents could use
-`git fetch jailbox-host` or `git pull jailbox-host main` without publishing
-upstream. The host must refuse pushes to this remote even in `direct` mode.
-Keep it separate from `jailbox-check`, which serves no objects.
+For now, do most work in the sandbox. To share later host commits, push from the host to a shared remote and fetch or pull in the sandbox. Revisit direct transfer only if this workflow proves insufficient.
 
-This grants ongoing access to unpublished commits, including future work
-on unrelated branches. Uncommitted host edits stay out of the transfer.
-Hidden-path validation covers only the host index and current committed
-tree, so other branches, tags and earlier history may expose hidden files.
+A possible fetch-only `jailbox-host` remote would expose host branches and tags, including future unpublished work on unrelated branches. Uncommitted edits would stay private, but hidden-path validation covers only the current host index and committed tree. Other history may expose hidden files. Refuse pushes even in `direct` mode and keep any such remote separate from `jailbox-check`, which serves no objects.
 
 ### Relayed Git submodules
 
@@ -460,50 +435,11 @@ Consider relaying Git LFS transfers, which bypass Git's own transfer protocol
 and go to a separate LFS server. A forwarded LFS transfer agent would need
 `git-lfs` on the host and the same destination rules as the Git relay.
 
-### Patterns in forwarding policy section headers
-
-Consider allowing regex sections in header words, such as
-`[git -C {{.+}} push]`, so a subsection's rules, insertions and settings also
-cover invocations with variable leading options. Literal headers already
-cover fixed prefixes, such as `[git -c core.quotepath=false status]`, so the
-gain is limited to variable values. A design must define which header wins
-settings resolution when several pattern headers match the same request,
-when two pattern headers count as the same section for merging, and which
-headers count as ancestors for insertion. Headers would still match a fixed
-number of arguments.
-
-### Forwarded environment variables
-
-Consider a policy directive that passes listed environment variables from the
-sandbox to a forwarded command, optionally only when the value matches a
-pattern, such as `env GIT_TERMINAL_PROMPT` or `env LANG {{[A-Za-z_.0-9-]+}}`.
-Host commands currently inherit only the service's launch-time environment.
-Passing the sandbox environment wholesale would let the sandbox run code on the
-host through variables such as `LD_PRELOAD`, `PATH`, `PAGER`, `EDITOR`,
-`GIT_SSH_COMMAND` or `GIT_CONFIG_*`, so every passed name must be listed
-explicitly and the security guide must warn about such variables.
-
-### Interactive forwarded commands
-
-Consider an opt-in per-command terminal mode (for example `tty true`) that runs
-the host program on a pseudo-terminal, puts the caller's terminal in raw mode
-and forwards window-size changes over the existing socket protocol. Many
-programs offer shell escapes only on a terminal, such as pagers, editors and
-Git's pager and editor integration, so enabling it can effectively grant a host
-shell to anything in the sandbox able to write to that terminal. Keep it off by
-default and document that risk in the security guide.
-
-### Project path translation in forwarded arguments
-
-Consider rewriting absolute container project paths in forwarded arguments,
-such as `/home/jailbox/project/icon.png`, to the host project path. Relative
-paths already work because the working directory is mapped. A rewrite must
-decide how to treat paths embedded in arguments (`--file=/home/...`), text
-that only resembles a path (such as a commit message), paths outside the
-project that have no host equivalent, and whether policy matching sees the
-original or rewritten argument. Pursue only for a concrete need.
-
 ## Developer experience
+
+### A shorter starter configuration
+
+Consider whether `jailbox init` would be easier to use if it showed only common settings and pointed to the full configuration reference. Compare the benefit for a first launch with the convenience of having every option and default visible in `jailbox.conf`. Keep this question separate from which settings the product supports.
 
 ### Everyday performance
 
@@ -561,16 +497,15 @@ recovery and `status` inventory changes, matrix coverage, and migration of
 released bind-mounted clones. Keep trusted inputs, host repositories and
 credentials outside the volume, and never run host Git in it.
 
+### Download editor backends on the host
+
+When [Open Remote SSH PR #427](https://github.com/jeanp413/open-remote-ssh/pull/427) merges, check which release includes the Alpine fix. With that release, test whether VS Code and VSCodium can download their backends on the host and connect to fresh sandboxes across the supported image matrix without adding download domains to the sandbox allowlist. The earlier VSCodium experiment needed OpenSSH's built-in SFTP and selected the wrong archive on Alpine. It did not verify full desktop attachment.
+
+If both editors work with their native settings, revisit the automatic allowlist additions and the launch mode remembered for `shell` and `exec` in 11.1. Shelve the change if it requires a custom downloader, extension patches or distribution-specific URL templates.
+
 ### Repository-owned editor configuration and extensions
 
-Design how project editor settings and extensions are declared, installed, and
-retained across launches. Prefer editor-native configuration committed to the
-repository over adding another jailbox configuration format. Account for the
-supported editors, local versus remote extensions, workspace trust, version
-selection, bootstrap networking, and the boundary between project preferences
-and jailbox-owned connection/security settings. The generated profile settings
-continue to be replaced on launch until this design is implemented; do not add
-ad hoc JSON merging as an interim persistence contract.
+Consider how projects can declare and retain settings and extensions through editor-native files committed to the repository. Cover both editors, local and remote extensions, workspace trust, version selection and bootstrap networking. Plan 11.1 owns preservation of developer preferences in the isolated profile and the settings jailbox needs to connect.
 
 ### Development image compatibility
 

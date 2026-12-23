@@ -70,9 +70,7 @@ with host state outside the project and separate from local-mode state.
 Keep QEMU management interfaces, host credentials, and physical-host
 engine sockets inaccessible to guests.
 
-Host state, SSH aliases, and editor profiles remain unique per canonical host
-project and mode even when different VMs use identical guest paths or core
-project IDs. Guest metadata cannot select another project's host state.
+Host state, SSH aliases and editor profiles remain unique per canonical host project and mode even when different VMs use identical guest paths or core project IDs. Guest metadata cannot select another project's host state. Before exporting the original Git checkout to the guest for direct editing, the physical host obtains 11.1's per-project approval. Non-Git directories need no such approval. [R1](#r1-host-authority)
 
 Enforce the complete permitted filesystem view outside the guest. Preserve
 existing read-only/writable precedence, hidden masks, path validation, and
@@ -212,16 +210,9 @@ privileged container. Document that it nevertheless grants engine-user
 authority within the VM and can bypass protections enforced only there.
 The profile must not leak into ordinary containers created by jailbox's tests.
 
-Preserve the developer's `tests/run` workflow from the editor terminal, using
-local execution for containers under test rather than starting further VMs.
-Execute the few engine-local test operations beside the guest engine, with
-explicit transport where needed. Preserve their assertions, ownership checks,
-output, exit status, and interruption behavior; a cancelled worker must not
-continue mutating resources remotely. Test containers retain their requested
-networks and mounts. Sharing a bridge alone does not satisfy existing
-localhost-port assumptions: the development session must reach the guest's
-published ports and inspect the socket tables and ephemeral range used by that
-engine's port reservation. Preserve protection of unrelated guest listeners.
+Preserve the developer's `tests/run` workflow from the editor terminal, using local execution for containers under test. Run engine-local test operations beside the guest engine. Keep any required command transport inside the VM so the guest cannot invoke commands on the physical host. Preserve assertions, ownership checks, output, exit status and interruption behavior. A cancelled worker must not continue mutating resources remotely. [R1](#r1-host-authority)
+
+Test containers retain their requested networks and mounts. The development session must reach the guest's published ports and inspect the socket tables and ephemeral range used by the engine's port reservation. Preserve protection of unrelated guest listeners.
 
 ### Lifecycle
 
@@ -288,6 +279,7 @@ fallback. Include host-service denial with both empty and nonempty allowlists.
 
 Final acceptance requires:
 
+- Verify refusal prevents direct sharing of a Git checkout. Change path rules and verify the host enforces them without prompting again. Confirm guest reports cannot widen host access and non-Git projects skip the mount prompt. Exercise the guest test workflow without a command runner on the physical host.
 - Both modes use the same Go frontend and preserve configuration, editor,
   terminal, and failure-propagation contracts. Verify existing configurations
   without `RUNTIME`, explicit new-project defaults, unsupported local hosts,
@@ -341,15 +333,9 @@ These are mechanisms to start from, not substitutes for the requirements above.
 
 Extend the frontend in `src/host/frontend/`. Keep guest runtime/provisioning inputs under `src/`, maintenance tooling under `scripts/`, and verification under `tests/`. Update `AGENTS.md` for frontend ownership of VM resources, VM lifecycle contracts/fault coverage, platform verification, Windows installation, and the explicit VM-only security profile. Retain Go core ownership and ordinary local hardening. Small shell/PowerShell installers select verified platform artifacts. Substantive setup belongs in Go. Update `src/install.sh`, `scripts/build-tarball.sh`, release validation, and installed layout tests to distribute native `jailbox`, Linux `jailcore` with its runtime assets and version data, and provisioning inputs without bundling guest disks or requiring a source toolchain on user devices. Local mode installs core on the Linux host. VM mode installs it in the guest. Keep the core payload independently usable within the coordinated release. Publish the QEMU/helper runtime separately using an authenticated version and platform manifest. Publish complete cache entries atomically. Keep execution paths small by invoking core locally or preparing the VM and invoking core there, without a general plugin/provider framework.
 
-Use QEMU's management protocol and existing SSH/filesystem/proxy implementations
-where they satisfy the contract. Isolate platform-specific process supervision,
-confinement, paths, and editor discovery. QEMU user networking with
-`restrict=on`, a loopback SSH forward, and a fixed host-initiated reverse tunnel
-to the outer proxy is a candidate for filtered mode; verify concurrent traffic
-and destination confinement. A reviewed Go forward-proxy library supplies
-HTTP/CONNECT handling; jailbox owns authorization and process lifetime.
-Do not write a new filesystem protocol merely to keep every component in Go.
-Stock sharing transports do not themselves implement the nested path policy.
+Use QEMU's management protocol and existing SSH, filesystem and proxy implementations where they satisfy the contract. Isolate platform-specific process supervision, confinement, paths and editor discovery. Stock sharing transports do not themselves implement the nested path policy. Avoid writing a new filesystem protocol solely to keep every component in Go.
+
+For filtered mode, evaluate QEMU user networking with `restrict=on`, a loopback SSH forward and a fixed host-initiated reverse tunnel to the outer proxy. Verify concurrent traffic and destination confinement. Prefer existing components for HTTP/CONNECT handling. Any third-party library falls under the dependency rules in `AGENTS.md`. Jailbox owns authorization and process lifetime.
 
 Use an immutable base with per-project qcow2 backing layers. Use cloud-init
 NoCloud with a small configuration disk for guest preparation and per-instance
@@ -369,12 +355,7 @@ Required integration with existing code:
 - Keep Linux path resolution in core. Host export applies the same declared policy to physical-host objects before sharing. Use shared fixtures to prevent drift.
 - Extend the Go core's launch, network and mount checks and the container's session checks to validate the explicit guest profile. Preserve exact ordinary-profile tests and verify management isolation and development session behavior in the guest.
 - Adapt the core's proxy operations and `src/container/tinyproxy/tinyproxy.conf` for verified upstream chaining. Extend public connection data as needed, retaining framing, required fields, trailing-field compatibility and version policy. Preserve frontend validation and trailing-field behavior when adding guest transport.
-- Adapt engine-local operations in `tests/lib/lifecycle-runtime.sh` and
-  `tests/lib/lifecycle-fixture.sh`, and port observation in
-  `tests/lib/fixture-ports.sh`; preserve fault injection and cancellation
-  guarantees in `tests/lib/lifecycle-fault.sh` and
-  `tests/lib/lifecycle-runtime-faults.sh`. Separate VM frontend lifecycle tests
-  from core's declaration-derived lifecycle matrix.
+- Adapt engine-local operations in `tests/lib/lifecycle-runtime.sh` and `tests/lib/lifecycle-fixture.sh`, including observation of the published SSH port. Preserve fault injection and cancellation guarantees from 11.2.5. Keep VM frontend tests separate from core's declaration-derived lifecycle matrix.
 - Extend `.github/workflows/test-gates.yml` and packaging checks for the new
   artifacts and real VM coverage. Update README, development/automation/security
   guides, and architecture documentation for the shared frontend, mode
@@ -395,3 +376,9 @@ Reference mechanisms, to verify against selected versions:
 - [Cloud-init NoCloud](https://docs.cloud-init.io/en/latest/reference/datasources/nocloud.html)
 - [Podman API authority](https://docs.podman.io/en/latest/markdown/podman-system-service.1.html)
 - [Podman unshare limitations](https://docs.podman.io/en/latest/markdown/podman-unshare.1.html)
+
+### Design rationale
+
+#### R1. Host authority
+
+Live sharing lets the guest edit the original checkout, so the physical host owns the same decision as for local Git projects. The guest owns the test engine. Running its checks there keeps host execution outside the guest's authority.

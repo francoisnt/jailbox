@@ -66,9 +66,11 @@ unrestricted by default; choose additional restrictions to match your work.
   see the [path-policy reference](path-policy.md#requirements-for-every-configured-path).
   This does not remove previously tracked content from history, remotes,
   retained clones or other copies. Hidden-path validation uses read-only Git
-  queries without running configured programs. Without the relay, those
-  checks do not establish repository integrity: the sandbox can alter Git
-  metadata.
+  queries without running configured programs. Without the relay, the
+  sandbox can alter Git metadata, including which commits appear to exist.
+  A commit ID can help detect accidental checkout replacement, but cannot
+  establish repository integrity. Any project reuse check must read only
+  local Git data, without running configured programs or fetching objects.
 - Changing path policy requires explicit stop and relaunch. Configuration
   digests include the original declared order and repetitions, even when
   effective mounts and publication rules are unchanged. Machine callers

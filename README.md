@@ -126,8 +126,10 @@ See the [host review workflow](docs/development.md#review-and-publish-from-the-h
 The default `GIT_RELAY=hold` allows fetching from your configured remotes but
 keeps publication on the host. Choose `GIT_RELAY=direct` to allow sandbox pushes
 through the host. `GIT_RELAY=off` mounts the host checkout directly and
-can expose writable Git metadata. See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) for
-details and security implications.
+can expose writable Git metadata. The sandbox can change Git settings and
+history, so finding a familiar commit cannot prove this is the same checkout.
+See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) and the
+[security guide](docs/security.md) for details.
 
 ## Choose what the sandbox can access
 

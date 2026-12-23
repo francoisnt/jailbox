@@ -27,21 +27,31 @@ them as speculative productization or complexity without a consumer.
 
 > **Jailbox provides a predictable, restricted development machine. The project provides its tools. The developer owns their preferences. Git remains Git. The host controls publication.**
 
-Before adding behavior, ask who should own it. Avoid taking over another
-tool's job. Let Git resolve its configuration and let Podman build and run
-containers. Keep jailbox responsible for the sandbox lifecycle, access to
-the host and the rules for publication through the Git relay.
-The relay can enforce those rules only for requests it receives.
-
-Respect user configuration by default, including the development image's
-environment. Override only what jailbox must control. When jailbox depends
-on an outcome, verify it directly in the context where it matters. Leave
-application preferences and their consequences to the user.
-
-Prefer a simple, documented development image requirement over special
-cases for every image. When a project can solve a problem in its build
-or tool configuration, show how. Expand jailbox's responsibilities only
-when a concrete user need justifies the added complexity.
+- **Take only the responsibility jailbox needs.** Before adding behavior,
+  ask who should own it. Expand jailbox's role only when a concrete user
+  need justifies the added complexity.
+- **Respect each tool's conventions.** Let Git resolve its configuration,
+  Podman build and run containers, and SSH manage connections. Keep jailbox
+  responsible for the sandbox lifecycle, access to the host and the rules
+  for publication through the Git relay. The relay can enforce those rules
+  only for requests it receives.
+- **Verify outcomes directly.** When jailbox depends on an outcome, check
+  it in the context where it matters. Override only what jailbox must control.
+- **Respect developer choices.** Honor user configuration by default,
+  including the development image's environment. Developers can break their
+  own setup. Leave application preferences and their consequences to them.
+- **Be strict where it matters.** Enforce security boundaries and keep the
+  host in control. Preserve data integrity and a reliable way to recover
+  even when developer settings are wrong.
+- **Keep behavior easy to predict.** Prefer a simple mental model over
+  exhaustive compatibility. Be opinionated when a restriction follows
+  established best practices. Prefer a clear, documented development image
+  requirement over special cases for every image.
+- **Use existing configuration first.** When a project can solve a problem
+  in its build or tool settings, show how. Avoid adding a jailbox option
+  for the same job.
+- **Judge the result by everyday development.** Check that developers can
+  find their tools, install dependencies, run tests and commit their work.
 
 ## Investigating GitHub CI failures
 
@@ -167,17 +177,20 @@ remain relative to the executable. Keep both layouts covered by tests.
 
 ## Shell compatibility and style
 
-- Minimize new host Bash logic while the host migrates to Go. Put new logic
-  in Go where an existing component fits, and keep Bash changes to thin
-  wiring. Do not migrate unrelated existing Bash as part of a focused
-  change. Shell tests may continue to exercise the wiring; keep them lean.
-- Use Bash for `src/jailbox` and `src/host/`. Preserve `set -euo pipefail`
-  in executable Bash scripts.
-- Write new tests and repository tooling that jailbox does not ship
-  (`tests/`, `scripts/`) in Python, using only the standard library. Keep
-  small changes to existing Bash tests and tools in Bash; convert one to
-  Python only when a change already rewrites much of it. Shipped Bash keeps
-  tests that run real Bash at its supported versions.
+- Avoid new Bash scripts. Aim to retire Bash tests and leave very little
+  Bash in the repository. Keep shell where the shell itself must act or
+  bootstrap installation requires it. Keep existing host Bash changes thin
+  during the Go migration. Preserve `set -euo pipefail` in executable Bash.
+- Write unit tests for Go code in Go alongside the package. Move unit
+  coverage with each component, including its failure cases. Introduce
+  in-process test doubles as their consumers move.
+- Use standard-library Python for new repository tooling, test runners and
+  external behavior tests under `scripts/` and `tests/`. Run shipped shell
+  code with the real supported shells from those tests. Keep shell fixtures
+  minimal where shell behavior is itself under test.
+- Small fixes to existing Bash tests and tools can stay in place. Move them
+  to the appropriate language when substantially reworking them. Preserve
+  coverage and avoid unrelated rewrites.
 - Host modules and the portable gate require Bash 4.4 or newer. The `src/jailbox`
   entrypoint before its version guard must remain parseable by macOS Bash 3.2,
   and `src/install.sh` must remain compatible with Bash 3.2.
@@ -271,11 +284,19 @@ remain relative to the executable. Keep both layouts covered by tests.
   replacing the controlled gate binaries.
   Checkout builds stamp `dev` and write to the ignored `src/libexec/`.
 - Use `gofmt` and `go vet`. Put Go unit tests alongside their packages.
-  Exclude Go sources and tests from runtime bundles. Use the standard library
-  and `golang.org/x/sys` where a needed OS call is unavailable in the standard
-  library. `golang.org/x/text` may be used for Unicode normalization and case
-  folding in Git path protection checks. Keep Python in repository tooling and
-  tests.
+  Exclude Go sources and tests from runtime bundles. Keep Python in repository
+  tooling and tests.
+- Prefer the standard library. An external library must remove more complexity
+  than it adds. Before adding an external library or expanding its approved
+  use, explain what jailbox can stop maintaining, identify any new transitive
+  dependencies, and obtain the user's explicit approval. Update the allowlist
+  when approved.
+- Use only the external Go modules on this allowlist, each for its stated purpose.
+  - `golang.org/x/sys` for required OS calls missing from the standard library.
+  - `golang.org/x/text` for Unicode normalization and case folding in Git path
+    protection checks.
+  - `github.com/tailscale/hujson` for updating editor profile settings in the
+    frontend while preserving developer preferences and comments.
 
 ## Security invariants
 
@@ -289,8 +310,12 @@ documented security-model change:
 - Fresh SSH credentials and strict host-key checking.
 - With the Git relay active, host Git never runs in a directory the sandbox
   can write. Without the relay, the sandbox can modify the host repository's
-  Git metadata; narrowly scoped host Git inspections for hidden-path
-  validation are permitted but must not run configured programs.
+  Git metadata. In that checkout, permit only read-only host Git inspections
+  for hidden-path validation and project reuse. Neither may run configured
+  programs. In both Git modes, limit reuse checks to reading the host
+  `HEAD` commit ID and checking for the recorded commit locally. Never
+  fetch missing objects or contact remotes for these checks. An inspection
+  failure must block reuse. Commit presence cannot prove repository identity.
 - Protected project paths are validated before launch. With the relay, file
   permissions in the writable clone are advisory and only the relay enforces
   publication. Enforced read-only mounts remain in use without the relay.
