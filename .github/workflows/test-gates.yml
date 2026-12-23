@@ -292,10 +292,14 @@ jobs:
 
   relay:
     needs: go-version
-    name: relay
+    name: relay (${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
     # The first complete run took 26.5 minutes; allow for slower runners.
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -312,13 +316,15 @@ jobs:
         run: bash tests/ci/capture-step.sh relay setup-host bash tests/ci/setup-linux.sh
 
       - name: Run relay gate
+        env:
+          JAILBOX_RELAY_SHARD: ${{ matrix.shard }}/2
         run: bash tests/run relay
 
       - name: Upload relay logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: relay-logs
+          name: relay-logs-${{ matrix.shard }}
           path: |
             testlog/*/relay/
           if-no-files-found: ignore

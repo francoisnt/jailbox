@@ -348,7 +348,10 @@ a change, plus `tests/run runtime` when Podman is available.
 Relay also requires host Git 2.34 or newer, `ssh`, `ssh-agent`, `ssh-add`,
 `ssh-keygen` and OpenSSL. It prepares its own development and Git server
 images and uses disposable credentials and repositories. It needs no host
-SSH or web server, editor, or external Git provider.
+SSH or web server, editor, or external Git provider. CI splits its cases over
+two machines. `JAILBOX_RELAY_SHARD=INDEX/2` runs one share; without it, the
+gate runs every case. Assign each new case a shard in `CASES` in
+`tests/e2e/relay.py`, keeping the shares similar in length.
 
 The full lifecycle matrix runs on `dev` pushes, PRs, and releases. Each run uses
 eight shards on separate machines. `JAILBOX_LIFECYCLE_SHARD=INDEX/COUNT` runs

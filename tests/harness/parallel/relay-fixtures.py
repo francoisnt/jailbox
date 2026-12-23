@@ -24,8 +24,9 @@ from relay_fixture import (
     podman_environment,
     write_file,
 )
+import relay
 from relay import run_fixture
-from relay_additional import check_transfer_cleanup
+from relay_additional import check_transfer_cleanup, uninstall
 from relay_retained import refused, worktree_snapshot, same_host
 from relay_cancellation import Terminal
 
@@ -244,6 +245,78 @@ class FixtureTests(unittest.TestCase):
         fixture.cleanup.side_effect = FixtureError("cleanup failed too")
         self.assertEqual(run_fixture(fixture, False), 143)
         fixture.cleanup.assert_called_once_with(True)
+
+    def test_shards_run_the_expected_cases(self):
+        # Written out rather than read from relay.CASES, so that a dropped, repeated
+        # or misplaced case fails here.
+        first = [
+            "smoke",
+            "exercise_checks",
+            "exercise_permissions_hooks",
+            "exercise_project_config",
+            "exercise_collision",
+            "exercise_empty_uninstall",
+        ]
+        second = [
+            "exercise_retained",
+            "exercise_cancellation",
+            "exercise_push_rules",
+            "exercise_remotes",
+            "exercise_review",
+            "exercise_uninstall",
+        ]
+        setup = 3
+        for shard, expected in (("", first + second), ("1/2", first), ("2/2", second)):
+            calls = []
+
+            def record(_name, function):
+                calls.append(function)
+                return f"{getattr(function, 'func', function)} result"
+
+            fixture = Mock(interruption=None)
+            fixture.case.side_effect = record
+            with self.subTest(shard=shard):
+                self.assertEqual(run_fixture(fixture, False, relay.selected_cases(shard)), 0)
+                cases = calls[setup:]
+                self.assertEqual([case.func.__name__ for case in cases], expected)
+                for case in cases:
+                    arguments = (fixture,)
+                    if case.func.__name__ == "exercise_uninstall":
+                        needed = (relay.exercise_remotes, relay.exercise_review)
+                        arguments += (tuple(f"{exercise} result" for exercise in needed),)
+                    self.assertEqual(case.args, arguments)
+
+    def test_unknown_shards_are_rejected(self):
+        for value in ("0/2", "3/2", "1/3", "2", "1/2 "):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                relay.selected_cases(value)
+
+    def test_uninstall_requires_exactly_the_expected_registrations(self):
+        listing = '  "jailbox" in "/kept"\nRemove them? [y/N] '
+        kept = (Mock(project="/kept"),)
+        unreadable = 'Notice: could not read Git relay state in "/state".\n'
+        unremoved = (
+            "Warning: could not remove the Git remotes jailbox registered in host repositories.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for cases, output, accepted in (
+                ((), "jailbox uninstalled", True),
+                ((), listing, False),
+                ((), unreadable + "jailbox uninstalled", False),
+                ((), unremoved + "jailbox uninstalled", False),
+                (kept, unreadable + listing, False),
+                (kept, listing, True),
+                (kept, "jailbox uninstalled", False),
+                (kept, '  "jailbox" in "/leaked"\n' + listing, False),
+            ):
+                fixture = Mock(root=Path(tmp))
+                fixture.run.return_value = CompletedProcess([], 0, output, "")
+                with self.subTest(cases=len(cases), output=output):
+                    if accepted:
+                        uninstall(fixture, cases, "n")
+                    else:
+                        with self.assertRaises(FixtureError):
+                            uninstall(fixture, cases, "n")
 
     def test_successful_cleanup_removes_private_directory_and_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:

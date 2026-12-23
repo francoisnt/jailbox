@@ -66,10 +66,15 @@ if grep -Eq '^    if:' <<< "$relay_job"; then exit 1; fi
 [[ $(grep -cE '^        if:' <<< "$relay_job") = 1 ]]
 grep -Fxq '        run: bash tests/ci/capture-step.sh relay setup-host bash tests/ci/setup-linux.sh' <<< "$relay_job"
 grep -Fxq '        run: bash tests/run relay' <<< "$relay_job"
+# Both shards must run; tests/e2e/relay.py rejects any other shard count.
+grep -Fxq '        shard: [1, 2]' <<< "$relay_job"
+# shellcheck disable=SC2016 # Literal GitHub Actions expression.
+grep -Fxq '          JAILBOX_RELAY_SHARD: ${{ matrix.shard }}/2' <<< "$relay_job"
 relay_upload=$(awk '/^      - name: Upload relay logs$/{found=1; next} found && /^      - /{exit} found' <<< "$relay_job")
 grep -Fxq '        if: always()' <<< "$relay_upload"
 grep -Fq '        uses: actions/upload-artifact@' <<< "$relay_upload"
-grep -Fxq '          name: relay-logs' <<< "$relay_upload"
+# shellcheck disable=SC2016 # Literal GitHub Actions expression.
+grep -Fxq '          name: relay-logs-${{ matrix.shard }}' <<< "$relay_upload"
 grep -Fxq '            testlog/*/relay/' <<< "$relay_upload"
 if grep -Fq 'matrix-scope' "$gates" "$pr_checks"; then exit 1; fi
 # shellcheck disable=SC2016 # Literal GitHub Actions expression.

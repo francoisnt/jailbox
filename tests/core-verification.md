@@ -154,7 +154,8 @@ Real Git providers, macOS desktop credential helpers and visual editor
 verification remain outside this gate. The manual record below is separate
 evidence, not a substitute for a passing CI gate. The first complete CI run,
 on 2026-12-04, took 26.5 minutes: 25 seconds of image preparation and 25.5
-minutes of cases. The relay job timeout of 45 minutes allows for slower runners.
+minutes of cases. CI now splits the cases into two jobs. Their 45-minute timeout
+allows for slower runners.
 
 ## Manual Git relay verification
 

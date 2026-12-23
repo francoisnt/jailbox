@@ -2,6 +2,7 @@
 """Run the independent relay image preparation or end-to-end fixture suite."""
 
 import argparse
+from functools import partial
 import os
 from pathlib import Path
 import signal
@@ -27,6 +28,7 @@ from relay_additional import (
     exercise_remotes,
     exercise_review,
     exercise_collision,
+    exercise_empty_uninstall,
     exercise_uninstall,
 )
 
@@ -89,7 +91,47 @@ def smoke(fixture):
     exercise_transports(fixture, project, repositories)
 
 
-def run_fixture(fixture, prepare_only):
+# Cases in run order, each with the CI shard that runs it. Every case creates its
+# own project and server data except uninstall, which needs the projects left by
+# UNINSTALL_CASES. Each shard ends by checking which review remotes remain
+# registered, so keep its cases together. Balance shards by the logged case times.
+SHARD_COUNT = 2
+UNINSTALL_CASES = (exercise_remotes, exercise_review)
+CASES = (
+    (1, "authenticated host and sandbox transports", smoke),
+    (1, "check remote and commit hooks in both modes", exercise_checks),
+    (1, "configured Git permission hooks", exercise_permissions_hooks),
+    (1, "conditional HTTPS credentials and hook ownership", exercise_project_config),
+    (1, "user-owned review remote collision", exercise_collision),
+    (1, "uninstall without registered review remotes", exercise_empty_uninstall),
+    (2, "retained runtime relay contract", exercise_retained),
+    (2, "relay transfer interruption", exercise_cancellation),
+    (2, "history rewriting and push opt-ins", exercise_push_rules),
+    (2, "remote refresh and retained clone", exercise_remotes),
+    (2, "host review, pruning and linked worktree", exercise_review),
+    (2, "uninstall decline and confirmation", exercise_uninstall),
+)
+
+
+def selected_cases(shard):
+    """Return the cases of one INDEX/COUNT shard, or every case without one."""
+    if not shard:
+        return CASES
+    if shard not in {f"{index}/{SHARD_COUNT}" for index in range(1, SHARD_COUNT + 1)}:
+        raise ValueError(f"JAILBOX_RELAY_SHARD must be INDEX/{SHARD_COUNT}, not {shard!r}")
+    return tuple(case for case in CASES if f"{case[0]}/{SHARD_COUNT}" == shard)
+
+
+def run_cases(fixture, cases):
+    results = {}
+    for _, name, exercise in cases:
+        arguments = [fixture]
+        if exercise is exercise_uninstall:
+            arguments.append(tuple(results[needed] for needed in UNINSTALL_CASES))
+        results[exercise] = fixture.case(name, partial(exercise, *arguments))
+
+
+def run_fixture(fixture, prepare_only, cases=CASES):
     status = 0
     try:
         fixture.setup()
@@ -100,31 +142,7 @@ def run_fixture(fixture, prepare_only):
             fixture.case("start SSH server and agent", fixture.setup_ssh)
             fixture.case("start HTTPS server and credential helper", fixture.setup_https)
             fixture.audit_auth = True
-            fixture.case("authenticated host and sandbox transports", lambda: smoke(fixture))
-            fixture.case("retained runtime relay contract", lambda: exercise_retained(fixture))
-            fixture.case(
-                "check remote and commit hooks in both modes", lambda: exercise_checks(fixture)
-            )
-            fixture.case(
-                "configured Git permission hooks", lambda: exercise_permissions_hooks(fixture)
-            )
-            fixture.case("relay transfer interruption", lambda: exercise_cancellation(fixture))
-            fixture.case(
-                "conditional HTTPS credentials and hook ownership",
-                lambda: exercise_project_config(fixture),
-            )
-            fixture.case("history rewriting and push opt-ins", lambda: exercise_push_rules(fixture))
-            remotes = fixture.case(
-                "remote refresh and retained clone", lambda: exercise_remotes(fixture)
-            )
-            review = fixture.case(
-                "host review, pruning and linked worktree", lambda: exercise_review(fixture)
-            )
-            fixture.case("user-owned review remote collision", lambda: exercise_collision(fixture))
-            fixture.case(
-                "uninstall decline and confirmation",
-                lambda: exercise_uninstall(fixture, (remotes, review)),
-            )
+            run_cases(fixture, cases)
         fixture.check_interruption()
     except Exception as error:
         status = error.status if isinstance(error, Interrupted) else 1
@@ -148,10 +166,14 @@ def main():
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
+    try:
+        cases = selected_cases(os.environ.get("JAILBOX_RELAY_SHARD", ""))
+    except ValueError as error:
+        parser.error(str(error))
     fixture = RelayFixture(args.log_dir, os.environ.copy())
     for sig in SIGNALS:
         signal.signal(sig, fixture.interrupted)
-    return run_fixture(fixture, args.prepare_only)
+    return run_fixture(fixture, args.prepare_only, cases)
 
 
 if __name__ == "__main__":

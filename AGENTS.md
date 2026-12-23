@@ -510,7 +510,7 @@ new test scripts cannot silently escape ShellCheck.
   runners are often unavailable. Keep its code and run it for releases.
   Merging into `master` adds no post-merge run. The matrix runs as eight CI
   shards, and a final coverage job proves from every shard's logs that they
-  ran the complete matrix. Auto-merge is limited to verified
+  ran the complete matrix. Relay runs as two shards. Auto-merge is limited to verified
   Dependabot patch/minor GitHub Actions updates after all six gates pass; major
   updates require manual review. Enforce the combined PR gates status and an
   up-to-date branch in GitHub branch protection or rulesets, without bypasses.

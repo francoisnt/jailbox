@@ -653,6 +653,57 @@ def exercise_collision(fixture):
     unchanged(case, host, server)
 
 
+def uninstall(fixture, cases, answer):
+    """Uninstall publicly; exactly the given cases' review remotes must be listed."""
+    result = fixture.run(
+        "bash",
+        ROOT / "src/install.sh",
+        "--uninstall",
+        cwd=ROOT,
+        input_text=answer + "\n",
+        audit=True,
+    )
+    output = result.stdout + result.stderr
+    # Uninstall continues past registrations it cannot inspect or remove. An empty
+    # list proves nothing then.
+    problems = [line for line in output.splitlines() if line.startswith(("Notice:", "Warning:"))]
+    require(not problems, f"uninstall could not handle every registration: {problems}")
+    expected = {f'  "jailbox" in "{case.project}"' for case in cases}
+    listed = {line for line in output.splitlines() if line.startswith('  "jailbox')}
+    require(
+        ("Remove them? [y/N]" in output) == bool(cases) and listed == expected,
+        "uninstall did not list exactly the expected review remotes",
+    )
+    require(
+        not (fixture.root / "bin/jailbox").exists()
+        and not (fixture.root / "install/jailbox").exists(),
+        "uninstall left installation",
+    )
+    return output
+
+
+@contextmanager
+def restored_installation(fixture):
+    """Public --clean still owns the fixture's remaining stopped resources."""
+    try:
+        yield
+    finally:
+        failed = sys.exc_info()[0] is not None
+        if not (fixture.root / "bin/jailbox").exists():
+            try:
+                fixture.install()
+            except Exception as error:
+                if not failed:
+                    raise
+                fixture.log(f"Could not restore the disposable installation for cleanup: {error}")
+
+
+def exercise_empty_uninstall(fixture):
+    """Every earlier case must have removed its own review registration."""
+    with restored_installation(fixture):
+        uninstall(fixture, (), "n")
+
+
 def exercise_uninstall(fixture, cases):
     before = [case.host_state() for case in cases]
     ordinary = [case.host_state(ignore_review=True) for case in cases]
@@ -664,38 +715,15 @@ def exercise_uninstall(fixture, cases):
             "uninstall fixture lacks review registration or tracking refs",
         )
 
-    def uninstall(answer):
-        result = fixture.run(
-            "bash",
-            ROOT / "src/install.sh",
-            "--uninstall",
-            cwd=ROOT,
-            input_text=answer + "\n",
-            audit=True,
-        )
-        output = result.stdout + result.stderr
-        expected = {f'  "jailbox" in "{case.project}"' for case in cases}
-        listed = {line for line in output.splitlines() if line.startswith('  "jailbox')}
+    with restored_installation(fixture):
         require(
-            "Remove them? [y/N]" in output and listed == expected,
-            "uninstall did not list the isolated registry",
-        )
-        require(
-            not (fixture.root / "bin/jailbox").exists()
-            and not (fixture.root / "install/jailbox").exists(),
-            "uninstall left installation",
-        )
-        return output
-
-    try:
-        require(
-            "Left the remotes in place" in uninstall("n"),
+            "Left the remotes in place" in uninstall(fixture, cases, "n"),
             "uninstall did not acknowledge declined removal",
         )
         for case, snapshot, refs in zip(cases, before, servers):
             unchanged(case, snapshot, refs)
         fixture.install()
-        uninstall("y")
+        uninstall(fixture, cases, "y")
         for case, snapshot, refs in zip(cases, ordinary, servers):
             require(
                 "jailbox" not in case.host("remote").stdout.splitlines()
@@ -704,13 +732,3 @@ def exercise_uninstall(fixture, cases):
             )
             same_host(snapshot, case.host_state(ignore_review=True))
             require(case.server_refs() == refs, "uninstall changed upstream refs")
-    finally:
-        # Public --clean still owns the fixture's remaining stopped resources.
-        failed = sys.exc_info()[0] is not None
-        if not (fixture.root / "bin/jailbox").exists():
-            try:
-                fixture.install()
-            except Exception as error:
-                if not failed:
-                    raise
-                fixture.log(f"Could not restore the disposable installation for cleanup: {error}")
