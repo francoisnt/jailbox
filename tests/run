@@ -198,9 +198,10 @@ check_generated_files() {
     bash "$JAILBOX_DIR/scripts/gen-public-api.sh" --check
 }
 
+GO_TEST_ARGS=(-mod=readonly -count=1 ./...)
 run_go_tests() (
     cd "$JAILBOX_DIR/src" || return 1
-    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -count=1 ./...
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test "${GO_TEST_ARGS[@]}"
 )
 
 cross_go_vet() (
@@ -221,6 +222,7 @@ compile_windows_shared() (
 
 run_gate() {
     local -a editor_stages
+    local pool_go_tests=false
 
     if [[ "$1" = dev ]]; then
         run_suite --no-failure-report "build-programs" bash "$JAILBOX_DIR/scripts/build-programs.sh" --check-platforms
@@ -245,7 +247,12 @@ run_gate() {
             run_suite "ruff" check_python
             ;;
         portable)
-            run_suite "go-test" run_go_tests
+            if [[ $(uname -s) == Darwin ]]; then
+                # shellcheck disable=SC2034 # Read by portable_suite_pool.
+                pool_go_tests=true
+            else
+                run_suite "go-test" run_go_tests
+            fi
             # One Linux CI job suffices for the native relay's minimum Git;
             # the Bash 4.4 job covers the shell with its ordinary Git.
             if [[ ${GITHUB_ACTIONS:-false} = true && $(uname -s) = Linux && ${BASH_VERSINFO[0]} -ge 5 ]]; then

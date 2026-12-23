@@ -57,6 +57,9 @@ portable_suite_pool() (
     local started=$SECONDS last_progress=-15 suite_gate=${GATE:-portable}
     shift 2
     catalog=$(portable_suite_catalog "$suite_gate" "$@") || return 1
+    if [[ ${pool_go_tests:-false} == true ]]; then
+        catalog=$'go-test\n'"$catalog"
+    fi
     total=0
     while IFS= read -r file; do
         [[ -z "$file" ]] || total=$((total + 1))
@@ -89,7 +92,11 @@ portable_suite_pool() (
             failed=$((failed + 1))
             test_log_result FAIL "$suite_gate/${suite%.sh}" "$elapsed"
             name=${suite##*/}
-            printf 'Rerun: tests/run dev %s\n' "${name%.sh}"
+            if [[ "$suite" == go-test ]]; then
+                printf 'Rerun: tests/run dev\n'
+            else
+                printf 'Rerun: tests/run dev %s\n' "${name%.sh}"
+            fi
         fi
         if ((result != 0)) || [[ ${GITHUB_ACTIONS:-false} = true ]]; then
             test_log_group "$suite_gate/${suite%.sh}" "$run/$suite.log" || return 1
@@ -109,7 +116,12 @@ portable_suite_pool() (
         local suite=$1
         [[ "$PROCESS_POOL_RESULT" = 0 ]] || return 1
         # Nested auto-sized tools must not each claim the host's whole budget.
-        JAILBOX_TEST_JOB_LIMIT=1 python3 "$SCRIPT_DIR/lib/run-suite.py" bash "$SCRIPT_DIR/$suite" \
+        local -a command=(bash "$SCRIPT_DIR/$suite")
+        if [[ "$suite" == go-test ]]; then
+            command=(env CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off GOMAXPROCS=1
+                go -C "$JAILBOX_DIR/src" test -p=1 "${GO_TEST_ARGS[@]}")
+        fi
+        JAILBOX_TEST_JOB_LIMIT=1 python3 "$SCRIPT_DIR/lib/run-suite.py" "${command[@]}" \
             > "$run/$suite.log" 2>&1 &
         PROCESS_POOL_LAUNCHED_PID=$!
     }

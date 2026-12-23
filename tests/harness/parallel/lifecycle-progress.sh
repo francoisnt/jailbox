@@ -48,6 +48,13 @@ exit "${FIXTURE_BUILD_STATUS:-0}"
 BUILD
 cat > "$tmp/bin/go" <<'GO'
 #!/bin/bash
+if [[ "$1" == -C ]]; then
+    [[ -d $2 && $2 == */src ]] || exit 1
+    [[ $GOMAXPROCS == 1 && $CGO_ENABLED == 0 && $GOTOOLCHAIN == local && $GOWORK == off ]] || exit 1
+    shift 2
+    printf 'pooled|%s\n' "$*" >> "$SUITE_TRACE"
+    exit "${FIXTURE_GO_TEST_STATUS:-0}"
+fi
 if [[ "$1" = vet ]]; then
     printf 'go|%s|%s\n' "$GOOS" "$*" >> "$SUITE_TRACE"
     exit "${FIXTURE_CROSS_VET_STATUS:-0}"
@@ -250,6 +257,16 @@ for host_os in Linux Darwin; do
     fi
 done
 pass 'minimum Git runs only in the current-Bash Linux CI job'
+[[ $(grep -c '^pooled|' "$SUITE_TRACE") == 1 ]] || fail 'missing or repeated macOS Go tests'
+grep -Fxq 'pooled|test -p=1 -mod=readonly -count=1 ./...' "$SUITE_TRACE"
+if grep -q '^go|test ' "$SUITE_TRACE"; then fail 'duplicate serial macOS Go tests'; fi
+: > "$SUITE_TRACE"
+if FIXTURE_HOST_OS=Darwin FIXTURE_GO_TEST_STATUS=42 PATH="$tmp/bin:$PATH" \
+    bash "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then
+    fail 'accepted pooled Go failure'
+fi
+grep -Eq 'FAIL +portable/go-test' "$tmp/output"
+if grep -Fq 'tests/portable/smoke' "$SUITE_TRACE"; then fail 'distribution ran after Go failure'; fi
 
 # Development selection uses real discovery/pool/supervision in this small tree.
 sed 's@tests/portable/smoke@tests/portable/syntax@g' "$tmp/tree/tests/portable/smoke.sh" > "$tmp/tree/tests/portable/syntax.sh"
