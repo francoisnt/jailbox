@@ -2,38 +2,85 @@
 
 ## Decision
 
-Keep the live checks. The [earlier study](test-efficiency.md) measured 257, 214 and 205 seconds for the whole running.up case. That 52-second range predates the Go resource implementation and includes setup and recovery. It cannot establish the cost of any individual check today. No saving or equivalent replacement has been demonstrated.
+Keep all 13 live health cases. Inspection detected every deliberate configuration fault, but only a running machine showed that jailbox still reported it as running, refused attachment without changing it, gave recovery advice and preserved the home through repair. The Go resource tests already check argument construction and failed creation. We removed the temporary runtime comparison after measuring it. Repeating it would test Podman's reporting without replacing a jailbox check.
 
-The Go resource tests already check the exact launch arguments and simulate failed creation. Runtime can show how Podman interprets those arguments. The matrix also asks whether jailbox reports a damaged machine as running, refuses attachment without changing it, gives recovery advice and preserves the home through stop and relaunch. Removing a launch would lose that evidence even if inspection were free.
+Keep the matrix phase timings for 11.2.3. After the lifecycle port, compare the same variants and verify refusal, recovery and successful attachment again. A single pair of runs on different processors cannot establish savings or normal run-to-run variation.
 
-## Go resource baseline
+## Normal CI runs
 
-[Run 51416700404](https://github.com/francoisnt/jailbox/actions/runs/51416700404), attempt 1 on dev at `3bb0ee2`, passed all six gates and the full matrix coverage check. Jobs consumed 6,323 runner-seconds, including 3,488 across the eight matrix shards. The overlapping work inside those shards totaled 5,583 worker-seconds. The runtime job took 365 seconds, including 92 seconds summed across Debian headless phases. Shard 4 took 457 seconds, including 259 for `running.up`. The baseline has no per-variant breakdown.
+Both dev pushes passed all six gates and full matrix coverage on attempt 1 on 2026-12-23. A is [51416700404](https://github.com/francoisnt/jailbox/actions/runs/51416700404) at `3bb0ee2`. B is [51433551394](https://github.com/francoisnt/jailbox/actions/runs/51433551394) at `b5dd128`. Times below are seconds in A / B order.
 
-The run took 541 seconds. The longest chain used 5 seconds for Go selection, 511 for shard 7, 9 for matrix coverage and 4 for the final check, plus 12 seconds of start delays. Shard 7 finished at 522 seconds and current-Bash portable at 530. Speeding up shard 4 alone would have left the finish time unchanged.
+| Measure | A | B |
+|---|---:|---:|
+| All successful jobs, summed runner time | 6,323 | 6,599 |
+| Eight matrix shard jobs, summed runner time | 3,488 | 3,577 |
+| Lifecycle work summed across workers | 5,583 | 5,854 |
+| Runtime wrapper and headless stages summed across workers | 469 | 622 |
+| Longest dependent chain of jobs | 529 | 533 |
+| Start delays on that chain | 12 | 12 |
+| Run creation through final check | 541 | 545 |
 
-The runner used Ubuntu 24.04.5, four CPUs and Podman 4.9.3. This single sample gives no estimate of variation. Runner load, matching resource limits and equivalent build caches remain unconfirmed. Check wrapper cache hits after cleanup before comparing launch times.
+Worker intervals overlap inside jobs. The longest chain ran through Go selection (5 / 5), shard 7 in A and shard 2 in B (511 / 514), matrix coverage (9 / 12) and the final check (4 / 2). Each start added three seconds including scheduling overhead. Current-Bash portable finished at 530 seconds in A, after shard 7 at 522 but before coverage finished. Shard 4 determined neither run's finish time.
 
-Runtime artifact 17697234757 and matrix artifacts in shard order 17697284382, 17699626021, 17699780505, 17699850477, 17699416030, 17698229311, 17698252725 and 17699800233 supply the stage and worker records.
+### Matrix
 
-## Matched comparisons
+All 78 jobs and 497 cases matched by name and shard. Job time includes host setup and uploads. Lifecycle elapsed includes fixture setup and cleanup. Worker time sums the lifecycle `timings` records across two workers per shard. Processor names abbreviate AMD EPYC and Intel Xeon models.
 
-The Debian headless stage records `podman-comparison|case|phase|seconds` in its stage log. Use the stage log once, excluding copies in the gate log. The healthy control measures setup, production launch through readiness, running inspection, creation without startup, inspection, removal, cleanup verification, reuse and stop. Each damaged copy measures creation, inspection and removal. Include the surrounding stage phase for overhead and the cost of generating the original arguments. The control shares the prepared image, project, network and home with the copies. Only the live machine runs processes. Each copy has a separate name and receipt from the live machine. The stage records the probe name before creation and removes each successful creation by ID even on inspection failure.
+| Shard | Jobs / cases | Processor A / B | Job | Lifecycle elapsed | Worker sum | Artifact A / B |
+|---|---|---|---:|---:|---:|---|
+| 1 | 10 / 64 | 9V45 / 9V45 | 423 / 439 | 358 / 378 | 704 / 744 | 17697284382 / 17706075925 |
+| 2 | 10 / 50 | 8573C / 7763 | 506 / 514 | 385 / 438 | 760 / 861 | 17699626021 / 17706425718 |
+| 3 | 9 / 75 | 6975P-C / 8573C | 413 / 495 | 328 / 423 | 636 / 831 | 17699780505 / 17705457069 |
+| 4 | 10 / 55 | 8370C / 9V74 | 457 / 465 | 384 / 385 | 749 / 751 | 17699850477 / 17703464956 |
+| 5 | 10 / 64 | 6975P-C / 9V45 | 342 / 375 | 261 / 314 | 508 / 609 | 17699416030 / 17704059783 |
+| 6 | 10 / 53 | 7763 / 7763 | 462 / 473 | 386 / 390 | 759 / 763 | 17698229311 / 17705234448 |
+| 7 | 10 / 64 | 9V74 / 9V74 | 511 / 484 | 436 / 413 | 860 / 811 | 17698252725 / 17703899281 |
+| 8 | 9 / 72 | 9V45 / 6975P-C | 374 / 332 | 310 / 247 | 607 / 484 | 17699800233 / 17706196029 |
 
-| Deliberate change | Independent observation on the copy |
-|---|---|
-| Writable root, partial capability drop, omitted privilege restriction | Root filesystem flag, bounding or effective capabilities, security options |
-| Writable protected mount, read-only writable lane | Mount destination and write flag |
-| Extra engine socket path or writable mount below protection | Unexpected destination in the mount list |
-| Missing masks | Recorded security option for both paths, which proves only requested masks |
-| Overlay inside the hidden directory or over the hidden file | Unexpected destination even when a live mask might obscure it |
+Even the three processor matches varied from 49 fewer to 40 more worker-seconds. On shard 4, `row.running` took 286 / 288 and `running.up` took 259 / 261. A lacks phase records. The [earlier study](test-efficiency.md) measured 257, 214 and 205 seconds before the Go resource migration, a different workload.
 
-The comparison uses one combined policy and changes one setting per copy. Matrix keeps its original independent fixtures, including a protected file where the combined policy uses a protected directory. Compare healthy creation and launch on the same fixture. Do not subtract the time of a static copy from a full matrix case as a projected saving. None of these settings requires a running process to inspect its configuration. Initialization would still leave effective restrictions, SSH and proxy behavior untested.
+### Runtime
 
-For each matrix worker’s `running.up/health-times`, subtract adjacent timestamps within the same variant. The columns are variant, phase starting and time in seconds. Bash 4.4 rounds to whole seconds. Setup includes resetting the previous fixture, launch and home seeding. Damage includes argument replay or service interruption. Observation includes snapshots, inventory and all three attachment paths. Recovery includes stop, launch and the home marker. Verification repeats the observations after repair. The allowed upstream case ends after observation. Match the same variant before and after the lifecycle port in 11.2.3.
+Artifacts 17697234757 / 17703899235 recorded AMD 7763 / 9V74. The job took 365 / 463 and its gate step took 332 / 422. Program builds took 21 / 17, checkout builds 42 / 56, wrapper tests 109 / 163 and headless tests 160 / 186. Each pool used two workers.
 
-## Evidence to record from normal CI
+| Stage | Wrapper A / B | Headless A / B |
+|---|---:|---:|
+| Debian | 52 / 63 | 92 / 116 |
+| Alpine | 31 / 44 | 49 / 51 |
+| Fedora | 63 / 105 | 53 / 70 |
+| UID owned by another user | 49 / 93 | — |
+| User conflict | 14 / 13 | — |
+| Egress | — | 66 / 67 |
 
-Record run IDs, revisions, attempts, artifact IDs, runner and tool versions, image inputs, workers, limits and cache conditions. Compare matching runtime stages and matrix jobs and shards, including the whole running.up interval where older logs lack phase records. Report repeats and ranges, total worker time, slowest dependent job chain and queue delays separately. Keep the full matrix coverage result with each run.
+Debian headless phases were fixture 6 / 5, initial launch 23 / 26, attachment 15 / 13, network 0 / 0, convergence 6 / 5, stop 1 / 2, frontend relaunch 28 / 34, home lifecycle 13 / 23 and cleanup 0 / 1. The extra comparison took 7 seconds in B. The other phases alone totaled 92 / 109.
 
-The comparison is temporary. When recording the results, remove the Debian runtime phase, `tests/lib/podman_comparison.py`, `tests/lib/check-podman-comparison.py` and the harness call. Keep `health_variants.py` and the matrix timings for 11.2.3. Adopt a cheaper check only if it catches the same failures and the net saving exceeds observed variation.
+Runtime and matrix recorded Ubuntu 24.04.5, four CPUs and Podman 4.9.3. Image digest prefixes matched for Debian 13 (`44d3090379a2`, also used in matrix), Alpine 3.25 (`4982316723c1`) and Fedora 45 (`278bbb8021a5`). The comparison wrapper build after cleanup logged 14 cache hits after the base step. Overall cache state, concurrent load, effective CPU and memory limits and complete toolchain equivalence are unknown.
+
+## Configuration and lifecycle measurements in B
+
+The Debian stage launched one healthy machine through readiness and reused its production arguments for unstarted copies. It replaced the name and container ID file, omitted detached mode and shared the prepared image, project, network and home. Setup took under 0.001 seconds, launch 2.533 and running inspection 0.046. The healthy copy took 0.057 to create, 0.035 to inspect and 0.055 to remove. Final absence verification took 0.034, reuse with unchanged live identity 1.344 and stop 0.708. The surrounding stage includes overhead and records final project cleanup separately.
+
+Each altered copy showed exactly the intended defect. Independent expectations checked root writes, capabilities, privilege escalation, both mount modes, unexpected mount destinations and the recorded mask option. Podman needed no initialization to report these. The mask option shows intent only. Real sessions still verify hidden contents. The probe name was recorded before creation and each copy removed by ID. Portable simulations covered failed creation, inspection, mismatched names, failed assertions and removal errors. Real CI exercised successful cleanup.
+
+The first three timing columns come from the Debian stage log, counted once. The remaining columns come from adjacent timestamps within each variant in shard 4's `running.up/health-times`. All times are seconds, rounded independently. The runtime copies used one combined policy. Matrix launched independent fixtures, including a protected file where runtime used a protected directory.
+
+| Variant | Create | Inspect | Remove | Setup | Damage | Observe | Recover | Verify |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| rootfs | .163 | .042 | .057 | 3.301 | .435 | 2.865 | 3.503 | 3.560 |
+| capabilities | .054 | .042 | .045 | 4.069 | .485 | 3.144 | 3.758 | 3.620 |
+| privileges | .051 | .042 | .048 | 3.462 | .507 | 2.754 | 3.558 | 3.545 |
+| protected-mount | .048 | .040 | .043 | 3.279 | .805 | 2.795 | 3.146 | 3.408 |
+| socket-mount | .106 | .040 | .077 | 3.489 | .448 | 2.843 | 3.097 | 3.524 |
+| writable-mount | .056 | .046 | .044 | 3.380 | .446 | 2.788 | 3.194 | 3.499 |
+| undeclared-overlay | .054 | .222 | .048 | 3.522 | .487 | 2.882 | 3.246 | 3.514 |
+| missing-mask | .050 | .039 | .065 | 3.423 | .534 | 2.769 | 3.265 | 3.533 |
+| mask-overlay | .064 | .058 | .086 | 3.359 | .434 | 2.828 | 3.226 | 3.431 |
+| mask-socket | .155 | .041 | .047 | 3.407 | .487 | 2.811 | 3.127 | 3.623 |
+| Ten configuration faults | .801 | .613 | .559 | 34.691 | 5.067 | 28.479 | 33.121 | 35.256 |
+| SSH | — | — | — | 3.110 | .052 | 11.903 | 13.357 | 3.388 |
+| Proxy | — | — | — | 4.059 | .045 | 33.876 | 14.055 | 4.876 |
+| Allowed upstream | — | — | — | 4.331 | .000 | 4.561 | — | — |
+
+Setup resets the previous fixture, launches and seeds the home. Damage includes removal and replay or service interruption. Observation includes snapshots, inventory, connection information, exec and shell. Recovery includes stop, relaunch and the retained home marker. Verification repeats the observations. The upstream case permits attachment and needs no repair. Final worker cleanup falls outside these intervals.
+
+The ten altered copies took 1.973 seconds combined (0.131–0.323 each). The ten live cases took 136.614 seconds (13.279–15.076 each), and all 13 variants took 234.228 of the 261 seconds in `running.up`. Those totals cover different work. The copies never asked jailbox to attach or recover, so their timings cannot establish a saving.

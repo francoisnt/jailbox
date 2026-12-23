@@ -76,26 +76,19 @@ proof for equivalent contracts. The cases themselves are not removed.
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
 | The Git relay reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.lifecycle` |
 
-## Temporary Podman configuration comparison
+## Running machine health
 
-After recording the measurements, remove the runtime comparison phase,
-`tests/lib/podman_comparison.py`, `tests/lib/check-podman-comparison.py` and
-its invocation in `attachment-health-fixtures`. Keep the shared fault helper
-and matrix timings for the lifecycle migration.
+The matrix replays the [actual launch arguments](lib/health_variants.py)
+with one fault at a time. Ten cases cover hardening, mount permissions,
+unexpected overlays and masks. Two more interrupt SSH or the proxy.
+Each damaged machine must still report running, refuse attachment, give
+recovery advice and pass attachment after stop and relaunch with its home
+marker intact. The upstream case must allow attachment.
 
-The Debian headless stage compares a successful launch and reuse with
-unstarted copies of the same container. The [comparison](lib/podman_comparison.py)
-checks the healthy copy and ten [changes shared with the matrix](lib/health_variants.py).
-It checks root writes, capabilities, privilege escalation, both mount modes,
-unexpected mounts at socket, protected and masked paths, and the mask option.
-Only a running session can show that the masks hide the files.
-The `attachment-health-fixtures` suite exercises both the replay and the
-comparison's failure and cleanup paths without Podman.
-
-All thirteen `running.up` health cases still run. Each refusal requires
-stop and relaunch, the retained home marker and successful attachment.
-The upstream case must still allow attachment. See the
-[measurement notes](../plans/research/podman-comparison.md) for timing boundaries.
+The portable `attachment-health-fixtures` suite checks the changes and phase
+records. The matrix writes `running.up/health-times` for all 13 cases.
+See the [measurements](../plans/research/podman-comparison.md) for the phase
+boundaries and why inspection alone cannot replace these live checks.
 
 ## Observation workloads
 

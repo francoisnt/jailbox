@@ -6,7 +6,7 @@ import sys
 REMOTE = "/home/jailbox/project"
 
 
-def damaged(args, variant, project, socket_source, protected="attachment-policy"):
+def damaged(args, variant, project, socket_source):
     args = list(args)
     if variant in ("socket-mount", "mask-socket"):
         socket_source.write_text("fixture")
@@ -30,7 +30,7 @@ def damaged(args, variant, project, socket_source, protected="attachment-policy"
         new = "mask=/proc/kcore"
     elif variant in ("protected-mount", "writable-mount"):
         path, before, after = (
-            (protected, "ro", "rw")
+            ("attachment-policy", "ro", "rw")
             if variant == "protected-mount"
             else ("writable-lane", "rw", "ro")
         )

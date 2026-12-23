@@ -45,6 +45,17 @@ matrix_observe() {
 }
 expect_success() { printf '%s\n' "$1" >> "$tmp/recoveries"; }
 assert_marker() { [[ "$1" = keep ]] || fail 'health recovery lost persistent home'; }
+# Missing and ambiguous targets must fail before a replay can be used.
+for copies in 0 2; do
+    options=()
+    if [[ "$copies" = 2 ]]; then options=(--read-only --read-only); fi
+    if python3 "$ROOT/tests/lib/health_variants.py" rootfs "$PROJECT" "$FIXTURE/socket-source" \
+        "${options[@]}" fixture-image > "$tmp/args" 2> "$tmp/error"; then
+        fail "accepted $copies rootfs targets"
+    fi
+    grep -Fq 'rootfs needs one matching production option' "$tmp/error"
+    [[ ! -s "$tmp/args" ]] || fail 'failed change emitted replay arguments'
+done
 for remove_receipt in false true; do
     rm -f "$tmp/constructed" "$tmp/observed" "$tmp/recoveries" "$tmp/replays" "$tmp/signals"
     : > "$LOG/$CASE_KEY/health-times"
@@ -78,5 +89,3 @@ for remove_receipt in false true; do
     grep -Fxq 'health-upstream:allow' "$tmp/observed"
 done
 printf 'PASS: all thirteen health variants alter their target and execute their assertions\n'
-
-python3 "$ROOT/tests/lib/check-podman-comparison.py" < "$tmp/constructed"
