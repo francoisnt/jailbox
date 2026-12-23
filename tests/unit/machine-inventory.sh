@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 mkdir -p "$tmp/project" "$tmp/home" "$tmp/bin" "$tmp/source"
-cp "$ROOT/src/jailbox" "$tmp/source/jailbox"
+cp "$ROOT/src/jailcore" "$tmp/source/jailbox"
 cp -R "$ROOT/src/host" "$tmp/source/host"
 cp "$ROOT/src/public-api.sh" "$tmp/source/public-api.sh"
 for tool in bash dirname basename tr cut sed cat; do

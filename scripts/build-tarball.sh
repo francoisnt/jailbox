@@ -41,7 +41,7 @@ version="${1:-}"
 release_name="$APP_NAME-$version"
 platforms=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
 
-for script in "$ROOT_DIR/src/install.sh" "$ROOT_DIR/src/jailbox" "$ROOT_DIR/src/public-api.sh"; do
+for script in "$ROOT_DIR/src/install.sh" "$ROOT_DIR/src/jailcore" "$ROOT_DIR/src/public-api.sh"; do
     bash -n "$script" || die "invalid shell syntax: $script"
 done
 while IFS= read -r script; do
@@ -69,7 +69,9 @@ done
 printf '%s\n' "${version#v}" > "$stage_dir/VERSION"
 sed "s/^RELEASE_VERSION=\"\"$/RELEASE_VERSION=\"$version\"/" \
     "$ROOT_DIR/src/install.sh" > "$stage_dir/install.sh"
-chmod 755 "$stage_dir/jailbox" "$stage_dir/install.sh" "$stage_dir"/container/*.sh
+rm "$stage_dir/jailbox"
+ln -s libexec/jailbox "$stage_dir/jailbox"
+chmod 755 "$stage_dir/jailcore" "$stage_dir/install.sh" "$stage_dir"/container/*.sh
 cp "$stage_dir/install.sh" "$stage/install.sh"
 
 # Build every program once, then give each archive its own core program.
@@ -79,7 +81,7 @@ assets=()
 for platform in "${platforms[@]}"; do
     rm -rf -- "$stage_dir/libexec"
     mkdir -p "$stage_dir/libexec/linux-amd64" "$stage_dir/libexec/linux-arm64"
-    cp -p -- "$programs/core/$platform/"{jailbox-core,jailbox-review} "$stage_dir/libexec/"
+    cp -p -- "$programs/core/$platform/"{jailbox-core,jailbox} "$stage_dir/libexec/"
     for arch in amd64 arm64; do
         cp -p -- "$programs/linux-$arch/jailbox-container" "$stage_dir/libexec/linux-$arch/jailbox-container"
     done

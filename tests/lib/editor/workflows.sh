@@ -56,14 +56,15 @@ editor_stage_machine_policy() {
 verify_editor_settings() (
     local project=$1 stage=$2 proxy profile hash offset
     editor_stage_machine_policy "$stage" || return 1
-    proxy=$(shell_connection_proxy "$project" "$JAILBOX_DIR/src/jailbox" "$LOG_DIR/$stage.editor-connection") || return 1
+    proxy=$(shell_connection_proxy "$project" "$JAILBOX_DIR/src/jailcore" "$LOG_DIR/$stage.editor-connection") || return 1
     profile=$(jailbox_editor_user_data "$project") || return 1
-    python3 "$JAILBOX_DIR/tests/lib/editor/check-settings.py" "$profile/User/settings.json" "$(jailbox_ssh_config "$project")" "$proxy" || return 1
-    python3 "$JAILBOX_DIR/tests/lib/editor/check-settings.py" "$project/.jailbox-editor-settings.json" "$(jailbox_ssh_config "$project")" "$proxy" || return 1
+    python3 "$JAILBOX_DIR/tests/lib/editor/check-settings.py" "$profile/User/settings.json" "$(jailbox_ssh_config "$project")" || return 1
+    python3 "$JAILBOX_DIR/tests/lib/editor/check-settings.py" "$project/.jailbox-editor-settings.json" "$(jailbox_ssh_config "$project")" || return 1
     if [[ $stage == egress ]]; then
+        grep -Fxq 'allowed_https=yes' "$project/$EXT_TASK_RESULT" || return 1
         hash=$(jailbox_project_hash_for_path "$project") || return 1
         offset=$(jailbox_project_hash_port_offset "$hash") || return 1
-        [[ $proxy != "http://10.240.$((1 + offset % 200)).2:8888" ]] || return 1
+        [[ -n $proxy && $proxy != "http://10.240.$((1 + offset % 200)).2:8888" ]] || return 1
     fi
 )
 
@@ -103,8 +104,13 @@ editor_policy_fixture() {
 verify_editor_workflows() {
     local project=$1 stage=$2 ctr=$3 selected other hosts image
     image=$(stage_test_image "$stage") || return 1
+    local settings
+    settings="$(jailbox_editor_user_data "$project")/User/settings.json" || return 1
+    printf '\n// developer comment\n' >> "$settings" || return 1
     editor_reopen "$project" "$stage" "$ctr" reopen || return 1
     editor_reopen "$project" "$stage" "$ctr" resume || return 1
+    grep -Fxq '// developer comment' "$settings" || return 1
+    python3 "$JAILBOX_DIR/tests/lib/editor/check-settings.py" "$project/.jailbox-editor-settings.json" "$(jailbox_ssh_config "$project")" || return 1
     [[ $stage == egress ]] || return 0
     cleanup_editor_workspace "$project" "$ctr" || return 1
     selected=$(editor_name) || return 1
@@ -140,6 +146,7 @@ verify_editor_workflows() {
     # selected.conf still selects the real pinned editor. It must attach and
     # run its task on the sandbox just used by the other/headless workflows.
     editor_reopen "$project" "$stage" "$ctr" switch --config selected.conf || return 1
+    grep -Fxq '// developer comment' "$settings" || return 1
     pass 'prelisted bootstrap hosts and anchors permit editor/headless/config switches'
 }
 
@@ -195,7 +202,7 @@ verify_editor_git_relay() (
     wait_for_editor_git_result "$clone" "$run_id" hold "$log/hold" || return 1
     if git --git-dir="$log/origin.git" rev-parse -q --verify refs/heads/editor-held >/dev/null; then return 1; fi
     cleanup_editor_workspace "$project" "$ctr" || return 1
-    "$JAILBOX_DIR/src/jailbox" --clean || return 1
+    "$JAILBOX_DIR/src/jailcore" --clean || return 1
 )
 
 wait_for_editor_git_result() {

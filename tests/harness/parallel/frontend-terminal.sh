@@ -9,6 +9,7 @@ cp "$ROOT/tests/lib/sandbox/shell-profile.sh" "$fixture/tree/tests/lib/sandbox/"
 cp "$ROOT/tests/fixtures/shell/login-profile.sh" "$fixture/tree/tests/fixtures/shell/"
 cp "$ROOT/tests/fixtures/shell/runtime-tools.sh" "$fixture/tree/src/jailbox"
 chmod 755 "$fixture/tree/src/jailbox"
+ln -s jailbox "$fixture/tree/src/jailcore"
 for tool in python3 podman; do ln -s "$fixture/tree/src/jailbox" "$fixture/bin/$tool"; done
 export TERMINAL_TEST_TRACE="$fixture/trace"
 for scope in full frontend; do

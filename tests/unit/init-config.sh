@@ -5,10 +5,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/project"
 # A minimal PATH proves initialization has no engine or SSH prerequisite.
-for tool in bash dirname readlink realpath mktemp ln rm cat; do
+for tool in bash dirname readlink; do
     ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
 done
-(cd "$tmp/project" && PATH="$tmp/bin" "$ROOT/src/jailbox" init)
+ln -s "$ROOT/src/jailbox" "$tmp/checkout"
+ln -s ../checkout "$tmp/bin/jailbox"
+(cd "$tmp/project" && PATH="$tmp/bin" && jailbox --help >/dev/null && jailbox init)
 grep -Fxq READONLY_PATHS= "$tmp/project/jailbox.conf"
 cp "$tmp/project/jailbox.conf" "$tmp/original"
 if (cd "$tmp/project" && "$ROOT/src/jailbox" init); then exit 1; fi

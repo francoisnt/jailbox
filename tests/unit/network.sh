@@ -236,7 +236,7 @@ test_proxy_policy_equivalence() (
     NETWORK_STATE[filter_file]=$fixture/filter
     NETWORK_STATE[proxy_conf_file]=$fixture/conf
     die() { printf '%s\n' "$*" >&2; exit 1; }
-    sandbox_stop_guidance() { printf "Run 'jailbox stop' and then 'jailbox up'.\n"; }
+    sandbox_stop_guidance() { printf "Run 'jailbox stop' and then 'jailcore up'.\n"; }
     RESOURCE_DETAIL[network:test-net-internal]=10.240.57.0/24
     compatibility_result() {
         [[ "$*" = "container-policy test-proxy    proxy ${NETWORK_STATE[filter_file]} ${NETWORK_STATE[proxy_conf_file]}" ]] || return 125
@@ -269,7 +269,7 @@ test_proxy_policy_equivalence() (
         EGRESS_ALLOW+=(changed.example.com)
         if (validate_proxy_configuration) > "$fixture/error" 2>&1; then exit 1; fi
         grep -Fq 'proxy configuration differs from requested policy' "$fixture/error"
-        grep -Fq "'jailbox stop' and then 'jailbox up'" "$fixture/error"
+        grep -Fq "'jailbox stop' and then 'jailcore up'" "$fixture/error"
         cmp "$fixture/original" "${NETWORK_STATE[filter_file]}"
     done
 

@@ -44,6 +44,17 @@ public_api_values() {
 cli_api_values() {
     local ref="$1" split_values categorized
 
+    local frontend
+    frontend=$(public_api_values "$ref" CLI_FRONTEND_COMMANDS) || return 1
+    if [[ -n "$frontend" ]]; then
+        {
+            printf '%s\n' "$frontend"
+            public_api_values "$ref" CLI_FLAGS_WITH_VALUES || return 1
+            public_api_values "$ref" CLI_LIFECYCLE_COMMANDS | sed 's/^/jailcore /' || return 1
+            public_api_values "$ref" CLI_OTHER_COMMANDS | sed 's/^/jailcore /' || return 1
+        } | sort -u
+        return
+    fi
     categorized="$({
         public_api_values "$ref" "CLI_LIFECYCLE_COMMANDS" || return 1
         public_api_values "$ref" "CLI_OTHER_COMMANDS" || return 1

@@ -4,18 +4,19 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/tool/host" "$tmp/project"
-cp "$ROOT/src/jailbox" "$tmp/tool/jailbox"
+mkdir -p "$tmp/tool/libexec" "$tmp/tool/host" "$tmp/project"
+cp "$ROOT/src/libexec/jailbox" "$tmp/tool/libexec/jailbox"
 cp "$ROOT/src/public-api.sh" "$tmp/tool/"
 cp "$ROOT/src/host/"{api-support,cli,prerequisites}.sh "$tmp/tool/host/"
 mkdir "$tmp/tool/host/core"
 mkdir -p "$tmp/tool/host/core/commands"
 cp "$ROOT/src/host/core/commands/config-schema.sh" "$tmp/tool/host/core/commands/"
 cp -R "$ROOT/src/host/frontend" "$tmp/tool/host/"
-cli() { (cd "$tmp/project" && "$tmp/tool/jailbox" "$@"); }
+cli() { (cd "$tmp/project" && "$tmp/tool/libexec/jailbox" "$@"); }
 cli --help > "$tmp/help"
 grep -q -- --no-editor "$tmp/help"
-cli config-schema > "$tmp/schema"
+cp "$ROOT/src/jailcore" "$tmp/tool/"
+"$tmp/tool/jailcore" config-schema > "$tmp/schema"
 if grep -q EDITOR "$tmp/schema"; then exit 1; fi
 cli init
 [[ -f "$tmp/project/jailbox.conf" ]]
@@ -43,8 +44,8 @@ source "$ROOT/src/public-api.sh"
 # shellcheck source=src/host/api-support.sh
 source "$ROOT/src/host/api-support.sh"
 initialize_public_api_lookups
-for command in "${CLI_FLAGS_WITHOUT_VALUES[@]}"; do
-    case "$command" in --no-editor|validate) continue ;; esac
+for command in "${CLI_FRONTEND_COMMANDS[@]}"; do
+    case "$command" in --no-editor|validate|exec|shell) continue ;; esac
     status=0
     cli --config selected.conf "$command" > "$tmp/out" 2> "$tmp/error" || status=$?
     [[ "$status" = 2 ]]

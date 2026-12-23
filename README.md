@@ -30,7 +30,7 @@ No particular agent provider or hosted workspace is required.
   credentials available inside the sandbox. You can
   [restrict outbound access](#choose-what-the-sandbox-can-access).
 
-Building a script or orchestrator? The same executable provides an
+Building a script or orchestrator? Use the bundled `jailcore`
 [automation interface](docs/automation.md) to launch, inspect, connect to, and
 clean up sandboxes without an editor.
 
@@ -45,7 +45,7 @@ clean up sandboxes without an editor.
 You need Linux or macOS on amd64 or arm64, Podman (rootless preferred), Bash
 4.4+, OpenSSH client tools, GNU coreutils or compatible utilities, and a
 SHA-256 utility. Git projects also need host Git 2.34 or newer by default. For
-the editor workflow, install VS Code or VSCodium and its Remote SSH extension.
+the optional editor workflow, install VS Code or VSCodium and its Remote SSH extension.
 Your project needs a compatible development image or Containerfile/Dockerfile.
 See [full requirements and setup](docs/development.md#requirements).
 
@@ -64,7 +64,7 @@ its SHA-256 checksum. The archive includes the programs jailbox needs at
 runtime. To install a specific release, download its `install.sh` from
 `releases/download/vX.Y.Z` using the desired tag.
 
-The `jailbox` command goes in `~/.local/bin`. If that folder is not on your
+The `jailbox` and `jailcore` commands go in `~/.local/bin`. If that folder is not on your
 `PATH`, the installer prints the line to add for your shell. Git also needs
 it there for `git fetch jailbox`. To use a folder already on your `PATH`,
 set `JAILBOX_BIN_DIR`, for example `curl … | JAILBOX_BIN_DIR="$HOME/bin" bash`.
@@ -90,17 +90,28 @@ intended files on a branch first.
 **Review project settings before launch.** `SETUP_INPUT_SCRIPT`
 and `GIT_RELAY_PROJECT_CONFIG=true` can run programs
 on your host. `GIT_RELAY=direct` allows pushes with your credentials.
+With `GIT_RELAY=off`, sandbox edits affect the original Git checkout immediately and Git metadata can be writable.
 Both editor and headless launches ask before granting these permissions.
 Check the [scope and duration of approval](docs/development.md#host-permissions).
+
+Choose either workflow. Both start the sandbox and reuse a compatible, healthy session.
+
+**Editor** — Open the project through Remote SSH and run tools in the integrated terminal.
 
 ```bash
 jailbox
 ```
 
-jailbox builds or selects your development image, starts the container, and
-opens the project through Remote SSH. Use the editor's integrated terminal to
-run your tools inside the container. Subsequent launches reuse a compatible,
-healthy sandbox.
+**Terminal** — Work without an editor. Open a shell or run a single command from the host.
+
+```bash
+jailbox --no-editor
+jailbox shell
+# Or, from the host
+jailbox exec -- pwd
+```
+
+With either workflow, commit your changes in the sandbox clone and run `jailbox review` from the host checkout.
 
 Prefer a prebuilt image? Set `DEV_IMAGE=node:22-bookworm` in `jailbox.conf` for a Node.js
 development image, or select another [compatible image](docs/development.md#project-image-requirements).
@@ -121,7 +132,7 @@ launch when needed, and read the [security limits](#security-limits).
 
 ### 4. Review changes from the sandbox
 
-With the default Git settings, create a branch in the editor's terminal (for
+With the default Git settings, create a branch in the sandbox terminal (for
 example, `git switch -c agent-work`), make changes or let your agent work, and
 commit them normally. The host working tree stays unchanged.
 
@@ -188,6 +199,8 @@ Run commands from the project's directory:
 ```bash
 jailbox                 # Launch or reuse the sandbox and open the editor
 jailbox --no-editor     # Launch from jailbox.conf without opening an editor
+jailbox shell           # Open a terminal in the running sandbox
+jailbox exec -- pwd     # Run one command inside the sandbox
 jailbox status          # Show resource inventory: running, stopped, or absent
 jailbox stop            # Remove containers and networks; retain a persistent home
 ```
@@ -209,6 +222,8 @@ work. The home directory persists by default unless you select a
 `HOME_SETUP_SCRIPT`.
 `EPHEMERAL_HOME=true` makes the home
 created for that container generation disposable on stop.
+
+Both `jailbox reset` and `jailbox --clean` ask for confirmation and clear this project's remembered host permissions after success.
 
 For a fresh home, **save needed home files first**, then run `jailbox reset`.
 It stops the sandbox and permanently deletes the home while preserving the

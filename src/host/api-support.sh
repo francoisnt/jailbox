@@ -26,7 +26,7 @@ initialize_public_api_lookups() {
     for key in "${FRONTEND_SCALAR_KEYS[@]}"; do
         FRONTEND_SCALAR_KEY_SET["$key"]=1
     done
-    for key in "${CLI_FLAGS_WITH_VALUES[@]}" "${CLI_FLAGS_WITHOUT_VALUES[@]}"; do
+    for key in "${CLI_FLAGS_WITHOUT_VALUES[@]}"; do
         CLI_FLAG_SET["$key"]=1
     done
     for entry in "${CLI_HELP[@]}"; do
@@ -94,7 +94,17 @@ validate_public_api_declaration() {
     done
     # shellcheck disable=SC2034 # Consumed through a nameref.
     local -a all_cli=("${CLI_FLAGS_WITH_VALUES[@]}" "${CLI_FLAGS_WITHOUT_VALUES[@]}")
-    public_api_validate_mapping 'CLI help' all_cli CLI_HELP
+    local -A frontend_seen=()
+    for key in "${CLI_FRONTEND_COMMANDS[@]}"; do
+        [[ "$key" =~ ^-{0,2}[A-Za-z][A-Za-z0-9-]*$ ]] || public_api_error "invalid CLI name '$key'"
+        [[ ! -v frontend_seen[$key] ]] || public_api_error "duplicate frontend command '$key'"
+        frontend_seen[$key]=1
+        if [[ " ${CLI_FLAGS_WITHOUT_VALUES[*]} " != *" $key "* ]]; then all_cli+=("$key"); fi
+    done
+    for key in "${CLI_FRONTEND_ARGUMENT_COMMANDS[@]}"; do
+        [[ " ${CLI_FRONTEND_COMMANDS[*]} " = *" $key "* ]] || public_api_error "frontend argument command '$key' is undeclared"
+    done
+    public_api_validate_mapping 'CLI help'  all_cli CLI_HELP
     public_api_validate_mapping 'option value names' CLI_FLAGS_WITH_VALUES CLI_VALUE_NAMES
     for key in "${all_cli[@]}"; do
         [[ "$key" =~ ^-{0,2}[A-Za-z][A-Za-z0-9-]*$ ]] || public_api_error "invalid CLI name '$key'"
@@ -160,7 +170,7 @@ is_cli_flag_allowed() {
     local arg
 
     arg="$1"
-    [ -z "$arg" ] && return 0
+    [ -n "$arg" ] || return 1
     [[ "$arg" =~ ^-{0,2}[A-Za-z][A-Za-z0-9-]*$ ]] || return 1
     [[ -v CLI_FLAG_SET[$arg] ]]
 }

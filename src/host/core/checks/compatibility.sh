@@ -81,8 +81,8 @@ observed_resource_present() {
     return 1
 }
 
-RELAUNCH_GUIDANCE="Repeat your original launch with the intended settings, including any --config selection. Use 'jailbox up' only with the matching machine environment."
-ATTACH_POLICY_GUIDANCE="First check that your settings match the launch policy. Plain 'jailbox exec' and 'jailbox shell' use the environment. Include any protections and editor hosts added at launch."
+RELAUNCH_GUIDANCE="Repeat your original launch with the intended settings, including any --config selection. Machine callers use 'jailcore up' only with the matching machine environment."
+ATTACH_POLICY_GUIDANCE="First check that your settings match the launch policy. Use the same file and --config selection for jailbox exec and jailbox shell. Machine callers must supply an environment with the same protections and editor hosts."
 
 sandbox_stop_guidance() {
     local policy=absent probe=0

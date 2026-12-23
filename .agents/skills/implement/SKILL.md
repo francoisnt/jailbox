@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement a numbered plan end to end. One agent writes the code and another reviews it until both agree, using the models set in the skill whichever agent leads. Important decisions go to the user. The lead then pushes the current branch and has CI failures fixed until every job is green. Use only when the user explicitly invokes it.
+description: Implement a numbered plan end to end. One agent writes the code and another reviews it until both agree, using the models set in the skill whichever agent leads. Log provisional choices and ask the user about consequential or hard-to-reverse decisions. The lead then pushes the current branch and has CI failures fixed until every job is green. Use only when the user explicitly invokes it.
 argument-hint: <plan number, e.g. 10.6.1>
 disable-model-invocation: true
 ---
@@ -185,8 +185,8 @@ The implementer's first message must contain:
 - improve on stale or overly complex implementation guidance when the agreed
   behavior, security and public interfaces stay intact. Explain departures.
   Leave unrelated improvements out of the change.
-- leave work that depends on a user decision pending and continue
-  independent parts of the plan.
+- apply the decision rules in section 4 and continue independent work
+  while waiting for any required answer.
 
 ## 4. Review until both agree
 
@@ -252,7 +252,7 @@ Both agents end every reply with these two parts:
   behind the current code and has no open finding or objection.
 
 They agree when both verdicts are `ACCEPT` on the same, unchanged code, your
-checks pass on it, and no user decision is open. If code changed after a
+checks pass on it, and no required user decision is open. If code changed after a
 verdict, get that verdict again.
 
 ### Decisions for the user
@@ -271,9 +271,16 @@ plan or since, that would:
 - be hard to undo, or otherwise matter to someone who uses jailbox.
 
 Read the change for decisions neither agent reported. Routine internal choices
-stay with the agents. Bring each decision to the user as described in "When to
-ask the user", with both agents' positions. Do not commit work that depends on
-an open decision.
+stay with the agents. As lead, apply the decision rules in the "User interaction"
+section of `AGENTS.md`. When a choice is easy to reverse or can safely
+wait under those rules, record the simplest
+provisional option or deferral in `notes.md` with the reason, tradeoff and
+when to revisit it. Tell both agents and continue through review, commit and CI
+within existing permissions. A provisional choice alone does not block agreement.
+Recheck it on resume and before later work depends on it.
+
+For decisions requiring the user, follow "When to ask the user". Do not
+commit work that depends on a required answer or permission until it arrives.
 
 ## 5. Commit and push
 
@@ -297,7 +304,8 @@ and check each claim against the final code. Cover:
   whether it was fixed or withdrawn and why.
 - **Convergence.** The agents and models, the number of review rounds, what they
   disagreed on and what settled it.
-- **User decisions.** Each question and the user's answer.
+- **Decisions.** Separate the user's answers from provisional choices and
+  deferrals logged by the lead.
 - **Checks and limits.** What ran, and what could not be verified.
 
 Keep it under about 30 lines, and to a line or two per part when there is
@@ -343,7 +351,8 @@ user to rerun it.
 
 Ask promptly with numbered options and a recommendation when:
 
-- either agent reports a decision for the user, or you find one;
+- a choice has material downstream effects, is hard to reverse or requires
+  explicit permission or review;
 - the plan is ambiguous, contradictory or wrong in a way that needs such a
   decision;
 - the agents still disagree on a finding after three exchanges;
@@ -367,7 +376,8 @@ Otherwise decide and continue.
 ## Finish
 
 Done means the final commit's CI run is green and both agents accepted that
-code. Lead with the user-visible result. Summarize the user's decisions, material design decisions,
+code. Lead with the user-visible result. Share the provisional decision log
+separately from the user's answers. Summarize material design decisions,
 security impact, limitations, departures and notable review disagreements
 where relevant, and link the implementation report. Include commits, local checks and final CI evidence as
 required by `AGENTS.md`. Mention unrelated findings only if actionable.

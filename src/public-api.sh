@@ -74,6 +74,7 @@ FRONTEND_DEFAULTS=(
 CLI_FLAGS_WITH_VALUES=(
     --config
 )
+# shellcheck disable=SC2034 # Used by the command reference generator.
 declare -A CLI_VALUE_NAMES=([--config]=PATH)
 
 # Commands that manage sandbox containers, networks, and home state. The bare
@@ -87,24 +88,37 @@ CLI_LIFECYCLE_COMMANDS=(
 )
 
 CLI_OTHER_COMMANDS=(
-    --no-editor
     exec
     shell
-    review
     review-prepare
     review-apply
-    init
     config-schema
     status
     connection-info
     validate
     ssh-config
+    --version
+    --help
+)
+
+CLI_FRONTEND_COMMANDS=(
+    init
+    --no-editor
+    validate
+    status
+    shell
+    exec
+    review
+    stop
+    reset
+    --clean
     --uninstall
     --version
     --help
 )
 
-CLI_ARGUMENT_COMMANDS=(exec review review-prepare review-apply)
+CLI_ARGUMENT_COMMANDS=(exec review-prepare review-apply)
+CLI_FRONTEND_ARGUMENT_COMMANDS=(exec review)
 
 CLI_HELP=(
     "exec=Run a command: exec [--] CMD [ARG...]"
@@ -122,7 +136,7 @@ CLI_HELP=(
     "stop=Stop and remove this project's jailbox containers, networks, and ephemeral home"
     "reset=Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone"
     "connection-info=Print validated NUL-delimited connection and workspace metadata"
-    "validate=Check environment configuration and local launch inputs"
+    "validate=Check configuration and local launch inputs"
     "ssh-config=Print manual SSH config instructions for this project"
     "--clean=Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits"
     "--uninstall=Remove this jailbox installation from the host"

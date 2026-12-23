@@ -33,6 +33,12 @@ grep -q -- '--clean .*Save work first.*home.*runtime state.*sandbox Git clone.*u
 for mask in 0022 0002; do
     (umask "$mask"; "$installer_bash" "$bundle/install.sh" > "$tmp/install.log" 2>&1)
     [[ -L "$JAILBOX_BIN_DIR/git-remote-jailbox" && $(readlink "$JAILBOX_BIN_DIR/git-remote-jailbox") == "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
+    [[ -L "$JAILBOX_BIN_DIR/jailcore" ]]
+    "$JAILBOX_BIN_DIR/jailcore" config-schema > "$tmp/core-schema"
+    mv "$JAILBOX_INSTALL_DIR/libexec/jailbox" "$tmp/frontend"
+    "$JAILBOX_BIN_DIR/jailcore" config-schema > "$tmp/standalone"
+    cmp "$tmp/core-schema" "$tmp/standalone"
+    mv "$tmp/frontend" "$JAILBOX_INSTALL_DIR/libexec/jailbox"
     cmp "$bundle/container/runtime/lib/jailbox/future.data" "$JAILBOX_INSTALL_DIR/container/runtime/lib/jailbox/future.data"
     cmp "$bundle/README.md" "$JAILBOX_INSTALL_DIR/README.md"
     diff -r "$bundle/docs" "$JAILBOX_INSTALL_DIR/docs"
@@ -57,7 +63,7 @@ grep -Fq 'could not build the checkout programs' "$tmp/install.log"
 [[ $("$JAILBOX_BIN_DIR/jailbox" --version) == 'jailbox 9.8.7' ]]
 [[ ! -e "$tmp/source/src/libexec/jailbox-core" ]]
 SHELL=/bin/bash PATH="$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
-[[ -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" && -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-review" ]]
+[[ -x "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" && -x "$JAILBOX_INSTALL_DIR/libexec/jailbox" ]]
 [[ ! -e "$JAILBOX_INSTALL_DIR/host/frontend/cmd" ]]
 [[ -f "$tmp/source/src/libexec/.build-fingerprint" && ! -e "$JAILBOX_INSTALL_DIR/libexec/.build-fingerprint" ]]
 # A changed source invalidates a checkout build even when the old binaries
@@ -67,9 +73,11 @@ if PATH="$tmp/failing-build-tools:$tmp/build-tools:$PATH" "$installer_bash" "$tm
 grep -Fq 'could not build the checkout programs' "$tmp/stale.log"
 grep -Fxq 'future runtime dependency' "$JAILBOX_INSTALL_DIR/container/runtime/lib/jailbox/future.data"
 printf 'future runtime dependency\n' > "$tmp/source/src/container/runtime/lib/jailbox/future.data"
+touch "$tmp/source/src/libexec/jailbox-review"
 # Restoring the source makes the previous complete build current again.
 PATH="$tmp/failing-build-tools:$tmp/build-tools:$PATH" SHELL=/bin/bash "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1
-grep -Fq 'Checkout programs are up to date.' "$tmp/install.log"
+[[ ! -e "$JAILBOX_INSTALL_DIR/libexec/jailbox-review" ]]
+grep -Fq 'Checkout programs are up to date.'  "$tmp/install.log"
 # A command directory outside PATH gets a working, shell-specific fix that
 # also names the Git review helper; one already on PATH gets no note.
 grep -Fq "Note: $JAILBOX_BIN_DIR is not in PATH." "$tmp/install.log"
@@ -197,7 +205,7 @@ exec /bin/mv "$@"
 STUB
 cat > "$tmp/tools/ln" <<'STUB'
 #!/bin/bash
-case "${@: -1}" in */git-remote-jailbox) exec /bin/ln "$@" ;; esac
+case "${@: -1}" in */git-remote-jailbox|*/jailcore|*/new/jailbox) exec /bin/ln "$@" ;; esac
 exit 24
 STUB
 chmod 755 "$tmp/tools/mv" "$tmp/tools/ln"
@@ -216,6 +224,7 @@ for mask in 0022 0002; do
     fi
     grep -Fq 'could not publish the jailbox command' "$tmp/out"
     [[ ! -L "$tmp/alternate-bin/jailbox" ]]
+    [[ ! -L "$tmp/alternate-bin/jailcore" ]]
     [[ ! -L "$tmp/alternate-bin/git-remote-jailbox" ]]
     assert_preserved_install
 done

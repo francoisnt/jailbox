@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -36,22 +36,6 @@ const offSuggestion = ". Alternatively, GIT_RELAY=off mounts the host checkout d
 
 const gitVersionAdvice = "Git relay requires host Git 2.34 or newer; install or upgrade Git and check PATH" + offSuggestion
 
-// checkoutMarkerRoot locates the nearest checkout marker without invoking Git.
-func checkoutMarkerRoot(project string) (string, error) {
-	for root := project; ; root = filepath.Dir(root) {
-		_, err := os.Lstat(filepath.Join(root, ".git"))
-		if err == nil {
-			return root, nil
-		}
-		if !os.IsNotExist(err) {
-			return "", err
-		}
-		if root == filepath.Dir(root) {
-			return "", nil
-		}
-	}
-}
-
 // DetectCheckout distinguishes a non-Git project from an unusable checkout.
 // A .git file also identifies a linked worktree. Only host-selected paths are
 // accepted: the sandbox supplies neither the executable nor the checkout.
@@ -67,7 +51,7 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 	if err != nil {
 		return nil, fmt.Errorf("cannot resolve project path: %w", err)
 	}
-	marker, err := checkoutMarkerRoot(root)
+	marker, err := hostinputs.CheckoutMarkerRoot(root)
 	if err != nil {
 		return nil, errors.New("could not inspect project Git checkout; check directory permissions and Git metadata" + offSuggestion)
 	}

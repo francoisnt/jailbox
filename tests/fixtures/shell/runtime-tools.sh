@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 case "${0##*/}" in
-    jailbox)
+    jailbox) [[ $* = "--config config/runtime.conf exec -- test -d /home/jailbox/project" ]] ;;
+    jailcore)
         printf 'ssh_config\t/test/config\0ssh_host\ttest\0remote_path\t/home/jailbox/project\0project_id\ttest\0proxy_url\thttp://10.0.0.2:8888\0'
         ;;
     python3)

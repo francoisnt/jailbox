@@ -9,7 +9,7 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 # The compilation, receipt and publication all share the same targets.
 container_platforms=(linux-amd64 linux-arm64)
 core_platforms=("${container_platforms[@]}" darwin-amd64 darwin-arm64)
-host_programs=(jailbox-core jailbox-review)
+host_programs=(jailbox-core jailbox)
 
 checkout_platform() {
     case "$(uname -s)/$(uname -m)" in
@@ -37,7 +37,7 @@ build_inputs() (
     cd "$1" || return 1
     find src -path src/libexec -prune -o -name .env -prune -o -name '.env.*' -prune -o \
         \( -type f -o -type l \) -print0 || return 1
-    printf '%s\0' Containerfile scripts/build-programs.sh scripts/go-series.sh
+    printf '%s\0' Containerfile scripts/build-programs.sh scripts/go-series.sh scripts/gen-public-api.sh
 )
 
 source_fingerprint() (
@@ -81,6 +81,7 @@ compile_programs() (
     local -a core_targets=("${core_platforms[@]}")
     command -v go >/dev/null || die 'Go is required in the development image or controlled build environment'
     export CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
+    bash "$ROOT/scripts/gen-public-api.sh" --check-go || return 1
     series=$(bash "$ROOT/scripts/go-series.sh") || return 1
     installed=$(go env GOVERSION) || die 'could not read the Go version'
     patch=${installed#"go$series."}
@@ -104,7 +105,7 @@ compile_programs() (
     for target in "${core_targets[@]}"; do
         mkdir -p "$destination/core/$target" || return 1
         build "$target" "core/$target/jailbox-core" ./host/core/cmd/jailbox-core || return 1
-        build "$target" "core/$target/jailbox-review" ./host/frontend/cmd/jailbox-review || return 1
+        build "$target" "core/$target/jailbox" ./host/frontend/cmd/jailbox || return 1
     done
     if [[ "$platform" != release ]]; then
         mkdir "$destination/native" || return 1

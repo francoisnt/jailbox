@@ -46,7 +46,7 @@ installer_bash=$(command -v bash)
 if [[ $(uname -s) = Darwin ]]; then installer_bash=/bin/bash; fi
 # The installer must diagnose its directly sourced helper before any target work.
 mkdir -p "$tmp/bundle/host" "$tmp/bundle/container"
-cp "$ROOT/src/"{install.sh,jailbox,public-api.sh} "$tmp/bundle/"
+cp "$ROOT/src/"{install.sh,jailcore,public-api.sh} "$tmp/bundle/"
 if "$installer_bash" "$tmp/bundle/install.sh" > "$tmp/out" 2>&1; then
     fail 'incomplete bundle accepted'
 fi
@@ -68,25 +68,25 @@ if PATH="$tmp/tools:$PATH" "$installer_bash" "$ROOT/src/install.sh" > "$tmp/out"
     fail 'update accepted incompatible realpath'
 fi
 [[ $(cat "$JAILBOX_INSTALL_DIR/keep") = preserved ]]
-cmp "$ROOT/src/jailbox" "$JAILBOX_INSTALL_DIR/jailbox"
+cmp "$ROOT/src/jailcore" "$JAILBOX_INSTALL_DIR/jailcore"
 PATH="$tmp/tools:$PATH" "$installer_bash" "$ROOT/src/install.sh" --help > "$tmp/out"
 PATH="$tmp/tools:$PATH" "$installer_bash" "$ROOT/src/install.sh" --uninstall > "$tmp/out"
 [[ ! -e "$JAILBOX_INSTALL_DIR" ]]
 
 # Public runtime validation reports setup instructions before interpreting policy.
-if PATH="$tmp/tools:$PATH" "$ROOT/src/jailbox" validate > "$tmp/out" 2>&1; then
+if PATH="$tmp/tools:$PATH" "$ROOT/src/jailcore" validate > "$tmp/out" 2>&1; then
     fail 'runtime accepted incompatible realpath'
 fi
 grep -Fq 'realpath supporting' "$tmp/out"
 # Launch must stop at preflight, before any Podman operation.
 ln -s "$(type -P false)" "$tmp/tools/podman"
-if PATH="$tmp/tools:$PATH" "$ROOT/src/jailbox" up > "$tmp/out" 2>&1; then
+if PATH="$tmp/tools:$PATH" "$ROOT/src/jailcore" up > "$tmp/out" 2>&1; then
     fail 'launch accepted incompatible realpath'
 fi
 grep -Fq 'realpath supporting' "$tmp/out"
 rm "$tmp/tools/realpath"
 ln -s "$(type -P false)" "$tmp/tools/sort"
-if PATH="$tmp/tools:$PATH" "$ROOT/src/jailbox" up > "$tmp/out" 2>&1; then
+if PATH="$tmp/tools:$PATH" "$ROOT/src/jailcore" up > "$tmp/out" 2>&1; then
     fail 'launch accepted incompatible sort'
 fi
 grep -Fq 'sort supporting -z' "$tmp/out"
@@ -96,7 +96,7 @@ for command in validate connection-info exec; do
     args=(); [[ $command != exec ]] || args=(true)
     if (cd "$tmp/project" && PATH="$tmp/tools:$PATH" \
         JAILBOX_CONFIG_DEV_IMAGE=example.invalid/dev JAILBOX_CONFIG_READONLY_PATHS_0=protected \
-        XDG_STATE_HOME="$tmp/state" "$ROOT/src/jailbox" "$command" "${args[@]}") > "$tmp/out" 2> "$tmp/err"; then
+        XDG_STATE_HOME="$tmp/state" "$ROOT/src/jailcore" "$command" "${args[@]}") > "$tmp/out" 2> "$tmp/err"; then
         fail "$command accepted incompatible sort"
     fi
     [[ ! -s "$tmp/out" && ! -e "$tmp/state" ]]

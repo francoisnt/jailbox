@@ -128,7 +128,7 @@ unrestricted by default; choose additional restrictions to match your work.
   kernel-enforced packet filtering
 - In filtered mode, the effective allowlist depends on the launch command:
   bare `jailbox` includes the discovered editor's bootstrap hosts, while
-  `jailbox up` does not. In particular, VSCodium adds `github.com` and
+  `jailcore up` does not. In particular, VSCodium adds `github.com` and
   `githubusercontent.com` to a bare-launch sandbox
 
 jailbox focuses on reducing accidental host exposure and limiting common
@@ -167,11 +167,12 @@ sandbox home and follow its retention policy.
 ## Host permissions
 
 The [file launch prompts](development.md#host-permissions) cover the
-provider and recipient together, repository Git programs
-and direct pushes. A machine caller takes responsibility for those decisions.
+setup provider and recipient together, mounting the original Git checkout, repository Git programs and direct pushes. A machine caller takes responsibility for those decisions.
 Core checks both private setup copies before running the provider. This
 check does not cover other code,
 interpreters or data loaded by these programs.
+
+With the relay off, edits can immediately change host files and writable Git metadata. A mount grant follows the physical project path across stops and changes to writable paths. Core checks the approved project and workspace type before giving access and applies the current path policy. Successful human reset or full cleanup revokes stored grants. Machine cleanup does not. SSH disables agent forwarding independently of the isolated editor profile. Personal proxy settings cannot create a direct network route.
 
 Grants are private to the host user (directory mode `0700`, file mode
 `0600`). With `GIT_RELAY_PROJECT_CONFIG=true`, saved Git program and

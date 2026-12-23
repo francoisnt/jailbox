@@ -52,12 +52,12 @@ reject_macos_system_bash() {
     /bin/bash -n src/host/prerequisites.sh || return 1
 
     set +e
-    output="$(/bin/bash src/jailbox --help 2>&1)"
+    output="$(/bin/bash src/jailcore --help 2>&1)"
     status="$?"
     set -e
 
     [[ "$status" -ne 0 ]]
-    grep -Fq "Error: jailbox requires Bash 4.4 or newer (found 3.2." <<<"$output"
+    grep -Fq "Error: jailcore requires Bash 4.4 or newer (found 3.2." <<<"$output"
     grep -Fq "Install it on macOS with: brew install bash" <<<"$output"
 }
 
@@ -66,7 +66,7 @@ build_release_tarball() {
     bash scripts/build-tarball.sh v9.9.9
     local list path
     list=$(tar -tzf "dist/$latest")
-    for path in libexec/jailbox-core libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container install.sh public-api.sh; do
+    for path in jailcore jailbox libexec/jailbox libexec/jailbox-core libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container install.sh public-api.sh; do
         grep -Fxq "jailbox-$release_version/$path" <<< "$list"
     done
     cmp -s "dist/$archive" "dist/$latest"
@@ -104,7 +104,7 @@ smoke_install_update_uninstall() {
     tar -xzf "$JAILBOX_DIR/dist/$archive" -C "$tmp"
     JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" bash "$tmp/jailbox-v9.9.9/install.sh" >/dev/null
     [[ $("$tmp/bin/jailbox" --version) == 'jailbox 9.9.9' ]]
-    "$tmp/bin/jailbox" config-schema > "$tmp/schema"
+    "$tmp/bin/jailcore" config-schema > "$tmp/schema"
     grep -Fxq $'HOME_SETUP_SCRIPT\tscalar' "$tmp/schema"
     grep -Fxq $'SETUP_INPUT_SCRIPT\tscalar' "$tmp/schema"
     mkdir "$tmp/setup-project"
@@ -141,6 +141,7 @@ smoke_install_update_uninstall() {
     JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" "$tmp/share/jailbox/install.sh" --uninstall
     test ! -e "$tmp/share/jailbox"
     test ! -e "$tmp/bin/jailbox"
+    test ! -L "$tmp/bin/jailcore"
     test ! -L "$tmp/bin/git-remote-jailbox"
 }
 

@@ -52,7 +52,7 @@ finalize_project_path_policy
 rm "$PROJECT_DIR/src/policy/build"
 # Lexical and physical validation stay engine independent through public validate.
 (cd "$PROJECT_DIR" && env JAILBOX_CONFIG_DEV_IMAGE=fixture \
-    JAILBOX_CONFIG_WRITABLE_PATHS_0='dir,comma' "$ROOT/src/jailbox" validate)
+    JAILBOX_CONFIG_WRITABLE_PATHS_0='dir,comma' "$ROOT/src/jailcore" validate)
 # Core accepts frontend duplicates and silently protects the config anchor.
 frontend_validate() { (cd "$PROJECT_DIR" && "$ROOT/src/jailbox" --config jailbox.conf validate); }
 printf 'DEV_IMAGE=fixture\nWRITABLE_PATHS=file,file\n' > "$PROJECT_DIR/jailbox.conf"

@@ -7,6 +7,8 @@ them. Inventory, launch compatibility, and attachment readiness are distinct:
 launch configuration. Tests call production resource helpers with independently
 specified fixture expectations. No public state protocol is added.
 
+Machine tests call `src/jailcore` directly. The frontend suites separately cover file composition, consent, the workspace check on creation and resume, and terminal attachment after editor failure. See [frontend verification](frontend-verification.md). The lifecycle matrix continues to exercise the declared core operations.
+
 ## Coverage inventory
 
 Portable suites are identified by globally unique basenames; find their files

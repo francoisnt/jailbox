@@ -78,7 +78,7 @@ sandbox disconnects its editor and terminal sessions.
 
 After changing configuration or updating jailbox, run `jailbox stop` followed
 by your original launch command, including any `--config` selection. Use
-`jailbox up` only with the matching machine environment. Use the same sequence to rebuild after editing
+`jailcore up` only with the matching machine environment. Use the same sequence to rebuild after editing
 your Containerfile: launching an existing sandbox alone does not rebuild it.
 If the new launch fails, the previous sandbox is already gone; fix the cause
 and launch again. Builds use local caches and do not guarantee fresh registry
@@ -91,10 +91,10 @@ Stop follows the policy recorded when the home was created.
 To replace a persistent home, **save needed home files first**, then run
 `jailbox reset`. It stops the sandbox and permanently deletes the entire home.
 The sandbox Git clone survives both stop and reset, including uncommitted
-edits and unpublished commits. Neither command prompts. See
+edits and unpublished commits. Stop needs no confirmation. Reset asks first and clears remembered host permissions after success. See
 [home setup](#reproducible-home-setup) for relaunch instructions.
 
-Save your work before full cleanup. `jailbox --clean` permanently deletes the
+Save your work before full cleanup. Confirming also clears remembered host permissions after success. `jailbox --clean` permanently deletes the
 project's home, sandbox clone (including unpublished commits and uncommitted
 work), runtime state, containers, networks, and derived images.
 See the [lifecycle reference](automation.md#lifecycle) for exact retention,
@@ -107,6 +107,7 @@ Type `yes` or `y` to allow the requested access. Enter or end of input
 stops launch. Check the files before answering, especially if the project
 was previously writable by a sandbox.
 
+- With `GIT_RELAY=off` in a Git checkout, both launch modes ask before mounting the original checkout. Edits affect host files immediately and Git metadata may be writable. Approval covers this physical project across stops, even if project settings later change the writable paths. Review the current path rules before each launch. Non-Git directories and independent clones skip this prompt.
 - Review both setup scripts together. Changing either path or either
   file's contents requires fresh approval. Setup still runs only for a new home.
 - With `GIT_RELAY_PROJECT_CONFIG=true`, review the host repository's Git
@@ -123,8 +124,7 @@ was previously writable by a sandbox.
 
 Jailbox remembers decisions for this physical project path in
 `${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/permissions/`. The files
-are separate from approvals of Git changes. `stop`, `reset` and `--clean`
-leave these permissions in place. To revoke one, stop the sandbox and
+are separate from approvals of Git changes. `jailbox stop` preserves them. Successful `jailbox reset` and `jailbox --clean` clear them. To revoke one, stop the sandbox and
 remove the corresponding file named with the project ID and permission.
 A changed running policy or push destination can require a stop and fresh
 launch. Save work in an ephemeral home before stopping.
@@ -613,13 +613,23 @@ remote server:
 - `EDITOR=code`: `update.code.visualstudio.com`, `vscode.download.prss.microsoft.com`, `main.vscode-cdn.net`, `vo.msecnd.net`
 - `EDITOR=codium`: `github.com`, `githubusercontent.com`
 
-`jailbox up` and `jailbox --no-editor` do not discover an editor or add bootstrap
+`jailcore up` and `jailbox --no-editor` do not discover an editor or add bootstrap
 hosts; its filtered sandbox contains only the configured allowlist. After an
 explicit `jailbox stop`, a bare `jailbox` launch creates a sandbox whose policy
 also permits the selected editor's hosts. Without `EGRESS_ALLOW`, both commands
 use the ordinary unrestricted network and no allowlist is rendered.
 
 See [network enforcement and its limits](security.md#network-enforcement).
+
+### Attach from a terminal
+
+After either kind of launch, run `jailbox shell` or `jailbox exec -- pwd`. Repeat the file selection when using a custom configuration, for example `jailbox --config team.conf shell`. Jailbox reads the file again and includes the last validated editor’s bootstrap domains only when filtering is enabled. It remembers the launch mode even if opening the editor failed. A successful human stop, reset or full cleanup forgets the mode. If attachment fails, check the file selection and any policy changes before stopping and repeating the original launch.
+
+### Editor preferences
+
+Each project has an isolated host profile shared by VS Code and VSCodium. In its `User/settings.json`, jailbox maintains `remote.SSH.configFile` and keeps `remote.SSH.enableAgentForwarding` false. SSH independently disables agent forwarding. New profiles start with `remote.autoForwardPorts` false and `files.readonlyFromPermissions` true. You can edit or delete either default. Reopening preserves your other settings, comments and trailing commas. Save or repair conflicting or invalid JSON before trying again.
+
+Filtered sessions supply proxy variables over SSH. Your own `http.proxy` can override them and break downloads. To clear a stale value from an older profile, open **Preferences: Open User Settings (JSON)** in the jailbox window, remove the `http.proxy` entry and reopen the window. Jailbox leaves the setting alone when filtering changes. Network enforcement stays in the sandbox and proxy.
 
 ## How It Works
 
@@ -679,13 +689,13 @@ The saved port survives `jailbox stop` and `jailbox reset`. `jailbox --clean` re
 Follow the failing command’s diagnostic. Choose the check that fits your question.
 
 - Check file settings and local inputs with `jailbox --config jailbox.conf validate`. Substitute your selected file if needed.
-- Check environment settings and local inputs with `jailbox validate`.
+- Check environment settings and local inputs with `jailcore validate`.
 - List resource state with `jailbox status`. It reports `absent` after a successful `reset` or `--clean`. If you had a sandbox Git clone, `reset` keeps it and `--clean` deletes it.
-- Get manual SSH instructions with `jailbox ssh-config`.
+- Get manual SSH instructions with `jailcore ssh-config`.
 
 None of these proves attachment readiness. Machine callers can check it with
-[`jailbox connection-info`](automation.md#connection-metadata-and-local-validation).
-Like plain `jailbox exec` and `jailbox shell`, it needs environment settings
+[`jailcore connection-info`](automation.md#connection-metadata-and-local-validation).
+It needs environment settings
 matching the launch policy, including added protections and editor hosts.
 Check these before stopping anything. To relaunch, repeat your original
 command with the intended settings, including any `--config` selection.

@@ -23,4 +23,4 @@ git --version
 cd "$ROOT_DIR/src"
 CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -count=1 ./host/core/internal/gitrelay
 CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -mod=readonly -count=1 \
-    -run 'TestIntegration|TestReviewStreamsMergeEditorOutput' ./host/frontend/cmd/jailbox-review
+    -run 'TestIntegration|TestReviewStreamsMergeEditorOutput' ./host/frontend/cmd/jailbox

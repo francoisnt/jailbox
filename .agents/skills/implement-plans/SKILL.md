@@ -61,7 +61,9 @@ answers that affect the plan:
 > instead of posting updates. Do not end your turn while an agent or CI
 > is running: wait with repeated, bounded commands.
 >
-> When the skill says to ask the user, or the plan requires the user's review,
+> Apply the `implement` decision rules. Log provisional choices and deferrals
+> in `notes.md` and keep going. Include them in your summary separately from
+> user answers. When you need a user decision, permission or required review,
 > first finish the work that stays valid under any answer. Then end your turn
 > with the questions. Never answer them on the user's behalf.
 >
@@ -102,16 +104,18 @@ Check these yourself instead of relying on the lead's report:
 
 Send any gap back to the same lead. Once everything holds, tell the user in a few
 lines what the plan delivered, its commits and CI link, and which plan is next.
-Then start the next plan with a new lead without asking.
+Share provisional choices and deferrals with the user. Pass relevant ones to
+the next lead for reassessment before relying on them. Start the next plan
+with a new lead without asking unless the user has directed you to pause.
 
 ## 3. Stop only for the user
 
-Stop when a lead returns `NEEDS USER`, or when the checks above fail in a way
-the lead cannot resolve. Do not stop for progress reports, plan boundaries or
-choices the `implement` skill leaves to the lead.
+Check each `NEEDS USER` against prior answers and `AGENTS.md`. If already
+settled, pass the answer to the lead. If the decision rules in `AGENTS.md`
+allow a provisional choice or deferral, have the lead log it and continue.
 
-If the user's earlier answers or `AGENTS.md` already settle the question, pass
-that answer to the lead and continue. Otherwise relay the question with its
+Stop for consequential or hard-to-reverse decisions, required permissions
+or reviews, and blockers the lead cannot resolve. Relay the question with its
 options and recommendation, and wait. Silence is never approval. Do not skip
 ahead to a later plan.
 
@@ -121,6 +125,7 @@ is gone. If the answer affects later plans, include it in their messages too.
 ## Finish
 
 After `LAST`, stop even if more plans remain, and name the next one. List each plan with its result, final commit and CI
-link. Add the limitations and follow-ups the leads reported, any plans not
+link. Point to each plan's provisional decision log in `notes.md`. Add the
+limitations and follow-ups the leads reported, any plans not
 completed and why, and any umbrella plan whose members are now all archived so
 the user can decide whether to archive it.

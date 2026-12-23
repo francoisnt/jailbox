@@ -28,6 +28,7 @@ verify_program() {
     local binary=$1 platform=$2 info
     [[ -x "$binary" ]] || die "missing packaged program for $platform"
     info=$(go version -m "$binary") || die "could not inspect packaged program for $platform"
+    [[ "$info" = *$'\tpath\tgithub.com/francoisnt/jailbox/'"$3"$'\n'* ]] || die "wrong packaged program for $3"
     for setting in "GOOS=${platform%-*}" "GOARCH=${platform#*-}" CGO_ENABLED=0; do
         [[ "$info" = *$'\t'"$setting"$'\n'* || "$info" = *$'\t'"$setting" ]] ||
             die "packaged program has invalid build settings for $platform"
@@ -54,16 +55,18 @@ for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
     cmp -s "$dist_dir/install.sh" "$tree/install.sh" || die 'release installers differ'
     [[ -f "$tree/VERSION" && ! -L "$tree/VERSION" ]] || die 'release stamp is missing or invalid'
     cmp -s "$tree/VERSION" <(printf '%s\n' "${version#v}") || die 'release stamp differs from selected version'
-    if ! bash "$tree/jailbox" --version > "$tmp/output" 2> "$tmp/error"; then
+    [[ -x "$tree/jailcore" && ! -L "$tree/jailcore" && -L "$tree/jailbox" && $(readlink "$tree/jailbox") = libexec/jailbox ]] ||
+        die 'missing or invalid public command'
+    if ! bash "$tree/jailcore" --version > "$tmp/output" 2> "$tmp/error"; then
         die 'packaged --version failed'
     fi
     if [[ -s "$tmp/error" ]] || ! cmp -s "$tmp/output" <(printf 'jailbox %s\n' "${version#v}"); then
         die 'packaged --version differs from selected version'
     fi
-    verify_program "$tree/libexec/jailbox-core" "$platform"
-    verify_program "$tree/libexec/jailbox-review" "$platform"
+    verify_program "$tree/libexec/jailbox-core" "$platform" host/core/cmd/jailbox-core
+    verify_program "$tree/libexec/jailbox" "$platform" host/frontend/cmd/jailbox
     for arch in amd64 arm64; do
-        verify_program "$tree/libexec/linux-$arch/jailbox-container" "linux-$arch"
+        verify_program "$tree/libexec/linux-$arch/jailbox-container" "linux-$arch" container/cmd/jailbox-container
     done
     rm -rf -- "$tree"
 done

@@ -35,12 +35,13 @@ make_convergence_runtime() (
     local runtime=$1 core_stub=$2 entry
     shopt -s dotglob nullglob
     mkdir -p "$runtime/libexec" || return 1
-    cp -p "$ROOT/src/jailbox" "$runtime/jailbox" || return 1
+    cp -p "$ROOT/src/jailcore" "$runtime/jailcore" || return 1
+    cp -p "$ROOT/src/libexec/jailbox" "$runtime/libexec/jailbox" || return 1
     for entry in host container public-api.sh; do
         ln -s "$ROOT/src/$entry" "$runtime/$entry" || return 1
     done
     for entry in "$ROOT/src/libexec/"*; do
-        [[ "${entry##*/}" != jailbox-core ]] || continue
+        [[ "${entry##*/}" != jailbox-core && "${entry##*/}" != jailbox ]] || continue
         ln -s "$entry" "$runtime/libexec/" || return 1
     done
     install -m 755 "$core_stub" "$runtime/libexec/jailbox-core"
@@ -51,7 +52,8 @@ CONVERGENCE_RUNTIME="$FIXTURE/convergence-runtime"
 export CONVERGENCE_REAL_CORE="$ROOT/src/libexec/jailbox-core"
 make_convergence_runtime "$CONVERGENCE_RUNTIME" "$ROOT/tests/fixtures/convergence/core.sh"
 
-launch() { (cd "$FIXTURE/project" && "${CONVERGENCE_CLI:-$CONVERGENCE_RUNTIME/jailbox}" "$@"); }
+frontend() { (cd "$FIXTURE/project" && "$CONVERGENCE_RUNTIME/libexec/jailbox" "$@"); }
+launch() { (cd "$FIXTURE/project" && "${CONVERGENCE_CLI:-$CONVERGENCE_RUNTIME/jailcore}" "$@"); }
 expect_success() {
     if ! launch up > "$FIXTURE/output" 2>&1; then cat "$FIXTURE/output"; exit 1; fi
 }

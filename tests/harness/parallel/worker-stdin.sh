@@ -16,11 +16,11 @@ ledger_begin_run stdin-pool
 export LIFECYCLE_POOL_LEDGER="$LEDGER_FILE"
 ledger_begin_run stdin-worker
 ROOT="$tmp/toolroot"
-LIFECYCLE_CLI="$ROOT/src/jailbox"
+LIFECYCLE_CLI="$ROOT/src/jailcore"
 FIXTURE="$tmp/fixture"
 PROJECT="$FIXTURE/project"
 mkdir -p "$PROJECT" "$FIXTURE/bin" "$ROOT/tests/lib/sandbox" "$ROOT/tests/lib/lifecycle" "$ROOT/src/host/core"
-cp "$REPO_ROOT/tests/fixtures/worker-stdin-cli.sh" "$ROOT/src/jailbox"
+cp "$REPO_ROOT/tests/fixtures/worker-stdin-cli.sh" "$ROOT/src/jailcore"
 cp "$REPO_ROOT/tests/lib/sandbox/check-proxy-environment.sh" "$ROOT/tests/lib/sandbox/"
 cp "$REPO_ROOT/tests/lib/lifecycle/shell-command.sh" "$ROOT/tests/lib/lifecycle/"
 cp "$REPO_ROOT/tests/lib/resource-ledger.sh" "$REPO_ROOT/tests/lib/shell-terminal.py" "$ROOT/tests/lib/"
@@ -28,7 +28,7 @@ mkdir -p "$ROOT/src/host/core/project"
 cp "$REPO_ROOT/src/host/core/project/hash.sh" "$ROOT/src/host/core/project/"
 # Process-group isolation is independent of stdin and unavailable on macOS.
 printf '#!/bin/bash\nexec "$@"\n' > "$FIXTURE/bin/setsid"
-chmod 755 "$ROOT/src/jailbox" "$FIXTURE/bin/setsid"
+chmod 755 "$ROOT/src/jailcore" "$FIXTURE/bin/setsid"
 PATH="$FIXTURE/bin:$PATH"
 
 observe_exec allow "$tmp/observed"

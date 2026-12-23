@@ -216,7 +216,7 @@ cross_go_vet() (
 
 compile_windows_shared() (
     cd "$JAILBOX_DIR/src" || return 1
-    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off GOOS=windows GOARCH=amd64 go build -mod=readonly ./internal/...
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off GOOS=windows GOARCH=amd64 go build -mod=readonly ./internal/... ./host/frontend/...
 )
 
 run_gate() {

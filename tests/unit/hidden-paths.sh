@@ -79,7 +79,7 @@ printf hidden > "$PROJECT_DIR/dir,comma"
 # Public validation consumes every indexed member without touching the engine.
 (cd "$PROJECT_DIR" && env JAILBOX_CONFIG_DEV_IMAGE=fixture \
     JAILBOX_CONFIG_HIDDEN_PATHS_0='dir,comma' \
-    JAILBOX_CONFIG_HIDDEN_PATHS_1='-option/*[literal]' "$ROOT/src/jailbox" validate)
+    JAILBOX_CONFIG_HIDDEN_PATHS_1='-option/*[literal]' "$ROOT/src/jailcore" validate)
 printf 'DEV_IMAGE=fixture\nHIDDEN_PATHS=jailbox.conf\n' > "$PROJECT_DIR/jailbox.conf"
 (cd "$PROJECT_DIR" && "$ROOT/src/jailbox" --config jailbox.conf validate)
 printf 'DEV_IMAGE=fixture\nHIDDEN_PATHS=lane,lane/hidden\n' > "$PROJECT_DIR/jailbox.conf"

@@ -18,7 +18,7 @@ done > "$tmp/handlers"
 python3 "$ROOT/tests/lib/check-core-layout.py" "$ROOT" < "$tmp/handlers"
 mkdir -p "$tmp/tree/src/host"
 cp -R "$ROOT/src/host/core" "$tmp/tree/src/host/"
-cp "$ROOT/src/"{jailbox,install.sh} "$tmp/tree/src/"
+cp "$ROOT/src/"{jailcore,install.sh} "$tmp/tree/src/"
 check_refusal() {
     if python3 "$ROOT/tests/lib/check-core-layout.py" "$tmp/tree" < "$tmp/handlers" > "$tmp/error" 2>&1; then
         printf 'FAIL: incomplete core contract accepted\n' >&2; exit 1

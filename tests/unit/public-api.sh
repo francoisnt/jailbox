@@ -149,14 +149,7 @@ unknown_lifecycle_contract() { LIFECYCLE_COMMAND_CONTRACTS[up]=unknown; lifecycl
 expect_failure "unknown lifecycle contract for 'up'" unknown_lifecycle_contract
 duplicate_category() { CLI_OTHER_COMMANDS+=(up); initialize_public_api_lookups; }
 expect_failure "duplicate declaration 'up'" duplicate_category
-missing_option() {
-    CLI_FLAGS_WITH_VALUES+=(--sample)
-    CLI_HELP+=("--sample=Sample option")
-    CLI_VALUE_NAMES[--sample]=VALUE
-    initialize_public_api_lookups
-    public_api_validate_mapping 'option targets' CLI_FLAGS_WITH_VALUES CLI_OPTION_TARGETS
-}
-expect_failure "option targets: missing mapping '--sample'" missing_option
+
 missing_digest_mode() {
     CONFIG_ARRAY_KEYS+=(SAMPLE)
     CONFIG_DEFAULTS+=("SAMPLE=")
@@ -206,7 +199,7 @@ printf 'PASS: public API additions propagate and incomplete mappings fail\n'
 # Exercise the actual dispatcher with an added harmless early command. Its
 # registration must be sufficient; no case statement in the entrypoint changes.
 mkdir "$tmp/cli"
-cp "$ROOT/src/jailbox" "$tmp/cli/jailbox"
+cp "$ROOT/src/jailcore" "$tmp/cli/jailbox"
 cp -R "$ROOT/src/host" "$tmp/cli/host"
 cp "$ROOT/src/public-api.sh" "$tmp/cli/public-api.sh"
 cat >> "$tmp/cli/public-api.sh" <<'API'
@@ -219,25 +212,4 @@ expect_failure "missing command handler 'missing_handler'" bash "$tmp/cli/jailbo
 printf '%s\n' "CLI_COMMAND_HANDLERS[sample]='usage'" >> "$tmp/cli/host/cli.sh"
 bash "$tmp/cli/jailbox" sample > "$tmp/dispatched"
 grep -Fq 'Sample command' "$tmp/dispatched"
-# A new value option also propagates to parsing through its declared target.
-cat >> "$tmp/cli/public-api.sh" <<'API'
-CLI_FLAGS_WITH_VALUES+=(--sample2)
-CLI_HELP+=("--sample2=Sample value")
-CLI_VALUE_NAMES[--sample2]=VALUE
-API
-# shellcheck disable=SC2016 # Function body is evaluated by the copied CLI.
-printf '%s\n' 'CLI_OPTION_TARGETS[--sample2]=SAMPLE_VALUE' \
-    "CLI_COMMAND_HANDLERS[sample]='sample_value'" \
-    'sample_value() { printf "%s\n" "$SAMPLE_VALUE"; }' >> "$tmp/cli/host/cli.sh"
-[[ $(bash "$tmp/cli/jailbox" --sample2 'value with spaces' sample) = 'value with spaces' ]]
-for token in "${CLI_FLAGS_WITH_VALUES[@]}" "${CLI_FLAGS_WITHOUT_VALUES[@]}" --sample2; do
-    [[ "$token" = -* ]] || continue
-    result=0
-    bash "$tmp/cli/jailbox" --config "$token" > "$tmp/error" 2>&1 || result=$?
-    [[ "$result" = 2 ]] || fail "option value accepted declared flag $token"
-    grep -Fq 'Error: --config requires a PATH value' "$tmp/error" || fail 'wrong missing-value diagnostic'
-done
-for value in up --undeclared ./--clean; do
-    [[ $(bash "$tmp/cli/jailbox" --sample2 "$value" sample) = "$value" ]] || fail "ordinary value rejected: $value"
-done
 printf 'PASS: real dispatcher requires and uses newly declared command handlers\n'

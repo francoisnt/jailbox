@@ -53,7 +53,7 @@ observe() {
         grep -q "$diagnostic" "$FIXTURE/exec-diagnostic" || fail 'exec lost refusal diagnostic'
     fi
     CONVERGENCE_DRAIN_STDIN=true "$ATTACH_PYTHON" "$ROOT/tests/lib/shell-terminal.py" \
-        --cwd "$FIXTURE/project" --output "$FIXTURE/shell" --expect "$expected" -- "$ROOT/src/jailbox" shell || {
+        --cwd "$FIXTURE/project" --output "$FIXTURE/shell" --expect "$expected" -- "$ROOT/src/jailcore" shell || {
         cat "$FIXTURE/shell.stderr"; fail 'shell attachment decision failed';
     }
     [[ "$before" = "$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)" && ! -s "$CONVERGENCE_LOG" ]] || fail 'shell mutated resources'
@@ -69,13 +69,13 @@ check_foreign_network_member() {
 }
 mkdir -p "$XDG_STATE_HOME"
 proxy=""
-ATTACH_PUBLIC=true observe refuse 'jailbox up'
+ATTACH_PUBLIC=true observe refuse 'jailcore up'
 # A file launch adds protections that plain attachment cannot infer.
 mkdir "$FIXTURE/project/private"
 : > "$FIXTURE/project/jailbox.conf"
 printf 'DEV_IMAGE=localhost/convergence\nHIDDEN_PATHS=private\n' > "$FIXTURE/project/custom.conf"
 for attempt in first recreate; do
-    launch --config custom.conf --no-editor > "$FIXTURE/output"
+    frontend --config custom.conf --no-editor > "$FIXTURE/output"
     tr '\0' '\n' < "$CONVERGENCE_ENGINE/container.$PREFIX.argv" | grep -Fx 'mask=/home/jailbox/project/private' || fail "missing hidden mask on $attempt"
     ATTACH_PUBLIC=true observe refuse 'First check.*launch policy.*jailbox exec.*jailbox shell.*environment.*protections.*editor hosts.*jailbox stop.*original launch.*--config.*matching machine environment'
     launch stop
@@ -89,7 +89,7 @@ ATTACH_PUBLIC=true CONVERGENCE_SESSION_RESULT=hardening observe refuse 'jailbox 
 check_foreign_network_member "$PREFIX-net"
 before=$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)
 : > "$CONVERGENCE_LOG"
-if launch --config jailbox.conf connection-info > "$FIXTURE/records" 2> "$FIXTURE/diagnostic"; then fail 'connection-info accepted --config'; fi
+if frontend --config jailbox.conf connection-info > "$FIXTURE/records" 2> "$FIXTURE/diagnostic"; then fail 'connection-info accepted --config'; fi
 [[ ! -s "$FIXTURE/records" && ! -s "$CONVERGENCE_LOG" && "$before" = "$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)" ]] || fail '--config refusal published records or mutated state'
 grep -q -- '--config cannot be used with connection-info' "$FIXTURE/diagnostic" || fail 'missing --config rejection diagnostic'
 for property in UsernsMode ReadonlyRootfs EffectiveCaps SecurityOpt Privileged PortBindings Mounts .Config.Env '.Destination "/run/jailbox"'; do
@@ -99,7 +99,7 @@ for result in identity authorized-keys sockets hardening proxy-env direct-route 
     CONVERGENCE_SESSION_RESULT="$result" observe refuse 'jailbox stop'
 done
 CONVERGENCE_SSH_FAILURE=true observe refuse 'SSH validation command failed'
-CONVERGENCE_MANAGED_SETTINGS_FAILURE=true observe refuse 'jailbox up'
+CONVERGENCE_MANAGED_SETTINGS_FAILURE=true observe refuse 'jailcore up'
 reset_advice="Save needed home files first.*run 'jailbox reset'.*permanently deletes all home contents.*preserves the sandbox Git clone"
 # Home policy precedence beats digest and SSH damage; inspection is not damage.
 JAILBOX_CONFIG_EPHEMERAL_HOME=true observe refuse "First check.*EPHEMERAL_HOME=false.*$reset_advice.*ephemeral mode.*original launch"
@@ -108,11 +108,11 @@ chmod 644 "$GENERATION/key"
 observe refuse 'SSH generation'
 chmod 600 "$GENERATION/key"
 launch stop >/dev/null
-observe refuse 'jailbox up'
+observe refuse 'jailcore up'
 expect_success
 # A stopped generation resumes, including recorded ephemeral homes.
 echo exited > "$CONVERGENCE_ENGINE/container.$PREFIX.status"
-observe refuse 'jailbox up'
+observe refuse 'jailcore up'
 expect_success
 observe allow
 # Every network role is checked, including one outside the requested mode.
@@ -130,10 +130,10 @@ if grep -q '^readiness upstream ' "$CONVERGENCE_SSH_LOG"; then fail 'attachment 
 CONVERGENCE_PROXY_FAILURE=true observe refuse 'proxy'
 ATTACH_PUBLIC=true CONVERGENCE_DENIAL_TRANSPORT_FAILURE=true observe refuse 'transport failed'
 CONVERGENCE_DENIAL_CODE=200 observe refuse 'outside the allowlist'
-CONVERGENCE_MANAGED_SETTINGS_FAILURE=true observe refuse 'jailbox up'
+CONVERGENCE_MANAGED_SETTINGS_FAILURE=true observe refuse 'jailcore up'
 # A missing required proxy is resumable through up.
 rm "$CONVERGENCE_ENGINE/container.$PREFIX-proxy"
-observe refuse 'jailbox up'
+observe refuse 'jailcore up'
 launch stop >/dev/null
 unset JAILBOX_CONFIG_EGRESS_ALLOW_0 JAILBOX_CONFIG_DEV_IMAGE
 proxy=""
@@ -182,9 +182,9 @@ chmod 600 "$GENERATION/key"
 launch --clean >/dev/null
 export JAILBOX_CONFIG_EPHEMERAL_HOME=true
 expect_success
-JAILBOX_CONFIG_MEMORY_LIMIT=3g ATTACH_PUBLIC=true observe refuse 'First check.*jailbox stop.*deletes the recorded ephemeral home.*jailbox up.*matching machine environment'
+JAILBOX_CONFIG_MEMORY_LIMIT=3g ATTACH_PUBLIC=true observe refuse 'First check.*jailbox stop.*deletes the recorded ephemeral home.*jailcore up.*matching machine environment'
 echo exited > "$CONVERGENCE_ENGINE/container.$PREFIX.status"
-observe refuse 'jailbox up'
+observe refuse 'jailcore up'
 if grep -q 'jailbox stop' "$FIXTURE/diagnostic"; then fail 'compatible stopped ephemeral generation requires stop'; fi
 expect_success
 observe allow
@@ -234,7 +234,7 @@ PATH="$FIXTURE/attach-only" launch connection-info > "$FIXTURE/records" 2> "$FIX
 cmp "$FIXTURE/full-path-records" "$FIXTURE/records"
 printf 'PASS: healthy attachment needs no cksum, Base64, or editor\n'
 PATH="$FIXTURE/attach-only" "$ATTACH_PYTHON" "$ROOT/tests/lib/shell-terminal.py" \
-    --cwd "$FIXTURE/project" --output "$FIXTURE/shell-tools" -- "$ROOT/src/jailbox" shell || {
+    --cwd "$FIXTURE/project" --output "$FIXTURE/shell-tools" -- "$ROOT/src/jailcore" shell || {
     cat "$FIXTURE/shell-tools.stderr"; fail 'shell added a build, encoding, or editor dependency';
 }
 for tool in base64 mktemp rm; do

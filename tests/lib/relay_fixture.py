@@ -796,7 +796,7 @@ class RelayFixture:
         if self.audit_auth and not self.cleaning and args[0] in ("stop", "reset", "--clean"):
             self.check_product_logs()
         result = self.run(
-            self.root / "bin/jailbox",
+            self.root / ("bin/jailbox" if args[0] in ("review", "--uninstall") else "bin/jailcore"),
             *args,
             cwd=project,
             env=env or self.project_config(),

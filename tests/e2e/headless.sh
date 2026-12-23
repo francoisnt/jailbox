@@ -209,7 +209,7 @@ cleanup_e2e_stage() {
     test_phase_begin cleanup || true
     echo "$PASSED $FAILED" > "$stage_counts_file"
     if [[ -n "$project_dir" ]]; then
-        (cd "$project_dir" && "$JAILBOX_DIR/src/jailbox" --clean 2>/dev/null || true)
+        (cd "$project_dir" && "$JAILBOX_DIR/src/jailcore" --clean 2>/dev/null || true)
         rm -rf "$project_dir"
     fi
     test_phase_end "$status" || true
@@ -293,7 +293,7 @@ EOF
     if (
         cd "$project_dir"
         JAILBOX_E2E_REJECT_EDITOR=1 PATH="$stub_dir:$PATH" \
-            "$JAILBOX_DIR/src/jailbox" --config config/runtime.conf --no-editor
+            "$JAILBOX_DIR/src/jailbox" --config config/runtime.conf --no-editor <<< yes
     ) 2>&1; then
         pass "up pipeline (build → start → SSH wait → validation)"
     else
@@ -683,7 +683,7 @@ assert_home_setup() (
                 export JAILBOX_CONFIG_HIDDEN_PATHS_0=mask-parent/hidden
                 JAILBOX_CONFIG_DEV_IMAGE="$image" JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com \
                     JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=setup-input.sh \
-                    "$JAILBOX_DIR/src/jailbox" up > "$log.$mode" 2>&1 || status=$?
+                    "$JAILBOX_DIR/src/jailcore" up > "$log.$mode" 2>&1 || status=$?
                 ;;
         esac
         if [[ "$status" != 0 ]]; then cat "$log.$mode" >&2; fail "$mode home setup"; return 1; fi
@@ -704,7 +704,7 @@ assert_home_setup() (
             chmod 644 setup-home.sh || return 1
             JAILBOX_CONFIG_DEV_IMAGE="$image" JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com \
                 JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=setup-input.sh \
-                "$JAILBOX_DIR/src/jailbox" connection-info > "$log.connection" || return 1
+                "$JAILBOX_DIR/src/jailcore" connection-info > "$log.connection" || return 1
             # The mask must follow a writable parent renamed inside the sandbox.
             podman exec -w /home/jailbox/project "$prefix" /bin/bash -c '
                 mv mask-parent moved-parent && test -d moved-parent/hidden &&
@@ -712,7 +712,7 @@ assert_home_setup() (
             [[ $(cat moved-parent/hidden/marker) = private ]] || return 1
         fi
         if [[ "$mode" = file ]]; then
-            "$JAILBOX_DIR/src/jailbox" reset || return 1
+            "$JAILBOX_DIR/src/jailcore" reset || return 1
             [[ $("$JAILBOX_DIR/src/jailbox" status) = absent ]] || return 1
         else
             "$JAILBOX_DIR/src/jailbox" stop || return 1
@@ -728,7 +728,7 @@ assert_home_lifecycle() {
 
     # Constructed home metadata and recovery now run in the shared lifecycle
     # matrix. Keep generation resume coverage across wrapper distributions.
-    (cd "$project" && "$JAILBOX_DIR/src/jailbox" --clean) >/dev/null 2>&1 || {
+    (cd "$project" && "$JAILBOX_DIR/src/jailcore" --clean) >/dev/null 2>&1 || {
         fail "clean before ephemeral launch"; return 1;
     }
     assert_status "$project" absent
@@ -738,7 +738,7 @@ assert_home_lifecycle() {
     # change that would force another full wrapper package installation.
     printf 'FROM %s\n' "$dev_image" > "$project/Containerfile.home"
     if (cd "$project" && JAILBOX_CONFIG_DEV_CONTAINERFILE=Containerfile.home \
-        JAILBOX_CONFIG_EPHEMERAL_HOME=true "$JAILBOX_DIR/src/jailbox" up); then
+        JAILBOX_CONFIG_EPHEMERAL_HOME=true "$JAILBOX_DIR/src/jailcore" up); then
         if [ "$(podman volume inspect "$home" --format '{{index .Labels "jailbox.ephemeral-home"}}')" = true ]; then
             pass "launch records effective ephemeral retention"
         else
@@ -751,7 +751,7 @@ assert_home_lifecycle() {
         ssh -F "$ssh_config" "$prefix" 'printf retained > "$HOME/ephemeral-marker"'
         podman stop "$prefix" >/dev/null
         if (cd "$project" && JAILBOX_CONFIG_DEV_CONTAINERFILE=Containerfile.home \
-            JAILBOX_CONFIG_EPHEMERAL_HOME=true "$JAILBOX_DIR/src/jailbox" up); then
+            JAILBOX_CONFIG_EPHEMERAL_HOME=true "$JAILBOX_DIR/src/jailcore" up); then
             pass 'up resumes an ephemeral generation'
         else
             fail 'ephemeral resume failed'
@@ -772,7 +772,7 @@ assert_home_lifecycle() {
     else
         fail "ephemeral generation launch"
     fi
-    (cd "$project" && "$JAILBOX_DIR/src/jailbox" --clean) >/dev/null 2>&1 || {
+    (cd "$project" && "$JAILBOX_DIR/src/jailcore" --clean) >/dev/null 2>&1 || {
         fail "clean derived dev image and wrapper"; return 1;
     }
     assert_status "$project" absent

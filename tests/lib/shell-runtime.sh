@@ -22,15 +22,17 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-proxy=$(shell_connection_proxy "$PROJECT" "$ROOT/src/jailbox" "$OUTPUT.connection-info") || exit 1
+proxy=$(shell_connection_proxy "$PROJECT" "$ROOT/src/jailcore" "$OUTPUT.connection-info") || exit 1
+for name in "${!JAILBOX_CONFIG_@}"; do unset "$name"; done
 if [[ "$scope" = full ]]; then
-    python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$PROJECT" --output "$OUTPUT.basic" -- "$ROOT/src/jailbox" shell
+    (cd "$PROJECT" && "$ROOT/src/jailbox" --config config/runtime.conf exec -- test -d /home/jailbox/project)
+    python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$PROJECT" --output "$OUTPUT.basic" -- "$ROOT/src/jailbox" --config config/runtime.conf shell
 fi
 podman exec -i "$CONTAINER" bash -s -- install < "$ROOT/tests/lib/sandbox/shell-profile.sh"
 profile_installed=true
 # shellcheck disable=SC2016 # HOME belongs to the sandbox.
 podman exec -i "$CONTAINER" sh -c 'cat > "$HOME/.bash_profile"' < "$ROOT/tests/fixtures/shell/login-profile.sh"
-python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$PROJECT" --output "$OUTPUT" --exercise "${exercise_args[@]}" --proxy "$proxy" -- "$ROOT/src/jailbox" shell
+python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$PROJECT" --output "$OUTPUT" --exercise "${exercise_args[@]}" --proxy "$proxy" -- "$ROOT/src/jailbox" --config config/runtime.conf shell
 if [[ "$scope" = full ]]; then
     printf 'PASS: real login startup, cwd/proxy customization, resize, signals, restoration, and status\n'
 else

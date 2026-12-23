@@ -41,7 +41,7 @@ for path in (core / "resources").glob("*.sh"):
 
 expected = {str(path.relative_to(source)) for path in modules}
 loaded = set()
-for path in (source / "jailbox", core / "entry.sh"):
+for path in (source / "jailcore", core / "entry.sh"):
     loaded.update(re.findall(r'^source "\$SCRIPT_DIR/(host/core/[^"\n]+)"', path.read_text(), re.M))
     # Entrypoint branches indent their source statements.
     loaded.update(

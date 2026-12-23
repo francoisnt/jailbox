@@ -29,7 +29,7 @@ const (
 	Chunk              = 65536
 	RequestLimit       = 4096
 	TunnelReady        = "ready\n"
-	Recovery           = "On the host, run 'jailbox stop' (keeps persistent homes and deletes ephemeral homes). Repeat your original launch with the intended settings, including any --config selection. Use 'jailbox up' only with the matching machine environment."
+	Recovery           = "On the host, run 'jailbox stop' (keeps persistent homes and deletes ephemeral homes). Repeat your original launch with the intended settings, including any --config selection. Machine callers use 'jailcore up' only with the matching machine environment."
 	Unavailable        = "service unavailable and may be reconnecting. If it does not recover: " + Recovery
 )
 

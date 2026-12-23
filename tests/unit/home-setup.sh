@@ -74,7 +74,7 @@ JAILBOX_CONFIG_HIDDEN_PATHS_0=provider expect_exit 1 'conflicts with HIDDEN_PATH
 JAILBOX_CONFIG_HOME_SETUP_SCRIPT='' expect_exit 1 'SETUP_INPUT_SCRIPT requires HOME_SETUP_SCRIPT' up
 runtime="$FIXTURE/runtime"
 make_convergence_runtime "$runtime" "$ROOT/tests/fixtures/exec/encoder.sh"
-CONVERGENCE_CLI="$runtime/jailbox" expect_exit 1 'could not encode jailbox up home setup arguments' up
+CONVERGENCE_CLI="$runtime/jailcore" expect_exit 1 'could not encode jailcore up home setup arguments' up
 [[ ! -e "$CONVERGENCE_LOG" && ! -e "$FIXTURE/calls" ]]
 
 for path in setup provider; do
@@ -156,7 +156,7 @@ for retention in omitted true false; do
         printf 'EPHEMERAL_HOME=%s\n' "$retention" >> "$SETUP_TEST_PROJECT/jailbox.conf"
     fi
     : > "$CONVERGENCE_LOG"
-    (unset JAILBOX_CONFIG_DEV_IMAGE JAILBOX_CONFIG_HOME_SETUP_SCRIPT; launch --no-editor < "$FIXTURE/consent")
+    (unset JAILBOX_CONFIG_DEV_IMAGE JAILBOX_CONFIG_HOME_SETUP_SCRIPT; frontend --no-editor < "$FIXTURE/consent")
     : > "$FIXTURE/consent"
     for path in setup provider; do
         grep -Fq "/home/jailbox/project/$path:Z,ro,rprivate" "$CONVERGENCE_LOG"
@@ -267,7 +267,7 @@ launch reset
 
 interrupt_launch_at() {
     local marker=$1 pid attempt
-    (cd "$SETUP_TEST_PROJECT" && exec "$CONVERGENCE_RUNTIME/jailbox" up) > "$FIXTURE/stdout" 2> "$FIXTURE/stderr" &
+    (cd "$SETUP_TEST_PROJECT" && exec "$CONVERGENCE_RUNTIME/jailcore" up) > "$FIXTURE/stdout" 2> "$FIXTURE/stderr" &
     pid=$!
     for ((attempt=0; attempt<100; attempt++)); do
         [[ ! -s "$marker" ]] || break

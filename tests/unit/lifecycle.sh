@@ -58,7 +58,7 @@ run_jailbox() {
     (
         cd "$project" || exit 1
         XDG_STATE_HOME="$FIXTURE/xdg-state" PATH="$FIXTURE/bin:$PATH" \
-            "$JAILBOX_DIR/src/jailbox" "$@"
+            "$JAILBOX_DIR/src/jailcore" "$@"
     ) 2>&1
 }
 
@@ -234,7 +234,7 @@ test_stop_requires_podman_only() {
     project="$PROJECT"
     declare_resource container "$PREFIX"
     output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-        "$JAILBOX_DIR/src/jailbox" stop) 2>&1 || true)
+        "$JAILBOX_DIR/src/jailcore" stop) 2>&1 || true)
     if ! resource_present container "$PREFIX"; then
         pass "stop succeeds without SSH tooling, realpath, cksum, or an editor"
     else
@@ -243,7 +243,7 @@ test_stop_requires_podman_only() {
 
     rm "$restricted/podman"
     output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-        "$JAILBOX_DIR/src/jailbox" stop) 2>&1 || true)
+        "$JAILBOX_DIR/src/jailcore" stop) 2>&1 || true)
     case "$output" in
         *"required command not found: podman"*) pass "stop still requires podman" ;;
         *) fail "stop still requires podman (got: $output)" ;;
@@ -444,7 +444,7 @@ test_launch_reports_missing_podman_first() {
     new_project
     project="$PROJECT"
     output=$( (cd "$project" && PATH="$restricted" \
-        XDG_STATE_HOME="$FIXTURE/xdg-state" "$JAILBOX_DIR/src/jailbox" up) 2>&1 || true)
+        XDG_STATE_HOME="$FIXTURE/xdg-state" "$JAILBOX_DIR/src/jailcore" up) 2>&1 || true)
     case "$output" in
         *"required command not found: podman"*)
             pass "machine up reports missing podman before probing container names"
@@ -477,7 +477,7 @@ test_cksum_is_required_only_by_launch() {
     project="$PROJECT"
     for command in stop reset status ssh-config --clean; do
         if output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-            "$JAILBOX_DIR/src/jailbox" "$command") 2>&1); then
+            "$JAILBOX_DIR/src/jailcore" "$command") 2>&1); then
             pass "$command succeeds without cksum"
         else
             fail "$command succeeds without cksum (got: $output)"
@@ -494,7 +494,7 @@ test_cksum_is_required_only_by_launch() {
     esac
 
     output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-        "$JAILBOX_DIR/src/jailbox" up) 2>&1 || true)
+        "$JAILBOX_DIR/src/jailcore" up) 2>&1 || true)
     case "$output" in
         *"required command not found: cksum"*)
             pass "machine up still requires cksum before building the wrapper image"
@@ -628,7 +628,7 @@ test_identity_requires_a_sha256_tool() {
         printf 'key\n' > "$STATE_DIR/key"
 
         output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-            "$JAILBOX_DIR/src/jailbox" $command) 2>&1 || true)
+            "$JAILBOX_DIR/src/jailcore" $command) 2>&1 || true)
         case "$output" in
             *"sha256sum or shasum"*)
                 pass "${command:-launch} names both SHA-256 alternatives when neither is installed"
@@ -667,7 +667,7 @@ test_identity_is_stable_across_path_spellings() {
                 symlinked) cd "$link" ;;
             esac || exit 1
             XDG_STATE_HOME="$FIXTURE/xdg-state" PATH="$FIXTURE/bin:$PATH" \
-                "$JAILBOX_DIR/src/jailbox" stop
+                "$JAILBOX_DIR/src/jailcore" stop
         ) 2>&1 ) || true
         if ! resource_present container "$PREFIX"; then
             pass "the $spelling spelling derives the same container name"
@@ -695,7 +695,7 @@ test_both_sha256_tools_produce_the_same_identity() {
         declare_resource container "$PREFIX"
 
         output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-            "$JAILBOX_DIR/src/jailbox" stop) 2>&1 || true)
+            "$JAILBOX_DIR/src/jailcore" stop) 2>&1 || true)
         if ! resource_present container "$PREFIX"; then
             pass "$tool alone derives the shared project identity"
         else

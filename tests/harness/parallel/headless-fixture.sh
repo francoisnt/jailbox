@@ -79,8 +79,6 @@ printf 'PASS: runtime editor stubs support preflight, validate launch, and prese
 # Compare the attachment helper used by both runtime probes with the real
 # frontend's composition. This catches digest drift without requiring Podman.
 (
-    # shellcheck source=src/host/frontend/file-policy.sh
-    source "$ROOT/src/host/frontend/file-policy.sh"
     # shellcheck source=tests/lib/headless-policy.sh
     source "$ROOT/tests/lib/headless-policy.sh"
     mkdir -p "$fixture/policy/config"
@@ -94,8 +92,8 @@ printf 'PASS: runtime editor stubs support preflight, validate launch, and prese
         attachment+=("$name=${!name}")
     done
     for selected in jailbox.conf config/runtime.conf; do
-        load_file_policy "$policy_project" "$policy_project/$selected"
-        compose_machine_environment 2> "$fixture/policy.notice"
+        python3 "$ROOT/tests/lib/frontend-policy.py" "$policy_project" "$policy_project/$selected" > "$fixture/captured"
+        mapfile -d '' -t FRONTEND_ENVIRONMENT < "$fixture/captured"
         launch_paths=()
         for entry in "${FRONTEND_ENVIRONMENT[@]}"; do
             case "$entry" in JAILBOX_CONFIG_GIT_RELAY=*|JAILBOX_CONFIG_READONLY_PATHS_*=*|JAILBOX_CONFIG_PROTECTION_ANCHORS_*=*) launch_paths+=("$entry") ;; esac

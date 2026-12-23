@@ -53,7 +53,7 @@ func main() {
 	var err error
 	switch args[1] {
 	case "launch-inputs":
-		if len(args) != 11 {
+		if len(args) != 12 {
 			err = errors.New("invalid launch input arguments")
 			break
 		}
@@ -63,7 +63,16 @@ func main() {
 			err = readErr
 			break
 		}
-		_, err = fmt.Println(hostinputs.Digest(project, pair, args[7], args[8], args[9], args[10]))
+		workspace, readErr := hostinputs.Workspace(project, args[8])
+		if readErr != nil {
+			err = readErr
+			break
+		}
+		if (workspace == "clone") != (args[11] == "true") {
+			err = errors.New("workspace changed before launch. Review it and launch again")
+			break
+		}
+		_, err = fmt.Println(hostinputs.Digest(project, workspace, pair, args[7], args[8], args[9], args[10]))
 	case "version":
 		return
 	case "observe-project", "network-policy", "container-policy", "ssh-container", "ssh-publication":

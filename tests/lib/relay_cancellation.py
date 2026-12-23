@@ -70,7 +70,7 @@ def wait_for_host_exit(fixture, identities, pump=None):
 
 
 def terminal_cancel(fixture, project, env, marker):
-    command = [str(fixture.root / "bin/jailbox"), "shell"]
+    command = [str(fixture.root / "bin/jailcore"), "shell"]
     output = fixture.root / "relay-terminal"
     fixture.log(f"$ {shlex.join(command)} (PTY, cwd: {project})")
     tty = Terminal(command, project, output, env=env)
@@ -151,7 +151,7 @@ def end_client(client):
 
 def client_disconnect(fixture, project, env, marker):
     command = [
-        str(fixture.root / "bin/jailbox"),
+        str(fixture.root / "bin/jailcore"),
         "exec",
         "git",
         "push",

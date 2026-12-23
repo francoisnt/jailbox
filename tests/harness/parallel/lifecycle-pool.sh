@@ -836,14 +836,14 @@ ledger_begin_run worker-test
 FIXTURE="$TEST_ROOT/cli-fixture"
 PROJECT="$FIXTURE/project"
 mkdir -p "$PROJECT" "$FIXTURE/bin" "$TEST_ROOT/toolroot/src"
-cat > "$TEST_ROOT/toolroot/src/jailbox" <<'CLI'
+cat > "$TEST_ROOT/toolroot/src/jailcore" <<'CLI'
 #!/bin/bash
 set -euo pipefail
 grep -Eq "^owner $$ " "$LIFECYCLE_POOL_LEDGER"
 CLI
-chmod 755 "$TEST_ROOT/toolroot/src/jailbox"
+chmod 755 "$TEST_ROOT/toolroot/src/jailcore"
 ROOT="$TEST_ROOT/toolroot"
-LIFECYCLE_CLI="$ROOT/src/jailbox"
+LIFECYCLE_CLI="$ROOT/src/jailcore"
 PATH="$tree/bin:$PATH" cli up
 grep '^owner ' "$LIFECYCLE_POOL_LEDGER" > "$TEST_ROOT/pool-owner"
 grep '^owner ' "$LEDGER_FILE" > "$TEST_ROOT/worker-owner"

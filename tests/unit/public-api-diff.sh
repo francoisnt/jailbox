@@ -126,6 +126,13 @@ for declaration in CLI_FLAGS CLI_FLAGS_WITHOUT_VALUES; do
     git -C "$FIXTURE" commit -qm current-location
 done
 
+# Moving a command to jailcore breaks callers even when its spelling stays the same.
+printf 'CLI_LIFECYCLE_COMMANDS=(\n    up\n)\nCLI_OTHER_COMMANDS=(\n    status\n)\n' > "$API_FILE"
+git -C "$FIXTURE" commit -qm combined-cli -- src/public-api.sh
+printf 'CLI_FRONTEND_COMMANDS=(\n    status\n)\n' >> "$API_FILE"
+assert_result "machine command migration requires a breaking bump" removed
+git -C "$FIXTURE" commit -qm separate-cli -- src/public-api.sh
+
 # Both previous declaration locations remain readable after renaming.
 for previous in host/public-api.sh src/public.sh; do
     mkdir -p "$FIXTURE/${previous%/*}"

@@ -1,4 +1,4 @@
-// jailbox-review is the terminal frontend for host review and launch permissions.
+// Command jailbox manages file-driven development sessions.
 package main
 
 import (
@@ -10,75 +10,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
+
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
-	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
-
-func main() {
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	defer cancel()
-	if err := dispatch(ctx, os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
-	}
-}
-
-func dispatch(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return errors.New("expected review or permissions subcommand")
-	}
-	if err := checkVersion(); err != nil {
-		return err
-	}
-	switch args[0] {
-	case "permissions":
-		return permissions(ctx, args[1:])
-	case "review":
-		if len(args) != 2 && len(args) != 3 || args[1] == "" {
-			return errors.New("usage: jailbox-review review CLI [BRANCH]")
-		}
-		var branch string
-		if len(args) == 3 {
-			branch = args[2]
-			if branch == "" {
-				return errors.New("the sandbox branch name is empty")
-			}
-		}
-		err := run(ctx, args[1], branch, os.Stdin, os.Stdout, os.Stderr)
-		if err != nil && ctx.Err() != nil {
-			return errors.New("Review interrupted.")
-		}
-		return err
-	default:
-		return errors.New("expected review or permissions subcommand")
-	}
-}
-
-func checkVersion() error {
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(filepath.Dir(executable), "..", "VERSION")
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return buildversion.Check("dev")
-	}
-	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("could not read the jailbox version")
-	}
-	stamp, err := os.ReadFile(path)
-	if err != nil || string(stamp) != buildversion.Version+"\n" {
-		return errors.New("jailbox review helper version mismatch; rebuild the checkout or reinstall jailbox")
-	}
-	return nil
-}
 
 func run(ctx context.Context, cli, branch string, input io.Reader, stdout, diagnostics io.Writer) error {
 	output := bufio.NewWriter(stdout)
@@ -221,9 +160,22 @@ func apply(ctx context.Context, cli, project string, p reviewprotocol.Prepared, 
 	return errors.New("the review did not confirm that approval was recorded")
 }
 
+func childCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Cancel = func() error {
+		sig := syscall.SIGTERM
+		if cause, ok := context.Cause(ctx).(interruption); ok {
+			sig = cause.signal
+		}
+		return cmd.Process.Signal(sig)
+	}
+	return cmd
+}
+
 func reviewCommand(ctx context.Context, cli, project string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, cli, args...)
+	cmd := childCommand(ctx, cli, args...)
 	cmd.Dir = project
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.Env = cleanEnvironment(os.Environ(), nil)
+
 	return cmd
 }

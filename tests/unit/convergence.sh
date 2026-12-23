@@ -156,7 +156,7 @@ echo exited > "$CONVERGENCE_ENGINE/container.$PREFIX.status"
 touch "$CONVERGENCE_ENGINE/network.$PREFIX-net.recreated"
 before=$(snapshot); : > "$CONVERGENCE_LOG"
 expect_failure 'network .* was recreated'
-grep -q "jailbox stop.*jailbox up" "$FIXTURE/output"
+grep -q "jailbox stop.*jailcore up" "$FIXTURE/output"
 grep -q 'preserves the persistent home' "$FIXTURE/output"
 if grep -q 'jailbox --clean' "$FIXTURE/output"; then exit 1; fi
 assert_no_mutation
@@ -174,7 +174,7 @@ echo 'PASS: recreated network refusal names working stop/up recovery and persist
 rm "$GENERATION/known_hosts"
 before=$(snapshot); : > "$CONVERGENCE_LOG"
 expect_failure 'SSH generation.*known_hosts'
-grep -q "jailbox stop.*jailbox up" "$FIXTURE/output"
+grep -q "jailbox stop.*jailcore up" "$FIXTURE/output"
 grep -q 'preserves the persistent home' "$FIXTURE/output"
 if grep -q 'jailbox --clean' "$FIXTURE/output"; then exit 1; fi
 assert_no_mutation
@@ -271,7 +271,7 @@ echo malformed > "$CONVERGENCE_ENGINE/container.$PREFIX"
 before=$(snapshot); : > "$CONVERGENCE_LOG"
 expect_failure 'permanently deletes'
 grep -q 'corrupt retention metadata' "$FIXTURE/output"
-grep -q "Save needed home files first.*run 'jailbox reset'.*permanently deletes all home contents.*preserves the sandbox Git clone.*jailbox up" "$FIXTURE/output"
+grep -q "Save needed home files first.*run 'jailbox reset'.*permanently deletes all home contents.*preserves the sandbox Git clone.*jailcore up" "$FIXTURE/output"
 if grep -q 'jailbox stop' "$FIXTURE/output"; then exit 1; fi
 assert_no_mutation
 before=$(snapshot); : > "$CONVERGENCE_LOG"

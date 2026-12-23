@@ -9,7 +9,8 @@ glossary. The guide describes the implemented frontend and machine boundary.
 ```text
 .
 ├── src/
-│   ├── jailbox              # Host CLI entrypoint
+│   ├── jailbox              # Checkout launcher for the native Go frontend
+│   ├── jailcore             # Bash machine CLI
 │   ├── install.sh           # Installer for the jailbox bundle
 │   ├── public-api.sh        # App-wide declarations only
 │   ├── host/                # Shared CLI/API helpers, frontend/, and core/
@@ -23,7 +24,7 @@ Run `bash scripts/build-programs.sh` before using the checkout CLI as
 `src/jailbox`. On the host it builds with the same official Go image referenced
 by the root `Containerfile`, checked against the series in `src/go.mod`;
 inside jailbox it uses the development image's Go.
-Rebuild after changing a Go helper. The build writes to the ignored
+Use `src/jailcore` for environment-driven callers. Rebuild after changing any Go program. Run `bash scripts/gen-public-api.sh --write` after changing declarations. Builds verify the generated Go grammar and the portable gate checks the command reference. The frontend uses HuJSON to preserve editor preferences and comments. Release and source installations link directly to the native frontend and ship its matching standalone core. The build writes to the ignored
 `src/libexec/` directory. `bash src/install.sh` automatically builds a checkout
 if the recorded inputs or outputs have changed. Test and release tooling
 selects local Go explicitly (`--local`, `--check-platforms`, or `--release`).
@@ -175,8 +176,8 @@ servers. Matrix keeps relay lifecycle and interruption checks, editor keeps
 relay behavior inside both editors, and portable keeps the Go relay transport
 and policy tests.
 
-Host orchestration and the portable test gate require Bash 4.4 or newer. On
-macOS, install it with `brew install bash`. The `jailbox` entrypoint remains
+The Bash core and the portable test gate require Bash 4.4 or newer. On
+macOS, install it with `brew install bash`. The `jailcore` entrypoint remains
 Bash 3.2-parseable through its version guard, and `src/install.sh` remains Bash
 3.2-compatible.
 

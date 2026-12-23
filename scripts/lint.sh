@@ -129,7 +129,7 @@ lint_job() {
 process_pool_init "$lint_workers" lint_report lint_progress
 printf 'workers=%s\n' "$lint_workers" > "$lint_output/resources.log"
 # Preserve full source-context analysis at the public entrypoint.
-lint_job 'jailbox (+ sourced host modules)' shellcheck --check-sourced --external-sources --shell=bash "$@" src/jailbox
+lint_job 'jailcore (+ sourced host modules)' shellcheck --check-sourced --external-sources --shell=bash "$@" src/jailcore src/jailbox
 # Small batches let the second worker keep going while an expensive source
 # graph is checked. Limit concurrency, not the checks each file receives.
 for ((offset=0; offset<${#bash_scripts[@]}; offset+=8)); do

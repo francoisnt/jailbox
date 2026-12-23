@@ -10,6 +10,7 @@ case "${1:-} ${2:-}" in
         ;;
     'dev launch-inputs')
         "$CONVERGENCE_REAL_CORE" "$@"
+        if [[ ${CONVERGENCE_ADD_GIT:-} = true ]]; then mkdir -p "$3/.git"; fi
         if [[ -n "${CONVERGENCE_REPLACE_SETUP:-}" && -z "$6" ]]; then
             printf '# replaced during launch\n' >> "$3/$CONVERGENCE_REPLACE_SETUP"
         fi

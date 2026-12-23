@@ -71,10 +71,8 @@ for reviewed in false true; do
         cp "$PROJECT_DIR/jailbox.conf" "$PROJECT_DIR/selected.conf" "$clone/"
         chmod 644 "$PROJECT_DIR/jailbox.conf" "$PROJECT_DIR/selected.conf" "$clone/jailbox.conf" "$clone/selected.conf"
 
-        # shellcheck source=src/host/frontend/file-policy.sh
-        source "$ROOT/src/host/frontend/file-policy.sh"
-        load_file_policy "$PROJECT_DIR" "$PROJECT_DIR/selected.conf"
-        compose_machine_environment
+        python3 "$ROOT/tests/lib/frontend-policy.py" "$PROJECT_DIR" "$PROJECT_DIR/selected.conf" > "$fixture/captured"
+        mapfile -d '' -t FRONTEND_ENVIRONMENT < "$fixture/captured"
         # Consume only the composed machine configuration, as a core child
         # would, without passing the frontend's private state to the resolver.
         while IFS= read -r name; do unset "$name"; done < <(environment_config_names)

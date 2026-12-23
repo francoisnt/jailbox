@@ -893,7 +893,7 @@ cleanup_stage() {
     if [[ -n "$project_dir" ]]; then
         if (
             cd "$project_dir"
-            "$JAILBOX_DIR/src/jailbox" --clean 2>/dev/null
+            "$JAILBOX_DIR/src/jailcore" --clean 2>/dev/null
         ); then
             :
         fi

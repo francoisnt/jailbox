@@ -25,7 +25,7 @@ fail() {
     done
     exit 1
 }
-cli() { PATH="$tmp/bin" "$BASH_BIN" "$ROOT/src/jailbox" "$@"; }
+cli() { PATH="$tmp/bin" "$BASH_BIN" "$ROOT/src/jailcore" "$@"; }
 check() {
     local expectation="$1" result=0 caller_line=${BASH_LINENO[0]}
     shift

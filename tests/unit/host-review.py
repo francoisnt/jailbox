@@ -149,7 +149,7 @@ def exercise(root):
     helper.symlink_to(CORE)
 
     def prepare(*branch):
-        raw = run(CLI, "review-prepare", *branch)
+        raw = run(ROOT / "src/jailcore", "review-prepare", *branch)
         assert raw.endswith(b"\n") and raw.count(b"\n") == 1
         result = json.loads(raw)
         assert base64.b64decode(result["branch"]) == b"sandbox"
@@ -159,14 +159,14 @@ def exercise(root):
         return result
 
     def apply(token):
-        raw = run(CLI, "review-apply", "sandbox", candidate, token)
+        raw = run(ROOT / "src/jailcore", "review-apply", "sandbox", candidate, token)
         assert raw.endswith(b"\n") and raw.count(b"\n") == 1
         reply = json.loads(raw)
         assert reply["result"] == "applied", reply
 
-    run(CLI, "review-prepare", "a", "b", status=2)
+    run(ROOT / "src/jailcore", "review-prepare", "a", "b", status=2)
     run(CLI, "review", "a", "b", status=2)
-    run(CLI, "review-apply", "sandbox", candidate, "", "old-token", status=2)
+    run(ROOT / "src/jailcore", "review-apply", "sandbox", candidate, "", "old-token", status=2)
     assert not run(git, "ls-remote", "jailbox", "refs/heads/sandbox")
     result = prepare()
     assert result["launch_inputs"] and result["token"]
@@ -181,8 +181,8 @@ def exercise(root):
     assert result["files"] == [{"path": change["path"], "status": "touched"}]
 
     run(git, "switch", "--detach", cwd=clone)
-    run(CLI, "review-prepare", status=1)
-    run(CLI, "review-prepare", "absent", status=1)
+    run(ROOT / "src/jailcore", "review-prepare", status=1)
+    run(ROOT / "src/jailcore", "review-prepare", "absent", status=1)
     token = prepare("sandbox")["token"]
     reject = run(CLI, "review", "sandbox", stdin=b"reject\n")
     assert b"Review rejected." in reject and oid("HEAD") == base
@@ -207,7 +207,7 @@ def exercise(root):
     assert not (project / "jailbox.conf").exists()
     assert prepare()["commits"] == []
     helper.unlink()
-    without_remote = json.loads(run(CLI, "review-prepare"))
+    without_remote = json.loads(run(ROOT / "src/jailcore", "review-prepare"))
     assert without_remote["remote"] == ""
     recorded = run(CLI, "review", stdin=b"approve\n")
     assert b"no usable review remote" in recorded and b"[y/N]" not in recorded
@@ -230,7 +230,7 @@ def exercise(root):
     # It retains the result independently of Git's review object store.
     assert len(list(relay.glob("mirror-*/jailbox-upstream-view"))) == 2
     check_retained_state()
-    run(CLI, "stop")
+    run(ROOT / "src/jailcore", "stop")
     assert not generation.exists()
     check_retained_state()
     run(CORE, "dev", "git-scope", project, git, "false", "direct", relay, status=1)

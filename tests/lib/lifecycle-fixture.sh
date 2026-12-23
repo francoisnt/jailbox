@@ -7,7 +7,7 @@ reset_fixture() {
     unset LIFECYCLE_FAIL_HOME_INSPECT
     unset LIFECYCLE_SETUP_FRAME JAILBOX_CONFIG_HOME_SETUP_SCRIPT JAILBOX_CONFIG_SETUP_INPUT_SCRIPT
     if [[ -d "$STATE/forwarding" ]]; then
-        (cd "$PROJECT" && "$ROOT/src/jailbox" stop) >/dev/null || matrix_die 'could not retire forwarding fixture'
+        (cd "$PROJECT" && "$ROOT/src/jailcore" stop) >/dev/null || matrix_die 'could not retire forwarding fixture'
     fi
     for name in "$PREFIX" "$PREFIX-proxy"; do
         if exists container "$name"; then podman rm -f "$name" >/dev/null; fi

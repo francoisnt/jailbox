@@ -2,9 +2,11 @@
 
 [Home](../README.md) · [Development](development.md) · [Automation](automation.md) · [Security](security.md)
 
-Use jailbox's core commands to manage development sandboxes from scripts or
-an orchestrator. The same installed executable provides the editor workflow
-and this machine interface; no separate service is required.
+Use `jailcore` to manage development sandboxes from scripts or an orchestrator. It ships with the human command `jailbox` and works independently with the bundled runtime files. Neither installed command requires Go.
+
+**Breaking change for scripts.** Replace environment-driven `jailbox COMMAND` invocations with `jailcore COMMAND`, including validation, launch, attachment, review preparation and application, and cleanup. Keep the same environment, arguments and output parsers. This requires a minor version bump before 1.0 or a major bump thereafter. Check your supported range against `jailcore --version` before use.
+
+**Save work before cleanup.** The human commands `jailbox reset` and `jailbox --clean` now ask for confirmation and clear remembered host permissions after success. Unattended `jailcore reset` deletes the home. **`jailcore --clean` deletes the home and the sandbox clone, including unpublished work, without prompting.** Machine cleanup leaves frontend permissions and launch mode untouched.
 
 Core reads `JAILBOX_CONFIG_*` environment variables and never loads
 `jailbox.conf`. It owns sandbox creation, validation, attachment, and cleanup.
@@ -29,11 +31,11 @@ In a Bash terminal, from the project you want to mount:
 
 ```bash
 export JAILBOX_CONFIG_DEV_IMAGE=node:22-bookworm
-jailbox validate
-jailbox up
-jailbox status
-jailbox exec -- pwd
-jailbox stop
+jailcore validate
+jailcore up
+jailcore status
+jailcore exec -- pwd
+jailcore stop
 ```
 
 Stop if any command fails. After a successful launch, status prints `running`,
@@ -48,18 +50,18 @@ Keep the same effective environment policy for `up`, `exec`, `shell`, and
 `connection-info`. In scripts, check every exit status and stop dependent work
 on failure. Serialize lifecycle operations for each project, including launch
 and subsequent connection inspection. For an interactive login shell, run
-`jailbox shell` before stopping, from a terminal.
+`jailcore shell` before stopping, from a terminal.
 
 For editor or SSH integrations, use `connection-info` to obtain validated
 connection records. Its binary output and parsing contract are described below.
 
 Machine commands consume only declared `JAILBOX_CONFIG_*` environment variables.
-The frontend owns `jailbox.conf`: bare launch, `--no-editor`, and
-`--config PATH validate` parse the selected file and pass composed policy to
+The `jailbox` frontend owns `jailbox.conf`. Launch, `validate`, `shell` and `exec`
+parse the default file or the file selected with `--config PATH` and pass composed policy to
 machine commands as child processes. These file workflows replace inherited
 `JAILBOX_CONFIG_*` entries, reporting ignored variable names on stderr without
 printing values. Unrelated environment entries remain available to children.
-Use `jailbox up` for machine launches with the intended environment settings.
+Use `jailcore up` for machine launches with the intended environment settings.
 
 ## Environment configuration (`JAILBOX_CONFIG_*`)
 
@@ -72,7 +74,7 @@ JAILBOX_CONFIG_EGRESS_ALLOW_1=api.github.com \
 JAILBOX_CONFIG_READONLY_PATHS= \
 JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS= \
 JAILBOX_CONFIG_PROTECTION_ANCHORS= \
-jailbox up
+jailcore up
 ```
 
 - Scalars: `KEY` becomes `JAILBOX_CONFIG_KEY`. An absent variable receives
@@ -91,8 +93,8 @@ jailbox up
   `JAILBOX_CONFIG_EDITOR`: file `EDITOR` selects the editor for bare launch.
   Inherited `JAILBOX_EDITOR` and shell `EDITOR` do not override that selection.
 
-`jailbox up` never reads `jailbox.conf`, even when no environment keys are set.
-`up`, `exec`, `shell`, `connection-info`, and plain `validate` consume environment
+`jailcore up` never reads `jailbox.conf`, even when no environment keys are set.
+`up`, `exec`, `shell`, `connection-info`, and `validate` consume environment
 configuration. Bare launch and `--no-editor` consume file configuration.
 `stop`, `reset`, `status`, `config-schema`, `ssh-config`, `init`,
 `--clean`, `--version`, `--help`, and `--uninstall` never read it.
@@ -138,7 +140,7 @@ relay service.
 With `JAILBOX_CONFIG_GIT_RELAY=direct` or `JAILBOX_CONFIG_GIT_RELAY_PROJECT_CONFIG=true`,
 `up` refuses to reuse or resume a relay container if host remotes or replayed
 Git connection settings differ from those at launch. To use the changes,
-run `jailbox stop` followed by a fresh launch.
+run `jailcore stop` followed by a fresh launch.
 
 While the original container is running, the Git relay reconnects automatically.
 Attachment to a relay sandbox fails until the live check passes. If the
@@ -155,32 +157,41 @@ and `init` belong to the [development workflow](development.md).
 <!-- BEGIN GENERATED: public-api -->
 <!-- Generated by scripts/gen-public-api.sh; run: bash scripts/gen-public-api.sh --write -->
 ```bash
-jailbox --config PATH   # Load configuration from PATH instead of project jailbox.conf
-jailbox up              # Launch the sandbox using environment configuration
-jailbox stop            # Stop and remove this project's jailbox containers, networks, and ephemeral home
-jailbox reset           # Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone
-jailbox --clean         # Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
-jailbox --no-editor     # Launch from the config file without opening an editor
-jailbox exec            # Run a command: exec [--] CMD [ARG...]
-jailbox shell           # Open an interactive login shell in a running sandbox
-jailbox review          # Inspect, approve and integrate sandbox commits: review [BRANCH]
-jailbox review-prepare  # Prepare checked sandbox commits: review-prepare [BRANCH]
-jailbox review-apply    # Record approval: review-apply BRANCH CANDIDATE TOKEN
-jailbox init            # Create jailbox.conf and a starter Containerfile if no build file is found
-jailbox config-schema   # Print machine configuration key names and types
-jailbox status          # Print this project's resource inventory state
-jailbox connection-info # Print validated NUL-delimited connection and workspace metadata
-jailbox validate        # Check environment configuration and local launch inputs
-jailbox ssh-config      # Print manual SSH config instructions for this project
-jailbox --uninstall     # Remove this jailbox installation from the host
-jailbox --version       # Show the build version without reading configuration
-jailbox --help          # Show this help
+jailbox --config PATH # Load configuration from PATH instead of project jailbox.conf
+jailbox init          # Create jailbox.conf and a starter Containerfile if no build file is found
+jailbox --no-editor   # Launch from the config file without opening an editor
+jailbox validate      # Check configuration and local launch inputs
+jailbox status        # Print this project's resource inventory state
+jailbox shell         # Open an interactive login shell in a running sandbox
+jailbox exec          # Run a command: exec [--] CMD [ARG...]
+jailbox review        # Inspect, approve and integrate sandbox commits: review [BRANCH]
+jailbox stop          # Stop and remove this project's jailbox containers, networks, and ephemeral home
+jailbox reset         # Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone
+jailbox --clean       # Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
+jailbox --uninstall   # Remove this jailbox installation from the host
+jailbox --version     # Show the build version without reading configuration
+jailbox --help        # Show this help
+jailcore up            # Launch the sandbox using environment configuration
+jailcore stop          # Stop and remove this project's jailbox containers, networks, and ephemeral home
+jailcore reset         # Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone
+jailcore --clean       # Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
+jailcore exec          # Run a command: exec [--] CMD [ARG...]
+jailcore shell         # Open an interactive login shell in a running sandbox
+jailcore review-prepare # Prepare checked sandbox commits: review-prepare [BRANCH]
+jailcore review-apply  # Record approval: review-apply BRANCH CANDIDATE TOKEN
+jailcore config-schema # Print machine configuration key names and types
+jailcore status        # Print this project's resource inventory state
+jailcore connection-info # Print validated NUL-delimited connection and workspace metadata
+jailcore validate      # Check configuration and local launch inputs
+jailcore ssh-config    # Print manual SSH config instructions for this project
+jailcore --version     # Show the build version without reading configuration
+jailcore --help        # Show this help
 ```
 <!-- END GENERATED: public-api -->
 
 ## Connection metadata and local validation
 
-`jailbox exec [--] CMD [ARG...]` runs a non-interactive command in a healthy,
+`jailcore exec [--] CMD [ARG...]` runs a non-interactive command in a healthy,
 already-running sandbox using only `JAILBOX_CONFIG_*` environment policy.
 It uses the same complete attachment checks as `connection-info`, and never
 creates, starts, repairs, or replaces resources. Arguments after `exec` (and
@@ -189,7 +200,7 @@ Jailbox reserves binary stdin for the command and never reads it during
 validation.
 The installed exec helper starts the command in `/home/jailbox/project`.
 No login shell is added: request one explicitly with
-`jailbox exec -- bash -lc 'your command'` when needed. The SSH session retains
+`jailcore exec -- bash -lc 'your command'` when needed. The SSH session retains
 the generated uppercase and lowercase HTTP/HTTPS/NO_PROXY environment policy.
 
 SSH starts a noninteractive shell that may read `~/.bashrc` in the sandbox.
@@ -209,13 +220,13 @@ in declaration order (or explicitly say none are present), never values.
 Those names provide current-side context and cannot identify which launch-side
 input differed; matching effective policy is required, regardless of provenance.
 
-`jailbox shell` opens an interactive login Bash in an already-running compatible
+`jailcore shell` opens an interactive login Bash in an already-running compatible
 sandbox. It requires terminals on both stdin and stdout, accepts no arguments
 or `--config`, and uses only `JAILBOX_CONFIG_*` environment policy. Use the same
 effective policy as launch, including any editor-added policy. It performs the
 same attachment validation and digest diagnostics as `exec`; it never prompts
 to launch or repair resources. If the sandbox is absent, repeat your original
-launch, including any `--config` selection. Use `jailbox up` only with the
+launch, including any `--config` selection. Use `jailcore up` only with the
 matching machine environment. Other refusals explain the required recovery.
 
 The shell starts in `/home/jailbox/project` with the SSH session environment,
@@ -223,7 +234,7 @@ including jailbox's proxy variables, before sandbox-local login startup files
 run. A failed directory change aborts attachment. Startup files may customize
 PATH, the working directory, and proxy variables; jailbox does not reset those
 customizations afterward or load the host's login profiles. You can also use
-your editor's terminal; shell adds no file-configured shortcut.
+your editor's terminal or use `jailbox [--config PATH] shell` for a file-based session.
 
 SSH allocates a remote PTY: terminal Ctrl-C interrupts the foreground remote
 command, resizing propagates, and normal exit or disconnect restores the local
@@ -232,7 +243,7 @@ behavior. The remote exit status is returned; 255 can also mean SSH failure.
 Disconnecting does not guarantee termination of every remote process. Coordinate
 lifecycle mutations separately from shell attachment, as with `exec`.
 
-`jailbox connection-info` consumes only `JAILBOX_CONFIG_*` environment
+`jailcore connection-info` consumes only `JAILBOX_CONFIG_*` environment
 configuration, including defaults when none is set. It validates the current
 digest, every surviving policy-bearing resource, SSH generation, runtime
 hardening, protected mounts, socket isolation, and live SSH/proxy/downloader
@@ -272,7 +283,7 @@ must cooperate: jailbox provides neither a lock nor an atomic multi-command
 transaction. Successful attachment does not protect a long-lived session from
 later lifecycle changes.
 
-`jailbox validate` also consumes only environment configuration, ignoring even
+`jailcore validate` also consumes only environment configuration, ignoring even
 a malformed `jailbox.conf`. It checks defaults, declarations, local paths and
 protected launch inputs. Without `DEV_IMAGE`, a Containerfile and accessible
 build context are required. Success certifies only configuration and local
@@ -281,7 +292,7 @@ or sandbox health. It requires no Podman, SSH, editor, or project identity hash
 and writes no state. `jailbox --config PATH validate` explicitly validates file
 policy using headless composition; `connection-info` rejects `--config`.
 
-`jailbox ssh-config` ignores configuration and needs neither Podman nor SSH.
+`jailcore ssh-config` ignores configuration and needs neither Podman nor SSH.
 It reports the identity-derived path and alias and a safely quoted SSH
 `Include` instruction where representable. Path existence is not validation;
 machine consumers must use `connection-info`. For editors, the
@@ -289,7 +300,7 @@ machine consumers must use `connection-info`. For editors, the
 
 ## Machine discovery and inventory
 
-`jailbox config-schema` prints one newline-terminated record per machine key:
+`jailcore config-schema` prints one newline-terminated record per machine key:
 the uppercase key name (`[A-Z][A-Z0-9_]*`), one literal TAB, then `scalar` or
 `array`. Scalars appear in declaration order, followed by arrays in declaration
 order; new keys are appended to their respective declaration arrays. Frontend
@@ -298,12 +309,12 @@ colors, or diagnostics on stdout. Discovery needs no project configuration,
 Podman, SSH, hash utility, or editor.
 
 The jailbox release version governs this schema. Consumers should select a
-compatible release range using `jailbox --version`, accept additional valid
+compatible release range using `jailcore --version`, accept additional valid
 keys within that range, and reject malformed records, duplicate keys, invalid
 names, unknown types, and missing keys they require. Failed declaration
 validation exits nonzero with diagnostics on stderr and empty stdout.
 
-`jailbox status` uses the canonical physical current directory to identify the
+`jailcore status` uses the canonical physical current directory to identify the
 project. On success it exits zero and prints exactly one word plus newline:
 
 - `running`: the development container is running, regardless of support
@@ -339,13 +350,13 @@ ones. Repeat the original launch with any `--config` selection. This example
 assumes a machine launch with the matching environment.
 
 ```bash
-jailbox stop
-jailbox up
+jailcore stop
+jailcore up
 ```
 
 Bare `jailbox` launches the sandbox from `jailbox.conf` and opens the configured
 editor. `jailbox --no-editor` uses the same file workflow without editor discovery,
-bootstrap hosts, or editor launch. `jailbox up` launches using only
+bootstrap hosts, or editor launch. `jailcore up` launches using only
 `JAILBOX_CONFIG_*` environment configuration. Both file launches check host permissions, compose one environment and invoke
 public `up` and then `connection-info` child processes, just as an external
 orchestrator would. Only after both succeed can the frontend show its summary and open a requested editor. No
@@ -377,7 +388,7 @@ and server key pairs. Stop is idempotent, succeeds when either or both container
 are already gone, and never reads or creates configuration, so it stays usable
 when `jailbox.conf` is missing or malformed.
 
-To replace the home, **save needed home files first**, then run `jailbox reset`.
+To replace the home, **save needed home files first**, then run `jailcore reset`.
 It performs the same teardown as `stop` and permanently deletes the home
 regardless of retention, along with its setup completion record.
 It keeps the sandbox Git clone with uncommitted
@@ -387,7 +398,7 @@ and does not launch. The next launch creates a home with the requested
 retention and runs any configured setup.
 
 Because nothing is kept alive as a fallback, a launch that fails after
-`jailbox stop` — a broken dev image build, for example — leaves no sandbox
+`jailcore stop` — a broken dev image build, for example — leaves no sandbox
 running. Repeat the original launch once the build is fixed.
 
 Save your work first. `--clean` is the full teardown: containers, the home volume, all three
@@ -422,7 +433,7 @@ deletes the home and preserves the sandbox clone. Use `stop` to change an
 ephemeral home to persistent or if the development container is gone but
 its ephemeral home remains. Stop deletes the recorded ephemeral home. Repeat the original launch with the intended settings,
 including any `--config` selection. For machine launches, supply the matching
-environment to `jailbox up`, including the desired retention and setup scripts.
+environment to `jailcore up`, including the desired retention and setup scripts.
 
 The home setup script is staged at a read-only runtime location in both
 relay modes and runs with the project root as its working directory.
@@ -493,7 +504,7 @@ deletes the home according to its recorded policy.
 
 ## Host review
 
-From the host project directory, call `jailbox review-prepare [BRANCH]` to
+From the host project directory, call `jailcore review-prepare [BRANCH]` to
 refresh the relay copies of host remotes and check a committed sandbox branch.
 Refresh can run repository-configured Git programs authorized at relay
 launch, including a machine launch. It uses no separate frontend permission.
@@ -533,7 +544,7 @@ allows the shown review-required changes through host fetches, explicit
 checks and direct pushes. Changes to launch inputs take effect after the
 user merges them into the host checkout and relaunches.
 
-If no change has `review_required=true`, skip approval. Otherwise, after explicit host approval, call `jailbox review-apply BRANCH CANDIDATE TOKEN`
+If no change has `review_required=true`, skip approval. Otherwise, after explicit host approval, call `jailcore review-apply BRANCH CANDIDATE TOKEN`
 with the decoded branch name and the exact candidate and token from
 preparation. The sandbox can stop before application. The approval itself
 leaves host Git state in place. A later preparation expires pending reviews
@@ -563,7 +574,7 @@ three project networks — carries a `jailbox.config-digest` label: a SHA-256
 digest of the exact jailbox version, the effective machine configuration
 values, and the identity of the selected Containerfile. A launch recomputes
 that digest and refuses before creating or reusing anything when a surviving
-resource carries a missing, malformed, or different one. `jailbox stop`
+resource carries a missing, malformed, or different one. `jailcore stop`
 clears incompatible containers and networks while preserving persistent homes.
 The comparison includes resources outside the requested network mode.
 Resources created by
@@ -600,7 +611,7 @@ resume existing containers. They build only the images needed for missing
 containers. Edited Containerfiles, copied build-context files, and manually
 re-pulled image tags alone do not prevent reuse or update existing containers.
 
-**Use `jailbox stop` followed by your original launch command to rebuild.** This removes the
+**Use `jailcore stop` followed by your original launch command to rebuild.** This removes the
 existing containers and SSH credentials, builds from selected inputs, and
 creates a new generation. Stop preserves persistent homes and deletes
 ephemeral homes according to their recorded retention policy.
@@ -612,19 +623,21 @@ not guarantee registry freshness or reproducibility. For home replacement, follo
 
 ## Versions and releases
 
-`jailbox --version` prints one line, such as `jailbox 0.8.0`, without reading
+`jailcore --version` prints one line, such as `jailbox 0.8.0`, without reading
 project configuration, requiring Podman, or changing runtime state. Unstamped
 source checkouts and installations made from them print `jailbox dev`. Release
 packages carry a `VERSION` build artifact; install and update preserve it.
 A malformed stamp fails with a diagnostic on stderr and no stdout output.
 Do not add a `VERSION` file to source: packaging refuses an existing stamp.
 
+The frontend compares its compiled version with the bundled core's exact output before delegation. Both development builds report `dev`, which cannot distinguish revisions. Rebuild them together.
+
 The release version is also the API/schema version. Before 1.0, interface
 additions receive patch bumps and removals or breaking changes require minor
 bumps. Consumers can pin a minor line, for example `>=0.8.0,<0.9.0`. After
 1.0, additions require minor bumps and breaking changes require major bumps;
 consumers can pin a major line. Automatic comparison detects configuration-key
-and CLI declaration names. Maintainers must review behavior, environment keys,
+and CLI names by executable. Maintainers must review behavior, environment keys,
 machine schemas, and accepted configuration grammar too: tightening validation
 can break existing inputs without changing a declaration name.
 

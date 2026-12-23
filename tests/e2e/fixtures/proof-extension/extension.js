@@ -227,6 +227,21 @@ async function activate() {
     const result = [`run_id=${runId}`];
     result.push(`workspace_trusted=${vscode.workspace.isTrusted ? 'yes' : 'no'}`);
     try {
+        if (runId.endsWith('-egress')) {
+            if (proxy) throw new Error('unexpected editor proxy setting');
+            await new Promise((resolve, reject) => {
+                const request = require('https').get('https://api.ipify.org/', response => {
+                    response.resume();
+                    response.on('error', reject);
+                    response.on('end', () => response.statusCode === 200
+                        ? resolve() : reject(new Error('HTTPS status ' + response.statusCode)));
+                });
+                const timer = setTimeout(() => request.destroy(new Error('HTTPS deadline exceeded')), 15000);
+                request.on('error', reject);
+                request.on('close', () => clearTimeout(timer));
+            });
+            result.push('allowed_https=yes');
+        }
         const stats = await findTask(Date.now() + TASK_DISCOVERY_MS);
         result.push(`fetch_attempts=${stats.attempts}`);
         result.push(`fetch_timeouts=${stats.timeouts}`);

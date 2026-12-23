@@ -24,32 +24,32 @@ for editor in code codium; do
         for tool in bash dirname readlink realpath sort tr env; do
             ln -sf "$(command -v "$tool")" "$FIXTURE/local-bin/$tool"
         done
-        PATH="$FIXTURE/local-bin" launch --config jailbox.conf validate
+        PATH="$FIXTURE/local-bin" frontend --config jailbox.conf validate
         [[ ! -s "$CONVERGENCE_LOG" ]]
         printf 'DEV_IMAGE=selected\nEDITOR=code\n' > "$FIXTURE/project/selected.conf"
-        PATH="$FIXTURE/local-bin" launch --config selected.conf validate
+        PATH="$FIXTURE/local-bin" frontend --config selected.conf validate
         printf 'DEV_IMAGE=selected\nREADONLY_PATHS=missing\n' > "$FIXTURE/project/selected.conf"
-        if PATH="$FIXTURE/local-bin" launch --config selected.conf validate; then fail 'selected file was ignored'; fi
+        if PATH="$FIXTURE/local-bin" frontend --config selected.conf validate; then fail 'selected file was ignored'; fi
         rm "$FIXTURE/project/selected.conf"
         # Byte rejection must happen before Bash can turn poisoned input into a
-        # valid launch or validation policy, on each public file-driven path.
+        # valid frontend or validation policy, on each public file-driven path.
         cp "$FIXTURE/project/jailbox.conf" "$FIXTURE/valid.conf"
         printf 'DEV_IMAGE=localhost/conver\0gence\n' > "$FIXTURE/project/jailbox.conf"
         for mode in editor headless validate; do
             args=()
             case $mode in headless) args=(--no-editor) ;; validate) args=(--config jailbox.conf validate) ;; esac
             : > "$FAKE_TRACE"
-            if launch "${args[@]}" > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'NUL input accepted'; fi
+            if frontend "${args[@]}" > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'NUL input accepted'; fi
             grep -q 'NUL byte' "$FIXTURE/error"
             [[ ! -s "$CONVERGENCE_LOG" && ! -s "$FAKE_TRACE" ]]
         done
         cp "$FIXTURE/valid.conf" "$FIXTURE/project/jailbox.conf"
     fi
     # Inventory must run before any lifecycle call, including reopening.
-    if FAKE_INVENTORY_STATUS=42 launch > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'inventory failure accepted'; fi
+    if FAKE_INVENTORY_STATUS=42 frontend > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'inventory failure accepted'; fi
     [[ ! -s "$CONVERGENCE_LOG" ]]
     : > "$FAKE_TRACE"
-    JAILBOX_CONFIG_DEV_IMAGE=ignored-secret JAILBOX_EDITOR=invalid EDITOR=invalid launch > "$FIXTURE/out" 2> "$FIXTURE/error"
+    JAILBOX_CONFIG_DEV_IMAGE=ignored-secret JAILBOX_EDITOR=invalid EDITOR=invalid frontend > "$FIXTURE/out" 2> "$FIXTURE/error"
     grep -q JAILBOX_CONFIG_DEV_IMAGE "$FIXTURE/error"
     if grep -q ignored-secret "$FIXTURE/error"; then fail 'ignored value leaked'; fi
     [[ $(cat "$FAKE_TRACE") = "inventory:$editor"$'\n'"launch:$editor" ]]
@@ -72,9 +72,18 @@ for editor in code codium; do
     write_convergence_exec_helper
     # exec.sh owns exhaustive argv/stdin fidelity. Here the contract is that
     # file-derived bootstrap policy is accepted by each machine consumer.
-    launch exec printf '%s' attached > "$FIXTURE/actual"
+    mode_file="$XDG_STATE_HOME/jailbox/launch-modes/$HASH"
+    for stale in missing headless; do
+        if [[ $stale = missing ]]; then rm "$mode_file"; else printf "%s\n" "$stale" > "$mode_file"; chmod 600 "$mode_file"; fi
+        if frontend exec true > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail "attached with $stale editor mode"; fi
+        grep -Fq "jailbox stop" "$FIXTURE/error"
+    done
+    status=0
+    FAKE_EDITOR_STATUS=44 frontend > "$FIXTURE/out" 2> "$FIXTURE/error" || status=$?
+    [[ $status == 44 && $(cat "$mode_file") == "$editor" ]]
+    frontend exec printf '%s' attached > "$FIXTURE/actual"
     [[ $(cat "$FIXTURE/actual") = attached ]]
-    python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$FIXTURE/project" --output "$FIXTURE/shell" -- "$ROOT/src/jailbox" shell
+    python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$FIXTURE/project" --output "$FIXTURE/shell" -- "$CONVERGENCE_RUNTIME/libexec/jailbox" shell
     # Include editor hosts explicitly, reorder and repeat: both paths now agree.
     host_csv=
     for host in "${hosts[@]}"; do host_csv="$host${host_csv:+,$host_csv}"; done
@@ -85,8 +94,8 @@ for editor in code codium; do
     done
     export "JAILBOX_CONFIG_EGRESS_ALLOW_${#hosts[@]}=example.com"
     launch up > "$FIXTURE/out" 2> "$FIXTURE/error"
-    launch --no-editor > "$FIXTURE/out" 2> "$FIXTURE/error"
-    launch > "$FIXTURE/out" 2> "$FIXTURE/error"
+    frontend --no-editor > "$FIXTURE/out" 2> "$FIXTURE/error"
+    frontend > "$FIXTURE/out" 2> "$FIXTURE/error"
     if grep -Eq '^(run|start|stop|rm|network create|volume create)' "$CONVERGENCE_LOG"; then fail 'equivalent policy recreated resources'; fi
     cmp "$FIXTURE/filter.expected" "$XDG_STATE_HOME/jailbox/projects/$HASH/tinyproxy-filter"
     before=$(snapshot)
@@ -97,12 +106,15 @@ for editor in code codium; do
         if launch "$command" "${args[@]}" > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'changed policy attached'; fi
         grep -q 'jailbox stop' "$FIXTURE/error"
     done
-    python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$FIXTURE/project" --output "$FIXTURE/shell" --expect refuse -- "$ROOT/src/jailbox" shell
+    python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$FIXTURE/project" --output "$FIXTURE/shell" --expect refuse -- "$CONVERGENCE_RUNTIME/jailcore" shell
     assert_no_mutation
     # File change refuses before editor launch; the frontend never repairs state.
     printf 'DEV_IMAGE=localhost/convergence\nEDITOR=code\nEGRESS_ALLOW=changed.example.com\n' > "$FIXTURE/project/jailbox.conf"
     : > "$FAKE_TRACE"
-    if launch > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'changed file policy launched'; fi
+    if frontend exec true > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail "changed file attached"; fi
+    grep -q -- "--config" "$FIXTURE/error"
+    python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$FIXTURE/project" --output "$FIXTURE/shell" --expect refuse -- "$CONVERGENCE_RUNTIME/libexec/jailbox" shell
+    if frontend > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'changed file policy launched'; fi
     [[ $(cat "$FAKE_TRACE") = 'inventory:code' ]]
     assert_no_mutation
     if [[ "$editor" = code ]]; then
@@ -111,12 +123,12 @@ for editor in code codium; do
             case $state in
                 stopped) for resource in "$PREFIX" "$PREFIX-proxy"; do podman stop "$resource" >/dev/null; done ;;
                 networks) for resource in "$PREFIX" "$PREFIX-proxy"; do podman rm -f "$resource" >/dev/null; done ;;
-                home) launch stop >/dev/null ;;
+                home) frontend stop >/dev/null ;;
             esac
             before=$(snapshot)
             : > "$CONVERGENCE_LOG"
             rm "$FIXTURE/project/jailbox.conf"
-            launch init > "$FIXTURE/out"
+            frontend init > "$FIXTURE/out"
             assert_no_mutation
         done
     fi
@@ -130,17 +142,17 @@ for name in "${!JAILBOX_CONFIG_@}"; do unset "$name"; done
 printf 'DEV_IMAGE=localhost/convergence\n' > "$FIXTURE/project/jailbox.conf"
 cp "$FIXTURE/project/jailbox.conf" "$FIXTURE/project/selected.conf"
 cp "$FIXTURE/project/jailbox.conf" "$FIXTURE/external.conf"
-launch --no-editor > "$FIXTURE/out"
+frontend --no-editor > "$FIXTURE/out"
 before=$(snapshot)
 : > "$CONVERGENCE_LOG"
-if launch --config selected.conf --no-editor > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'new anchor reused'; fi
+if frontend --config selected.conf --no-editor > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'new anchor reused'; fi
 grep -q 'jailbox stop' "$FIXTURE/error"
 assert_no_mutation
-launch --config "$FIXTURE/external.conf" --no-editor > "$FIXTURE/out"
+frontend --config "$FIXTURE/external.conf" --no-editor > "$FIXTURE/out"
 if grep -Eq '^(run|start|stop|rm|network create|volume create)' "$CONVERGENCE_LOG"; then fail 'external selection changed policy'; fi
-launch stop > "$FIXTURE/out"
+frontend stop > "$FIXTURE/out"
 : > "$CONVERGENCE_LOG"
-launch --config selected.conf --no-editor > "$FIXTURE/out"
+frontend --config selected.conf --no-editor > "$FIXTURE/out"
 for anchor in jailbox.conf selected.conf; do
     grep -Fq -- "$FIXTURE/project/$anchor:/home/jailbox/project/$anchor:Z,ro" "$CONVERGENCE_LOG"
 done
@@ -155,19 +167,47 @@ assert_no_mutation
 # Prelisting automatic anchors makes default and selected policies equivalent.
 printf 'PROTECTION_ANCHORS=jailbox.conf,selected.conf\n' >> "$FIXTURE/project/jailbox.conf"
 cp "$FIXTURE/project/jailbox.conf" "$FIXTURE/project/selected.conf"
-launch --no-editor > "$FIXTURE/out"
-launch --config selected.conf --no-editor > "$FIXTURE/out"
+frontend --no-editor > "$FIXTURE/out"
+frontend --config selected.conf --no-editor > "$FIXTURE/out"
 [[ "$before" == "$(snapshot)" ]]
 if grep -Eq '^(run|start|stop|rm|network create|volume create)' "$CONVERGENCE_LOG"; then fail 'prelisted anchors recreated resources'; fi
 : > "$CONVERGENCE_LOG"
 # Explicit repetitions still participate in the digest.
 sed 's/PROTECTION_ANCHORS=.*/PROTECTION_ANCHORS=jailbox.conf,selected.conf,jailbox.conf/' "$FIXTURE/project/jailbox.conf" > "$FIXTURE/repeated.conf"
 cp "$FIXTURE/repeated.conf" "$FIXTURE/project/jailbox.conf"
-if launch --no-editor > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'repeated anchor reused a different digest'; fi
+if frontend --no-editor > "$FIXTURE/out" 2> "$FIXTURE/error"; then fail 'repeated anchor reused a different digest'; fi
 grep -q 'jailbox stop' "$FIXTURE/error"
 assert_no_mutation
-launch stop > "$FIXTURE/out"
-launch --no-editor > "$FIXTURE/out"
+frontend stop > "$FIXTURE/out"
+frontend --no-editor > "$FIXTURE/out"
 export JAILBOX_CONFIG_PROTECTION_ANCHORS_1=selected.conf JAILBOX_CONFIG_PROTECTION_ANCHORS_2=jailbox.conf
 launch connection-info > "$FIXTURE/records"
 printf 'PASS: config anchors affect digest and mounts; repetitions require explicit recovery\n'
+
+# Core must recheck the approved workspace after preparation, including resume.
+launch --clean >/dev/null
+printf 'DEV_IMAGE=localhost/convergence\nGIT_RELAY=off\n' > "$FIXTURE/project/jailbox.conf"
+for phase in create resume; do
+    if [[ $phase = resume ]]; then
+        frontend --no-editor </dev/null >/dev/null
+        podman stop "$PREFIX" >/dev/null
+    fi
+    : > "$CONVERGENCE_LOG"
+    if CONVERGENCE_ADD_GIT=true frontend --no-editor </dev/null > "$FIXTURE/out" 2>&1; then
+        fail "unapproved checkout mounted on $phase"
+    fi
+    grep -q 'host permission inputs changed' "$FIXTURE/out"
+    if grep -Eq '^(run|start) ' "$CONVERGENCE_LOG"; then fail "started after workspace change on $phase"; fi
+    rmdir "$FIXTURE/project/.git"
+done
+launch --clean >/dev/null
+# A single grant continues to cover changes to direct-mount path rules.
+mkdir -p "$FIXTURE/project/.git" "$FIXTURE/project/lane/private/open"
+printf 'WRITABLE_PATHS=lane\n' >> "$FIXTURE/project/jailbox.conf"
+frontend --no-editor <<< yes >/dev/null
+frontend stop >/dev/null
+printf 'DEV_IMAGE=localhost/convergence\nGIT_RELAY=off\nWRITABLE_PATHS=lane,lane/private/open\nREADONLY_PATHS=lane/private\n' > "$FIXTURE/project/jailbox.conf"
+: > "$CONVERGENCE_LOG"
+frontend --no-editor </dev/null >/dev/null
+grep -Fq '/home/jailbox/project/lane/private:Z,ro' "$CONVERGENCE_LOG"
+grep -Fq '/home/jailbox/project/lane/private/open:Z,rw' "$CONVERGENCE_LOG"

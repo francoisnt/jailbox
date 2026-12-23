@@ -77,7 +77,7 @@ bring_up_sandbox() {
         prepare_forwarding || return 1
         if [[ -n "$HOME_SETUP_SCRIPT" ]] && ! observed_resource_present "volume:$VOLUME_NAME"; then
             setup_mode=initialize
-            setup_frame=$(encode_ssh_command 'jailbox up home setup' /run/jailbox-sshd/home-setup) || return 1
+            setup_frame=$(encode_ssh_command 'jailcore up home setup' /run/jailbox-sshd/home-setup) || return 1
         fi
         if [[ "$setup_mode" = initialize && -n "$SETUP_INPUT_SCRIPT" && -z "$inputs" ]]; then
             inputs=$(launch_input_digest "$git_scope") || return 1
@@ -102,8 +102,7 @@ bring_up_sandbox() {
     fi
     # Image preparation is complete. Record runtime resource attempts before
     # mutation so failures inside an engine operation enter dependency-safe rollback.
-    trap 'rollback_launch_on_exit "$?" || true' EXIT
-    trap interrupt_launch HUP INT TERM
+    arm_launch_rollback
     begin_launch_convergence
     if [[ "$FORWARD_RECOVERY" = true ]]; then
         recover_forwarding || return 1
@@ -149,6 +148,13 @@ bring_up_sandbox() {
             LAUNCH_FORWARDING=true
             publish_forwarding || return 1
         fi
+    fi
+    # A build or network setup can introduce a checkout after preflight.
+    if [[ "$OBSERVED_DEV_STATE" != running && -n "$launch_check" && "$GIT_RELAY_ACTIVE" != true ]]; then
+        inputs=$(launch_input_digest "$git_scope") || return 1
+        [[ "$launch_check" = "$inputs" ]] || die 'host permission inputs changed before launch. Review them and launch again'
+    fi
+    if [[ "$OBSERVED_DEV_STATE" = absent ]]; then
         record_launch_resource_attempt "container:$CONTAINER_NAME"
         start_jailbox_container || return $?
     elif [ "$OBSERVED_DEV_STATE" != running ]; then
@@ -199,7 +205,7 @@ bring_up_sandbox() {
 launch_input_digest() {
     local IFS=, digest
     digest=$(core_tool launch-inputs "$PROJECT_DIR" "$SETUP_INPUT_SCRIPT" "$HOME_SETUP_SCRIPT" "${2:-}" "${3:-}" \
-        "$1" "$GIT_RELAY" "$GIT_RELAY_PROJECT_CONFIG" "${GIT_RELAY_ALLOW[*]}") || return 1
+        "$1" "$GIT_RELAY" "$GIT_RELAY_PROJECT_CONFIG" "${GIT_RELAY_ALLOW[*]}" "$GIT_RELAY_ACTIVE") || return 1
     is_config_digest_value "$digest" || return 1
     printf '%s\n' "$digest"
 }
@@ -259,7 +265,13 @@ run_setup_job() {
     return "$result"
 }
 
+arm_launch_rollback() {
+    trap 'rollback_launch_on_exit "$?" || true' EXIT
+    trap interrupt_launch HUP INT TERM
+}
+
 interrupt_launch() {
+    trap '' HUP INT TERM
     if [[ "$LAUNCH_SETUP_ACTIVE" = true ]]; then
         printf 'Error: home setup was interrupted.\n' >&2
     fi
@@ -465,6 +477,8 @@ fail_sandbox_readiness() {
 # EXIT callback armed before sandbox mutation. A successful launch needs no
 # rollback; Bash retains the original failing exit status after this callback.
 rollback_launch_on_exit() {
+    # A terminal interrupt can also arrive through the frontend during cleanup.
+    trap '' HUP INT TERM
     [ "$1" -ne 0 ] || return 0
     local path job target
     [[ -z "$LAUNCH_SETUP_INPUT_FD" ]] || exec {LAUNCH_SETUP_INPUT_FD}<&-

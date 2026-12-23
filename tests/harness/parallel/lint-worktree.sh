@@ -15,7 +15,7 @@ chmod 755 "$tmp/bin/shellcheck"
 export LINT_INVOCATIONS="$tmp/calls"
 cd "$tmp/tree"
 git init -q
-for file in scripts/staged.sh scripts/unstaged.sh scripts/deleted.sh scripts/old.sh src/jailbox; do
+for file in scripts/staged.sh scripts/unstaged.sh scripts/deleted.sh scripts/old.sh src/jailcore; do
     printf '#!/bin/bash\ntrue\n' > "$file"
 done
 # This intentionally broken, unchanged file must not enter a partial check.
@@ -32,21 +32,21 @@ git add scripts/staged.sh
 printf '# unstaged\n' >> scripts/unstaged.sh
 git mv scripts/old.sh 'scripts/new name.sh'
 rm scripts/deleted.sh
-printf '# changed entrypoint\n' >> src/jailbox
+printf '# changed entrypoint\n' >> src/jailcore
 printf '#!/bin/bash\nvalue=unused\n' > src/host/new.sh
 printf '#!/bin/sh\ntrue\n' > src/container/runtime/bin/portable
 printf '#!/bin/bash\ntrue\n' > tests/untracked.sh
 printf '#!/bin/bash\necho $unquoted\n' > ignored.sh
 printf 'documentation\n' > README.md
 run_lint
-for file in scripts/staged.sh scripts/unstaged.sh 'scripts/new name.sh' src/jailbox \
+for file in scripts/staged.sh scripts/unstaged.sh 'scripts/new name.sh' src/jailcore \
     src/host/new.sh src/container/runtime/bin/portable tests/untracked.sh; do
     grep -Fq "$file" "$LINT_INVOCATIONS"
 done
 if grep -Eq 'unchanged|deleted|old.sh|ignored|README' "$LINT_INVOCATIONS"; then exit 1; fi
 grep -Fq -- '--shell=sh -- src/container/runtime/bin/portable' "$LINT_INVOCATIONS"
 grep -Fq -- '--exclude=SC2034,SC2329 -- src/host/new.sh' "$LINT_INVOCATIONS"
-grep -Fq -- '--check-sourced --external-sources --shell=bash -- src/jailbox' "$LINT_INVOCATIONS"
+grep -Fq -- '--check-sourced --external-sources --shell=bash -- src/jailcore' "$LINT_INVOCATIONS"
 [[ ! -e testlog/shellcheck-cache/success ]]
 mkdir -p testlog/shellcheck-cache
 printf 'unrelated-full-lint-success\n' > testlog/shellcheck-cache/success

@@ -39,7 +39,7 @@ printf '#!/bin/bash\nprintf called >> "$BOUNDARY_ENGINE_LOG"\nexit 125\n' > "$fi
 chmod 755 "$fixture/bin/podman"
 export BOUNDARY_ENGINE_LOG=$fixture/engine
 for command in validate up connection-info; do
-    if (cd "$PROJECT_DIR"; XDG_STATE_HOME="$PROJECT_DIR/state" PATH="$fixture/bin:$PATH" "$ROOT/src/jailbox" "$command") > "$fixture/out" 2> "$fixture/err"; then
+    if (cd "$PROJECT_DIR"; XDG_STATE_HOME="$PROJECT_DIR/state" PATH="$fixture/bin:$PATH" "$ROOT/src/jailcore" "$command") > "$fixture/out" 2> "$fixture/err"; then
         fail "$command allowed project-contained state"
     fi
     grep -q 'contains jailbox runtime state' "$fixture/err"

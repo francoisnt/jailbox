@@ -22,7 +22,7 @@ def exercise(root):
     records = root / "records"
     state = root / "state"
     grants = state / "jailbox/permissions"
-    for source, name in (("editor.sh", "code"), ("core.sh", "core")):
+    for source, name in (("editor.sh", "code"), ("core.sh", "jailcore"), ("watcher-ssh.sh", "ssh")):
         shutil.copyfile(CLIENT / source, root / name)
         (root / name).chmod(0o700)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "JAILBOX_CONFIG_"))}
@@ -36,6 +36,10 @@ def exercise(root):
         GIT_CONFIG_GLOBAL=os.devnull,
     )
     config = project / "jailbox.conf"
+
+    (root / "libexec").mkdir()
+    cli = root / "libexec/jailbox"
+    shutil.copy(ROOT / "src/libexec/jailbox", cli)
 
     def core(*args):
         return subprocess.check_output(
@@ -61,6 +65,7 @@ def exercise(root):
             mode,
             programs,
             allow,
+            str(mode != "off" and (project / ".git").exists()).lower(),
         )
         return approved.split(b"=", 1)[1] == current
 
@@ -71,16 +76,7 @@ def exercise(root):
             f"ssh_config\t/test/config\0ssh_host\ttest\0remote_path\t/project\0project_id\t{project_id}\0proxy_url\t{proxy}\0git_relay\t{mode}\0ephemeral_home\ttrue\0".encode()
         )
         result = subprocess.run(
-            [
-                "bash",
-                "-euc",
-                'source "$1/file-policy.sh"; source "$1/editor.sh"; warn_low_inotify_watch_limit(){ :; }; launch_file "$2" "$3" "" "$4"',
-                "test",
-                ROOT / "src/host/frontend",
-                root / "core",
-                alias,
-                "editor" if editor else "headless",
-            ],
+            [cli] if editor else [cli, "--no-editor"],
             capture_output=True,
             text=True,
             input=answer,
@@ -104,32 +100,9 @@ def exercise(root):
                 assert "host networking" in text
         return text
 
-    helper = ROOT / "src/libexec/jailbox-review"
-    args = [
-        "permissions",
-        f"--project={project}",
-        "--provider=",
-        "--recipient=",
-        "--relay=off",
-        "--project-config=false",
-        "--allow=",
-    ]
-    for invalid, diagnostic in (
-        (["permissions"], "requires exactly"),
-        (args[:-1], "requires exactly"),
-        (args + ["--allow="], "requires exactly"),
-        (args[:-1] + ["--provider="], "requires exactly"),
-        (args[:-3] + ["--relay=invalid", *args[-2:]], "invalid GIT_RELAY"),
-        (args[:-2] + ["--project-config=1", "--allow="], "invalid GIT_RELAY_PROJECT_CONFIG"),
-        (args[:-1] + ["--allow=SENSITIVE"], "invalid GIT_RELAY_ALLOW"),
-        (["review"], "usage:"),
-        (["invalid"], "subcommand"),
-    ):
-        result = subprocess.run(
-            [helper, *invalid], env=env, cwd=project, input="", text=True, capture_output=True
-        )
-        assert result.returncode and not result.stdout and diagnostic in result.stderr, result
-        assert "SENSITIVE" not in result.stderr and not trace.exists()
+    for invalid in ("GIT_RELAY=invalid", "GIT_RELAY_PROJECT_CONFIG=1", "GIT_RELAY_ALLOW=SENSITIVE"):
+        config.write_text(invalid)
+        assert "invalid " + invalid.split("=")[0] in launch(status=1)
 
     for editor in (False, True):
         config.write_text("EDITOR=code\nEGRESS_ALLOW=example.com\n")
@@ -184,6 +157,53 @@ def exercise(root):
         subprocess.run(["git", *args], cwd=project, env=env, check=True)
 
     git("init", "-q", "--template=", "--initial-branch=main")
+    mode_file = state / "jailbox/launch-modes" / project_id
+    mount = grants / f"{project_id}-mount"
+    for editor in (False, True):
+        config.write_text("EDITOR=code\nGIT_RELAY=off\n")
+        for reply in ("", "n\n", "yes"):
+            assert "original Git checkout" in launch(reply, status=1, editor=editor)
+        assert "Git metadata" in launch("yes\n", editor=editor)
+        assert matches_launch(mode="off")
+        config.write_text(
+            "EDITOR=code\nGIT_RELAY=off\nWRITABLE_PATHS=one,two\nREADONLY_PATHS=one/private\n"
+        )
+        launch(editor=editor)
+        assert (
+            b"JAILBOX_CONFIG_READONLY_PATHS_0=one/private" in Path(f"{trace}.up.env").read_bytes()
+        )
+        config.write_text("bad launch configuration")
+        for command in ("stop", "reset", "--clean"):
+            for answer, fail in (("yes\n", True), ("", False), ("n\n", False), ("yes\n", False)):
+                if command == "stop" and not answer.startswith("yes"):
+                    continue
+                trace.write_text("")
+                result = subprocess.run(
+                    [cli, command],
+                    input=answer,
+                    text=True,
+                    capture_output=True,
+                    cwd=project,
+                    env=dict(env, FAKE_RESULT="42" if fail else "0"),
+                )
+                called = answer.startswith("yes")
+                assert trace.read_text() == (f"core:{command}\n" if called else "")
+                assert result.returncode == (42 if fail else 0 if called else 1)
+                if command != "stop":
+                    assert (
+                        "home" in result.stderr and "remembered host permissions" in result.stderr
+                    )
+                    assert ("unpublished" in result.stderr) == (command == "--clean")
+                assert mode_file.exists() == (fail or not called)
+                assert mount.exists() == (fail or not called or command == "stop")
+            config.write_text("EDITOR=code\nGIT_RELAY=off\n")
+            if command != "stop":
+                launch(status=1, editor=editor)
+                if command == "--clean":
+                    break
+            launch("yes\n" if command == "reset" else "", editor=editor)
+            config.write_text("invalid")
+
     git("remote", "add", "origin", "git@example.com:team/repo.git")
     config.write_text("GIT_RELAY_PROJECT_CONFIG=true\n")
     for command in ("first", "second"):
@@ -263,6 +283,16 @@ def exercise(root):
     assert not matches_launch(mode="direct", programs="true")
     launch(mode="direct")
     git("remote", "set-url", "origin", "https://fetch.example.com/repo")
+
+    # Real setup, program and push grants must all expire on each teardown.
+    config.write_text(config.read_text() + "SETUP_INPUT_SCRIPT=provide\nHOME_SETUP_SCRIPT=setup\n")
+    launch("y\n", mode="direct")
+    for command in ("reset", "--clean"):
+        launch(mode="direct")
+        subprocess.run([cli, command], cwd=project, env=env, input=b"yes\n", check=True)
+        assert not list(grants.glob(f"{project_id}-*"))
+        assert launch("y\ny\ny\n", mode="direct").count("Allow this host access?") == 3
+    config.write_text("GIT_RELAY_PROJECT_CONFIG=true\nGIT_RELAY=direct\n")
 
     # Without the separate push URL, the very same rewrite now supplies
     # a sensitive push destination. Only push approval must repeat.

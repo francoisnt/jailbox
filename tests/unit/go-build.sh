@@ -5,7 +5,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/tree/scripts" "$tmp/tree/src" "$tmp/bin"
 cp "$ROOT/scripts/build-programs.sh" "$ROOT/scripts/go-series.sh" "$tmp/tree/scripts/"
-cp "$ROOT/src/go.mod" "$tmp/tree/src/"
+cp "$ROOT/scripts/gen-public-api.sh" "$tmp/tree/scripts/"
+mkdir -p "$tmp/tree/src/host/frontend/cmd/jailbox"
+cp "$ROOT/src/host/frontend/cmd/jailbox/api_generated.go" "$tmp/tree/src/host/frontend/cmd/jailbox/"
+cp "$ROOT/src/host/api-support.sh" "$tmp/tree/src/host/"
+cp "$ROOT/src/public-api.sh" "$ROOT/src/go.mod" "$tmp/tree/src/"
 cp "$ROOT/Containerfile" "$tmp/tree/"
 cp "$ROOT/tests/fixtures/go-build-command.sh" "$tmp/bin/go"
 cp "$ROOT/tests/fixtures/go-build-podman.sh" "$tmp/bin/podman"
@@ -30,7 +34,7 @@ expected_builds() {
     printf '%s ./container/cmd/jailbox-container\n' linux-amd64 linux-arm64
     for target in "$@"; do
         printf '%s ./host/core/cmd/jailbox-core\n' "$target"
-        printf '%s ./host/frontend/cmd/jailbox-review\n' "$target"
+        printf '%s ./host/frontend/cmd/jailbox\n' "$target"
     done
     if [[ "$native" = darwin-* ]]; then
         printf '%s ./container/cmd/jailbox-container\n' "$native"
@@ -39,7 +43,7 @@ expected_builds() {
 assert_checkout_layout() {
     local marker=${1:-initial}
     [[ $(cat "$output/jailbox-core") = "$native ./host/core/cmd/jailbox-core $marker" ]]
-    [[ $(cat "$output/jailbox-review") = "$native ./host/frontend/cmd/jailbox-review $marker" ]]
+    [[ $(cat "$output/jailbox") = "$native ./host/frontend/cmd/jailbox $marker" ]]
     [[ $(cat "$output/native/jailbox-container") = "$native ./container/cmd/jailbox-container $marker" ]]
     [[ -x "$output/linux-amd64/jailbox-container" && -x "$output/linux-arm64/jailbox-container" ]]
     [[ ! -e "$output/core" && -f "$output/.build-fingerprint" ]]
@@ -129,7 +133,7 @@ assert_checkout_layout
     fingerprint=$(source_fingerprint "$ROOT" darwin-arm64)
     build_in_container darwin-arm64 "$stage" "$fingerprint"
     [[ $(cat "$stage/programs/jailbox-core") = 'darwin-arm64 ./host/core/cmd/jailbox-core initial' ]]
-    [[ $(cat "$stage/programs/jailbox-review") = 'darwin-arm64 ./host/frontend/cmd/jailbox-review initial' ]]
+    [[ $(cat "$stage/programs/jailbox") = 'darwin-arm64 ./host/frontend/cmd/jailbox initial' ]]
     [[ $(cat "$stage/programs/native/jailbox-container") = 'darwin-arm64 ./container/cmd/jailbox-container initial' ]]
     [[ -x "$stage/programs/linux-amd64/jailbox-container" && -x "$stage/programs/linux-arm64/jailbox-container" ]]
     [[ ! -e "$stage/source/src/libexec" ]]

@@ -49,13 +49,14 @@ Usage: ./install.sh [--uninstall|--help]
 Installs jailbox to:
   $TARGET_DIR
   $LINK_PATH
+  $BIN_DIR/jailcore
   $REVIEW_LINK_PATH
 
 Environment overrides:
   PREFIX                 Install under PREFIX/share and PREFIX/bin
   XDG_DATA_HOME          Default data parent when PREFIX is unset
   JAILBOX_INSTALL_DIR    Exact app asset directory
-  JAILBOX_BIN_DIR        Exact directory for the jailbox symlink
+  JAILBOX_BIN_DIR        Exact directory for all three command links
   JAILBOX_RELEASE_BASE_URL
                          Release asset base URL for streamed installs
 EOF_USAGE
@@ -154,7 +155,7 @@ assert_replaceable_target_dir() {
 # Check bundle shape; recursive copying owns the runtime file inventory.
 validate_source_tree() {
     local path
-    for path in jailbox install.sh public-api.sh host/prerequisites.sh; do
+    for path in jailcore install.sh public-api.sh host/prerequisites.sh; do
         [ -f "$SOURCE_DIR/$path" ] || die "installer bundle is missing required file: $path"
     done
     for path in host container; do
@@ -176,14 +177,22 @@ release_platform() {
 }
 
 validate_programs() {
-    local path version=dev
-    for path in libexec/jailbox-core libexec/jailbox-review libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container; do
+    local path reported version=dev
+    for path in libexec/jailbox-core libexec/jailbox libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container; do
         [ -f "$SOURCE_DIR/$path" ] && [ -x "$SOURCE_DIR/$path" ] ||
             die "missing jailbox program $path. Build checkout programs with scripts/build-programs.sh or reinstall from a release."
     done
     if [ -f "$SOURCE_DIR/VERSION" ]; then
         version=$(cat "$SOURCE_DIR/VERSION") || die "could not read the jailbox version"
     fi
+    [ -x "$SOURCE_DIR/jailcore" ] && [ ! -L "$SOURCE_DIR/jailcore" ] ||
+        die "missing or unsafe jailcore"
+    if [ ! -f "$SOURCE_DIR/go.mod" ]; then
+        [ -L "$SOURCE_DIR/jailbox" ] && [ "$(readlink "$SOURCE_DIR/jailbox")" = libexec/jailbox ] ||
+            die "unexpected jailbox frontend link"
+    fi
+    reported=$("$SOURCE_DIR/libexec/jailbox" --version) && [ "$reported" = "jailbox $version" ] ||
+        die "incompatible jailbox frontend. Rebuild or reinstall jailbox."
     "$SOURCE_DIR/libexec/jailbox-core" "$version" version ||
         die "incompatible jailbox program. Build checkout programs or download the release for your platform."
 }
@@ -235,7 +244,7 @@ copy_bundle() {
     rm -rf -- "$tmp_dir/go.mod" "$tmp_dir/go.sum" "$tmp_dir/internal" \
         "$tmp_dir/container/cmd" "$tmp_dir/container/internal" \
         "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/host/frontend/cmd" "$tmp_dir/libexec/native" \
-        "$tmp_dir/libexec/.build-fingerprint" "$tmp_dir/libexec"/.build.*
+        "$tmp_dir/libexec/jailbox-review" "$tmp_dir/libexec/.build-fingerprint" "$tmp_dir/libexec"/.build.*
     # Release bundles include these documents; checkouts keep them above src/.
     for document in README.md LICENSE; do
         if [ ! -f "$tmp_dir/$document" ]; then
@@ -247,7 +256,11 @@ copy_bundle() {
         cp -R "$SOURCE_DIR/../docs" "$tmp_dir/docs" || die "could not copy docs"
     fi
 
-    chmod 755 "$tmp_dir/jailbox"
+    if [ -f "$SOURCE_DIR/go.mod" ]; then
+        rm -f "$tmp_dir/jailbox" || die "could not remove checkout launcher"
+        ln -s libexec/jailbox "$tmp_dir/jailbox" || die "could not prepare native jailbox command"
+    fi
+    chmod 755 "$tmp_dir/jailcore" "$tmp_dir/libexec/jailbox"
     for script in "$tmp_dir"/container/*.sh; do
         [ -f "$script" ] || continue
         chmod 755 "$script"
@@ -258,6 +271,10 @@ copy_bundle() {
 
 rollback_install() {
     local status=$?
+    if [ "${core_link_attempted:-false}" = true ] && [ -L "$BIN_DIR/jailcore" ] &&
+        [ "$(readlink "$BIN_DIR/jailcore")" = "$TARGET_DIR/jailcore" ]; then
+        rm -f -- "$BIN_DIR/jailcore" || echo 'Error: could not roll back jailcore link' >&2
+    fi
     if [ "${review_link_attempted:-false}" = true ] && [ -L "$REVIEW_LINK_PATH" ] &&
         [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ]; then
         if ! rm -f -- "$REVIEW_LINK_PATH"; then
@@ -276,7 +293,7 @@ rollback_install() {
 }
 
 install_jailbox() (
-    local parent_dir stage published=false review_link_attempted=false
+    local parent_dir stage published=false review_link_attempted=false core_link_attempted=false
 
     validate_source_tree
     # Streamed installs reach this check in the downloaded bundle's installer.
@@ -306,6 +323,10 @@ install_jailbox() (
     if [ -e "$LINK_PATH" ] && [ ! -L "$LINK_PATH" ]; then
         die "$LINK_PATH already exists and is not a symlink"
     fi
+    if [ -e "$BIN_DIR/jailcore" ] || [ -L "$BIN_DIR/jailcore" ]; then
+        [ -L "$BIN_DIR/jailcore" ] && [ "$(readlink "$BIN_DIR/jailcore")" = "$TARGET_DIR/jailcore" ] ||
+            die "$BIN_DIR/jailcore already exists and is not an owned jailcore command"
+    fi
     if [ -e "$REVIEW_LINK_PATH" ] || [ -L "$REVIEW_LINK_PATH" ]; then
         [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ] ||
             die "$REVIEW_LINK_PATH already exists and is not an owned jailbox Git review command"
@@ -326,8 +347,11 @@ install_jailbox() (
 
     mv "$stage/new" "$TARGET_DIR" || die "could not publish the installation"
     published=true
-    # Publish the extra link before the main command. If either fails, the
-    # rollback owns only a review link attempted by this installation.
+    # Rollback owns only links attempted by this installation.
+    if [ ! -L "$BIN_DIR/jailcore" ]; then
+        core_link_attempted=true
+        ln -s "$TARGET_DIR/jailcore" "$BIN_DIR/jailcore" || die "could not publish jailcore"
+    fi
     if [ ! -L "$REVIEW_LINK_PATH" ]; then
         review_link_attempted=true
         ln -s "$TARGET_DIR/libexec/jailbox-core" "$REVIEW_LINK_PATH" ||
@@ -397,6 +421,9 @@ uninstall_jailbox() {
         rm -f "$REVIEW_LINK_PATH"
     fi
 
+    if [ -L "$BIN_DIR/jailcore" ] && [ "$(readlink "$BIN_DIR/jailcore")" = "$TARGET_DIR/jailcore" ]; then
+        rm -f -- "$BIN_DIR/jailcore"
+    fi
     if [ -L "$LINK_PATH" ] && [ "$(readlink "$LINK_PATH")" = "$TARGET_DIR/jailbox" ]; then
         rm -f "$LINK_PATH"
     fi

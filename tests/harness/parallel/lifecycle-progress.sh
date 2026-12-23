@@ -179,7 +179,7 @@ ruff|check --no-cache .
 ruff|format --no-cache --check .
 scripts/build-programs|--local
 go|test -mod=readonly -count=1 ./...
-go|build -mod=readonly ./internal/...
+go|build -mod=readonly ./internal/... ./host/frontend/...
 scripts/gen-tested-matrix|--check
 scripts/gen-public-api|--check
 tests/portable/smoke|
@@ -263,13 +263,13 @@ for suite in fast slow new harness-fast harness-slow; do
 done
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev defaults, discovery, or phase ownership'
 grep -Fq 'Development checks passed — partial coverage' "$tmp/output"
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 12 ]] || fail 'wrong dev result labels'
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev slow slow.sh fast harness-slow > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'explicit additions were omitted or duplicated'
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 14 ]] || fail 'wrong explicit-suite result labels'
 : > "$SUITE_TRACE"
@@ -281,11 +281,11 @@ printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mo
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev missed Linux vet on macOS or continued after failure'
 : > "$SUITE_TRACE"
 if PATH="$tmp/bin:$PATH" FIXTURE_WINDOWS_BUILD_STATUS=42 bash "$tmp/tree/tests/run" dev > "$tmp/output" 2>&1; then
-    fail 'dev accepted a failed Windows shared-package build'
+    fail 'dev accepted a failed Windows frontend and shared-package build'
 fi
 grep -Eq 'FAIL +dev/windows-shared-build' "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/...\n' > "$tmp/expected"
-cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev continued after a failed Windows shared-package build'
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\n' > "$tmp/expected"
+cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev continued after a failed Windows frontend and shared-package build'
 : > "$SUITE_TRACE"
 if bash "$tmp/tree/tests/run" dev missing > "$tmp/output" 2>&1; then fail 'unknown dev suite accepted'; fi
 [[ ! -s "$SUITE_TRACE" ]] || fail 'dev started before validating selection'

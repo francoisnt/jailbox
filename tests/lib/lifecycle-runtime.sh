@@ -35,12 +35,12 @@ lifecycle_setup() {
     # Interpose the private executable only in this worker's runtime tree.
     local runtime="$FIXTURE/runtime"
     mkdir -p "$runtime/libexec"
-    cp -p "$ROOT/src/jailbox" "$runtime/jailbox"
+    cp -p "$ROOT/src/jailcore" "$runtime/jailcore"
     for asset in host container public-api.sh; do ln -s "$ROOT/src/$asset" "$runtime/$asset"; done
     for asset in linux-amd64 linux-arm64; do ln -s "$ROOT/src/libexec/$asset" "$runtime/libexec/$asset"; done
     ln -s "$ROOT/src/libexec/jailbox-core" "$LIFECYCLE_REAL_BIN/jailbox-core"
     ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$runtime/libexec/jailbox-core"
-    LIFECYCLE_CLI="$runtime/jailbox"
+    LIFECYCLE_CLI="$runtime/jailcore"
     ledger_begin_run lifecycle-worker
     printf '%s\n' "$LEDGER_FILE" > "$LOG/ledger"
     ledger_record_project_resources "$PROJECT"
@@ -57,7 +57,7 @@ lifecycle_setup() {
     mkdir -p "$PROJECT/.git/info"
     printf 'writable-lane/hidden/\nwritable-file\n' >> "$PROJECT/.git/info/exclude"
     # shellcheck disable=SC2016 # Positional arguments belong to the child shell.
-    test_log_capture "$LOG/init" bash -c 'cd "$1" && "$2" init' _ "$PROJECT" "$LIFECYCLE_CLI"
+    test_log_capture "$LOG/init" bash -c 'cd "$1" && "$2" init' _ "$PROJECT" "$ROOT/src/jailbox"
     chmod 755 "$PROJECT"
     chmod 644 "$PROJECT/jailbox.conf"
     # Remove inherited launch policy: fixtures specify their entire policy.

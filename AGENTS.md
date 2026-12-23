@@ -5,8 +5,8 @@
 These instructions apply to the entire repository. Read this file in full at
 the start of each session; instructions supplied by an agent harness may be truncated.
 
-jailbox is a Bash-based host tool that wraps an existing development image
-with OpenSSH and runs it as a hardened Podman container. Security behavior and
+jailbox is a Go frontend and Bash machine CLI that wrap an existing development image
+with OpenSSH and run it as a hardened Podman container. Security behavior and
 the claims in the README are part of the product contract. Prefer small,
 auditable changes and preserve secure defaults.
 
@@ -87,9 +87,10 @@ run to finish.
 
 ## Repository map
 
-- `src/jailbox`: host CLI entrypoint and command dispatch.
+- `src/jailbox`: checkout launcher for the prepared native frontend.
+- `src/jailcore`: standalone Bash machine CLI.
 - `src/install.sh`: installer shipped with the runtime bundle.
-- `src/host/`: host-side orchestration modules sourced by `jailbox`.
+- `src/host/`: Go frontend and machine modules loaded by `jailcore`.
 - `src/container/`: wrapper/proxy image files and container-side scripts.
 - `scripts/`: repository, release, and generated-file tooling.
 - `tests/`: unit, distribution, runtime, editor, and relay tests.
@@ -103,8 +104,9 @@ every applicable declaration exactly; missing mappings must fail explicitly.
 Keep regression tests proving that new declarations propagate or fail for a
 missing mapping, rather than silently falling through or losing coverage.
 Declare core commands that own sandbox container, network, and home-state
-mutations in `CLI_LIFECYCLE_COMMANDS`; declare other named commands in
-`CLI_OTHER_COMMANDS`. Frontend commands are not lifecycle commands: they
+mutations in `CLI_LIFECYCLE_COMMANDS`; declare other machine commands in
+`CLI_OTHER_COMMANDS` and human commands in `CLI_FRONTEND_COMMANDS`.
+Regenerate Go declarations and command help with `bash scripts/gen-public-api.sh --write`. Frontend commands are not lifecycle commands: they
 compose and invoke public core commands rather than own resource mutations.
 This includes bare launch and `--no-editor`, which delegate lifecycle work to
 `up`. Test frontend composition, delegation, sequencing, and failure propagation
@@ -126,10 +128,9 @@ not attachment readiness, and recovery does not require valid launch policy.
 App-wide declarations live in `src/public-api.sh`, which
 contains data only: no function definitions, initialization calls, or runtime
 configuration mutation. Shared host validation and lookups live in
-`src/host/api-support.sh`; shared CLI parsing, help, and dispatch mappings live
+`src/host/api-support.sh`; machine CLI parsing, help, and dispatch mappings live
 in `src/host/cli.sh`. Consumers explicitly initialize and validate the declarations.
-The `src/jailbox` entrypoint selects a layer before loading
-its implementation. Frontend code invokes core only through public CLI child
+The native frontend checks the exact bundled core version before delegation. Frontend code invokes core only through public CLI child
 processes; it never sources core modules or accesses private core state.
 The frontend parses and composes configuration for core, including its required
 protection anchors. Core owns machine path-policy validation and resolution;
@@ -144,7 +145,7 @@ to work around upstream bugs.
 Runtime sources and the installer live under `src/`; tests, maintenance tools,
 plans, and documentation remain at the repository root. Packaging copies runtime
 files to the bundle root and adds `README.md`, `LICENSE`, and `docs/`. Checkout and installed
-paths differ: source callers use `src/jailbox`, while installed runtime paths
+paths differ: source callers use `src/jailbox` or `src/jailcore`, while installed runtime paths
 remain relative to the executable. Keep both layouts covered by tests.
 
 ## Git and release safety
@@ -208,7 +209,7 @@ remain relative to the executable. Keep both layouts covered by tests.
 - When replacing Bash, identify the behavior callers rely on, including
   failure handling and cleanup. Use the simplest design in the target
   language that preserves those outcomes. Drop obsolete shell workarounds.
-- Host modules and the portable gate require Bash 4.4 or newer. The `src/jailbox`
+- Host modules and the portable gate require Bash 4.4 or newer. The `src/jailcore`
   entrypoint before its version guard must remain parseable by macOS Bash 3.2,
   and `src/install.sh` must remain compatible with Bash 3.2.
 - In Bash 4.4-or-newer code, expand possibly empty arrays normally with
@@ -240,7 +241,7 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Declare mutable host state in the module that owns its lifecycle. Keep shared
   project/resource identity in `src/host/core/project/identity.sh`, image state in
   `src/host/core/resources/images.sh`, SSH state in `src/host/core/resources/ssh.sh`, editor state in
-  `src/host/frontend/editor.sh`, network state in `src/host/core/resources/network.sh`, and mount/runtime state
+  `src/host/frontend/cmd/jailbox/editor.go`, network state in `src/host/core/resources/network.sh`, and mount/runtime state
   in `src/host/core/resources/container.sh`. Launch attempts and rollback inventory
   belong to `src/host/core/commands/up.sh`.
 - Check critical prerequisites and mutations explicitly; `set -e` alone is not
@@ -458,7 +459,7 @@ For plans written before the dev suite existed, use dev and affected suites
 instead of their blanket local portable requirement, unless the user explicitly
 requests the full portable gate.
 The dev gate includes Go formatting, vet for Linux and macOS, all native Go unit
-tests, builds for all supported core and container targets, Windows shared-package
+tests, builds for all supported core and container targets, Windows frontend and shared-package
 compilation, ShellCheck of staged, unstaged, and untracked shell files using their current
 worktree contents, and Ruff checks and formatting of every Python file. Full ShellCheck and portable coverage
 belong to CI; do not run full portable routinely after each local change.
@@ -696,10 +697,19 @@ it happens.
 - The `implement` skill names the agent and model that implement and review new
   runs, whichever agent leads. Keep them easy to change in one place. They
   continue until they agree. Keep the selected agents and models throughout
-  each run, including resumes, usage limits and CI fixes. Bring important decisions to the user even when both
-  agree, such as changes to planned behavior, security or public interfaces.
-  Preserve the review history and resume interrupted work from verified
-  checkpoints. Only material findings should block acceptance.
+  each run, including resumes, usage limits and CI fixes. Report important
+  choices even when both agents agree. Preserve the review history and
+  resume interrupted work from verified checkpoints. Only material findings should block acceptance.
+- Within authorized work, keep moving when a choice is easy to reverse or
+  can safely wait. Use the simplest provisional option or defer the choice
+  if nothing depends on it. Keep a decision log in the work notes and share
+  it at handoff. Record the choice, reason, tradeoff and when to revisit it.
+  Distinguish agent choices from the user's answers.
+- Ask before a choice has material downstream consequences or becomes hard
+  to reverse. Recheck provisional choices before later work relies on them.
+  This discretion never overrides explicit permission requirements, user
+  instructions or scope. Stop only when a required decision, permission or
+  genuine blocker leaves no independent work.
 - When working through a list of decisions, start the next discussion in
   the same reply once a decision is settled. Do not wait for a separate
   request to continue.

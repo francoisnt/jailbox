@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,7 +69,7 @@ func openHiddenCheckout(ctx context.Context, git, project string) (*hiddenChecko
 	if err != nil {
 		return nil, errors.New("cannot resolve project directory")
 	}
-	root, err := checkoutMarkerRoot(project)
+	root, err := hostinputs.CheckoutMarkerRoot(project)
 	if err != nil {
 		return nil, errors.New("could not inspect Git checkout marker")
 	}

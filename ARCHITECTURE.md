@@ -45,7 +45,7 @@ configuration without Podman or sandbox-state inspection.
 File `EDITOR` selects the editor, otherwise discovery prefers Codium then Code.
 Inherited editor variables do not override file selection. Preflight checks the
 selected executable and Remote SSH extension before lifecycle calls. Editor
-settings contain the connection endpoint and optional HTTP proxy; SSH supplies
+settings maintain the connection endpoint and disable agent forwarding; SSH supplies
 remote session proxy environment variables through server startup options,
 including for editor SSH libraries that ignore client `SetEnv` directives.
 Core passes the live proxy address through the container environment and
@@ -70,9 +70,9 @@ the Git relay and the host review remote, and encodes SSH command
 arguments. The container program decodes those arguments and serves the
 sandbox Git relay interface. Both use the
 shared codec in `src/internal/` and require the caller's release version to
-match. The Bash frontend reaches core through the public CLI.
+match. The Go frontend runs only the bundled Bash `jailcore` through its public CLI, checking exact versions before delegation.
 
-This is one repository, one installed `jailbox` executable, and one release.
+This is one repository, two installed commands (`jailbox` and `jailcore`), and one release.
 The frontend/core boundary is a division of responsibilities inside that product.
 
 ## 2. The pieces and who owns them
@@ -134,7 +134,7 @@ states and verify that failed inspection never becomes permission to mutate.
 
 The frontend may know the public configuration keys. It must not inspect Podman,
 read core's private state files, or call core's Bash functions. Running
-`jailbox connection-info` is how it obtains validated connection information.
+`jailcore connection-info` is how it obtains validated connection information.
 The separation prevents a second, subtly different implementation of readiness
 and recovery from growing inside the editor workflow.
 
@@ -206,19 +206,18 @@ In the frontend, the human workflow is:
    selected, so the container cannot create future launch policy at that path.
 2. Parse the file's strict `KEY=value` grammar. It has fewer accepted value
    characters than environment configuration. The parser
-   rejects NUL bytes before Bash can discard them and rejects other ASCII
+   rejects NUL bytes and rejects other ASCII
    control characters in values.
 3. For an editor launch, use `EDITOR` from the selected configuration file.
    If unset or empty, choose installed Codium, then Code. An invalid or missing
    explicitly selected editor causes refusal, not fallback. Neither inherited
    `JAILBOX_EDITOR` nor shell `EDITOR` affects selection. Check the selected
    executable and Remote SSH extension
-   before invoking any machine command. CI version pins are evidence of testing,
+   before lifecycle calls. CI version pins are evidence of testing,
    not runtime version limits.
 4. Compose machine policy from the file: add required editor download hosts
    only when filtering is enabled, and add the default and selected in-project
-   configuration paths as automatic protection anchors. Remove repeated identical
-   entries while retaining first occurrences.
+   configuration paths as automatic protection anchors. Deduplicate hosts while preserving explicit path order and repetitions.
 5. Remove inherited `JAILBOX_CONFIG_*` variables from the child environment,
    insert the composed policy, and preserve unrelated environment entries.
    If policy was ignored, report variable names on stderr without their values.
@@ -232,7 +231,7 @@ an editor must not silently turn it into filtered networking.
 
 Explicit file validation uses the same headless composition and calls
 core `validate`; `jailbox --config jailbox.conf validate` checks the default
-file. Plain `jailbox validate` remains environment-only. `validate` checks
+file. `jailbox validate` defaults to that file. `jailcore validate` checks environment policy. `validate` checks
 configuration and local inputs; it does not prove an image builds, an editor is
 ready, or a sandbox is healthy. `init` copies a shipped template of all settings
 and their defaults, then appends project-specific protection suggestions,
@@ -367,10 +366,10 @@ composed environment. This child independently validates current state; success
 from the previous process is not cached evidence. Failed validation prevents
 editor launch, even though `up` succeeded.
 
-The frontend parses the successful connection records, writes an isolated editor
+After validating the records, the frontend saves only the launch mode under `jailbox/launch-modes/` in host state. File-driven shell and exec rebuild policy using this mode without editor discovery. Core checks exact compatibility even for missing or stale mode data. For an editor launch, the frontend then updates an isolated editor
 profile under `${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/editor-profiles/`,
 and opens Remote SSH using the reported configuration, host, and path.
-The editor's `http.proxy` follows the reported live proxy URL exactly. JSON must
+HuJSON preserves developer settings and comments, including `http.proxy`. Only the SSH config path and disabled agent forwarding are maintained on reopen. Port forwarding and permission indicators are initial defaults. JSON must
 preserve accepted paths containing quotes or backslashes. Failed settings
 publication preserves the prior file and prevents launch.
 
@@ -446,8 +445,7 @@ creates a home and runs configured setup.
 
 `jailbox --clean` additionally removes project runtime state, the sandbox clone,
 the registered host review remote and its tracking refs, and exact derived image
-names. All three commands ignore launch configuration, leave frontend profiles
-and grants alone, and probe targets before deletion. Stop and reset also require
+names. All three commands ignore launch configuration, preserve editor profiles and probe targets before deletion. The frontend asks before reset or full cleanup. Only after core succeeds does it forget the launch mode for all three commands and clear permissions for reset and cleanup. Direct core calls leave frontend state untouched. Stop and reset also require
 successful home retention inspection. A partial removal can be retried.
 
 Legacy unlabeled homes are persistent. A corrupt label makes stop warn and
@@ -625,8 +623,8 @@ run relevant cases under both `0022` and `0002` umasks.
   [real editor workflow](tests/e2e/editor-smoke.sh).
 - [Digest tests](tests/unit/config-digest.sh),
   [environment parsing](tests/unit/environment-config.sh),
-  [file parsing](tests/unit/frontend-file-policy.sh), and
-  [settings publication](tests/unit/frontend-settings.sh).
+  [file parsing](src/host/frontend/cmd/jailbox/policy_test.go), and
+  [settings publication](src/host/frontend/cmd/jailbox/editor_test.go).
 
 ## 9. Installation, versioning, and release
 
@@ -645,7 +643,7 @@ compatibility where declared.
 
 The release version governs machine-interface compatibility. External consumers
 select a compatible version range and still validate response records. There is
-no separate frontend protocol version or frontend self-version pin. Declaration
+one release version shared by both commands. Declaration
 diffs help select release bumps, but semantic changes also need review because
 an unchanged command name can acquire different behavior.
 

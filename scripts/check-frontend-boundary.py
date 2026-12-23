@@ -75,6 +75,14 @@ for declaration in ("CONFIG_SCALAR_KEYS", "CONFIG_ARRAY_KEYS"):
     body = match.group(1)
     private_state.update(re.findall(r"\b[A-Z][A-Z0-9_]*\b", body))
 errors = []
+markers = ("host/core/", "/ssh-generation", "jailbox/projects/")
+for path in (root / "host/frontend").rglob("*.go"):
+    if path.name.endswith("_test.go"):
+        continue
+    text = path.read_text()
+    for marker in (*markers, '"podman"', "`podman`"):
+        if marker in text:
+            errors.append(f"{path.relative_to(root)}: private core reference: {marker}")
 for path in files:
     text = code(path)
     writes = written_state(text)
@@ -107,7 +115,7 @@ for path in files:
         if word == "podman" or (word in {"'podman'", '"podman"'} and command_position):
             errors.append(f"{path.relative_to(root)}: private core command: podman")
             break
-    for marker in ("host/core/", "/ssh-generation", "jailbox/projects/"):
+    for marker in markers:
         if marker in text:
             errors.append(f"{path.relative_to(root)}: private core path: {marker}")
 if errors:
