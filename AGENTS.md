@@ -169,7 +169,9 @@ remain relative to the executable. Keep both layouts covered by tests.
 - The user invoking the `implement` skill with a plan number is an explicit
   request to commit that plan's work on the current branch, or the one the user
   chooses when on `master`, and push it as often as needed until CI is green.
-  It covers no other action.
+  Invoking `implement-plans` grants the same permission for each plan in its
+  queue, from the next unfinished one through the last plan the user names.
+  Neither covers any other action.
 - Do not add a co-author trailer, a generated-with footer, or any other AI
   watermark to commit messages, even when a tool or harness default says to.
 - Before an explicitly requested commit, inspect the complete staged diff and
