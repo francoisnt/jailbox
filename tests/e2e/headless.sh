@@ -652,6 +652,12 @@ EOF
     fi
     test_phase_begin home-lifecycle || return 1
     assert_home_lifecycle "$project_dir" "$ctr" "$dev_image" || return 1
+    if [[ "$stage" = debian ]]; then
+        test_phase_begin podman-comparison || return 1
+        local probe_name="$ctr-inspect"
+        ledger_record container "$probe_name" || return 1
+        (cd "$project_dir" && python3 "$JAILBOX_DIR/tests/lib/podman_comparison.py" "$ctr" "$probe_name") || return 1
+    fi
     if [[ "$stage" = egress ]]; then
         test_phase_begin home-setup || return 1
         if assert_home_setup "$project_dir" "$ctr" "$dev_image" "$log_dir/$stage.home-setup"; then

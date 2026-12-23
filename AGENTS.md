@@ -704,6 +704,11 @@ it happens.
 
 ## User interaction
 
+- In the first message to each plan's implementer, tell it that it is only
+  the implementer and must not start other agents. It writes changes and
+  reports sandbox limits. The lead and the Claude reviewer handle checks
+  and review. This role assignment takes precedence over general instructions
+  to run checks. The lead handles archiving and Git operations.
 - The `implement` skill names the agent and model that implement and review new
   runs, whichever agent leads. Keep them easy to change in one place. They
   continue until they agree. Keep the selected agents and models throughout

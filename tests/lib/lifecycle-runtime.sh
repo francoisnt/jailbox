@@ -640,16 +640,25 @@ attachment_health_cases() {
     printf '%s\n' rootfs capabilities privileges protected-mount socket-mount writable-mount undeclared-overlay missing-mask mask-overlay mask-socket ssh proxy upstream
 }
 
+# Adjacent timestamps separate setup, damage, observation and repair without
+# starting timing processes. Bash 4.4 has only whole seconds.
+health_boundary() {
+    printf '%s|%s|%s\n' "$1" "$2" "${EPOCHREALTIME:-$SECONDS}" >> "$LOG/$CASE_KEY/health-times" ||
+        matrix_die 'cannot record health timing'
+}
+
 # Each variant starts from a healthy, independently constructed fixture. These
 # assertions extend running.up's workload without changing sampled case names.
 observe_health_variants() {
-    local variant mode expected argument command_text modified
+    local variant mode expected command_text
     local -a original=() changed=() variants=()
     mapfile -t variants < <(attachment_health_cases)
     for variant in "${variants[@]}"; do
         mode=plain; expected=refuse
         case "$variant" in proxy|upstream) mode=egress ;; esac
+        health_boundary "$variant" setup
         construct "health-$variant" "$mode" false false
+        health_boundary "$variant" damage
         case "$variant" in
             rootfs|capabilities|privileges|protected-mount|socket-mount|writable-mount|undeclared-overlay|missing-mask|mask-overlay|mask-socket)
                 # Replay the fixture's actual creation argv, altering precisely
@@ -657,47 +666,12 @@ observe_health_variants() {
                 command_text=$(podman container inspect "$PREFIX" --format '{{range .Config.CreateCommand}}{{printf "%s\n" .}}{{end}}') || matrix_die 'cannot read fixture creation argv'
                 mapfile -t original <<< "$command_text"
                 [[ ${original[0]##*/} = podman && ${original[1]} = run ]] || matrix_die 'unexpected fixture creation argv'
-                changed=(); modified=false
-                for argument in "${original[@]:1}"; do
-                    case "$variant:$argument" in
-                        missing-mask:mask=*) argument=mask=/proc/kcore; modified=true ;;
-                        rootfs:--read-only) argument=--read-only=false; modified=true ;;
-                        capabilities:--cap-drop=ALL) argument=--cap-drop=CHOWN; modified=true ;;
-                        privileges:--security-opt=no-new-privileges) modified=true; continue ;;
-                        writable-mount:*:/home/jailbox/project/writable-lane:Z,rw,rprivate)
-                            argument=${argument%:Z,rw,rprivate}:Z,ro,rprivate; modified=true ;;
-                        protected-mount:*:/home/jailbox/project/attachment-policy:Z,ro,rprivate)
-                            argument=${argument%:Z,ro,rprivate}:Z,rw,rprivate; modified=true ;;
-                    esac
-                    changed+=("$argument")
-                done
-                if [[ "$variant" = socket-mount ]]; then
-                    # An unexpected socket-path overlay must fail the exhaustive
-                    # mount inventory even if its source is an ordinary file.
-                    printf fixture > "$FIXTURE/socket-source"
-                    changed=(run -v "$FIXTURE/socket-source:/run/podman/podman.sock:ro,Z" "${changed[@]:1}")
-                    modified=true
-                fi
-                if [[ "$variant" = undeclared-overlay ]]; then
-                    mkdir -p "$PROJECT/writable-lane/protected/extra"
-                    changed=(run -v "$PROJECT/writable-lane/protected/extra:/home/jailbox/project/writable-lane/protected/extra:Z,rw,rprivate" "${changed[@]:1}")
-                    modified=true
-                fi
-                if [[ "$variant" = mask-overlay ]]; then
-                    # A configured overlay is forbidden even if the runtime's
-                    # native mask subsequently obscures it.
-                    changed=(run -v "$PROJECT/writable-lane/hidden/data:/home/jailbox/project/writable-lane/hidden/data:Z,rw,rprivate" "${changed[@]:1}")
-                    modified=true
-                fi
-                if [[ "$variant" = mask-socket ]]; then
-                    printf fixture > "$FIXTURE/socket-source"
-                    changed=(run -v "$FIXTURE/socket-source:/home/jailbox/project/writable-file:ro,Z,rprivate" "${changed[@]:1}")
-                    modified=true
-                fi
-                [[ "$modified" = true ]] || matrix_die 'health fixture did not alter its target property'
-                podman rm -f "$PREFIX" >/dev/null
-                rm -f "$GENERATION/container-id"
-                podman "${changed[@]}" >/dev/null || matrix_die 'cannot create damaged health fixture'
+                command_text=$(python3 "$ROOT/tests/lib/health_variants.py" "$variant" "$PROJECT" \
+                    "$FIXTURE/socket-source" "${original[@]:2}") || matrix_die "could not alter $variant"
+                mapfile -t changed <<< "$command_text"
+                podman rm -f "$PREFIX" >/dev/null || matrix_die 'cannot remove healthy fixture'
+                rm -f "$GENERATION/container-id" || matrix_die 'cannot clear container receipt'
+                podman run "${changed[@]}" >/dev/null || matrix_die 'cannot create damaged health fixture'
                 chmod 600 "$GENERATION/container-id"
                 ;;
             ssh) podman kill --signal STOP "$PREFIX" >/dev/null ;;
@@ -705,14 +679,18 @@ observe_health_variants() {
             upstream) expected=allow ;;
             *) matrix_die "unhandled health fixture: $variant" ;;
         esac
+        health_boundary "$variant" observe
         matrix_observe "health-$variant" running "$expected"
         # Every refusal's explicit stop/up recovery must retain persistent home.
         if [[ "$expected" = refuse ]]; then
             grep -q 'jailbox stop' "$LOG/$CASE_KEY/health-$variant.connection.stderr" || matrix_die 'health failure lacks recovery'
+            health_boundary "$variant" recover
             expect_success stop
             expect_success up
             assert_marker keep
+            health_boundary "$variant" verify
             matrix_observe "health-$variant-recovered" running allow
         fi
+        health_boundary "$variant" end
     done
 }

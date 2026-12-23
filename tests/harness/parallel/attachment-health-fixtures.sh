@@ -47,7 +47,21 @@ expect_success() { printf '%s\n' "$1" >> "$tmp/recoveries"; }
 assert_marker() { [[ "$1" = keep ]] || fail 'health recovery lost persistent home'; }
 for remove_receipt in false true; do
     rm -f "$tmp/constructed" "$tmp/observed" "$tmp/recoveries" "$tmp/replays" "$tmp/signals"
+    : > "$LOG/$CASE_KEY/health-times"
     observe_health_variants < /dev/null
+    awk -F'|' '
+        $3 !~ /^[0-9]+([.,][0-9]+)?$/ { exit 1 }
+        { phases[$1] = phases[$1] " " $2 }
+        END {
+            for (name in phases) {
+                wanted = " setup damage observe"
+                if (name != "upstream") wanted = wanted " recover verify"
+                if (phases[name] != wanted " end") exit 1
+                count++
+            }
+            if (count != 13) exit 1
+        }
+    ' "$LOG/$CASE_KEY/health-times" || fail 'missing or misplaced health timings'
     [[ $(wc -l < "$tmp/constructed") = 13 && $(wc -l < "$tmp/observed") = 25 ]] || fail 'health variants or recovery observations were skipped'
     [[ $(wc -l < "$tmp/recoveries") = 24 ]] || fail 'health recovery not executed'
     [[ $(wc -l < "$tmp/replays") = 10 && $(wc -l < "$tmp/signals") = 2 ]] || fail 'health damage not applied'
@@ -64,3 +78,5 @@ for remove_receipt in false true; do
     grep -Fxq 'health-upstream:allow' "$tmp/observed"
 done
 printf 'PASS: all thirteen health variants alter their target and execute their assertions\n'
+
+python3 "$ROOT/tests/lib/check-podman-comparison.py" < "$tmp/constructed"
