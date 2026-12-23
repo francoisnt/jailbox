@@ -175,18 +175,17 @@ test_initialize_container_runtime_state_clears_outputs() {
     PROJECT_PATH_POLICY_READY=true
     READONLY_PATHS=(stale)
     EFFECTIVE_READONLY_PATHS=(stale)
-    PROJECT_MOUNTS=(stale)
+    EFFECTIVE_OVERLAYS=(stale)
     EFFECTIVE_WRITABLE_PATHS=(stale)
     EFFECTIVE_HIDDEN_PATHS=(stale)
-    HIDDEN_MASK_OPTIONS=(stale)
 
     initialize_container_runtime_state
     [[ "$PROJECT_PATH_POLICY_READY" = false ]] || fail 'policy readiness was not cleared'
-    [[ -z ${HIDDEN_MASK_OPTIONS[*]-} ]] || fail 'hidden mask state was not cleared'
+    [[ ${#EFFECTIVE_HIDDEN_PATHS[@]} -eq 0 ]] || fail 'hidden mask state was not cleared'
 
     if [[ "${READONLY_PATHS[*]}" = stale && "${#EFFECTIVE_READONLY_PATHS[@]}" -eq 0 && \
-        "${#PROJECT_MOUNTS[@]}" -eq 0 && \
-        "${#EFFECTIVE_WRITABLE_PATHS[@]}" -eq 0 && "${#EFFECTIVE_HIDDEN_PATHS[@]}" -eq 0 ]]; then
+        "${#EFFECTIVE_OVERLAYS[@]}" -eq 0 && \
+        "${#EFFECTIVE_WRITABLE_PATHS[@]}" -eq 0 ]]; then
         pass "runtime initialization preserves config and clears outputs"
     else
         fail "runtime initialization preserves config and clears outputs"

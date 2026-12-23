@@ -87,7 +87,7 @@ func openHiddenCheckout(ctx context.Context, git, project string) (*hiddenChecko
 // or otherwise invalid HEAD. A selected clone commit is inspected directly.
 func hiddenCommit(ctx context.Context, git, root string) (string, error) {
 	const unverifiable = "could not verify current Git commit or unborn branch"
-	out, err := hiddenInspection(ctx, git, root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	out, err := hiddenInspection(ctx, git, root, "rev-parse", "--verify", "--quiet", "HEAD")
 	if err == nil {
 		commit := strings.TrimSuffix(string(out), "\n")
 		if validObjectID(commit) {
@@ -213,7 +213,19 @@ func ValidateHiddenPaths(ctx context.Context, git, project, selectedCommit strin
 	}
 	// Check the index before ignore rules so tracked entries receive their
 	// own diagnostic. ls-files without --sparse expands sparse index entries.
-	index, err := hiddenInspection(ctx, git, root, "ls-files", "--stage", "--full-name", "-z")
+	store, err := openInspectionStore(ctx, git, root)
+	if err != nil {
+		return failAll(err)
+	}
+	defer os.RemoveAll(store.dir)
+	path, err := hiddenInspection(ctx, git, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	indexPath := strings.TrimSuffix(string(path), "\n")
+	if err != nil || !filepath.IsAbs(indexPath) {
+		return failAll(errors.New("could not locate Git index"))
+	}
+	cmd := store.command(ctx, git, "--work-tree="+root, "ls-files", "--stage", "--full-name", "-z")
+	cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+indexPath)
+	index, err := inspectionOutput(cmd)
 	if err != nil {
 		return failAll(fmt.Errorf("could not inspect complete Git index: %w", err))
 	}
@@ -231,7 +243,7 @@ func ValidateHiddenPaths(ctx context.Context, git, project, selectedCommit strin
 		if !validObjectID(commit) {
 			return failAll(errors.New("invalid selected Git commit"))
 		}
-		tree, err := hiddenInspection(ctx, git, root, "ls-tree", "-r", "-t", "-z", commit)
+		tree, err := inspectionOutput(store.command(ctx, git, "ls-tree", "-r", "-t", "-z", commit+"^{commit}"))
 		if err != nil {
 			return failAll(fmt.Errorf("could not inspect selected Git committed tree: %w", err))
 		}

@@ -3,11 +3,11 @@
 # The release stamp is data, never shell code. Keep this accessor shared with
 # compatibility consumers so they use exactly the token printed by --version.
 read_jailbox_version() {
-    local -n result=$1
+    # A nameref named result can shadow rollback state in Bash 4.4.
     local stamp="$SCRIPT_DIR/VERSION" value='' token
 
     if [[ ! -e "$stamp" && ! -L "$stamp" ]]; then
-        result=dev
+        printf -v "$1" %s dev || return 1
         return 0
     fi
     # Read through EOF to retain the newline. An early successful read found
@@ -22,7 +22,7 @@ read_jailbox_version() {
         printf 'Error: invalid jailbox version stamp.\n' >&2
         return 1
     fi
-    result=$token
+    printf -v "$1" %s "$token"
 }
 
 jailbox_version() {

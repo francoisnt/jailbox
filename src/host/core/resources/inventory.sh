@@ -29,11 +29,13 @@ resolve_project_resources() {
     shift
     local -a targets=()
     project_resource_targets targets || return 1
-    local -n result_ref="$result_name"
     local records
     records=$(core_tool inventory present "${targets[@]}" "$@") || return 1
-    result_ref=()
-    if [[ -n "$records" ]]; then mapfile -t result_ref <<< "$records"; fi
+    if [[ -n "$records" ]]; then
+        mapfile -t "$result_name" <<< "$records"
+    else
+        mapfile -t "$result_name" </dev/null
+    fi
 }
 
 remove_project_resources() {

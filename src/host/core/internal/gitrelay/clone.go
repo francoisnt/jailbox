@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/francoisnt/jailbox/internal/hostinputs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 // Checkout captures the host's committed branch at launch. It does not inspect
@@ -85,7 +87,18 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 			checkout.Branch = branch
 		}
 	}
-	commit, err := gitCommand(ctx, git, root, "", "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").Output()
+	// Resolve HEAD without opening the object in a possibly partial clone.
+	raw, err := inspectionOutput(localInspection(ctx, git, root, "rev-parse", "--verify", "HEAD"))
+	id := strings.TrimSuffix(string(raw), "\n")
+	var commit []byte
+	if err == nil && validObjectID(id) {
+		store, openErr := openInspectionStore(ctx, git, root)
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer os.RemoveAll(store.dir)
+		commit, err = inspectionOutput(store.command(ctx, git, "rev-parse", "--verify", id+"^{commit}"))
+	}
 	if err != nil || !validObjectID(strings.TrimSuffix(string(commit), "\n")) {
 		return nil, errors.New("cannot read the host HEAD commit. For a new repository, review and commit the intended files on a branch before launching. Otherwise check HEAD and repository access")
 	}

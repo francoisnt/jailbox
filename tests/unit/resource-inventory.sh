@@ -37,6 +37,9 @@ die() { fail "$@"; }
     initialize_project_names() { :; }
     run_status > "$tmp/status-targets"
     cmp -s "$tmp/targets" "$tmp/status-targets" || fail 'status and recovery inventories differ'
+    core_tool() { :; }
+    resolve_project_resources present
+    [[ ${#present[@]} -eq 0 ]] || fail 'empty inventory must clear all previous targets'
 )
 # Direct recovery preserves the persistent home and setup record.
 (

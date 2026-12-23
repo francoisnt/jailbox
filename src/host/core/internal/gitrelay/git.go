@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -51,4 +52,38 @@ func inspectionOutput(cmd *relayCommand) ([]byte, error) {
 		return nil, errors.New("Git reported a diagnostic during inspection")
 	}
 	return output, err
+}
+
+// Git before GIT_NO_LAZY_FETCH can start a fetch and rewrite local config
+// even when all transports are forbidden. Read objects through a private bare
+// repository with no remotes. Only the object directory is shared.
+type inspectionStore struct {
+	dir, objects string
+}
+
+func openInspectionStore(ctx context.Context, git, root string) (inspectionStore, error) {
+	data, err := inspectionOutput(localInspection(ctx, git, root, "--git-dir=.git", "rev-parse", "--show-object-format", "--path-format=absolute", "--git-path", "objects"))
+	format, objects, ok := strings.Cut(strings.TrimSuffix(string(data), "\n"), "\n")
+	if err != nil || !ok || (format != "sha1" && format != "sha256") || !filepath.IsAbs(objects) {
+		return inspectionStore{}, errors.New("could not locate the host repository's Git objects")
+	}
+	base, err := filepath.EvalSymlinks(os.TempDir())
+	if err == nil && (!filepath.IsAbs(base) || atOrBelow(base, root)) {
+		base, err = filepath.EvalSymlinks("/tmp")
+	}
+	if err != nil || !filepath.IsAbs(base) || atOrBelow(base, root) {
+		return inspectionStore{}, errors.New("Git inspection requires a temporary directory outside the checkout")
+	}
+	dir, err := os.MkdirTemp(base, "jailbox-inspect-")
+	if err != nil {
+		return inspectionStore{}, err
+	}
+	if err := gitCommand(ctx, git, dir, "", "init", "--bare", "--template=", "--object-format="+format).runWrite(); err != nil {
+		return inspectionStore{}, errors.Join(err, os.RemoveAll(dir))
+	}
+	return inspectionStore{dir, objects}, nil
+}
+
+func (s inspectionStore) command(ctx context.Context, git string, args ...string) *relayCommand {
+	return localInspection(withObjectDirectories(ctx, []string{s.objects}), git, s.dir, args...)
 }

@@ -70,12 +70,10 @@ validate_dev_image() { :; }
 finalize_project_path_policy() { :; }
 build_jailbox_image() { :; }
 configure_network() { :; }
-build_project_mounts() {
+publish_runtime_path_policy() {
     validate_ssh_generation || return 1
     printf 'mounts\n' >> "$GENERATION_FIXTURE/reached-$GENERATION_FAILURE"
-    [ "$GENERATION_FAILURE" != before ]
-}
-publish_runtime_path_policy() {
+    [ "$GENERATION_FAILURE" != before ] || return 1
     local rules_dir="$SSH_GENERATION_DIR/path-policy"
     mkdir -m 755 -- "$rules_dir" && printf 'fixture path rules\n' > "$rules_dir/path-policy.txt"
 }

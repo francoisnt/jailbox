@@ -247,9 +247,40 @@ func trustedReviewHistory(ctx context.Context, git, project, review string, mirr
 		return nil, nil, err
 	}
 	output, err := inspectionOutput(localInspection(ctx, git, project, "--git-dir=.git", "for-each-ref",
-		"--format=%(objectname) %(objecttype) %(*objectname) %(*objecttype) %(refname)", "refs/heads/", "refs/tags/", "refs/remotes/"))
+		"--format=%(objectname) %(refname)", "refs/heads/", "refs/tags/", "refs/remotes/"))
 	if err != nil {
 		return nil, nil, errors.New("could not list host repository history")
+	}
+	// Snapshot only IDs. Let Git inspect commit types and peel annotated
+	// tags in isolation, without installing any host-controlled ref names.
+	var refs strings.Builder
+	snapshot := make(map[string]bool)
+	for line := range strings.Lines(string(output)) {
+		id, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		if !ok || !validObjectID(id) || name == "" {
+			return nil, nil, errors.New("invalid host repository history")
+		}
+		if slices.ContainsFunc(reviewPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+			continue
+		}
+		if !snapshot[id] {
+			fmt.Fprintf(&refs, "create refs/tags/%s %s\n", id, id)
+			snapshot[id] = true
+		}
+	}
+	store, err := openInspectionStore(ctx, git, project)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(store.dir)
+	update := store.command(ctx, git, "update-ref", "--stdin")
+	update.Stdin = strings.NewReader(refs.String())
+	if _, err := inspectionOutput(update); err != nil {
+		return nil, nil, errors.New("could not resolve host repository references locally")
+	}
+	output, err = inspectionOutput(store.command(ctx, git, "for-each-ref", "--format=%(objectname) %(objecttype) %(*objectname) %(*objecttype)"))
+	if err != nil {
+		return nil, nil, errors.New("could not inspect host repository history")
 	}
 	var tips []string
 	seen := make(map[string]bool)
@@ -263,13 +294,11 @@ func trustedReviewHistory(ctx context.Context, git, project, review string, mirr
 		if line == "" {
 			continue
 		}
-		fields := strings.SplitN(line, " ", 5)
-		if len(fields) != 5 {
+		fields := strings.Split(line, " ")
+		if len(fields) != 4 || !snapshot[fields[0]] {
 			return nil, nil, errors.New("invalid host repository history")
 		}
-		if slices.ContainsFunc(reviewPrefixes, func(prefix string) bool { return strings.HasPrefix(fields[4], prefix) }) {
-			continue
-		}
+		delete(snapshot, fields[0])
 		id := ""
 		if fields[1] == "commit" {
 			id = fields[0]
@@ -283,12 +312,10 @@ func trustedReviewHistory(ctx context.Context, git, project, review string, mirr
 			add(id)
 		}
 	}
-	output, err = inspectionOutput(localInspection(ctx, git, project, "--git-dir=.git", "rev-parse", "--path-format=absolute", "--git-path", "objects"))
-	path := strings.TrimSuffix(string(output), "\n")
-	if err != nil || !filepath.IsAbs(path) {
-		return nil, nil, errors.New("could not locate the host repository's Git objects")
+	if len(snapshot) != 0 {
+		return nil, nil, errors.New("incomplete host repository history")
 	}
-	objects := []string{path}
+	objects := []string{store.objects}
 	for _, mirror := range mirrors {
 		objects = append(objects, mirror.objectDirectory())
 		for _, tip := range mirror.View.Tips {

@@ -7,8 +7,7 @@ PROJECT_ROOT_WRITABLE=true
 RELAY_POLICY_RECORDS=''
 PROJECT_POLICY_DECLARATIONS=''
 PROJECT_PATH_POLICY_READY=false
-PROJECT_MOUNTS=()
-HIDDEN_MASK_OPTIONS=()
+EFFECTIVE_OVERLAYS=()
 
 initialize_container_runtime_state() {
     PROJECT_PATH_POLICY_READY=false
@@ -23,16 +22,14 @@ invalidate_project_mount_inventory() {
     EFFECTIVE_OVERLAYS=()
     EFFECTIVE_READONLY_PATHS=()
     EFFECTIVE_WRITABLE_PATHS=()
-    PROJECT_MOUNTS=()
-    HIDDEN_MASK_OPTIONS=()
 }
 
 validate_configured_readonly_paths() {
     [[ -z "${READONLY_PATHS[*]-}" ]] || project_config config-readonly "$GIT_RELAY_ACTIVE"
 }
 
-# Publish only a complete policy. Revalidate the original spellings whenever
-# the mount builder runs, including after image preparation.
+# Publish only a complete policy. Revalidate the original spellings again
+# after image preparation.
 finalize_project_path_policy() {
     local result records resolved kind path resolved_root='' published_root=''
     local -a readonly=() writable=() hidden=() publication=() overlays=()
@@ -75,21 +72,6 @@ assert_project_path_policy_ready() {
         printf 'Error: internal error: project path policy has not been finalized\n' >&2
         return 1
     fi
-}
-
-# Expose the resolved mount options to passive runtime probes as well.
-build_project_mounts() {
-    local source result mask
-    local -a options
-    finalize_project_path_policy "${1:-initialize}" || return 1
-    source=$(project_root_mount_source) || return 1
-    result=$(core_tool resource mounts "$source" "$REMOTE_PATH" "${#EFFECTIVE_OVERLAYS[@]}" \
-        "${EFFECTIVE_OVERLAYS[@]}" "${EFFECTIVE_HIDDEN_PATHS[@]}") || return 1
-    mapfile -t options <<< "$result"
-    [[ "${options[0]}" = mask$'\t'* ]] || die 'incomplete mount arguments'
-    mask=${options[0]#*$'\t'}
-    [[ -z "$mask" ]] || HIDDEN_MASK_OPTIONS=(--security-opt "$mask")
-    PROJECT_MOUNTS=("${options[@]:1}")
 }
 
 start_jailbox_container() {

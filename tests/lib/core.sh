@@ -11,6 +11,25 @@ initialize_public_api_lookups
 # shellcheck source=src/host/core/entry.sh
 source "$SCRIPT_DIR/host/core/entry.sh"
 
+# Inspect the same Go mount arguments used at launch and supply them to passive probes.
+build_project_mounts() {
+    local source result mask
+    local -a options
+    PROJECT_MOUNTS=()
+    HIDDEN_MASK_OPTIONS=()
+    finalize_project_path_policy "${1:-initialize}" || return 1
+    source=$(project_root_mount_source) || return 1
+    result=$(core_tool resource mounts "$source" "$REMOTE_PATH" "${#EFFECTIVE_OVERLAYS[@]}" \
+        "${EFFECTIVE_OVERLAYS[@]}" "${EFFECTIVE_HIDDEN_PATHS[@]}") || return 1
+    mapfile -t options <<< "$result"
+    [[ "${options[0]}" = mask$'\t'* ]] || die 'incomplete mount arguments'
+    mask=${options[0]#*$'\t'}
+    # shellcheck disable=SC2034 # Read by path-policy tests and runtime-security probes.
+    [[ -z "$mask" ]] || HIDDEN_MASK_OPTIONS=(--security-opt "$mask")
+    # shellcheck disable=SC2034 # Read by mount tests and runtime-security probes.
+    PROJECT_MOUNTS=("${options[@]:1}")
+}
+
 # Resource fixtures set individual shell values to exercise the remaining
 # Bash consumers. Supply those overrides to their Go configuration calls.
 apply_config_defaults() {

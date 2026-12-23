@@ -234,7 +234,11 @@ write_scripts
 printf '\nexit 42\n' >> "$SETUP_TEST_PROJECT/provider"
 export JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=provider JAILBOX_CONFIG_EPHEMERAL_HOME=false
 expect_exit 42 'SETUP_INPUT_SCRIPT failed' up
-[[ $(tail -n 1 "$FIXTURE/calls") = provider && ! -e "$volume" && ! -e "$record" ]]
+if [[ $(tail -n 1 "$FIXTURE/calls") != provider || -e "$volume" || -e "$record" ]]; then
+    cat "$FIXTURE/stderr" >&2
+    printf 'Failed provider reached setup or left a new home or setup record behind.\n' >&2
+    exit 1
+fi
 grep -Fq 'relaunch to create a new home' "$FIXTURE/stderr"
 if grep -Fq 'jailbox stop' "$FIXTURE/stderr"; then exit 1; fi
 assert_private_cleanup

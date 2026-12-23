@@ -85,8 +85,8 @@ bring_up_sandbox() {
         snapshot_launch_image_tags || return 1
         build_or_select_dev_image || return 1
         validate_dev_image || return 1
-        # Classify launch inputs before the wrapper build. Mount construction
-        # repeats this to catch subsequent path replacement.
+        # Classify launch inputs before the wrapper build. Repeat the check
+        # after preparing the relay to catch subsequent path replacement.
         finalize_project_path_policy mounted || return 1
         build_jailbox_image || return 1
     elif [[ "$FORWARD_RECOVERY" = true ]]; then
@@ -125,7 +125,7 @@ bring_up_sandbox() {
             stage_home_setup || return 1
         fi
         prepare_git_relay "$git_scope" || return 1
-        build_project_mounts "$setup_mode" || return 1
+        finalize_project_path_policy "$setup_mode" || return 1
         publish_runtime_path_policy || return 1
         if ! observed_resource_present "volume:$VOLUME_NAME"; then
             if [[ -n "$setup_frame" ]]; then

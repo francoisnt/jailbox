@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -122,5 +123,51 @@ func TestCheckoutRecoveryAdvice(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "permissions") || strings.Contains(err.Error(), "GIT_RELAY=off") {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestHiddenMissingPromisedObject(t *testing.T) {
+	for _, rev := range []string{"HEAD", "HEAD^{tree}"} {
+		t.Run(rev, func(t *testing.T) {
+			f := newHiddenFixture(t)
+			f.write(f.project, ".gitignore", "private\n")
+			f.run(f.project, "config", "remote.origin.promisor", "true")
+			f.run(f.project, "config", "remote.origin.url", "file:///nonexistent")
+			id := f.run(f.project, "rev-parse", rev)
+			if err := os.Remove(filepath.Join(f.project, ".git", "objects", id[:2], id[2:])); err != nil {
+				t.Fatal(err)
+			}
+			before := checkoutFiles(t, f.project)
+			if _, err := DetectCheckout(t.Context(), f.git, f.project); rev == "HEAD" && err == nil {
+				t.Fatal("accepted missing HEAD")
+			}
+			if err := ValidateHiddenPaths(t.Context(), f.git, f.project, "", []string{"private"}); err == nil {
+				t.Fatal("accepted missing object")
+			}
+			if !maps.Equal(before, checkoutFiles(t, f.project)) {
+				t.Fatal("inspection changed checkout")
+			}
+		})
+	}
+}
+
+func TestInspectionPeelsOnlyTrustedCommitTags(t *testing.T) {
+	f := newCloneFixture(t)
+	tagged := f.run(f.project, "rev-parse", "HEAD")
+	f.run(f.project, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "tag", "-a", "release", "-m", "release")
+	f.run(f.project, "tag", "file", "HEAD:tracked")
+	f.write(f.project, "tracked", "second")
+	f.run(f.project, "add", "tracked")
+	f.commit(f.project)
+	review := f.run(f.project, "rev-parse", "HEAD")
+	f.run(f.project, "update-ref", "refs/remotes/jailbox/pending", review)
+	f.write(f.project, "tracked", "third")
+	f.run(f.project, "add", "tracked")
+	f.commit(f.project)
+	current := f.run(f.project, "rev-parse", "HEAD")
+	before := checkoutFiles(t, f.project)
+	tips, _, err := trustedReviewHistory(t.Context(), f.git, f.project, "jailbox", nil)
+	if err != nil || len(tips) != 2 || !slices.Contains(tips, tagged) || !slices.Contains(tips, current) || !maps.Equal(before, checkoutFiles(t, f.project)) {
+		t.Fatalf("inspection returned %v, %v", tips, err)
 	}
 }
