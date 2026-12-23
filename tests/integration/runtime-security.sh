@@ -377,7 +377,7 @@ assert_writable_lanes() (
     # and host preservation are independently asserted by the fixture payload.
     # shellcheck source=tests/lib/core.sh
     source "$JAILBOX_DIR/tests/lib/core.sh" "$JAILBOX_DIR/src"
-    local shape parent_policy selected hidden expected actual project_options mount_destinations
+    local shape parent_policy hidden expected actual project_options mount_destinations
     PROJECT_DIR=$project
     REMOTE_PATH=/project
     PROJECT_RESOURCE_PREFIX=$probe_container
@@ -441,13 +441,12 @@ SSH
     podman rm -f "${grace[@]}" "$probe_container" >/dev/null || return 1
     pass 'alternating exceptions preserve automatic files, hidden contents and symlink destination policy'
     for shape in exact ancestor; do
-        selected=lane/Containerfile; hidden=$selected
-        if [[ "$shape" = ancestor ]]; then selected=lane/hidden/Containerfile; hidden=lane/hidden; fi
+        DEV_CONTAINERFILE=lane/Containerfile; hidden=$DEV_CONTAINERFILE
+        if [[ "$shape" = ancestor ]]; then DEV_CONTAINERFILE=lane/hidden/Containerfile; hidden=lane/hidden; fi
         rm -f "$project/hardlink" "$project/copy" || return 1
-        ln "$project/$selected" "$project/hardlink" || return 1
-        cp "$project/$selected" "$project/copy" || return 1
-        expected=$(runtime_file_digest "$project/$selected") || return 1
-        DEV_CONTAINERFILE=$selected
+        ln "$project/$DEV_CONTAINERFILE" "$project/hardlink" || return 1
+        cp "$project/$DEV_CONTAINERFILE" "$project/copy" || return 1
+        expected=$(runtime_file_digest "$project/$DEV_CONTAINERFILE") || return 1
         build_or_select_dev_image || return 1
         for parent_policy in writable readonly; do
             WRITABLE_PATHS=()
@@ -471,7 +470,7 @@ SSH
             validate_development_session mounts || return 1
             podman exec -i "$probe_container" bash -s -- "$shape" "$parent_policy" "$project" \
                 < "$JAILBOX_DIR/tests/lib/sandbox/check-hidden-paths.sh" || { fail "hidden $shape under $parent_policy parent"; return 1; }
-            actual=$(runtime_file_digest "$project/$selected") || return 1
+            actual=$(runtime_file_digest "$project/$DEV_CONTAINERFILE") || return 1
             [[ "$actual" = "$expected" ]] || { fail 'mask changed host contents'; return 1; }
             [[ $(cat "$project/lane/hidden/.secret") = secret && -d "$project/lane/hidden/child" ]] || return 1
             cmp "$project/hardlink" "$project/copy" || return 1

@@ -190,7 +190,7 @@ test_resource_limit_flags() {
     assert_argv_line "empty writable policy preserves base spelling" "$argv_file" "$PROJECT_DIR:$REMOTE_PATH:Z,rprivate"
     SELECTED_DEV_CONTAINERFILE_INPUT=""
     mkdir -p "$PROJECT_DIR/lane/protected"
-    WRITABLE_PATHS=(lane)
+    set_config_array WRITABLE_PATHS lane
     READONLY_PATHS=(lane/protected)
     build_project_mounts
     run_launch_with_stub_podman "$stub_dir" "$argv_file"
@@ -207,7 +207,7 @@ test_resource_limit_flags() {
     fi
     mkdir -p "$PROJECT_DIR/lane/protected/generated/policy/output"
     READONLY_PATHS=(lane/protected/generated/policy lane/protected)
-    WRITABLE_PATHS=(lane/protected/generated/policy/output lane/protected/generated lane)
+    set_config_array WRITABLE_PATHS lane/protected/generated/policy/output lane/protected/generated lane
     build_project_mounts
     run_launch_with_stub_podman "$stub_dir" "$argv_file"
     local path mode line previous=0
@@ -226,7 +226,7 @@ test_resource_limit_flags() {
     run_launch_with_stub_podman "$stub_dir" "$argv_file"
     assert_argv_line "native masks form one literal option" "$argv_file" "mask=$REMOTE_PATH/lane/protected"
     assert_not_contains "hidden path has no overlay" "$argv_file" "$PROJECT_DIR/lane/protected:"
-    WRITABLE_PATHS=(lane/protected/generated)
+    set_config_array WRITABLE_PATHS lane/protected/generated
     build_project_mounts
     run_launch_with_stub_podman "$stub_dir" "$argv_file"
     assert_argv_line 'fully suppressed writable policy keeps base read-only' "$argv_file" "$PROJECT_DIR:$REMOTE_PATH:Z,ro,rprivate"
