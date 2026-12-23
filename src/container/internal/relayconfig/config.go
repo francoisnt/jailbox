@@ -19,7 +19,7 @@ import (
 
 const managedKey = "jailbox.relayremote"
 
-// Run uses the image Git. Relay sessions never have host-command wrappers.
+// Run uses the image Git.
 func Run() error {
 	data, err := os.ReadFile(filepath.Join("/run/jailbox-sshd", forwardproto.RelayRemotesFile))
 	if err != nil {

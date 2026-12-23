@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +16,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/francoisnt/jailbox/internal/forwardpolicy"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
@@ -130,13 +128,12 @@ func saveGrant(dir, path, value string) error {
 }
 
 func permissions(ctx context.Context, args []string) error {
-	var project, provider, recipient, policy, mode, programs, allow string
+	var project, provider, recipient, mode, programs, allow string
 	flags := flag.NewFlagSet("permissions", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&project, "project", "", "physical checkout path")
 	flags.StringVar(&provider, "provider", "", "SETUP_INPUT_SCRIPT")
 	flags.StringVar(&recipient, "recipient", "", "HOME_SETUP_SCRIPT")
-	flags.StringVar(&policy, "policy", "", "HOST_COMMAND_POLICY")
 	flags.StringVar(&mode, "relay", "", "GIT_RELAY")
 	flags.StringVar(&programs, "project-config", "", "GIT_RELAY_PROJECT_CONFIG")
 	flags.StringVar(&allow, "allow", "", "GIT_RELAY_ALLOW")
@@ -165,7 +162,7 @@ func permissions(ctx context.Context, args []string) error {
 	}
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(project)))[:12]
 	var requests []permission
-	var pair, forward, relay string
+	var pair, relay string
 	if provider != "" {
 		var err error
 		pair, err = hostinputs.SetupPair(project, provider, recipient, "", "")
@@ -173,14 +170,6 @@ func permissions(ctx context.Context, args []string) error {
 			return err
 		}
 		requests = append(requests, permission{"setup", pair, fmt.Sprintf("Run SETUP_INPUT_SCRIPT %q on your host as you and send its output to HOME_SETUP_SCRIPT %q in the sandbox.", provider, recipient), false})
-	}
-	if policy != "" {
-		request, err := commandPermission(project, policy)
-		if err != nil {
-			return err
-		}
-		forward = request.digest
-		requests = append(requests, request)
 	}
 	if mode != "off" && (mode == "direct" || programs == "true") {
 		_, err := os.Lstat(filepath.Join(project, ".git"))
@@ -236,65 +225,6 @@ func permissions(ctx context.Context, args []string) error {
 	if err := authorize(ctx, project, id, requests, os.Stdin, os.Stderr); err != nil {
 		return err
 	}
-	_, err := fmt.Println(id, hostinputs.Digest(project, pair, forward, relay, mode, programs, allow))
+	_, err := fmt.Println(id, hostinputs.Digest(project, pair, relay, mode, programs, allow))
 	return err
-}
-
-// Never print policy text, including parse errors that can quote user data.
-// The digest and the description both come from the same bounded read.
-func commandPermission(project, path string) (permission, error) {
-	file, err := hostinputs.OpenFile(project, path)
-	if err != nil {
-		return permission{}, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, forwardpolicy.Limit+1))
-	if err != nil {
-		return permission{}, err
-	}
-	rules, err := forwardpolicy.Compile(string(data), nil)
-	if err != nil {
-		return permission{}, errors.New("invalid HOST_COMMAND_POLICY. Check the policy syntax and 32 KiB limit")
-	}
-	var description strings.Builder
-	fmt.Fprintf(&description, "Let the sandbox run these commands on your host as you under HOST_COMMAND_POLICY %q?\n", path)
-	const maxLines = 20
-	lines := 0
-	for _, name := range slices.Sorted(maps.Keys(rules)) {
-		for _, section := range rules[name] {
-			for _, rule := range section.Rules {
-				lines++
-				if lines > maxLines {
-					continue
-				}
-				patterns := 0
-				for _, arg := range rule.Arguments {
-					if arg.Pattern != "" {
-						patterns++
-					}
-				}
-				fmt.Fprintf(&description, "  Line %d — allow %s", rule.Line, name)
-				count := len(section.Words) + len(rule.Arguments)
-				if count == 0 {
-					description.WriteString(" without arguments")
-				} else {
-					fmt.Fprintf(&description, " with %d argument", count)
-					if count != 1 {
-						description.WriteString("s")
-					}
-					fmt.Fprintf(&description, " (%d literal, %d pattern)", count-patterns, patterns)
-				}
-				description.WriteByte('\n')
-			}
-		}
-	}
-	if lines == 0 {
-		description.WriteString("  No commands are allowed.\n")
-	}
-	if lines > maxLines {
-		fmt.Fprintf(&description, "  %d additional allow rules omitted.\n", lines-maxLines)
-	}
-	description.WriteString("Argument values, patterns, insertions, logging and fallback settings are hidden. Check the file before approving.")
-	digest := hostinputs.Digest(path, fmt.Sprintf("%x", sha256.Sum256(data)))
-	return permission{"commands", digest, description.String(), false}, nil
 }

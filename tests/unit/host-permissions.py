@@ -37,22 +37,17 @@ def exercise(root):
     )
     config = project / "jailbox.conf"
 
-    def core(*args, data=None):
+    def core(*args):
         return subprocess.check_output(
-            [ROOT / "src/libexec/jailbox-core", "dev", *args], cwd=project, env=env, input=data
+            [ROOT / "src/libexec/jailbox-core", "dev", *args], cwd=project, env=env
         ).strip()
 
     # Compare the checksum sent to up with core's independent inspection.
     # Keep the same approved request while replacing one input at a time.
-    def matches_launch(
-        provider="", recipient="", policy="", mode="hold", programs="false", allow=""
-    ):
+    def matches_launch(provider="", recipient="", mode="hold", programs="false", allow=""):
         entries = Path(f"{trace}.up.env").read_bytes().split(b"\0")
         (approved,) = [v for v in entries if v.startswith(b"_JAILBOX_LAUNCH_CHECK=")]
-        digest = scope = b""
-        if policy:
-            frame = core("capture", project, policy)
-            digest = core("hash", data=frame + b"\n")
+        scope = b""
         if mode == "direct" or programs == "true":
             scope = core("git-scope", project, shutil.which("git"), programs, mode, "")
         current = core(
@@ -62,8 +57,6 @@ def exercise(root):
             recipient,
             "",
             "",
-            policy,
-            digest,
             scope,
             mode,
             programs,
@@ -117,7 +110,6 @@ def exercise(root):
         f"--project={project}",
         "--provider=",
         "--recipient=",
-        "--policy=",
         "--relay=off",
         "--project-config=false",
         "--allow=",
@@ -126,7 +118,7 @@ def exercise(root):
         (["permissions"], "requires exactly"),
         (args[:-1], "requires exactly"),
         (args + ["--allow="], "requires exactly"),
-        (args[:-1] + ["--policy="], "requires exactly"),
+        (args[:-1] + ["--provider="], "requires exactly"),
         (args[:-3] + ["--relay=invalid", *args[-2:]], "invalid GIT_RELAY"),
         (args[:-2] + ["--project-config=1", "--allow="], "invalid GIT_RELAY_PROJECT_CONFIG"),
         (args[:-1] + ["--allow=SENSITIVE"], "invalid GIT_RELAY_ALLOW"),
@@ -145,17 +137,16 @@ def exercise(root):
         env["FAKE_UP_STATUS"] = "43"
         launch(status=43, editor=editor)
         del env["FAKE_UP_STATUS"]
-        config.write_text("EDITOR=code\nHOST_COMMAND_POLICY=rules\n")
-        (project / "rules").write_text(f"[hostname]\n# {editor}\nallow\n")
+        config.write_text("EDITOR=code\nSETUP_INPUT_SCRIPT=input\nHOME_SETUP_SCRIPT=recipient\n")
+        for script in ("input", "recipient"):
+            (project / script).write_text(f"#!/bin/sh\n# {editor}\n")
+            (project / script).chmod(0o755)
         launch("\n", status=1, editor=editor)
-        prompt = launch("yes\n", editor=editor)
-        assert "HOST_COMMAND_POLICY" in prompt and "allow hostname without arguments" in prompt
+        assert "SETUP_INPUT_SCRIPT" in launch("yes\n", editor=editor)
         launch(editor=editor)
-        assert matches_launch(policy="rules")
-        (project / "rules").write_text("[hostname]\ndeny\n")
-        assert not matches_launch(policy="rules")
-        (project / "rules").write_text(f"[hostname]\n# {editor}\nallow\n")
-    # A second checkout with identical policy bytes has its own grants.
+        assert matches_launch("input", "recipient")
+
+    # A second checkout with identical setup scripts has its own grants.
     original = project
     project = root / "second"
     shutil.copytree(original, project)
@@ -168,21 +159,6 @@ def exercise(root):
     assert grants.stat().st_mode & 0o777 == 0o700
     for file in grants.iterdir():
         assert file.name.startswith(project_id) and file.stat().st_mode & 0o777 == 0o600
-
-    # Only allowed commands appear. Values, comments and terminal controls stay private.
-    (project / "rules").write_text(
-        "# SENSITIVE\n[settings-only]\nlog all\n['notify-send' SENSITIVE]\n"
-        "insert 'SENSITIVE\x1b[2J'\nallow \\\n  {{.*}}\n[hostname]\n" + "allow\n" * 2
-    )
-    prompt = launch(status=1)
-    assert "allow notify-send with 2 arguments (1 literal, 1 pattern)" in prompt
-    assert "settings-only" not in prompt and "\x1b" not in prompt and "hidden" in prompt
-    assert prompt.count("allow hostname without arguments") == 2
-    (project / "rules").write_text("[hostname]\n" + "allow\n" * 23)
-    prompt = launch(status=1)
-    assert prompt.count("allow hostname") == 20 and "3 additional allow rules omitted" in prompt
-    (project / "rules").write_text("[hostname]\nSENSITIVE\n")
-    assert "invalid HOST_COMMAND_POLICY" in launch(status=1)
 
     for name in ("provide", "setup", "other"):
         (project / name).write_text("#!/bin/sh\n")

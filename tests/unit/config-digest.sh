@@ -136,7 +136,6 @@ expected_stream=$(printf '%s\n' \
     $'scalar\tEPHEMERAL_HOME\tfalse' \
     $'scalar\tHOME_SETUP_SCRIPT\t' \
     $'scalar\tSETUP_INPUT_SCRIPT\t' \
-    $'scalar\tHOST_COMMAND_POLICY\t' \
     $'scalar\tGIT_RELAY\thold' \
     $'scalar\tGIT_RELAY_PROJECT_CONFIG\tfalse' \
     $'array\tEGRESS_ALLOW\t2' \
@@ -159,7 +158,7 @@ assert_eq "canonical stream is byte-exact" \
 # Golden digest for the stream above. Regenerate it deliberately whenever the
 # digest inputs or encoding change; a change here is an ordinary within-release
 # digest change, not a compatibility break, because the exact version is hashed.
-GOLDEN_DIGEST="ff76e139e627cb73b5b7dc901e3695633ae20dd953261b12ac184667b31756fb"
+GOLDEN_DIGEST="85104f7e2953746c684332fc8b72717f533787e5798cdd64d31df306bfdb2cd1"
 assert_eq "golden digest vector" \
     "$GOLDEN_DIGEST" "$(digest_of "$VECTOR_DIR" launch "${VECTOR_ENV[@]}")"
 

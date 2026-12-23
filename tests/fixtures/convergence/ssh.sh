@@ -12,7 +12,6 @@ if [[ -n ${CONVERGENCE_FORWARD_ROOT:-} ]]; then
             exec python3 -I -B "$CONVERGENCE_FORWARD_ROOT/tests/fixtures/forwarding/probe.py" \
                 "${2%/ssh-generation/ssh_config}/forwarding" "${command##* }"
             ;;
-        '/bin/bash -c '*|'/bin/bash -lc '*) exit 0 ;;
     esac
 fi
 if [[ "$command" = 'cd /home/jailbox/project && exec bash -il' ]]; then

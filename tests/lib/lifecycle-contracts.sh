@@ -13,7 +13,7 @@ declare -A LIFECYCLE_COMMAND_CONTRACTS=(
     [up]=launch [stop]=stop [reset]=reset [--clean]=clean
 )
 declare -A LIFECYCLE_FAULT_SCENARIOS=(
-    [up]='false none new-ephemeral resume plain-network home-setup host-forwarding git-relay-new git-relay-existing git-relay-repair git-relay-resume' [stop]='false true' [reset]='false' [--clean]='false true git-relay'
+    [up]='false none new-ephemeral resume plain-network home-setup git-relay-new git-relay-existing git-relay-repair git-relay-resume' [stop]='false true' [reset]='false' [--clean]='false true git-relay'
 )
 # Long sweeps run as several jobs, possibly on different machines. Each piece
 # records its own trace and takes one contiguous share of the selected steps;
@@ -31,7 +31,7 @@ declare -A LIFECYCLE_FAULT_PIECES=(
 declare -A LIFECYCLE_FAULT_COVERED_BY=(
     [up:new-ephemeral]=up:none [stop:true]=stop:false [reset:false]=stop:false
     [--clean:true]=--clean:false [--clean:false]=stop:false
-    [up:resume]=- [up:plain-network]=- [up:home-setup]=- [up:host-forwarding]=-
+    [up:resume]=- [up:plain-network]=- [up:home-setup]=-
     [up:git-relay-new]=- [up:git-relay-existing]=- [up:git-relay-repair]=- [up:git-relay-resume]=- [--clean:git-relay]=-
 )
 
@@ -91,15 +91,15 @@ lifecycle_fault_event_applies() {
     local command="$1" policy="$2" event="$3"
     case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}:$policy" in
         launch:git-relay-resume)
-            [[ "$event" = jailbox-core\ dev\ retire\ * || "$event" = jailbox-core\ dev\ drain\ * ||
-                "$event" = jailbox-core\ dev\ republish\ * || "$event" = podman\ start\ * ||
+            [[ "$event" = jailbox-core\ dev\ retire\ * || "$event" = jailbox-core\ dev\ git-quiesce\ * ||
+                "$event" = jailbox-core\ dev\ publish\ * || "$event" = podman\ start\ * ||
                 "$event" = jailbox-core\ dev\ start\ * ]]
             ;;
         launch:resume) [[ "$event" = podman\ start\ * ]] ;;
         launch:plain-network) [[ "$event" = podman\ network\ create\ * && "$event" = *-net ]] ;;
-        launch:host-forwarding) [[ "$event" = jailbox-core\ dev\ * && "$event" != jailbox-core\ dev\ store-ssh-port\ * ]] ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
-            [[ "$event" = jailbox-core\ dev\ git-clone\ * || "$event" = jailbox-core\ dev\ git-prepare\ * ||
+            [[ ( "$policy" = git-relay-new && ( "$event" = jailbox-core\ dev\ publish\ * || "$event" = jailbox-core\ dev\ start\ * ) ) ||
+                "$event" = jailbox-core\ dev\ git-clone\ * || "$event" = jailbox-core\ dev\ git-prepare\ * ||
                 "$event" = jailbox-core\ dev\ path-policy-file\ * ||
                 "$event" = git\ *\ clone\ * || "$event" = git\ remote\ add\ jailbox\ jailbox::* || ( "$event" = mkdir\ * && "$event" = */git-relay ) ||
                 "$event" = podman\ run\ *\ --cidfile\ * || "$event" = ssh\ *'jailbox-container\ dev\ git-config' ]]
@@ -142,8 +142,8 @@ lifecycle_fault_requirements() {
         launch:git-relay-resume)
             requirements=(
                 'retirement|1|^jailbox-core dev retire '
-                'transfer-drain|1|^jailbox-core dev drain .* R$'
-                'replacement-state|1|^jailbox-core dev republish '
+                'transfer-drain|1|^jailbox-core dev git-quiesce .*/git-relay$'
+                'replacement-state|1|^jailbox-core dev publish '
                 'development-start|1|^podman start jailbox-project-[[:xdigit:]]+$'
                 'forwarding-transport-start|1|^jailbox-core dev start '
             )
@@ -156,12 +156,6 @@ lifecycle_fault_requirements() {
             ;;
         launch:plain-network)
             requirements=('plain-network|1|^podman network create .* [^ ]+-net$')
-            ;;
-        launch:host-forwarding)
-            requirements=(
-                'forwarding-policy-publication|1|^jailbox-core dev publish '
-                'forwarding-transport-start|1|^jailbox-core dev start '
-            )
             ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
             requirements=(
@@ -176,6 +170,8 @@ lifecycle_fault_requirements() {
             fi
             if [[ "$policy" = git-relay-new ]]; then
                 requirements+=(
+                    'transport-publication|1|^jailbox-core dev publish '
+                    'forwarding-transport-start|1|^jailbox-core dev start '
                     'relay-directory|1|^mkdir .* /.*git-relay$'
                     'unpublished-clone|1|^git .* clone .*--no-local'
                 )

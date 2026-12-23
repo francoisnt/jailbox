@@ -55,12 +55,6 @@ func run(check readiness.Check, diagnostics io.Writer) readiness.Result {
 		}
 		result.Exit, result.Output = 0, response.Bytes()
 		return result
-	case "lookup", "login-lookup":
-		flags := "-c"
-		if check.Kind == "login-lookup" {
-			flags = "-lc"
-		}
-		command = append([]string{"/bin/bash", flags, readiness.LookupShell, "bash"}, args...)
 	case "session":
 		command = append([]string{"bash", "-s", "--"}, args...)
 	case "denial":

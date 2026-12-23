@@ -73,8 +73,4 @@ GIT_RELAY_ALLOW=
 # sandbox can write the host Git configuration.
 GIT_RELAY_PROJECT_CONFIG=false
 
-# Optional project-relative policy for commands run on the host.
-# Requires an inactive Git relay. See the direct mount risk above.
-HOST_COMMAND_POLICY=
-
 # Add selected suggestions comma-separated to the single READONLY_PATHS assignment.

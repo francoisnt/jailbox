@@ -58,7 +58,7 @@ func Passed(r Result) bool {
 		return bytes.Equal(r.Output, []byte("ok\n"))
 	case "denial":
 		return bytes.Equal(r.Output, []byte("403"))
-	case "lookup", "login-lookup", "downloader", "upstream":
+	case "downloader", "upstream":
 		return true
 	}
 	return false
@@ -82,13 +82,3 @@ func DecodeRecord(line []byte, record *Result) bool {
 }
 
 func WriteRecord(out io.Writer, record Result) error { return json.NewEncoder(out).Encode(record) }
-
-// LookupShell is also run via Podman after both SSH lookup contexts pass.
-const LookupShell = `
-for name do
-    [[ $(command -v -- "$name") == "/run/jailbox-sshd/host-commands/$name" &&
-        -x "/run/jailbox-sshd/host-commands/$name" ]] || {
-        printf "Error: jailbox forwarding shim is unavailable or shadowed for %s\n" "$name" >&2
-        exit 1
-    }
-done`

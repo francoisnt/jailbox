@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,12 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/francoisnt/jailbox/internal/buildversion"
-	"github.com/francoisnt/jailbox/internal/forwardpolicy"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"golang.org/x/sys/unix"
 )
@@ -28,7 +24,6 @@ const (
 	requestSocket = "requests.sock"
 	lockFile      = "lock"
 	manifestFile  = "manifest"
-	policyFile    = "policy"
 	logFile       = "ssh.log"
 )
 
@@ -36,30 +31,12 @@ var generationID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type manifest struct {
 	// Paths can contain arbitrary non-NUL bytes. JSON encodes these as Base64.
-	Project           []byte            `json:"project"`
-	Identity          identity          `json:"identity"`
-	Executables       map[string][]byte `json:"executables"`
-	Hash              string            `json:"hash"`
-	ProbeKey          []byte            `json:"probe_key"`
-	SSH               []byte            `json:"ssh"`
-	RuntimePaths      [][]byte          `json:"runtime_paths"`
-	RelayGit          []byte            `json:"relay_git,omitempty"`
-	ActiveRequests    []string          `json:"active_requests"`
-	Umask             int               `json:"umask"`
-	HiddenDirectories []identity        `json:"hidden_directories"`
-}
-
-func hash(contents []byte) string {
-	sum := sha256.Sum256(contents)
-	return hex.EncodeToString(sum[:])
-}
-
-func decodePolicy(frame string) ([]byte, error) {
-	frame = strings.TrimSpace(frame)
-	if len(frame) > base64.StdEncoding.EncodedLen(policyLimit) || strings.ContainsAny(frame, "\r\n") {
-		return nil, errors.New("invalid host forwarding policy snapshot")
-	}
-	return base64.StdEncoding.DecodeString(frame)
+	Project      []byte   `json:"project"`
+	Identity     identity `json:"identity"`
+	ProbeKey     []byte   `json:"probe_key"`
+	SSH          []byte   `json:"ssh"`
+	RuntimePaths [][]byte `json:"runtime_paths"`
+	RelayGit     []byte   `json:"relay_git"`
 }
 
 func randomKey() []byte {
@@ -68,7 +45,10 @@ func randomKey() []byte {
 	return key
 }
 
-func prepare(project, install string, contents []byte, umask int) (manifest, error) {
+func prepare(project, install, git string) (manifest, error) {
+	if !filepath.IsAbs(git) {
+		return manifest{}, errors.New("invalid host Git executable")
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return manifest{}, err
@@ -91,36 +71,7 @@ func prepare(project, install string, contents []byte, umask int) (manifest, err
 			return manifest{}, errors.New("the jailbox installation must be outside the forwarded project tree")
 		}
 	}
-	// Container commands jailbox itself runs on PATH. Forwarding shims for
-	// these names would replace them, so policies cannot use them.
-	required := "awk bash chmod curl find grep id mktemp mv rm sh ssh sshd ssh-keygen stat tar wget"
-	reserved := make(map[string]bool)
-	for _, name := range strings.Fields(required) {
-		reserved[name] = true
-	}
-	helpers, err := os.ReadDir(helpersDir)
-	if err != nil {
-		return manifest{}, err
-	}
-	for _, helper := range helpers {
-		reserved[helper.Name()] = true
-	}
-	rules, err := compilePolicy(string(contents), reserved)
-	if err != nil {
-		return manifest{}, err
-	}
-	executables := make(map[string][]byte, len(rules))
-	for name := range rules {
-		if !rules.hasRules(name) {
-			continue
-		}
-		_, path, err := locateExecutable(name, project)
-		if err != nil {
-			return manifest{}, err
-		}
-		executables[name] = []byte(path)
-	}
-	ssh, _, err := locateExecutable("ssh", project)
+	ssh, err := locateSSH(project)
 	if err != nil {
 		return manifest{}, err
 	}
@@ -131,80 +82,48 @@ func prepare(project, install string, contents []byte, umask int) (manifest, err
 	defer unix.Close(fd)
 	id, err := directoryID(fd)
 	return manifest{
-		Project: []byte(project), Identity: id, Executables: executables,
-		Hash: hash(contents), ProbeKey: randomKey(), SSH: []byte(ssh),
-		RuntimePaths: runtimePaths, Umask: umask,
+		Project: []byte(project), Identity: id, RelayGit: []byte(git),
+		ProbeKey: randomKey(), SSH: []byte(ssh),
+		RuntimePaths: append(runtimePaths, []byte(git)),
 	}, err
 }
 
-func publish(project, state, server, expectedHash string, hidden []string, contents []byte, prepared []byte, resume bool) error {
+func (saved manifest) compatible(project, git string) error {
+	if !filepath.IsAbs(git) || string(saved.Project) != project || string(saved.RelayGit) != git || len(saved.ProbeKey) != 32 {
+		return errors.New("forwarding recovery state is missing or incompatible")
+	}
+	return nil
+}
+
+func publish(project, state, git string, prepared []byte) error {
 	var saved manifest
 	if err := json.Unmarshal(prepared, &saved); err != nil {
 		return err
 	}
-	if hash(contents) != expectedHash {
-		return errors.New("inconsistent host forwarding policy snapshot")
+	if err := saved.compatible(project, git); err != nil {
+		return err
 	}
-	if saved.Hash != expectedHash || string(saved.Project) != project {
-		return errors.New("inconsistent host forwarding policy preparation")
-	}
-	shims := filepath.Join(server, "host-commands")
-	if resume {
-		if _, err := recoveryDrains(saved, contents, false, string(saved.RelayGit), project, expectedHash); err != nil {
-			return err
-		}
-		// Internal-only forwarding has no command shims. Reuse the existing
-		// read-only runtime mount rather than replacing any sandbox files.
-		var info unix.Stat_t
-		if err := unix.Lstat(shims, &info); err != nil || info.Mode != unix.S_IFDIR|0755 ||
-			info.Uid != uint32(os.Getuid()) {
-			return errors.New("invalid existing forwarding shim directory")
-		}
-		entries, err := os.ReadDir(shims)
-		if err != nil || len(entries) != 0 {
-			return errors.New("existing forwarding shim directory is not empty")
-		}
-	}
-	var err error
-	saved.HiddenDirectories, err = saved.hiddenIdentities(hidden)
+	root, err := saved.openProject()
 	if err != nil {
 		return err
 	}
-	text, err := json.Marshal(saved)
-	if err != nil {
-		return err
-	}
-	// Launch rollback owns the state and the server directory if writing
-	// either one fails. The endpoint is only started after publication.
+	unix.Close(root)
+	// Launch rollback owns this directory until the service starts.
 	if err := os.Mkdir(state, 0700); err != nil {
 		return err
 	}
-	for name, data := range map[string][]byte{manifestFile: text, policyFile: contents} {
-		if err := os.WriteFile(filepath.Join(state, name), data, 0600); err != nil {
-			return err
-		}
-	}
-	if resume {
-		return nil
-	}
-	if err := os.Mkdir(shims, 0700); err != nil {
+	return os.WriteFile(filepath.Join(state, manifestFile), prepared, 0600)
+}
+
+func recoveryPlan(state, git, project string) error {
+	if err := inspectState(state); err != nil {
 		return err
 	}
-	for name := range saved.Executables {
-		if !forwardpolicy.CommandName.MatchString(name) {
-			return errors.New("invalid executable name in forwarding preparation")
-		}
-		// Both the version and executable name have shell-safe grammars.
-		path := filepath.Join(shims, name)
-		shim := fmt.Sprintf("#!/bin/bash\nexec %s %s forward %s \"$@\"\n", forwardproto.ContainerHelper, buildversion.Version, name)
-		if err := os.WriteFile(path, []byte(shim), 0700); err != nil {
-			return err
-		}
-		if err := os.Chmod(path, 0755); err != nil {
-			return err
-		}
+	saved, err := loadManifest()
+	if err != nil {
+		return err
 	}
-	return os.Chmod(shims, 0755)
+	return saved.compatible(project, git)
 }
 
 func loadManifest() (manifest, error) {
@@ -225,19 +144,6 @@ func verifyRelayService(saved manifest) error {
 		return errors.New("the original Git relay forwarding service was retired")
 	}
 	return nil
-}
-
-func names() (string, error) {
-	saved, err := loadManifest()
-	if err != nil {
-		return "", err
-	}
-	var names []string
-	for name := range saved.Executables {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return strings.Join(names, " "), nil
 }
 
 // A remote engine can report a VM path whose tail does not exist on the host.
@@ -268,11 +174,6 @@ func (saved manifest) checkStorage(source string) error {
 	root, err := resolveMountSource(source)
 	if err != nil {
 		return fmt.Errorf("could not resolve writable mount source for host forwarding: %w", err)
-	}
-	for name, path := range saved.Executables {
-		if inTree(string(path), root) {
-			return fmt.Errorf("host executable %s resolves inside a container-writable mount", name)
-		}
 	}
 	for _, path := range saved.RuntimePaths {
 		if inTree(string(path), root) {
@@ -333,7 +234,7 @@ func inspectState(state string) error {
 		switch entry.Name() {
 		case controlSocket, requestSocket:
 			want = unix.S_IFSOCK
-		case lockFile, manifestFile, policyFile, logFile:
+		case lockFile, manifestFile, logFile:
 		default:
 			return errors.New("unsafe file in host forwarding state")
 		}

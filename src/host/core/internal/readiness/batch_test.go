@@ -14,7 +14,7 @@ import (
 func TestForwardingRequestContainsOnlyChallenge(t *testing.T) {
 	challenge := strings.Repeat("a", 64)
 	proof := strings.Repeat("b", 64)
-	b, err := request([]string{"proof", "2", challenge, proof, "lookup", "1", "git"})
+	b, err := request([]string{"proof", "2", challenge, proof, "downloader", "1", "check-disable"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,13 +44,13 @@ func encoded(checks ...readiness.Result) string {
 
 func TestStrictBatchResult(t *testing.T) {
 	proof := strings.Repeat("b", 64)
-	b, err := request([]string{"proof", "2", "challenge", proof, "lookup", "1", "git", "login-lookup", "1", "git"})
+	b, err := request([]string{"proof", "2", "challenge", proof, "downloader", "1", "check-disable", "upstream", "2", "proxy", "host"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	pr := readiness.Result{Kind: "proof", Output: []byte(proof + "\n")}
-	lookup := readiness.Result{Kind: "lookup"}
-	login := readiness.Result{Kind: "login-lookup"}
+	downloader := readiness.Result{Kind: "downloader"}
+	upstream := readiness.Result{Kind: "upstream"}
 	wrong := readiness.Result{Kind: "proof", Output: []byte(strings.Repeat("0", 64) + "\n")}
 	for _, tc := range []struct {
 		name, transcript string
@@ -58,19 +58,19 @@ func TestStrictBatchResult(t *testing.T) {
 		extra            bool
 		want             failure
 	}{
-		{"valid", encoded(pr, lookup, login), 0, false, failure{}},
-		{"lookup output", encoded(pr, readiness.Result{Kind: "lookup", Output: []byte("diagnostic")}, login), 0, false, failure{"lookup", "invalid"}},
-		{"login lookup output", encoded(pr, lookup, readiness.Result{Kind: "login-lookup", Output: []byte("diagnostic")}), 0, false, failure{"login-lookup", "invalid"}},
-		{"missing", encoded(pr, lookup), 0, false, failure{"login-lookup", "invalid"}},
-		{"wrong-order", encoded(pr, login, lookup), 0, false, failure{"lookup", "invalid"}},
-		{"truncated", strings.TrimSuffix(encoded(pr, lookup, login), "\n"), 0, false, failure{"login-lookup", "invalid"}},
-		{"noise", "shell startup\n" + encoded(pr, lookup, login), 0, false, failure{"proof", "invalid"}},
-		{"extra", encoded(pr, lookup, login, login), 0, false, failure{"login-lookup", "invalid"}},
-		{"overflow", encoded(pr, lookup, login), 0, true, failure{"login-lookup", "invalid"}},
-		{"nonzero", encoded(pr, lookup, login), 255, false, failure{"login-lookup", "transport 255"}},
-		{"transport-incomplete", encoded(pr), 255, false, failure{"lookup", "transport 255"}},
-		{"earlier wrong proof", encoded(wrong, readiness.Result{Kind: "lookup", Exit: 1}), 255, false, failure{"proof", "invalid"}},
-		{"wrong proof and extra output", encoded(wrong, lookup, login, login), 0, false, failure{"proof", "invalid"}},
+		{"valid", encoded(pr, downloader, upstream), 0, false, failure{}},
+		{"downloader output", encoded(pr, readiness.Result{Kind: "downloader", Output: []byte("diagnostic")}, upstream), 0, false, failure{"downloader", "invalid"}},
+		{"upstream output", encoded(pr, downloader, readiness.Result{Kind: "upstream", Output: []byte("diagnostic")}), 0, false, failure{"upstream", "invalid"}},
+		{"missing", encoded(pr, downloader), 0, false, failure{"upstream", "invalid"}},
+		{"wrong-order", encoded(pr, upstream, downloader), 0, false, failure{"downloader", "invalid"}},
+		{"truncated", strings.TrimSuffix(encoded(pr, downloader, upstream), "\n"), 0, false, failure{"upstream", "invalid"}},
+		{"noise", "shell startup\n" + encoded(pr, downloader, upstream), 0, false, failure{"proof", "invalid"}},
+		{"extra", encoded(pr, downloader, upstream, upstream), 0, false, failure{"upstream", "invalid"}},
+		{"overflow", encoded(pr, downloader, upstream), 0, true, failure{"upstream", "invalid"}},
+		{"nonzero", encoded(pr, downloader, upstream), 255, false, failure{"upstream", "unavailable"}},
+		{"transport-incomplete", encoded(pr), 255, false, failure{"downloader", "transport 255"}},
+		{"earlier wrong proof", encoded(wrong, readiness.Result{Kind: "downloader", Exit: 1}), 255, false, failure{"proof", "invalid"}},
+		{"wrong proof and extra output", encoded(wrong, downloader, upstream, upstream), 0, false, failure{"proof", "invalid"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := evaluate(b, []byte(tc.transcript), tc.extra, tc.exit); got != tc.want {

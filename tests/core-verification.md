@@ -38,7 +38,7 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Observer effectiveness and missing coverage | `lifecycle-observer.sh`, `lifecycle-recovery.sh`, `connection-observer.sh`, `exec-observer.sh`, `shell-observer.sh`, `lifecycle-matrix.sh`, `lifecycle-pool.sh`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
 | Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Portable declaration/dispatch/boundary/distribution suites, `core-layout.sh`, `bundle-install.sh` |
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
-| Forwarding reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.forwarding`, `reconnect.lifecycle` |
+| The Git relay reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.lifecycle` |
 
 ## Observation workloads
 
@@ -110,8 +110,7 @@ Containerfiles before masking and assert hidden contents, denied deletion and
 replacement, writable siblings, readable aliases, and unchanged host contents.
 These native-mask fixtures use the relay-off policy. The relay gate uses ignored
 host-only names, tests initial clone separation and ordinary filesystem access
-with both relay modes, and checks publication refusals and forwarding
-mode restrictions.
+with both relay modes, and checks publication refusals.
 
 ## Git relay coverage
 
@@ -128,7 +127,7 @@ HTTPS Git servers with test credentials. Its cases cover:
 - Host review of live and stopped branches, pruning, read-only review remotes,
   linked worktrees, remote-name collisions and missing review helpers.
 - Clone separation, trusted launch inputs, advisory file permissions, writable lanes
-  and Git metadata, hidden-path revalidation, and forwarding incompatibility.
+  and Git metadata, and hidden-path revalidation.
 - Publication and review policy in direct and hold modes, including
   exact host-reviewed commits and refusal to publish them to another remote;
   ordinary Git operations and restored file permissions.
@@ -143,8 +142,12 @@ HTTPS Git servers with test credentials. Its cases cover:
   clean/fresh clone and uninstall review-remote removal or preservation.
 
 Cases check server refs, host repository state and sandbox results, including
-unchanged state after refusals. Runtime retains direct network denial, proxy
-enforcement and general host-forwarding cancellation. Matrix covers idle and
+unchanged state after refusals. Runtime verifies direct network denial, proxy
+enforcement and image Git over SSH without a relay socket or wrappers.
+Editor tasks also verify image Git resolution. Go transport tests reject
+unsupported requests. Matrix interrupts relay state publication and service
+startup on a fresh launch, then retirement, draining and replacement on
+resume. It also covers idle and
 active tunnel drops, unknown outcomes and explicit retries, attachment refusals
 while disconnected, bounded retry during outages, and service retirement when
 the original container stops or is replaced. Editor covers relay behavior within

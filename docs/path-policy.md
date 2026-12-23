@@ -48,7 +48,7 @@ be symlinks, even when the final pathname is absent. Publication rules remain
 effective by pathname, independent of the clone's file types.
 
 Distinct hidden entries cannot contain one another. Hidden paths must not
-overlap selected setup scripts or the host command policy.
+overlap selected setup scripts.
 
 Jailbox does not follow symbolic links inside a configured directory to
 extend protection to their destinations; protection applies to the
@@ -216,7 +216,6 @@ masks or hidden placeholders. Publication restrictions reserve these names
 on the host. Content already in Git history, coming from remotes, retained
 in a clone, or deliberately supplied by launch inputs or image builds is
 outside this guarantee. The check does not continuously monitor future commits.
-General host command forwarding is unavailable with the relay.
 
 ## Without the Git relay
 
@@ -252,14 +251,6 @@ In a Git project without the relay, the sandbox can modify the host's Git
 metadata. Filesystem mounts are not a substitute for the relay's Git trust
 boundary.
 
-### Host command forwarding
-
-General host command forwarding (`HOST_COMMAND_POLICY`) is optional. Use it at your own risk: approved
-programs execute with your host permissions and can access files and
-services beyond the sandbox's filesystem and network restrictions.
-Jailbox refuses forwarding from hidden working directories, but this is
-not a restriction on all files an approved program can access.
-
 ## Read the launch rules in the sandbox
 
 Open `/run/jailbox/path-policy.txt` for the effective rules, exceptions,
@@ -289,7 +280,6 @@ Hidden protection still takes precedence.
 | Selected Containerfile or Dockerfile (when building the image) | Review required | Read-only | — |
 | `HOME_SETUP_SCRIPT` | Review required | Read-only | — |
 | `SETUP_INPUT_SCRIPT` | Review required | Read-only | — |
-| `HOST_COMMAND_POLICY` | Not available | Read-only | Requires inactive relay |
 | `.git` | Permissions left alone | Ordinary policy | The clone has its own Git metadata. Publication retains the default writable exception for this name, subject to explicit rules. |
 
 A dash means there is no additional exception beyond the automatic-protection
@@ -310,4 +300,3 @@ clone can be edited.
 Without the relay, explicitly protecting Git metadata can prevent accidental
 changes but does not establish the integrity of a sandbox-accessible Git
 repository.
-

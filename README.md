@@ -87,8 +87,8 @@ Debian `Containerfile` with Git, curl, and certificates. Add your project’s
 tools there before launching. In a new Git repository, review and commit the
 intended files on a branch first.
 
-**Review project settings before launch.** `SETUP_INPUT_SCRIPT`,
-`HOST_COMMAND_POLICY` and `GIT_RELAY_PROJECT_CONFIG=true` can run programs
+**Review project settings before launch.** `SETUP_INPUT_SCRIPT`
+and `GIT_RELAY_PROJECT_CONFIG=true` can run programs
 on your host. `GIT_RELAY=direct` allows pushes with your credentials.
 Both editor and headless launches ask before granting these permissions.
 Check the [scope and duration of approval](docs/development.md#host-permissions).
@@ -226,7 +226,7 @@ See [reproducible home setup and recovery](docs/development.md#reproducible-home
 jailbox uses a read-only container root, drops all Linux capabilities, disables
 privilege escalation, and mounts no Docker or Podman socket. SSH uses fresh
 client and server keys per container generation and strict host-key checking.
-The forwarding service reconnects to the same running container with those
+The Git relay reconnects to the same running container with those
 credentials and the original policy. Interrupted requests are never replayed.
 
 Code can still change writable project files and send data to reachable
@@ -235,10 +235,6 @@ host services listening on bridge-accessible addresses can remain reachable
 even with filtering enabled. Containers rely on the Linux kernel and container
 runtime for isolation. Persistent home contents remain sandbox-controlled.
 An optional `SETUP_INPUT_SCRIPT` runs on the host with your permissions.
-With the relay inactive, `HOST_COMMAND_POLICY` lets sandbox programs invoke
-the host commands you approve. Those commands run with your host permissions and can
-reach files and networks the sandbox cannot. Review both the launch
-configuration and the selected policy before enabling forwarding.
 
 With the Git relay enabled, the sandbox cannot write your host `.git`. It
 uses your host credentials for relayed transfers without receiving them.

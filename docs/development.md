@@ -109,11 +109,6 @@ was previously writable by a sandbox.
 
 - Review both setup scripts together. Changing either path or either
   file's contents requires fresh approval. Setup still runs only for a new home.
-- The `HOST_COMMAND_POLICY` prompt shows up to 20 allow rules with their
-  line numbers, command names and argument counts. It reports any remaining
-  rules. Check the file for the exact arguments, patterns, insertions,
-  logging and fallback settings. Argument values can contain credentials.
-  Changing the path or file contents requires fresh approval.
 - With `GIT_RELAY_PROJECT_CONFIG=true`, review the host repository's Git
   connection settings and included files. They can run host programs
   during transfers, including fetches started by `jailbox review`. Jailbox
@@ -238,9 +233,9 @@ relaunch, including uncommitted work. With writable lanes, the
 clone's private Git metadata remains writable so commits still work.
 Ordinary mount restrictions under `.git` still apply.
 
-If the forwarding connection drops while the sandbox is running, the host
+If the Git relay connection drops while the sandbox is running, the host
 service reconnects in the background. New requests and attachments that
-require forwarding fail until the connection returns. If it does not recover,
+require the relay fail until the connection returns. If it does not recover,
 run `jailbox stop` on the host and repeat the original launch, including any
 `--config` selection. Stop keeps persistent homes and deletes ephemeral homes.
 
@@ -249,11 +244,8 @@ is missing, the outcome is unknown. You can safely retry the Git transfer.
 An ordinary push reports each branch separately. A push with `--atomic`
 preserves Git's all-or-nothing behavior.
 
-If the container was stopped outside jailbox, repeating the original launch can resume it
-when forwarding serves only the Git relay. Jailbox retires the old service,
-waits for transfers to stop and establishes a fresh connection. A stopped
-container using `HOST_COMMAND_POLICY` requires `jailbox stop` followed by the
-original launch command.
+If the container was stopped outside jailbox, repeating the original launch can resume it.
+Jailbox retires the old service, waits for transfers to stop and establishes a fresh connection.
 
 The clone has the host repository's remotes, under the same names, in its
 local Git configuration. Jailbox refreshes their definitions on a new
@@ -447,96 +439,7 @@ another sandbox can write the host Git configuration. See the
 
 Hooks run in the sandbox as in any clone: hooks installed by project tooling
 or the home setup script apply there, hooks only in the host `.git/hooks` do
-not. The relay does not sign commits. General host command forwarding is
-unavailable with the relay.
-
-### Forward selected host commands
-
-Host command forwarding requires an inactive Git relay. To keep the relay,
-leave forwarding disabled. `GIT_RELAY=off` mounts the host checkout directly
-and can expose writable Git metadata. If you accept this risk, disable
-the relay for Git projects and set `HOST_COMMAND_POLICY=jailbox.host-policy`
-in `jailbox.conf`. Make each approved executable available on the host's `PATH`. This policy permits
-`notify-send "Build finished"` inside the sandbox.
-
-```text
-[notify-send]
-allow {{.*}}
-
-[git log]
-insert --oneline
-allow main
-```
-
-This also permits `git log main`, run on the host as
-`git log --oneline main`. A section header names a command and optionally
-literal leading arguments. `allow` matches the remaining arguments of the
-original invocation; an empty `allow` permits the header alone. Any matching
-rule permits the request. The host adds literal `insert` arguments after
-matching header words, from the shortest matching header to the longest.
-Repeated headers combine their rules and insertions in file order. Sections
-without `allow` rules can supply inherited insertions and settings, but do not
-grant permission or create a wrapper by themselves.
-
-Spaces and tabs separate arguments. Single quotes are fully literal; double
-quotes group text while keeping backslash escapes and `{{regex}}` active.
-Use `''` for an empty argument. Outside single quotes, backslash makes the
-next character literal. A regex matches part or all of a single argument and
-uses byte-oriented POSIX extended syntax in the C locale. Dot matches newlines.
-Group repetition expressions near the closing delimiter, as in
-`{{([0-9]{2})}}`. A line-ending backslash at an argument boundary joins the
-next line of a section statement; headers cannot continue. Blank lines and
-lines starting with `#` can appear between statements. Inline `#` is literal.
-The former one-line policy format is not accepted. Policies are limited to
-32 KiB, argument patterns to 512 bytes, and matching runs with a deadline.
-
-Each section may set `fallback true` (default) or `fallback false`, and
-`log none` (default), `log unmatched`, or `log all`. Settings come from the
-longest matching header that sets them, then shorter headers, regardless of
-which `allow` rule matches. Conflicting settings in repeated headers are errors.
-
-Insertions also follow the longest header's leading words, not the rule that
-permits the invocation. Options before a subcommand select a shorter header;
-command-wide settings and insertions belong in `[COMMAND]`. Inserted arguments
-precede the remaining original arguments, so a program honoring the last of
-conflicting options may let a permitted later argument override an insertion.
-A regex matching an arbitrary argument can also match an option. Prefer a
-literal `--` before free values where the program supports it, or a pattern
-that cannot start with `-`.
-
-Jailbox puts wrappers for approved names first in the sandbox's normal `PATH`.
-It refuses names that collide with required helpers or are shadowed by shell
-builtins. Use an explicit sandbox executable path to run the local version.
-Outside the project, wrappers run the local executable directly. Inside the
-project, unmatched commands and calls from hidden directories run locally
-with their original arguments, environment, working directory and streams,
-unless fallback is disabled. If the local executable is missing, the error
-includes the host refusal. Other host errors, broken connections and host
-command exits never trigger a local retry.
-
-Forwarded commands run from the corresponding validated project directory on
-the host. Relative paths are interpreted there; absolute arguments keep their
-original spelling. The host program receives pipes for stdin, stdout and
-stderr, so pipelines and exit statuses work. Signals such as Ctrl-C reach the
-host program and its process group. Interactive terminal programs require a
-separate design. When both output streams are terminals, `[HOST]` appears once
-on stderr before command output; captured output and local calls are unchanged.
-
-When enabled, match logging stores UTC timestamps, project-relative working
-directories, original command arguments and match results in
-`projects/<project-id>/policy-matches.csv` under the host state root (normally
-`~/.local/state/jailbox/`). An empty directory field means the project root.
-The private CSV log is capped at 1 MiB, dropping oldest records and skipping
-records too large to fit. It survives stops, relaunches and failed-launch
-rollbacks; `jailbox --clean` removes it. Logging does not prove a program ran,
-and a logging failure does not change the command result. Arguments may
-contain credentials, so logging is off by default.
-
-Use `jailbox stop` followed by your launch command to apply policy edits.
-Reconnection keeps the launch policy and never repeats an interrupted command.
-Its effects may already have taken place. See the
-[recovery instructions](#use-git-in-the-sandbox) and
-[host forwarding security rules](security.md#host-command-forwarding).
+not. The relay does not sign commits.
 
 ### Updating
 
@@ -664,7 +567,6 @@ external config directly rather than a symlinked spelling.
 | `EPHEMERAL_HOME` | `true` with setup, otherwise `false` | Exact lowercase `true` or `false`. `true` deletes the home on stop. Empty or other values are invalid. |
 | `HOME_SETUP_SCRIPT` | — | Executable project-relative script run in a newly created sandbox home |
 | `SETUP_INPUT_SCRIPT` | — | Executable project-relative host script whose stdout supplies setup input |
-| `HOST_COMMAND_POLICY` | — | Project-relative file granting selected host command invocations; only with inactive relay |
 | `GIT_RELAY` | `hold` | `hold`, `direct` or `off`; how sandbox Git reaches host remotes. See [Git in the sandbox](#use-git-in-the-sandbox) |
 | `GIT_RELAY_ALLOW` | — | Comma-separated pushes `direct` allows: `delete`, `force-default`, `tags` |
 | `GIT_RELAY_PROJECT_CONFIG` | `false` | Exact lowercase `true` applies the host repository's own Git connection settings to relayed transfers |

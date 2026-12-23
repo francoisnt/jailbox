@@ -51,11 +51,6 @@ expect_failure 'not ignored by Git'
 if launch validate > "$FIXTURE/output" 2>&1; then exit 1; fi
 grep -Fq 'not ignored by Git' "$FIXTURE/output"
 printf 'private\nabsent/\n' > "$project/.gitignore"
-# The clone's metadata needs ordinary writable access regardless of hiding.
-for command in up validate; do
-    if JAILBOX_CONFIG_HOST_COMMAND_POLICY=missing launch "$command" > "$FIXTURE/output" 2>&1; then exit 1; fi
-    grep -q 'HOST_COMMAND_POLICY requires an inactive Git relay.*remove the policy.*Alternatively, GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata' "$FIXTURE/output"
-done
 # A new relay launch must refuse the reserved host remote before building
 # images or creating runtime resources.
 git -C "$project" remote add jailbox-check "$FIXTURE/upstream"
@@ -144,4 +139,4 @@ assert_no_mutation
     validate_hidden_git_paths
     [[ "$calls" = 2 ]]
 )
-printf 'PASS: Git launch validation, initial launch and reuse, and forwarding mode restrictions\n'
+printf 'PASS: Git launch validation, initial launch and reuse\n'

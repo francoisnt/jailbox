@@ -115,19 +115,10 @@ persistent home when selecting a setup script. See the
 
 A trusted machine caller authorizes the supplied host capabilities by
 invoking `up`. Core never asks for consent or consults frontend grants.
-Review the setup pair, forwarding policy, Git settings and publication
+Review the setup pair, Git settings and publication
 destinations before launching. Core checks the selected inputs and limits
 later transfers to the launch scope. Machine cleanup leaves frontend
 permissions untouched.
-
-An active Git relay and a nonempty host command policy are incompatible.
-With the relay inactive, set `JAILBOX_CONFIG_HOST_COMMAND_POLICY` to enable
-host forwarding for machine launches. Use the same project-relative path on `up` and attachment
-commands. Core applies automatic protection and includes its exact contents in
-the configuration digest. Run `stop` before launching with changed contents.
-`status`, `stop`, `reset`, and `--clean`
-remain available with missing or invalid policy input. See the
-[policy syntax and usage](development.md#forward-selected-host-commands).
 
 Git relay settings use `JAILBOX_CONFIG_GIT_RELAY`,
 `JAILBOX_CONFIG_GIT_RELAY_ALLOW_0`… and `JAILBOX_CONFIG_GIT_RELAY_PROJECT_CONFIG`.
@@ -141,16 +132,16 @@ part of the configuration digest: a project that becomes a Git checkout needs
 `stop` before the next launch. With the relay, `up` creates the clone on first
 launch from committed host work and registers the host review remote;
 `stop` and `reset` keep the clone and `--clean` deletes it and removes the remote. A stopped
-relay-only container can resume with `up` after retiring and draining its old
-forwarding service.
+relay container can resume with `up` after retiring and draining its old
+relay service.
 
 With `JAILBOX_CONFIG_GIT_RELAY=direct` or `JAILBOX_CONFIG_GIT_RELAY_PROJECT_CONFIG=true`,
 `up` refuses to reuse or resume a relay container if host remotes or replayed
 Git connection settings differ from those at launch. To use the changes,
 run `jailbox stop` followed by a fresh launch.
 
-While the original container is running, forwarding reconnects automatically.
-Attachments requiring forwarding refuse until the live check passes. If the
+While the original container is running, the Git relay reconnects automatically.
+Attachment to a relay sandbox fails until the live check passes. If the
 connection does not recover, use `stop` and repeat the original launch.
 Stop deletes ephemeral homes and keeps persistent ones. Use `up` only with
 the matching machine environment. See

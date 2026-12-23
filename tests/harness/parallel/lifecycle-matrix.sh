@@ -201,7 +201,7 @@ TEST_CASE='forwarding attachment checks distinguish retired and starting service
     mkdir -p "$GENERATION"
     printf 'fixture-id\n' > "$GENERATION/container-id"
     : > "$GENERATION/ssh_config"
-    unset JAILBOX_CONFIG_EGRESS_ALLOW_0 JAILBOX_CONFIG_HOME_SETUP_SCRIPT JAILBOX_CONFIG_HOST_COMMAND_POLICY
+    unset JAILBOX_CONFIG_EGRESS_ALLOW_0 JAILBOX_CONFIG_HOME_SETUP_SCRIPT
     exists() { [[ "$1:$2" = container:fixture-dev ]]; }
     podman() {
         case "${*: -1}" in
@@ -220,13 +220,9 @@ TEST_CASE='forwarding attachment checks distinguish retired and starting service
         JAILBOX_CONFIG_GIT_RELAY=$mode
         [[ $(fault_attachment) = refuse ]]
     done
-    JAILBOX_CONFIG_GIT_RELAY=off
-    JAILBOX_CONFIG_HOST_COMMAND_POLICY=host-policy
-    [[ $(fault_attachment) = refuse ]]
 
     # The explicit live check can succeed even before socket files are
     # observable; the case name has no bearing on the selected check.
-    unset JAILBOX_CONFIG_HOST_COMMAND_POLICY
     JAILBOX_CONFIG_GIT_RELAY=hold
     CASE_KEY=renamed-resume
     live_root="$FIXTURE/live-root"
@@ -272,13 +268,17 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
             printf '%s\n' 'git remote add jailbox jailbox::0123456789ab' >> "$FIXTURE/coverage"
         fi
         printf '%s\n' 'podman run --name fixture --cidfile /state/container-id' >> "$FIXTURE/coverage"
+        if [[ "$policy" = git-relay-new ]]; then
+            printf '%s\n' 'jailbox-core dev publish /project /state/forwarding /usr/bin/git' \
+                'jailbox-core dev start /state/forwarding abc /ssh fixture' >> "$FIXTURE/coverage"
+        fi
         # The remote command is one SSH argument, escaped by the trace's %q.
         remote_event='ssh -F /ssh fixture /usr/local/lib/jailbox/jailbox-container\ dev\ git-config'
         printf '%s\n' "$remote_event" >> "$FIXTURE/coverage"
         lifecycle_fault_event_applies "$command" "$policy" "$remote_event"
     elif [[ "$policy" = git-relay-resume ]]; then
-        printf '%s\n' 'jailbox-core dev retire /state/forwarding' 'jailbox-core dev drain /state R' \
-            'jailbox-core dev republish /project /state/forwarding /state/server hash' \
+        printf '%s\n' 'jailbox-core dev retire /state/forwarding' 'jailbox-core dev git-quiesce /state/git-relay' \
+            'jailbox-core dev publish /project /state/forwarding /usr/bin/git' \
             'podman start jailbox-project-abc' 'jailbox-core dev start /state/forwarding abc /ssh fixture' > "$FIXTURE/coverage"
     elif [[ "$policy" = git-relay ]]; then
         printf '%s\n' 'jailbox-core dev git-clean /state/git-relay --retire-launch' \

@@ -51,19 +51,6 @@ including for editor SSH libraries that ignore client `SetEnv` directives.
 Core passes the live proxy address through the container environment and
 validates it on reuse; startup validates the address before creating SSH options.
 
-Core also owns optional host command forwarding when the relay is inactive.
-It snapshots the selected policy before publishing wrappers and runs a separate SSH connection with a
-reverse Unix socket. A wrapper sends its arguments and working directory
-through that socket. The host checks the snapshot, resolves section settings
-and constructs the approved argument array with literal insertions, pins the
-project directory and relays the standard streams and signals. For eligible
-refusals the container client can replace itself with the local executable;
-it does not retry a host action. Each request has its own Go worker process
-and working directory. An optional bounded policy-match CSV lives in project
-state outside the disposable forwarding directory. Stop, reset and clean retire the
-connection before removing sandbox resources; clean also removes the log. See the
-[forwarding security rules](docs/security.md#host-command-forwarding).
-
 Core also owns the Git relay, enabled by default for Git projects. The
 sandbox works in an independent clone and uses normal Git commands and editor
 Git tools. The relay transfers Git data between that clone and host-managed
@@ -71,16 +58,17 @@ repositories, using host credentials without sending them into the sandbox.
 The host fetches passing branches from a separate read-only review remote.
 Host review records approvals in private state alongside the relay caches.
 The default hold mode refuses upstream pushes; direct mode permits publication.
-The relay uses the private forwarding connection, without general host command
-requests. Hidden declarations are publication rules, not mount masks, in a
+Core opens a dedicated SSH connection with a reverse Unix socket only for
+the active relay. The host accepts Git transfers and readiness probes on that
+socket. Hidden declarations are publication rules, not mount masks, in a
 clone. Host Git checks hidden paths against effective ignore rules, the index
 and selected commit before launch, including reuse.
 See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) and the [relay trust boundary](docs/security.md#git-relay).
 
 Runtime sources and the Go module live under `src/`. The core program handles
-host forwarding, Git relay and the host review remote, and encodes SSH command
-arguments. The container program decodes those arguments, implements the
-forwarding client and serves the sandbox Git relay interface. Both use the
+the Git relay and the host review remote, and encodes SSH command
+arguments. The container program decodes those arguments and serves the
+sandbox Git relay interface. Both use the
 shared codec in `src/internal/` and require the caller's release version to
 match. The Bash frontend reaches core through the public CLI.
 
@@ -339,9 +327,8 @@ prepares or reuses the Git clone and relay state if enabled, assembles project
 mounts, creates or reuses the home volume, and starts the development container.
 A compatible stopped development container is started with its existing
 generation instead.
-Relay-only forwarding can be re-established for a stopped container after
-retiring the previous service and draining its transfers; user-defined host
-command forwarding requires explicit stop and relaunch.
+Core reconnects a stopped container to the Git relay after retiring the
+previous service and draining its transfers.
 
 The wrapper's startup program validates its immutable authentication files and
 mounts, checks writable daemon runtime storage, and starts an unprivileged SSH
@@ -350,9 +337,8 @@ daemon. It does not repair keys or invent replacement identities at startup.
 Core verifies the inspected SSH publication before connecting. It then waits
 for pinned SSH authentication, validates the resulting structure and live
 development/proxy services, synchronizes jailbox-managed downloader settings,
-and performs final readiness checks. With the relay, it establishes the forwarding
-service and synchronizes managed Git remotes on new container creation before
-declaring readiness. Allowed upstream website availability is
+and performs final readiness checks. For relay launches, it synchronizes
+managed Git remotes on new containers before starting the relay. Allowed upstream website availability is
 advisory; required local isolation and proxy checks must succeed. A website being
 unreachable is never proof that isolation is working.
 
@@ -398,7 +384,7 @@ emitted; the restriction remains documented.
 | Observed state | Result, assuming all other checks pass |
 |---|---|
 | No sandbox resources | Create a new sandbox and SSH generation |
-| Compatible stopped containers with recoverable or no forwarding | Resume without rotating credentials |
+| Compatible stopped containers with a recoverable or inactive relay | Resume without rotating credentials |
 | Compatible, healthy running containers | Reuse without restarting or rebuilding |
 | Eligible partial inventory, such as a missing proxy on valid networks | Complete missing dependencies in order |
 | Changed digest, broken SSH material, invalid structure, or required health failure | Refuse with recovery guidance |
@@ -424,12 +410,10 @@ They do not create, resume, or repair sandbox resources. `exec` and `shell`
 then run user code, which can of course modify writable files inside the sandbox.
 
 Consecutive live checks in the development container share one SSH
-session. Relay-only attachment batches the forwarding proof with session
-validation. If forwarded commands are configured, the Podman lookup check
-ends that batch. Each check has a framed result so the host can distinguish
+session. Attachment batches the Git relay proof with session validation. Each check has a framed result so the host can distinguish
 it from other checks and from diagnostics, which go to stderr. These checks
 run with the sandbox user's permissions. The host verifies the ordered results
-and the SSH exit status before moving on. The forwarding proof is judged on
+and the SSH exit status before moving on. The relay proof is judged on
 the host and bound to the container generation. The host sends the challenge
 and keeps the expected response locally. Proxy route and denial checks run
 together inside the proxy.
@@ -451,7 +435,7 @@ values is acceptable; an actual policy difference is not.
 `jailbox stop` removes project containers and networks. SSH material is removed
 after its development container. Images and unrelated runtime state remain.
 The home is removed only when its recorded policy is ephemeral.
-The sandbox clone, last branch snapshot and review approvals remain. The forwarding
+The sandbox clone, last branch snapshot and review approvals remain. The relay
 service is retired before resources are removed.
 
 `jailbox reset` shares stop's teardown and first warns that all home contents

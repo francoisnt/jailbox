@@ -39,8 +39,7 @@ for partial in '' plausible; do
 done
 rm "$FIXTURE/bin/tr"
 
-# A direct mount over a project with retained relay state must pass the
-# relay drain even when launch has no forwarding policy.
+# Direct mounts must wait for retained relay transfers to finish.
 relay_state="${GENERATION%/*}/git-relay"
 (umask 077; mkdir -p "$relay_state/transfers.lock")
 : > "$CONVERGENCE_LOG"

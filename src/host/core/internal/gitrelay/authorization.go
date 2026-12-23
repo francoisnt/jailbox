@@ -28,9 +28,7 @@ func ParseMode(value string) (Mode, error) {
 }
 
 // Authorization describes the immutable host-selected Git permissions for
-// one launch. This is a distinct policy, not a host command policy. It is
-// deliberately only a decision: no transport or external operation is
-// started by checking a request.
+// one launch. Checking a request starts no external operation.
 type Authorization struct {
 	mode    Mode
 	remotes map[string]bool

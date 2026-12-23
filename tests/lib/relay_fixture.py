@@ -202,10 +202,9 @@ class RelayFixture:
 
     def check_product_logs(self):
         state = self.root / "state" / "jailbox" / "projects"
-        for pattern in ("*.log", "policy-matches.csv"):
-            for path in state.rglob(pattern):
-                if path.is_file() and not path.is_symlink():
-                    self.check_auth_output(path.read_bytes())
+        for path in state.rglob("*.log"):
+            if path.is_file() and not path.is_symlink():
+                self.check_auth_output(path.read_bytes())
 
     def interrupted(self, signum, _frame):
         self.interruption = self.interruption or signum

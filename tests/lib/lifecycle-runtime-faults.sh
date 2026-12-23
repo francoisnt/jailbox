@@ -35,16 +35,6 @@ fault_baseline() {
         launch:new-ephemeral)
             construct absent egress none true
             ;;
-        launch:host-forwarding)
-            construct absent plain none true
-            export JAILBOX_CONFIG_HOST_COMMAND_POLICY=host-policy
-            printf '[hostname]\nallow\nlog all\n' > "$PROJECT/host-policy"
-            chmod 644 "$PROJECT/host-policy"
-            mkdir -p "$STATE"
-            chmod 700 "$STATE"
-            printf '%s\n' 'timestamp,cwd,command,match' '2026-01-01T00:00:00Z,,hostname,matched' > "$STATE/policy-matches.csv"
-            chmod 600 "$STATE/policy-matches.csv"
-            ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair|clean:git-relay)
             construct absent egress none true
             prepare_relay_fault_fixture
@@ -240,7 +230,6 @@ run_mutation_faults() {
     : > "$LIFECYCLE_EVENTS"
     expect_success "$command"
     if [[ "$policy" = home-setup ]]; then assert_setup_marker; fi
-    if [[ "$policy" = host-forwarding ]]; then assert_forwarding_ready; fi
     if [[ "$policy" = git-relay* ]]; then
         if [[ "$contract" = launch ]]; then
             assert_relay_ready
@@ -255,16 +244,6 @@ run_mutation_faults() {
     fi
     cp "$LIFECYCLE_EVENTS" "$trace"
     unset LIFECYCLE_EVENTS
-    if [[ "$policy" = host-forwarding ]]; then
-        local log_before="$LOG/$CASE_KEY/policy-matches-before.csv"
-        cp "$STATE/policy-matches.csv" "$log_before"
-        expect_success stop
-        cmp -s "$log_before" "$STATE/policy-matches.csv" || matrix_die 'stop changed retained match log'
-        expect_success up
-        assert_forwarding_ready
-        expect_success --clean
-        [[ ! -e "$STATE/policy-matches.csv" ]] || matrix_die 'clean retained policy match log'
-    fi
     lifecycle_require_fault_coverage "$trace" "$command" "$policy" || matrix_die 'persistent mutation coverage regressed'
     if [[ "$check_port_record" = true ]]; then
         assert_published_ssh_port_record
@@ -311,7 +290,7 @@ run_mutation_faults() {
         if [[ "$check_port_record" = true ]]; then
             assert_fault_ssh_port_record "$event" "$fault" "$result" "$old_port"
         fi
-        if [[ "$policy" = git-relay-resume ]]; then
+        if [[ "$policy" = git-relay-resume || "$event" = jailbox-core\ dev\ start\ * ]]; then
             matrix_observe_fault interrupted readiness live-forwarding
         else
             matrix_observe_fault interrupted readiness
@@ -399,11 +378,8 @@ run_mutation_faults() {
             assert_relay_absent
         fi
         [[ ! -e "$STATE/forwarding" ]] || matrix_die 'recovery left forwarding state'
-        if [[ "$policy" = host-forwarding ]]; then
-            grep -Fxq '2026-01-01T00:00:00Z,,hostname,matched' "$STATE/policy-matches.csv" || matrix_die 'launch rollback lost retained match records'
-        fi
         if [[ "$policy" != git-relay-resume && ( "$contract:$policy" = launch:new-ephemeral || "$contract:$policy" = launch:home-setup ||
-            "$contract:$policy" = launch:host-forwarding || "$contract:$policy" = launch:git-relay-* ) ]]; then
+            "$contract:$policy" = launch:git-relay-* ) ]]; then
             require_absent volume "$HOME_VOLUME"
         fi
         if [[ "$contract" != launch ]]; then
@@ -413,7 +389,6 @@ run_mutation_faults() {
         expect_success up
         assert_service
         if [[ "$policy" = home-setup || "$contract" = reset ]]; then assert_setup_marker; fi
-        if [[ "$policy" = host-forwarding ]]; then assert_forwarding_ready; fi
         if [[ "$policy" = git-relay* ]]; then
             assert_relay_ready
             if [[ "$contract" = launch && "$policy" != git-relay-new ]]; then assert_relay_retained; fi
@@ -449,10 +424,8 @@ run_reconnection() {
     local mode=$1
     matrix_case_begin "reconnect.$mode"
     reset_fixture
-    if [[ "$mode" != forwarding ]]; then
-        prepare_relay_fault_fixture
-        if [[ "$mode" = direct ]]; then export JAILBOX_CONFIG_GIT_RELAY=direct; fi
-    fi
+    prepare_relay_fault_fixture
+    if [[ "$mode" = direct ]]; then export JAILBOX_CONFIG_GIT_RELAY=direct; fi
     lifecycle_capture python3 -B "$ROOT/tests/lib/lifecycle_reconnection.py" \
         "$mode" "$LOG/$CASE_KEY" "$LIFECYCLE_CLI" "$PROJECT" "$PREFIX" "$STATE" || {
         cat "$LOG/$CASE_KEY/command" >&2
@@ -517,14 +490,6 @@ assert_relay_absent() {
     [[ ! -e "$STATE/git-relay/clone" && ! -L "$STATE/git-relay/clone" ]] ||
         matrix_die 'new or cleaned clone survived'
     assert_relay_registration_absent
-}
-
-assert_forwarding_ready() {
-    local result
-    result=$(cd "$PROJECT" && "$ROOT/src/jailbox" exec hostname) || matrix_die 'forwarding did not accept the host command'
-    [[ "$result" = "$(hostname)" ]] || matrix_die 'forwarded hostname did not run on the host'
-    [[ -f "$STATE/policy-matches.csv" ]] || matrix_die 'policy match log is absent'
-    grep -Fq ',"""hostname""",matched' "$STATE/policy-matches.csv" || matrix_die 'forwarding did not log a match'
 }
 
 assert_setup_marker() {
@@ -720,8 +685,7 @@ fault_attachment() {
     # container; an interrupted cleanup must refuse subsequent attachment.
     # Resume can be interrupted just after starting the asynchronous
     # service. Its live-probe check below waits for that startup to settle.
-    if [[ "$forwarding_check" != live-forwarding &&
-        ( -n ${JAILBOX_CONFIG_HOST_COMMAND_POLICY:-} || ${JAILBOX_CONFIG_GIT_RELAY:-off} != off ) ]]; then
+    if [[ "$forwarding_check" != live-forwarding && ${JAILBOX_CONFIG_GIT_RELAY:-off} != off ]]; then
         if [[ ! -f "$STATE/forwarding/manifest" || ! -S "$STATE/forwarding/control.sock" ||
             ! -S "$STATE/forwarding/requests.sock" ]]; then
             printf 'refuse\n'; return

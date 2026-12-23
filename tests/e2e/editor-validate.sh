@@ -8,10 +8,6 @@ set -eu
 proof=.jailbox-editor-proof
 run_id=$(cat .jailbox-editor-run-id)
 test -n "$run_id"
-# Minimal images such as Fedora's have no hostname command. Where the test
-# forwards hostname, it requires the host's name in the proof, which a failed
-# call cannot produce.
-host_name=$(hostname 2>/dev/null) || host_name=
 
 write_probe=.jailbox-editor-write-check.$$
 : > "$write_probe"
@@ -20,7 +16,8 @@ write_probe=.jailbox-editor-write-check.$$
     echo "run_id=$run_id"
     echo "whoami=$(whoami)"
     echo "uid=$(id -u)"
-    echo "hostname=$host_name"
+    [[ $(command -v git) -ef $(cat /usr/local/lib/jailbox/image-git-path) ]]
+    echo "image_git=yes"
     echo "pwd=$(pwd)"
     echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "REMOTE_CONTAINERS=${REMOTE_CONTAINERS:-}"

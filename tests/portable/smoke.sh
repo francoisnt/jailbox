@@ -107,15 +107,6 @@ smoke_install_update_uninstall() {
     "$tmp/bin/jailbox" config-schema > "$tmp/schema"
     grep -Fxq $'HOME_SETUP_SCRIPT\tscalar' "$tmp/schema"
     grep -Fxq $'SETUP_INPUT_SCRIPT\tscalar' "$tmp/schema"
-    grep -Fxq $'HOST_COMMAND_POLICY\tscalar' "$tmp/schema"
-    mkdir "$tmp/forward-project"
-    printf '[hostname]\nallow\n' > "$tmp/forward-project/policy"
-    (
-        cd "$tmp/forward-project"
-        # These smoke projects live below the checkout, not at its Git root.
-        JAILBOX_CONFIG_GIT_RELAY=off JAILBOX_CONFIG_DEV_IMAGE=local/forwarding-test \
-            JAILBOX_CONFIG_HOST_COMMAND_POLICY=policy "$tmp/bin/jailbox" validate
-    )
     mkdir "$tmp/setup-project"
     printf '#!/bin/sh\nexit 77\n' > "$tmp/setup-project/setup-home"
     cp "$tmp/setup-project/setup-home" "$tmp/setup-project/setup-input"
@@ -123,6 +114,7 @@ smoke_install_update_uninstall() {
     (
         cd "$tmp/setup-project"
         "$tmp/bin/jailbox" init
+        if grep -Fq HOST_COMMAND_POLICY "$tmp/schema" jailbox.conf; then return 1; fi
         printf 'DEV_IMAGE=local/setup-test\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n' > jailbox.conf
         "$tmp/bin/jailbox" --config jailbox.conf validate
     )

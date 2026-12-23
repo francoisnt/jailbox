@@ -559,10 +559,6 @@ class RetainedRelay(RelayCase):
         self.git("fetch", "-q", "origin")
         self.cli("stop")
 
-        write_file(self.project / "relay-host-policy", "[hostname]\nallow\n", 0o644)
-        self.env = dict(self.hold, JAILBOX_CONFIG_HOST_COMMAND_POLICY="relay-host-policy")
-        for command in ("up", "validate"):
-            self.refuse_launch(command, "HOST_COMMAND_POLICY requires an inactive Git relay")
         self.env = dict(self.hold, JAILBOX_CONFIG_GIT_RELAY="direct")
         self.cli("up", timeout=600)
         require(self.value("git", "rev-parse", "HEAD") == held, "direct relaunch lost held work")

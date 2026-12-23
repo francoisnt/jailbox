@@ -55,11 +55,10 @@ initialize_runtime_ids() { :; }
 detect_git_relay() { GIT_RELAY_ACTIVE=false; }
 validate_hidden_git_paths() { :; }
 validate_git_relay_remotes() { :; }
-capture_forwarding_policy() { :; }
+validate_forwarding_installation() { :; }
 validate_forwarding_reuse() { :; }
-describe_forwarding_policy() { :; }
+prepare_forwarding() { :; }
 prepare_git_relay() { :; }
-forwarding_enabled() { return 1; }
 PROXY_NAME=jailbox-test-proxy
 VOLUME_NAME=jailbox-test-home
 inspect_sandbox_compatibility() { OBSERVED_DEV_STATE=absent; }

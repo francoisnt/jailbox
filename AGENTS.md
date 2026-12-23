@@ -338,8 +338,8 @@ documented security-model change:
   without it. Git launch and validation require hidden paths to be ignored
   and untracked in the host index and current committed tree. Relay path
   publication applies the stricter literal and canonical caseless Unicode
-  outcome; normalized matching must never expand writable lanes. General host
-  command forwarding requires an inactive relay. Review-required
+  outcome; normalized matching must never expand writable lanes. The relay socket
+  accepts only Git transfers and readiness probes. Review-required
   changes can be published by the sandbox through the relay only when the host
   has approved them through host review. Automatic review protection cannot
   be removed by writable declarations and never

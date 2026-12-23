@@ -109,12 +109,8 @@ func (child *child) finish(command *exec.Cmd, watchErr error) {
 	close(child.done)
 }
 
-// killGroup kills the child's whole process group, so a forwarded command
-// cannot outlive an unresponsive worker. It never signals a group after the
-// child was reaped, when another process could have reused the group ID.
-// It reports whether the child is done: it already exited, or the group
-// signal was delivered or found no members. A child that exited counts as
-// done, as during the grace period: workers stop their own group on SIGTERM.
+// Signal the whole group only while the child ID is still reserved.
+// A reaped child may already have had its group ID reused.
 func (child *child) killGroup() bool {
 	child.reap.Lock()
 	defer child.reap.Unlock()

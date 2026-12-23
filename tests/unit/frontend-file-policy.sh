@@ -37,7 +37,7 @@ printf '%s\n' '# full-line comment' ' DEV_IMAGE="alpine:3" ' "EGRESS_ALLOW='exam
 load
 [[ ${FRONTEND_VALUES[DEV_IMAGE]} == alpine:3 && ${FRONTEND_VALUES[EGRESS_ALLOW]} == example.com,example.org && ${FRONTEND_VALUES[EDITOR]} == code ]]
 # shellcheck disable=SC2016 # Literal shell syntax must be rejected, never expanded.
-for body in 'UNKNOWN=x' 'DEV_IMAGE=x,y' 'DEV_IMAGE=x y' 'DEV_IMAGE=$(id)' 'DEV_IMAGE=x # comment' 'DEV_IMAGE="x' 'DEV_IMAGE =x' 'EGRESS_ALLOW=x,,y' 'EGRESS_ALLOW=x,' 'EGRESS_ALLOW=,x' $'DEV_IMAGE=x\nDEV_IMAGE=y'; do
+for body in 'UNKNOWN=x' 'UNKNOWN=' 'DEV_IMAGE=x,y' 'DEV_IMAGE=x y' 'DEV_IMAGE=$(id)' 'DEV_IMAGE=x # comment' 'DEV_IMAGE="x' 'DEV_IMAGE =x' 'EGRESS_ALLOW=x,,y' 'EGRESS_ALLOW=x,' 'EGRESS_ALLOW=,x' $'DEV_IMAGE=x\nDEV_IMAGE=y'; do
     printf '# header\n%s\n' "$body" > "$project/jailbox.conf"
     reject "invalid config '$project/jailbox.conf' line" load
 done

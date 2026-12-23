@@ -82,8 +82,14 @@ exec -- "$@"`
 			}
 			os.Exit(1)
 		}
-	case "probe", "forward":
-		os.Exit(forwardclient.Run(args[1], args[2:]))
+	case "probe":
+		if len(args) != 3 {
+			os.Exit(2)
+		}
+		if err := forwardclient.Probe(args[2], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
 	default:
 		os.Exit(2)
 	}

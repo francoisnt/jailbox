@@ -65,7 +65,7 @@ func request(args []string) (batch, error) {
 			if len(args) != 0 {
 				return b, errors.New("upstream availability must be the final readiness check")
 			}
-		case "lookup", "login-lookup", "denial", "downloader":
+		case "denial", "downloader":
 		default:
 			return b, errors.New("unknown readiness check")
 		}

@@ -11,11 +11,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func terminal(file *os.File) bool {
-	_, err := unix.IoctlGetTermios(int(file.Fd()), unix.TCGETS)
-	return err == nil
-}
-
 // The Go runtime installs handlers for fatal signals (including signals
 // which would otherwise be ignored by it). Restore the kernel's default
 // action and deliver to this unblocked thread, not another Go thread.

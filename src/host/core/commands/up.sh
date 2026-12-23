@@ -52,7 +52,7 @@ bring_up_sandbox() {
     # The digest is the compatibility gate for every policy-bearing resource
     # that outlives a single launch, so it is computed — and every surviving
     # resource checked against it — before anything is built or created.
-    capture_forwarding_policy || return 1
+    validate_forwarding_installation || return 1
     compute_config_digest launch || return 1
     require_compatible_project_resources || return 1
     inspect_sandbox_compatibility launch readonly-validated || return 1
@@ -74,7 +74,7 @@ bring_up_sandbox() {
     fi
     if [ "$OBSERVED_DEV_STATE" = absent ]; then
         validate_git_relay_remotes || return 1
-        describe_forwarding_policy || return 1
+        prepare_forwarding || return 1
         if [[ -n "$HOME_SETUP_SCRIPT" ]] && ! observed_resource_present "volume:$VOLUME_NAME"; then
             setup_mode=initialize
             setup_frame=$(encode_ssh_command 'jailbox up home setup' /run/jailbox-sshd/home-setup) || return 1
@@ -90,7 +90,7 @@ bring_up_sandbox() {
         finalize_project_path_policy mounted readonly-validated || return 1
         build_jailbox_image || return 1
     elif [[ "$FORWARD_RECOVERY" = true ]]; then
-        describe_forwarding_policy || return 1
+        prepare_forwarding || return 1
         validate_forwarding_home_storage || return 1
     fi
     if [ "$OBSERVED_PROXY_STATE" = absent ]; then
@@ -110,7 +110,7 @@ bring_up_sandbox() {
         # Only after the old mechanisms are drained does rollback own a
         # replacement service. The pre-existing container remains a survivor.
         LAUNCH_FORWARDING=true
-        publish_forwarding_policy || return 1
+        publish_forwarding || return 1
     fi
     configure_network || return 1
     if [ "$OBSERVED_DEV_STATE" = absent ]; then
@@ -144,10 +144,10 @@ bring_up_sandbox() {
             record_launch_resource_attempt "volume:$VOLUME_NAME"
             create_home_volume "${setup_generation:-plain}" || return $?
         fi
-        if forwarding_enabled; then
+        if [[ "$GIT_RELAY_ACTIVE" = true ]]; then
             validate_forwarding_home_storage || return 1
             LAUNCH_FORWARDING=true
-            publish_forwarding_policy || return 1
+            publish_forwarding || return 1
         fi
         record_launch_resource_attempt "container:$CONTAINER_NAME"
         start_jailbox_container || return $?
@@ -199,7 +199,7 @@ bring_up_sandbox() {
 launch_input_digest() {
     local IFS=, digest
     digest=$(core_tool launch-inputs "$PROJECT_DIR" "$SETUP_INPUT_SCRIPT" "$HOME_SETUP_SCRIPT" "${2:-}" "${3:-}" \
-        "$HOST_COMMAND_POLICY" "$FORWARD_POLICY_DIGEST" "$1" "$GIT_RELAY" "$GIT_RELAY_PROJECT_CONFIG" "${GIT_RELAY_ALLOW[*]}") || return 1
+        "$1" "$GIT_RELAY" "$GIT_RELAY_PROJECT_CONFIG" "${GIT_RELAY_ALLOW[*]}") || return 1
     is_config_digest_value "$digest" || return 1
     printf '%s\n' "$digest"
 }

@@ -41,7 +41,6 @@ editor_stage_machine_policy() {
     export JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf
     if [[ $stage == debian ]]; then
         export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh JAILBOX_CONFIG_EPHEMERAL_HOME=false
-        export JAILBOX_CONFIG_HOST_COMMAND_POLICY=editor-host-policy
     elif [[ $stage == egress ]]; then
         local hosts=(api.ipify.org)
         editor=$(editor_name) || return 1
@@ -105,11 +104,7 @@ verify_editor_workflows() {
     local project=$1 stage=$2 ctr=$3 selected other hosts image
     image=$(stage_test_image "$stage") || return 1
     editor_reopen "$project" "$stage" "$ctr" reopen || return 1
-    # Debian also verifies forwarding, whose stopped SSH connection requires
-    # a fresh generation. The other stages exercise ordinary resume.
-    if [[ "$stage" != debian ]]; then
-        editor_reopen "$project" "$stage" "$ctr" resume || return 1
-    fi
+    editor_reopen "$project" "$stage" "$ctr" resume || return 1
     [[ $stage == egress ]] || return 0
     cleanup_editor_workspace "$project" "$ctr" || return 1
     selected=$(editor_name) || return 1
@@ -158,11 +153,7 @@ verify_editor_git_relay() (
     mkdir "$log" || return 1
     export GIT_CONFIG_GLOBAL="$log/gitconfig" GIT_CONFIG_NOSYSTEM=1
     printf '[user]\n\tname = Editor Fixture\n\temail = fixture@example.invalid\n' > "$GIT_CONFIG_GLOBAL" || return 1
-    # The earlier direct-mount editor task used host command forwarding.
-    # That policy is incompatible with the relay used for this workflow.
-    sed '/^HOST_COMMAND_POLICY=/d' jailbox.conf > "$log/relay.conf" || return 1
-    printf 'GIT_RELAY=direct\nREADONLY_PATHS=editor-protected.txt\n' >> "$log/relay.conf" || return 1
-    cat "$log/relay.conf" > jailbox.conf || return 1
+    printf 'GIT_RELAY=direct\nREADONLY_PATHS=editor-protected.txt\n' >> jailbox.conf || return 1
     printf 'direct\n' > .jailbox-editor-git-mode || return 1
     printf 'protected file\n' > editor-protected.txt || return 1
     chmod 644 editor-protected.txt || return 1

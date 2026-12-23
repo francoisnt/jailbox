@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,7 +19,6 @@ import (
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
-	readinessprotocol "github.com/francoisnt/jailbox/internal/readiness"
 )
 
 func main() {
@@ -55,7 +53,7 @@ func main() {
 	var err error
 	switch args[1] {
 	case "launch-inputs":
-		if len(args) != 13 {
+		if len(args) != 11 {
 			err = errors.New("invalid launch input arguments")
 			break
 		}
@@ -65,11 +63,7 @@ func main() {
 			err = readErr
 			break
 		}
-		var forward string
-		if args[7] != "" {
-			forward = hostinputs.Digest(args[7], args[8])
-		}
-		_, err = fmt.Println(hostinputs.Digest(project, pair, forward, args[9], args[10], args[11], args[12]))
+		_, err = fmt.Println(hostinputs.Digest(project, pair, args[7], args[8], args[9], args[10]))
 	case "version":
 		return
 	case "observe-project", "network-policy", "container-policy", "ssh-container", "ssh-publication":
@@ -80,8 +74,6 @@ func main() {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 		err = sshport.Run(ctx, args[1], args[2:], os.Stdout, os.Stderr)
 		cancel()
-	case "forwarding-lookup-script":
-		_, err = io.WriteString(os.Stdout, readinessprotocol.LookupShell)
 	case "readiness":
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 		err = readiness.Run(ctx, args[0], args[2:], os.Stdout, os.Stderr)
@@ -118,7 +110,7 @@ func main() {
 				err = fmt.Errorf("Git relay: %w", err)
 			}
 		} else if err = forwarding.Run(args[1], args[2:]); err != nil {
-			err = fmt.Errorf("host command forwarding: %w", err)
+			err = fmt.Errorf("Git relay transport: %w", err)
 		}
 	}
 	if err != nil {

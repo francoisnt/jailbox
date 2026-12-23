@@ -169,7 +169,7 @@ assert_local_forwarding() {
     fail "$desc"
 }
 
-# Host forwarding needs remote Unix-socket forwards, which OpenSSH only allows
+# The Git relay needs remote Unix-socket forwards, which OpenSSH only allows
 # with AllowTcpForwarding yes. PermitListen none must still refuse remote TCP
 # listeners inside the container. Require the forwarding refusal itself, so a
 # connection failure cannot pass as a refusal.
@@ -322,7 +322,10 @@ EOF
     assert_ssh "$ssh_cfg" "$ctr" "login shell is executable" \
         "shell=\$(grep -m1 '^jailbox:' /etc/passwd | cut -d: -f7); test -x \"\$shell\""
     assert_ssh "$ssh_cfg" "$ctr" "bash available" "command -v bash >/dev/null"
-    assert_ssh "$ssh_cfg" "$ctr" "git available"  "git --version >/dev/null"
+    # shellcheck disable=SC2016 # Resolve Git inside the SSH session.
+    assert_ssh "$ssh_cfg" "$ctr" "direct mount uses image Git without host wrappers or relay socket" \
+        'test ! -e /run/jailbox-forward.sock && test ! -e /run/jailbox-sshd/host-commands && test "$(command -v git)" -ef "$(cat /usr/local/lib/jailbox/image-git-path)" && git --version >/dev/null'
+    if [[ -e "${ssh_cfg%/*/*}/forwarding" ]]; then fail 'direct mount started a relay service'; fi
     if (
         export JAILBOX_CONFIG_DEV_IMAGE="$dev_image"
         headless_attachment_policy
@@ -344,6 +347,7 @@ EOF
 
     # Mounts
     # shellcheck disable=SC2016 # Expand in the sandbox.
+    # shellcheck disable=SC2016 # Resolve Git inside the SSH session.
     assert_ssh "$ssh_cfg" "$ctr" "direct mount copies only global Git identity read-only" \
         'test "$(git config --global --list)" = "user.name=Runtime Fixture" && test ! -w "$HOME/.gitconfig"'
     assert_ssh "$ssh_cfg" "$ctr" "home writable" "test -w \"\$HOME\""
@@ -651,13 +655,6 @@ EOF
             fail 'home setup under sandbox restrictions'
             return 1
         fi
-        test_phase_begin host-forwarding || return 1
-        if assert_host_forwarding "$project_dir" "$ctr" "$dev_image" "$log_dir/$stage.forwarding"; then
-            pass 'host forwarding uses the pinned SSH connection and preserves binary and Git streams'
-        else
-            fail 'host forwarding through the real sandbox'
-            return 1
-        fi
     fi
 }
 
@@ -679,6 +676,11 @@ assert_home_setup() (
                 "$JAILBOX_DIR/src/jailbox" --config setup.conf --no-editor <<< yes > "$log.$mode" 2>&1 || status=$?
                 ;;
             machine)
+                mkdir -p mask-parent/hidden .git/info || return 1
+                chmod 755 mask-parent mask-parent/hidden || return 1
+                printf '/mask-parent/hidden/\n/moved-parent/hidden/\n' >> .git/info/exclude || return 1
+                printf private > mask-parent/hidden/marker || return 1
+                export JAILBOX_CONFIG_HIDDEN_PATHS_0=mask-parent/hidden
                 JAILBOX_CONFIG_DEV_IMAGE="$image" JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com \
                     JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=setup-input.sh \
                     "$JAILBOX_DIR/src/jailbox" up > "$log.$mode" 2>&1 || status=$?
@@ -703,6 +705,11 @@ assert_home_setup() (
             JAILBOX_CONFIG_DEV_IMAGE="$image" JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com \
                 JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=setup-input.sh \
                 "$JAILBOX_DIR/src/jailbox" connection-info > "$log.connection" || return 1
+            # The mask must follow a writable parent renamed inside the sandbox.
+            podman exec -w /home/jailbox/project "$prefix" /bin/bash -c '
+                mv mask-parent moved-parent && test -d moved-parent/hidden &&
+                test ! -e moved-parent/hidden/marker' || return 1
+            [[ $(cat moved-parent/hidden/marker) = private ]] || return 1
         fi
         if [[ "$mode" = file ]]; then
             "$JAILBOX_DIR/src/jailbox" reset || return 1
@@ -711,200 +718,6 @@ assert_home_setup() (
             "$JAILBOX_DIR/src/jailbox" stop || return 1
         fi
     done
-)
-
-# Use a host-owned bare fixture and a native Git client. The only host commands
-# authorized by this fixture are the two Git transfer services on that repository.
-forwarding_fixture_git() (
-    local key
-    for key in "${!GIT_@}"; do unset "$key"; done
-    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-    git -c core.hooksPath=/dev/null -c init.templateDir= "$@"
-)
-
-prepare_forwarding_git() {
-    local log=$1
-    export FORWARDING_TEST_GIT_REPOSITORY="$log/git-destination.git"
-    export FORWARDING_TEST_GIT_PID="$log/git-transfer.pid"
-    cp "$JAILBOX_DIR/tests/fixtures/forwarding/git-transfer.py" "$log/bin/git-transfer-fixture" || return 1
-    chmod 755 "$log/bin/git-transfer-fixture" || return 1
-    mkdir -m 755 forward-git-client || return 1
-    forwarding_fixture_git init --bare -q -b main "$FORWARDING_TEST_GIT_REPOSITORY" || return 1
-    forwarding_fixture_git init -q -b main "$log/git-seed" || return 1
-    # Incompressible bytes make both transfer directions exceed the forwarding
-    # chunk size and OS pipe capacity rather than only the unpacked file size.
-    dd if=/dev/urandom of="$log/git-seed/host.bin" bs=1048576 count=4 status=none || return 1
-    forwarding_fixture_git -C "$log/git-seed" add host.bin || return 1
-    forwarding_fixture_git -C "$log/git-seed" -c user.name=Fixture -c user.email=fixture@example.invalid \
-        commit -qm seed || return 1
-    forwarding_fixture_git -C "$log/git-seed" push -q "$FORWARDING_TEST_GIT_REPOSITORY" main || return 1
-    printf '%s\n' '[git-transfer-fixture]' 'fallback false' \
-        'allow git-upload-pack' 'allow git-receive-pack' >> host-policy
-}
-
-assert_forwarding_git() {
-    local prefix=$1 config=$2 log=$3
-    local -a client=(podman exec -w /home/jailbox/project/forward-git-client "$prefix")
-    if "${client[@]}" git-transfer-fixture git-upload-pack unexpected > "$log/git-refusal" 2>&1; then
-        return 1
-    fi
-    grep -Fq 'does not match' "$log/git-refusal" || return 1
-    podman exec -i -w /home/jailbox/project/forward-git-client "$prefix" /bin/bash -s \
-        < "$JAILBOX_DIR/tests/fixtures/forwarding/git-client.sh" || return 1
-    "${client[@]}" cat host.bin > "$log/git-received" || return 1
-    cmp -s "$log/git-seed/host.bin" "$log/git-received" || return 1
-    "${client[@]}" cat sandbox.bin > "$log/git-sent" || return 1
-    forwarding_fixture_git --git-dir="$FORWARDING_TEST_GIT_REPOSITORY" \
-        show refs/heads/transfer:sandbox.bin > "$log/git-published" || return 1
-    cmp -s "$log/git-sent" "$log/git-published" || return 1
-    python3 "$JAILBOX_DIR/tests/lib/forwarding-git-cancellation.py" \
-        "$config" "$prefix" "$FORWARDING_TEST_GIT_PID" || return 1
-    "${client[@]}" env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git fetch origin || return 1
-    "${client[@]}" forwarded-command terminal | grep -Fxq 'False False False'
-}
-
-assert_host_forwarding() (
-    local project=$1 prefix=$2 image=$3 log=$4 mode status config generation state key
-    mkdir -p "$log/bin" || return 1
-    cp "$JAILBOX_DIR/tests/fixtures/forwarding/host-command.py" "$log/bin/forwarded-command" || return 1
-    chmod 755 "$log/bin/forwarded-command" || return 1
-    cd "$project" || return 1
-    mkdir -p forward-sub || return 1
-    mkdir -p forward-hidden-parent/hidden .git/info || return 1
-    # This stage uses the host checkout. Keep the hidden fixture untracked
-    # even after the rename exercised below.
-    printf '/forward-hidden-parent/hidden/\n/forward-moved-parent/hidden/\n' >> .git/info/exclude || return 1
-    chmod 755 forward-hidden-parent forward-hidden-parent/hidden || return 1
-    printf 'test argument\n' > forwarding-marker || return 1
-    printf 'hidden fixture\n' > forward-hidden-parent/hidden/forwarding-marker || return 1
-    mkdir -m 755 local-bin || return 1
-    # The local counterpart is selected only on eligible refusal or outside the project.
-    # shellcheck disable=SC2016 # Executed by the sandbox shell.
-    printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$PWD" "$LOCAL_MARKER" "$@"' 'cat' 'exit 37' > local-bin/forwarded-command || return 1
-    chmod 755 local-bin/forwarded-command || return 1
-    ln -s /run/jailbox-sshd/host-commands shim-alias || return 1
-    printf '%s\n' '[forwarded-command]' 'allow directory ../forwarding-marker' 'allow directory forwarding-marker' \
-        'allow stream' 'allow terminal' 'allow status 37' 'log all' \
-        '[forwarded-command disabled]' 'fallback false' \
-        '[forwarded-command args]' 'insert "inserted arg"' 'allow {{.*}}' > host-policy || return 1
-    prepare_forwarding_git "$log" || return 1
-    chmod 644 host-policy || return 1
-    printf 'DEV_IMAGE=%s\nGIT_RELAY=off\nHOST_COMMAND_POLICY=host-policy\nPROTECTION_ANCHORS=jailbox.conf,forward.conf\nHIDDEN_PATHS=forward-hidden-parent/hidden\n' \
-        "$image" > forward.conf || return 1
-    for key in "${!JAILBOX_CONFIG_@}"; do unset "$key"; done
-    export PATH="$log/bin:$PATH" FORWARDING_TEST_HOST=launch-time-host
-    # shellcheck disable=SC2030,SC2031 # Each subshell owns its fixture policy.
-    export JAILBOX_CONFIG_GIT_RELAY=off
-    local cli="$JAILBOX_DIR/src/jailbox"
-    local -a machine=(env "JAILBOX_CONFIG_DEV_IMAGE=$image" JAILBOX_CONFIG_HOST_COMMAND_POLICY=host-policy
-        JAILBOX_CONFIG_HIDDEN_PATHS_0=forward-hidden-parent/hidden
-        JAILBOX_CONFIG_PROTECTION_ANCHORS_0=jailbox.conf JAILBOX_CONFIG_PROTECTION_ANCHORS_1=forward.conf "$cli")
-    config=$(jailbox_ssh_config "$project") || return 1
-    state=$(dirname "$(dirname "$config")")/forwarding
-    # A present policy file alone grants nothing.
-    env JAILBOX_CONFIG_DEV_IMAGE="$image" "$cli" up || return 1
-    [[ ! -e "$state" ]] || return 1
-    if podman exec "$prefix" /bin/bash -c 'command -v forwarded-command'; then return 1; fi
-    if podman exec "$prefix" /bin/bash -c 'command -v git-transfer-fixture'; then return 1; fi
-    "$cli" stop || return 1
-    for mode in file machine; do
-        case "$mode" in
-            file) "$cli" --config forward.conf --no-editor <<< yes || return 1 ;;
-            machine) "${machine[@]}" up || return 1 ;;
-        esac
-        printf 'binary\0\377stdin\n\n' > "$log/input"
-        printf 'error\0\377\n' > "$log/expected-error"
-        status=0
-        "${machine[@]}" exec forwarded-command stream < "$log/input" > "$log/output" 2> "$log/error" || status=$?
-        [[ $status = 42 ]] && cmp -s "$log/input" "$log/output" && cmp -s "$log/expected-error" "$log/error" || return 1
-        printf '%s\n' "$project/forward-sub" launch-time-host 'test argument' > "$log/expected-directory"
-        ssh -T -F "$config" "$prefix" \
-            'cd /home/jailbox/project/forward-sub && FORWARDING_TEST_HOST=container forwarded-command directory ../forwarding-marker' \
-            > "$log/output" || return 1
-        cmp -s "$log/expected-directory" "$log/output" || return 1
-        printf 'inserted arg\0original\0' > "$log/expected-args"
-        "${machine[@]}" exec forwarded-command args original > "$log/output" 2> "$log/error" || return 1
-        cmp -s "$log/expected-args" "$log/output" && [[ ! -s "$log/error" ]] || return 1
-        ssh -tt -F "$config" "$prefix" \
-            'cd /home/jailbox/project && exec bash -lc "forwarded-command terminal"' </dev/null |
-            tr -d '\r' | grep -Fxq 'False False False' || return 1
-        if ssh -T -F "$config" "$prefix" \
-            'cd /home/jailbox/project && forwarded-command stream --unexpected'; then return 1; fi
-        status=0
-        printf 'local stdin\n' | podman exec -i -w /home/jailbox/project "$prefix" /bin/bash -c '
-            PATH="$PATH:$PWD/shim-alias:$PWD/local-bin" LOCAL_MARKER=local forwarded-command unknown "two words"' \
-            > "$log/local-output" 2> "$log/local-error" || status=$?
-        [[ "$status" = 37 && ! -s "$log/local-error" ]] || return 1
-        printf '%s\n' /home/jailbox/project local unknown 'two words' 'local stdin' > "$log/local-expected"
-        cmp -s "$log/local-output" "$log/local-expected" || return 1
-        if podman exec -w /home/jailbox/project "$prefix" /bin/bash -c '
-            PATH="$PATH:$PWD/local-bin" forwarded-command disabled' > "$log/local-output" 2> "$log/local-error"; then return 1; fi
-        [[ ! -s "$log/local-output" ]] && grep -Fq 'does not match' "$log/local-error" || return 1
-        podman exec -t -w /home/jailbox/project "$prefix" forwarded-command terminal > "$log/terminal-output" 2>&1 || return 1
-        printf '%s\n' '[HOST]' 'False False False' > "$log/terminal-expected"
-        tr -d '\r' < "$log/terminal-output" | cmp -s - "$log/terminal-expected" || return 1
-        status=0
-        podman exec -t -w /home/jailbox/project "$prefix" forwarded-command status 37 \
-            > "$log/terminal-output" 2>&1 || status=$?
-        [[ "$status" = 37 ]] && tr -d '\r' < "$log/terminal-output" | grep -Fxq '[HOST]' || return 1
-
-        if [[ "$mode" = machine ]]; then
-            assert_forwarding_git "$prefix" "$config" "$log" || return 1
-        fi
-        if ssh -T -F "$config" "$prefix" \
-            'cd /home/jailbox/project && printf changed > host-policy' 2>/dev/null; then return 1; fi
-        generation=$(cat "${config%/*}/container-id") || return 1
-        "${machine[@]}" up || return 1
-        [[ $(cat "${config%/*}/container-id") = "$generation" ]] || return 1
-        printf '# edited on the host\n' >> host-policy || return 1
-        if "${machine[@]}" up > "$log/refusal" 2>&1; then return 1; fi
-        grep -Fq 'jailbox stop' "$log/refusal" || return 1
-        # The original snapshot still authorizes this invocation.
-        status=0
-        podman exec -i -w /home/jailbox/project "$prefix" forwarded-command stream \
-            < "$log/input" > "$log/output" 2> "$log/error" || status=$?
-        [[ $status = 42 ]] && cmp -s "$log/input" "$log/output" || return 1
-        "$cli" stop || return 1
-        [[ ! -e "$state" ]] || return 1
-    done
-    "${machine[@]}" up || return 1
-    podman exec "$prefix" /bin/rm /run/jailbox-forward.sock || return 1
-    if "${machine[@]}" up > "$log/refusal" 2>&1; then return 1; fi
-    grep -Fq 'jailbox stop' "$log/refusal" || return 1
-    if podman exec -w /home/jailbox/project "$prefix" forwarded-command stream > "$log/output" 2> "$log/error"; then return 1; fi
-    grep -Fq 'service unavailable' "$log/error" || return 1
-    status=0
-    podman exec -w /tmp "$prefix" /bin/bash -c '
-        PATH="$PATH:/home/jailbox/project/local-bin" LOCAL_MARKER=local forwarded-command disabled' \
-        > "$log/local-output" 2> "$log/local-error" || status=$?
-    [[ "$status" = 37 && ! -s "$log/local-error" ]] || return 1
-    printf '%s\n' /tmp local disabled > "$log/local-expected"
-    cmp -s "$log/local-output" "$log/local-expected" || return 1
-    "$cli" stop || return 1
-    "${machine[@]}" up || return 1
-    "${machine[@]}" exec forwarded-command terminal | grep -Fxq 'False False False' || return 1
-    # The mount follows its ancestor's rename. The host must still recognize
-    # the backing directory, which the sandbox sees as empty.
-    podman exec -w /home/jailbox/project "$prefix" /bin/bash -c '
-        mv -- forward-hidden-parent forward-moved-parent &&
-        test -d forward-moved-parent/hidden &&
-        test ! -e forward-moved-parent/hidden/forwarding-marker
-    ' || return 1
-    [[ -f forward-moved-parent/hidden/forwarding-marker ]] || return 1
-    if podman exec -w /home/jailbox/project/forward-moved-parent/hidden "$prefix" \
-        forwarded-command directory forwarding-marker > "$log/output" 2> "$log/error"; then
-        return 1
-    fi
-    [[ ! -s "$log/output" ]] && grep -Fq 'working directory is hidden by HIDDEN_PATHS' "$log/error" || return 1
-    status=0
-    podman exec -w /home/jailbox/project/forward-moved-parent/hidden "$prefix" /bin/bash -c '
-        PATH="$PATH:/home/jailbox/project/local-bin" LOCAL_MARKER=local forwarded-command directory forwarding-marker' \
-        > "$log/local-output" 2> "$log/local-error" || status=$?
-    [[ "$status" = 37 && ! -s "$log/local-error" ]] || return 1
-    printf '%s\n' /home/jailbox/project/forward-moved-parent/hidden local directory forwarding-marker > "$log/local-expected"
-    cmp -s "$log/local-output" "$log/local-expected" || return 1
-    "$cli" stop || return 1
-    [[ ! -e "$state" ]]
 )
 
 # Exercise ephemeral generations and image cleanup across wrapper distributions.

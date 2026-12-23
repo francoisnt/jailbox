@@ -1,65 +1,21 @@
-# Project-bound host command forwarding. Core owns the snapshot and connection.
-
-FORWARD_POLICY_FRAME=''
-FORWARD_POLICY_DIGEST=''
-FORWARD_POLICY_DESCRIPTION=''
+# Git relay transport over the reverse SSH socket.
+FORWARD_MANIFEST=''
 FORWARD_RECOVERY=false
-FORWARD_RECOVERY_TYPES=''
 FORWARD_PENDING_PROOF=()
+
 validate_forwarding_installation() {
+    [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
     local program="$SCRIPT_DIR/libexec/jailbox-core" resolved
     require_private_program "$program" || return 1
-    # The core entry paths check realpath before collecting forwarding policy.
     resolved=$(realpath -- "$program") || return 1
     if [[ "$SCRIPT_DIR/" = "$PROJECT_DIR/"* || "$resolved" = "$PROJECT_DIR/"* ]]; then
         die 'the jailbox installation must be outside the forwarded project tree'
     fi
 }
 
-resolve_forwarding_policy_path() {
-    local relative hidden
-    relative=$(check_configured_project_path "$HOST_COMMAND_POLICY" HOST_COMMAND_POLICY) || return 1
-    [[ -f "$PROJECT_DIR/$relative" && -r "$PROJECT_DIR/$relative" ]] ||
-        die "HOST_COMMAND_POLICY must be a readable regular file: $relative"
-    for hidden in "$@"; do
-        if project_paths_overlap "$relative" "$hidden"; then
-            die "HOST_COMMAND_POLICY path '$relative' conflicts with HIDDEN_PATHS path '$hidden'"
-        fi
-    done
-    printf '%s\n' "$relative"
-}
-
-# The Git relay reuses the forwarding service. Without a host command policy
-# the service starts with an empty policy, which forwards no commands.
-forwarding_enabled() {
-    [[ -n "${HOST_COMMAND_POLICY:-}" || "${GIT_RELAY_ACTIVE:-false}" = true ]]
-}
-
-capture_forwarding_policy() {
-    FORWARD_POLICY_FRAME=''
-    FORWARD_POLICY_DIGEST=''
-    FORWARD_RECOVERY=false
-    FORWARD_RECOVERY_TYPES=''
-    if [[ "${GIT_RELAY_ACTIVE:-false}" = true && -n "${HOST_COMMAND_POLICY:-}" ]]; then
-        die "HOST_COMMAND_POLICY requires an inactive Git relay; remove the policy to keep the relay. $GIT_RELAY_OFF_SUGGESTION"
-    fi
-    forwarding_enabled || return 0
-    # Unlike the core program's own check, this one also runs when an existing
-    # sandbox is reused.
-    validate_forwarding_installation || return 1
-    if [[ -n "${HOST_COMMAND_POLICY:-}" ]]; then
-        resolve_forwarding_policy_path "${HIDDEN_PATHS[@]}" >/dev/null || return 1
-        FORWARD_POLICY_FRAME=$(core_tool capture "$PROJECT_DIR" "$HOST_COMMAND_POLICY") || return 1
-    fi
-    FORWARD_POLICY_DIGEST=$(core_tool hash <<< "$FORWARD_POLICY_FRAME") || return 1
-    is_config_digest_value "$FORWARD_POLICY_DIGEST" || return 1
-}
-
-describe_forwarding_policy() {
-    forwarding_enabled || return 0
-    local host_policy=false
-    [[ -z "${HOST_COMMAND_POLICY:-}" ]] || host_policy=true
-    FORWARD_POLICY_DESCRIPTION=$(core_tool describe "$PROJECT_DIR" "$SCRIPT_DIR" "${GIT_RELAY_GIT:-}" "$host_policy" <<< "$FORWARD_POLICY_FRAME") || return 1
+prepare_forwarding() {
+    [[ "$GIT_RELAY_ACTIVE" = true ]] || return 0
+    FORWARD_MANIFEST=$(core_tool describe "$PROJECT_DIR" "$SCRIPT_DIR" "$GIT_RELAY_GIT") || return 1
 }
 
 # 0 present, 1 absent, 2 unobservable. Test directory access before an
@@ -91,19 +47,15 @@ retire_forwarding() {
     quiesce_git_relay
 }
 
-publish_forwarding_policy() {
+publish_forwarding() {
     assert_project_path_policy_ready || return 1
-    local operation=publish
-    [[ "$FORWARD_RECOVERY" != true ]] || operation=republish
-    core_tool "$operation" "$PROJECT_DIR" "$SSH_DIR/forwarding" "$SSHD_RUNTIME_DIR" "$FORWARD_POLICY_DIGEST" \
-        "${EFFECTIVE_HIDDEN_PATHS[@]}" \
-        <<< "$FORWARD_POLICY_FRAME"$'\n'"$FORWARD_POLICY_DESCRIPTION"
+    core_tool publish "$PROJECT_DIR" "$SSH_DIR/forwarding" "$GIT_RELAY_GIT" <<< "$FORWARD_MANIFEST"
 }
 
 validate_forwarding_home_storage() {
     local home
     home=$(podman volume inspect "$VOLUME_NAME" --format '{{.Mountpoint}}') || return 1
-    core_tool storage "$home" <<< "$FORWARD_POLICY_DESCRIPTION"
+    core_tool storage "$home" <<< "$FORWARD_MANIFEST"
 }
 
 forwarding_container_identity() {
@@ -112,34 +64,6 @@ forwarding_container_identity() {
     generation=$(< "$SSH_GENERATION_DIR/container-id") || return 1
     [[ "$generation" =~ ^[a-f0-9]{64}$ ]] || return 1
     printf '%s\n' "$generation"
-}
-
-run_forwarding_lookup() {
-    [[ $# != 0 ]] || return 0
-    local result
-    result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" lookup "$#" "$@" login-lookup "$#" "$@") || return 1
-    [[ "$result" = ok ]]
-}
-
-forwarding_lookup_names() {
-    core_tool names "$SSH_DIR/forwarding"
-}
-
-check_forwarding_lookup() {
-    local names
-    local -a arguments=()
-    names=$(forwarding_lookup_names) || return 1
-    [[ -n "$names" ]] || return 0
-    read -r -a arguments <<< "$names"
-    run_forwarding_lookup "${arguments[@]}" || return 1
-    inspect_forwarding_lookup "${arguments[@]}"
-}
-
-inspect_forwarding_lookup() {
-    [[ $# != 0 ]] || return 0
-    local checks
-    checks=$(core_tool forwarding-lookup-script) || return 1
-    podman exec "$CONTAINER_NAME" /bin/bash -c "$checks" bash "$@"
 }
 
 forwarding_ssh() {
@@ -162,7 +86,6 @@ start_forwarding() {
     local generation mounts attempt
     generation=$(forwarding_container_identity) || return 1
     mounts=$(podman container inspect "$CONTAINER_NAME" --format '{{json .Mounts}}') || return 1
-    check_forwarding_lookup || return 1
     core_tool start "$SSH_DIR/forwarding" "$generation" "$SSH_CONFIG" "$CONTAINER_NAME" <<< "$mounts" || return 1
     for ((attempt = 0; attempt < 25; attempt++)); do
         if probe_forwarding "$generation" 2>/dev/null; then return 0; fi
@@ -173,41 +96,33 @@ start_forwarding() {
 }
 
 require_forwarding_health() {
-    local generation response challenge expected names result
-    local -a steps=() arguments=()
+    local generation response challenge expected result
+    local -a steps=()
     generation=$(forwarding_container_identity) || return 1
     response=$(core_tool check "$SSH_DIR/forwarding" "$generation") || return 1
     read -r challenge expected <<< "$response"
     is_config_digest_value "$challenge" && is_config_digest_value "$expected" || return 1
-    names=$(forwarding_lookup_names) || return 1
     steps=(proof 2 "$challenge" "$expected")
-    # Without lookup names there is no intervening Podman check. Running
-    # sandboxes can share this proof with read-only session validation.
-    if [[ -n "$names" ]]; then
-        read -r -a arguments <<< "$names"
-        steps+=(lookup "${#arguments[@]}" "${arguments[@]}" login-lookup "${#arguments[@]}" "${arguments[@]}")
-    elif [[ ${1:-} = defer-proof ]]; then
+    if [[ ${1:-} = defer-proof ]]; then
         FORWARD_PENDING_PROOF=("${steps[@]}")
         return 0
     fi
     result=$(core_tool readiness "$SSH_CONFIG" "$CONTAINER_NAME" "${steps[@]}") || return 1
     [[ "$result" = ok ]] || return 1
-    inspect_forwarding_lookup "${arguments[@]}"
 }
 
 validate_forwarding_reuse() {
     local probe=0
+    FORWARD_RECOVERY=false
     FORWARD_PENDING_PROOF=()
     forwarding_state_present || probe=$?
     [[ "$probe" -ne 2 ]] || return 1
-    if [[ "$OBSERVED_DEV_STATE" = absent ]] || ! forwarding_enabled; then
+    if [[ "$OBSERVED_DEV_STATE" = absent || "$GIT_RELAY_ACTIVE" != true ]]; then
         [[ "$probe" = 1 ]] || refuse_sandbox 'orphaned host forwarding state'
         return
     fi
-    if [[ "$probe" = 0 && ( "$OBSERVED_DEV_STATE" = stopped || "$OBSERVED_DEV_STATE" = exited ) &&
-        -z "${HOST_COMMAND_POLICY:-}" ]]; then
-        FORWARD_RECOVERY_TYPES=$(core_tool recovery-plan "$SSH_DIR/forwarding" false "${GIT_RELAY_GIT:-}" \
-            "$PROJECT_DIR" "$FORWARD_POLICY_DIGEST") ||
+    if [[ "$probe" = 0 && ( "$OBSERVED_DEV_STATE" = stopped || "$OBSERVED_DEV_STATE" = exited ) ]]; then
+        core_tool recovery-plan "$SSH_DIR/forwarding" "$GIT_RELAY_GIT" "$PROJECT_DIR" ||
             refuse_sandbox 'host forwarding is unavailable for the current container generation'
         FORWARD_RECOVERY=true
         return 0
@@ -223,15 +138,8 @@ refuse_forwarding_attachment() {
     refuse_sandbox 'host forwarding is unavailable for the current container generation and may be reconnecting. Retry first. If it stays unavailable, recreate the sandbox'
 }
 
-# Eligibility was established read-only before launch convergence. Retire
-# the admission boundary before draining the previously active mechanisms.
 recover_forwarding() {
     [[ "$FORWARD_RECOVERY" = true ]] || return 0
     core_tool retire "$SSH_DIR/forwarding" || return 1
-    local -a types=()
-    local kind
-    read -r -a types <<< "$FORWARD_RECOVERY_TYPES"
-    for kind in "${types[@]}"; do
-        core_tool drain "$SSH_DIR" "$kind" || return 1
-    done
+    core_tool git-quiesce "$SSH_DIR/git-relay" || return 1
 }

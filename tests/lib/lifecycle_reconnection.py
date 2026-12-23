@@ -47,9 +47,6 @@ class Reconnection:
         self.bin.chmod(0o700)
         for name in ("podman", "ssh", "upload-pack"):
             (self.bin / name).symlink_to(FIXTURES / "reconnection/tool.py")
-        command = self.bin / "jailbox-reconnect-command"
-        shutil.copyfile(FIXTURES / "reconnection/tool.py", command)
-        command.chmod(0o700)
         self.env = dict(
             os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", MATRIX_RECONNECT=str(work)
         )
@@ -249,29 +246,6 @@ def relay(case, mode):
     case.jailbox("--clean")
 
 
-def forwarding(case):
-    policy = case.project / "reconnection-policy"
-    policy.write_text("[jailbox-reconnect-command]\nallow block\nallow fast\n")
-    policy.chmod(0o644)
-    case.env["JAILBOX_CONFIG_HOST_COMMAND_POLICY"] = policy.name
-    case.launch()
-    with case.request("jailbox-reconnect-command", "block") as request:
-        events = wait_for(lambda: case.records("effects"), "host command did not start")
-        pid = int(events[0][1])
-        start = running_identity(pid)
-        require(start is not None, "forwarded command already exited")
-        interrupted = case.drop()
-        require(request.wait(timeout=10) != 0, "interrupted command reported success")
-        wait_for(lambda: running_identity(pid) != start, "interrupted command survived")
-    require("outcome is unknown" in case.interrupted_output.lower(), "missing unknown outcome")
-    case.disconnected("jailbox-reconnect-command", "fast")
-    case.recover(*interrupted)
-    case.jailbox("exec", "jailbox-reconnect-command", "fast")
-    require([row[0] for row in case.records("effects")] == ["block", "fast"], "request replayed")
-    case.jailbox("stop")
-    require(running_identity(interrupted[1][0]) != interrupted[1][1], "service survived stop")
-
-
 def lifecycle(case):
     _, service = case.launch()
     dropped = case.drop()
@@ -372,9 +346,7 @@ def lifecycle(case):
 def main():
     mode, work, cli, project, prefix, state = sys.argv[1:]
     case = Reconnection(Path(work), Path(cli), Path(project), prefix, Path(state))
-    if mode == "forwarding":
-        forwarding(case)
-    elif mode == "lifecycle":
+    if mode == "lifecycle":
         lifecycle(case)
     else:
         relay(case, mode)

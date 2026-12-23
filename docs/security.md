@@ -25,7 +25,7 @@ unrestricted by default; choose additional restrictions to match your work.
 - Strict sshd configuration (key auth only, local TCP forwarding only, no TCP
   listeners opened inside the container, agent and X11 forwarding explicitly
   disabled in client and server policy; the host may place Unix sockets in
-  the container, which host command forwarding uses)
+  the container, which the Git relay uses)
 - Optional egress control: when `EGRESS_ALLOW` is set, the container is
   placed on an internal-only network with no direct external route and no
   DNS; an unprivileged tinyproxy sidecar is the only outbound gateway,
@@ -167,10 +167,10 @@ sandbox home and follow its retention policy.
 ## Host permissions
 
 The [file launch prompts](development.md#host-permissions) cover the
-provider and recipient together, forwarding rules, repository Git programs
+provider and recipient together, repository Git programs
 and direct pushes. A machine caller takes responsibility for those decisions.
-Core checks both private setup copies before running the provider. The
-forwarder uses the captured policy. Neither check covers arbitrary code,
+Core checks both private setup copies before running the provider. This
+check does not cover other code,
 interpreters or data loaded by these programs.
 
 Grants are private to the host user (directory mode `0700`, file mode
@@ -189,55 +189,6 @@ The relay keeps remote URLs and exact launch checks in the private host
 part of the SSH generation. `jailbox stop` removes that session data.
 Stopping the container with Podman alone keeps the session available
 for resume.
-
-## Host command forwarding
-
-Forwarding is available only with the Git relay inactive. Launch and validation
-refuse a nonempty policy with an active relay. General forwarding is off until
-you set `HOST_COMMAND_POLICY` in the launch
-configuration. Review both that configuration and the selected policy file
-before launch, especially if an earlier sandbox could write either file.
-Core keeps a private snapshot on the host and applies automatic review
-protection to the selected path. Edits take effect after `jailbox stop` and a fresh launch.
-
-Any sandbox process that reaches the forwarding socket can request the
-invocations listed in the policy. The host checks every request against the
-snapshot. Approved commands run with your host permissions and launch
-environment. Their filesystem and network access can bypass writable,
-read-only, hidden-path, and egress rules that apply inside the container.
-Jailbox refuses host execution from working directories covered by
-`HIDDEN_PATHS`. Unmatched requests and calls from hidden directories can run
-locally inside the sandbox, without additional host authority, unless fallback
-is disabled. Other failures and host command exits never trigger local retry.
-The host adds literal policy insertions to approved invocations. These are not
-guaranteed protections: a permitted later argument may override an insertion,
-and options before a subcommand select a shorter header.
-Argument patterns limit spelling. Approved programs can still use path
-arguments to reach hidden files, follow symlinks, traverse parent directories,
-load configuration and plugins, and use host credentials or network services.
-
-Jailbox resolves each executable on the host and rejects paths inside the
-project or a container-writable mount. Forwarding also requires jailbox's
-installation and runtime programs to live outside those locations.
-Review any code the program loads separately, including the interpreter named
-by a script's first line and helpers, hooks, and plugins under the project
-tree. Another host process with write access can replace an executable at its
-retained path.
-
-The service uses a dedicated connection authenticated with the sandbox's
-pinned SSH host key. On disconnect it retries against the original container
-ID with the same credentials and policy. Automatic retries end when Podman
-confirms the container has stopped or is absent. Reconnection never starts a
-container. Stopping revokes the endpoint and terminates active
-foreground command groups while the service is alive. If the connection
-breaks, a command may have completed some or all of its effects. Jailbox
-reports interruption and never retries the command. Forwarded SIGINT, SIGTERM
-and SIGHUP reach the host program's process group. Policy-match logging is
-opt-in and stores original command arguments in private host state: these may
-contain credentials. The log also contains sandbox-controlled text, such as
-working-directory names, which spreadsheet applications may interpret as
-formulas. Abrupt service death or
-programs that detach can leave host processes running.
 
 ## Git relay
 
@@ -260,16 +211,20 @@ copy.
   separation between remotes.
 - Relayed transfers run on the host with its network access, separately from
   the sandbox's HTTP(S) filtering policy.
-- Sandbox requests select only a fetch or push and either a host-defined
-  remote or the separate `jailbox-check` endpoint. They cannot choose host commands, arguments, repositories, hooks or
-  configuration, and are never retried in the sandbox. The relay refuses custom
-  `HOST_COMMAND_POLICY` altogether.
-- A stopped relay-only container may resume only after retiring its previous
-  forwarding service and draining its transfers. Retired workers cannot start
-  new transfers. A running relay uses the same reconnection and live readiness
-  checks as host command forwarding. Interrupted transfers are never replayed,
-  and a push without destination confirmation reports an unknown outcome for
-  the affected refs.
+- Only an active relay opens a reverse Unix socket over a dedicated SSH
+  connection. Any sandbox process can send readiness probes or request
+  a Git transfer for a host-defined remote or the `jailbox-check` endpoint.
+  The host controls which programs, repositories and settings those requests use.
+- The relay checks the installation and SSH helper against the project tree
+  and writable mounts. It also checks the host Git path against writable mounts.
+- If the connection drops, the service reconnects to the original container
+  ID with the same credentials, pinned host key and policy. It stops retrying
+  when Podman confirms the container has stopped or is absent. Attachment
+  requires a live response from the relay for this container.
+- Before resuming a stopped container, jailbox retires its previous service
+  and waits for transfers to finish. Retired workers cannot start new transfers.
+  Interrupted transfers are never replayed. A push without destination
+  confirmation reports an unknown outcome for the affected refs.
 - Upstream operations use your credentials, but never expose them or
   authentication sockets to the sandbox. Host Git output, which can contain the
   remote address and credentials embedded in it, never reaches the sandbox or

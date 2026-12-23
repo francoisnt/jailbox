@@ -127,11 +127,11 @@ launch_file() (
     load_file_policy "$project" "$selected" || return $?
     if [[ "$mode" = editor ]]; then editor_preflight || return $?; fi
     compose_machine_environment "${EDITOR_BOOTSTRAP_HOSTS[@]}" || return $?
-    if [[ -n "${FRONTEND_VALUES[SETUP_INPUT_SCRIPT]-}${FRONTEND_VALUES[HOST_COMMAND_POLICY]-}" ||
+    if [[ -n "${FRONTEND_VALUES[SETUP_INPUT_SCRIPT]-}" ||
         "${FRONTEND_VALUES[GIT_RELAY]-}" = direct || "${FRONTEND_VALUES[GIT_RELAY_PROJECT_CONFIG]-}" = true ]]; then
         permission_result=$("$EDITOR_MODULE_DIR/../../libexec/jailbox-review" permissions \
             --project="$FRONTEND_PROJECT" --provider="${FRONTEND_VALUES[SETUP_INPUT_SCRIPT]-}" \
-            --recipient="${FRONTEND_VALUES[HOME_SETUP_SCRIPT]-}" --policy="${FRONTEND_VALUES[HOST_COMMAND_POLICY]-}" \
+            --recipient="${FRONTEND_VALUES[HOME_SETUP_SCRIPT]-}" \
             --relay="${FRONTEND_VALUES[GIT_RELAY]-hold}" --project-config="${FRONTEND_VALUES[GIT_RELAY_PROJECT_CONFIG]-false}" \
             --allow="${FRONTEND_VALUES[GIT_RELAY_ALLOW]-}") || return 1
         read -r expected_id checksum <<< "$permission_result" || return 1
@@ -184,8 +184,8 @@ launch_summary() {
     fi
     local programs=false
     if [[ "$relay" != off ]]; then programs=${FRONTEND_VALUES[GIT_RELAY_PROJECT_CONFIG]-false}; fi
-    printf 'Host execution — setup input %q, command policy %q, repository Git programs %s.\n' \
-        "${FRONTEND_VALUES[SETUP_INPUT_SCRIPT]:-none}" "${FRONTEND_VALUES[HOST_COMMAND_POLICY]:-none}" "$programs"
+    printf 'Host execution — setup input %q, repository Git programs %s.\n' \
+        "${FRONTEND_VALUES[SETUP_INPUT_SCRIPT]:-none}" "$programs"
     if [[ "${EDITOR_CONNECTION[ephemeral_home]}" = true ]]; then
         printf 'Home is ephemeral and deleted on stop.\n'
     else

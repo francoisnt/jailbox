@@ -41,8 +41,6 @@ def simulate(kind, args):
             return 0, os.environ.get("CONVERGENCE_DENIAL_CODE", "403").encode()
         case "upstream":
             return 6 if os.environ.get("CONVERGENCE_UPSTREAM_FAILURE") == "true" else 0, b""
-        case "lookup" | "login-lookup":
-            return 0, b""
         case _:
             raise ValueError(kind)
 

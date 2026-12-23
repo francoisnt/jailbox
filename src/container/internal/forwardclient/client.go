@@ -6,133 +6,20 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"os/signal"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
-func Run(operation string, args []string) int {
-	status, err := run(operation, args)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-	}
-	return status
-}
-
-func run(operation string, args []string) (int, error) {
-	if operation == "probe" {
-		if len(args) != 1 {
-			return 1, errors.New("expected a readiness challenge")
-		}
-		if err := Probe(args[0], os.Stdout); err != nil {
-			return 1, err
-		}
-		return 0, nil
-	}
-	if len(args) == 0 || args[0] == "" {
-		return 1, errors.New("expected a forwarded command")
-	}
-	cwd, err := syscall.Getwd()
-	if err != nil {
-		return 1, err
-	}
-	var relative string
-	if cwd != forwardproto.Project {
-		var inside bool
-		relative, inside = strings.CutPrefix(cwd, forwardproto.Project+"/")
-		if !inside {
-			return local(args, "outside the sandbox project")
-		}
-	}
-	frame, err := argv.Encode("forwarded command", args)
-	if err != nil {
-		return 1, err
-	}
-	if len(relative) > forwardproto.DirectoryLimit {
-		return 1, errors.New("forwarded working directory is too long")
-	}
-	conn, err := net.DialTimeout("unix", forwardproto.Socket, time.Second)
-	if err != nil {
-		return 1, errors.New(forwardproto.Unavailable)
-	}
-	status, err := forward(conn, relative, frame)
-	var fallback *localFallback
-	if errors.As(err, &fallback) {
-		return local(args, fallback.reason)
-	}
-	return status, err
-}
-
-const wrapperDir = "/run/jailbox-sshd/host-commands"
-
-// Search the original PATH in order, omitting the forwarding wrapper even
-// when its directory has another spelling or a symlink points at it.
-func localPath(name, path, cwd string) (string, error) {
-	wrapper, _ := os.Stat(filepath.Join(wrapperDir, name))
-	for _, dir := range strings.Split(path, string(os.PathListSeparator)) {
-		if !filepath.IsAbs(dir) {
-			dir = cwd + "/" + dir
-		}
-		candidate := dir + "/" + name
-		info, err := os.Stat(candidate)
-		if err != nil || (wrapper != nil && os.SameFile(info, wrapper)) {
-			continue
-		}
-		if file, err := exec.LookPath(candidate); err == nil {
-			return file, nil
-		}
-	}
-	return "", fmt.Errorf("local executable %s is unavailable", name)
-}
-
-func local(args []string, reason string) (int, error) {
-	cwd, err := syscall.Getwd()
-	if err == nil {
-		var path string
-		if search, ok := os.LookupEnv("PATH"); ok {
-			path, err = localPath(args[0], search, cwd)
-		} else {
-			err = fmt.Errorf("local executable %s is unavailable (PATH is unset)", args[0])
-		}
-		if err == nil {
-			err = syscall.Exec(path, args, os.Environ())
-		}
-	}
-	return 125, fmt.Errorf("host command forwarding: %s; %w", reason, err)
-}
-
-type localFallback struct{ reason string }
-
-func (f *localFallback) Error() string { return f.reason }
-
 type signalExit struct{ name string }
 
-func (e *signalExit) Error() string { return "host command terminated by " + e.name }
+func (e *signalExit) Error() string { return "Git transfer terminated by " + e.name }
 
 type sender func(byte, []byte) error
-
-func forward(conn net.Conn, relative, frame string) (int, error) {
-	request := func(send sender) error {
-		if err := send('D', []byte(relative)); err != nil {
-			return err
-		}
-		return send('A', []byte(frame))
-	}
-	onStart := func() {
-		if terminal(os.Stdout) && terminal(os.Stderr) {
-			fmt.Fprintln(os.Stderr, "[HOST]")
-		}
-	}
-	return forwardWith(conn, request, onStart, refuseCommand(os.Stderr))
-}
 
 // Relay runs a Git transfer for a host remote through the forwarding
 // socket. Git runs it from an ext:: remote address with the remote name and
@@ -159,24 +46,14 @@ func Relay(args []string) int {
 		refuse([]byte(forwardproto.Unavailable))
 		return 128
 	}
-	request := func(send sender) error {
-		return send('R', []byte(payload))
-	}
-	status, err := forwardWith(conn, request, func() {}, refuse)
+	status, err := forwardWith(conn, payload, refuse)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 	}
 	return status
 }
 
-func refuseCommand(stderr io.Writer) func([]byte) error {
-	return func(message []byte) error {
-		_, err := fmt.Fprintf(stderr, "Error: host command forwarding: %s\n", message)
-		return err
-	}
-}
-
-func forwardWith(conn net.Conn, request func(sender) error, onStart func(), refuse func([]byte) error) (int, error) {
+func forwardWith(conn net.Conn, payload string, refuse func([]byte) error) (int, error) {
 	defer conn.Close()
 	var started atomic.Bool
 	var lock sync.Mutex
@@ -195,7 +72,7 @@ func forwardWith(conn net.Conn, request func(sender) error, onStart func(), refu
 			select {
 			case sig := <-signals:
 				if !started.Load() {
-					fmt.Fprintln(os.Stderr, "Error: host command forwarding interrupted. Command outcome is unknown.")
+					fmt.Fprintln(os.Stderr, "Error: Git relay interrupted. Transfer outcome is unknown.")
 					terminate(sig.(syscall.Signal))
 					os.Exit(125)
 				}
@@ -208,9 +85,8 @@ func forwardWith(conn net.Conn, request func(sender) error, onStart func(), refu
 			}
 		}
 	}()
-	status, err := streamFrames(conn, func() error { return request(send) }, os.Stdin, os.Stdout, os.Stderr, send, func() {
+	status, err := streamFrames(conn, payload, os.Stdin, os.Stdout, os.Stderr, send, func() {
 		started.Store(true)
-		onStart()
 	}, refuse)
 	signal.Stop(signals)
 	close(finished)
@@ -225,14 +101,10 @@ func forwardWith(conn net.Conn, request func(sender) error, onStart func(), refu
 		terminate(sig)
 		return 125, fmt.Errorf("could not reproduce host termination by %s", exit.name)
 	}
-	var fallback *localFallback
-	if errors.As(err, &fallback) {
-		return status, err
-	}
 	if err != nil {
-		message := "host command forwarding connection interrupted. Command outcome is unknown."
+		message := "Git relay connection interrupted. Transfer outcome is unknown."
 		if !started.Load() {
-			message += " Forwarding " + forwardproto.Unavailable
+			message += " Relay " + forwardproto.Unavailable
 		}
 		return 1, errors.New(message)
 	}
@@ -281,23 +153,13 @@ func forwardInput(conn net.Conn, stdin io.Reader, credit <-chan struct{}, send s
 	}
 }
 
-func streamRequest(conn net.Conn, directory, frame string, stdin io.Reader, stdout, stderr io.Writer, send sender, onStart func()) (int, error) {
-	request := func() error {
-		if err := send('D', []byte(directory)); err != nil {
-			return err
-		}
-		return send('A', []byte(frame))
-	}
-	return streamFrames(conn, request, stdin, stdout, stderr, send, onStart, refuseCommand(stderr))
-}
-
-func streamFrames(conn net.Conn, request func() error, stdin io.Reader, stdout, stderr io.Writer, send sender, onStart func(), refuse func([]byte) error) (int, error) {
+func streamFrames(conn net.Conn, payload string, stdin io.Reader, stdout, stderr io.Writer, send sender, onStart func(), refuse func([]byte) error) (int, error) {
 	// A stale listener can accept a connection while its SSH channel is
 	// stalled. Bound the wait for admission without timing out running work.
 	if err := conn.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
 		return 1, err
 	}
-	if err := request(); err != nil {
+	if err := send('R', []byte(payload)); err != nil {
 		if reason, ok := forwardproto.EarlyRefusal(conn); ok {
 			return 125, refuse(reason)
 		}
@@ -339,8 +201,6 @@ func streamFrames(conn net.Conn, request func() error, stdin io.Reader, stdout, 
 			return 125, &signalExit{string(data)}
 		case kind == 'F' && !started:
 			return 125, refuse(data)
-		case kind == 'L' && !started:
-			return 125, &localFallback{string(data)}
 		default:
 			return 1, errors.New("invalid forwarding response")
 		}

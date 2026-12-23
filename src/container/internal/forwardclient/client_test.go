@@ -10,14 +10,12 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
@@ -26,8 +24,6 @@ func TestMain(m *testing.M) {
 	switch os.Getenv("FORWARDCLIENT_TEST_MODE") {
 	case "interrupt":
 		interruptedClient()
-	case "local":
-		os.Exit(Run("forward", os.Args[1:]))
 	case "relay":
 		os.Exit(runRelayTest(false))
 	case "ctrl-c":
@@ -43,20 +39,22 @@ func TestMain(m *testing.M) {
 func interruptedClient() {
 	client, server := net.Pipe()
 	go func() {
-		for range 2 {
-			if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
-				os.Exit(3)
-			}
+		if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
+			os.Exit(3)
 		}
 		fmt.Println("ready")
 		forwardproto.Receive(server, forwardproto.Chunk)
 	}()
-	status, err := forward(client, "", "unused")
+	status, err := forwardWith(client, frame, refusalError)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 	}
 	os.Exit(status)
 }
+
+const frame = "git-upload-pack\x00origin"
+
+func refusalError(data []byte) error { return errors.New(string(data)) }
 
 func TestStream(t *testing.T) {
 	client, server := net.Pipe()
@@ -65,17 +63,13 @@ func TestStream(t *testing.T) {
 	server.SetDeadline(time.Now().Add(3 * time.Second))
 	client.SetDeadline(time.Now().Add(3 * time.Second))
 	input := bytes.Repeat([]byte{0, 0xff, '\n'}, forwardproto.Chunk)
-	frame, err := argv.Encode("test", []string{"command", "a b"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	result := make(chan error, 1)
 	go func() {
 		defer server.Close()
 		result <- echoRequest(server, frame)
 	}()
 	var stdout, stderr bytes.Buffer
-	status, err := streamRequest(client, "subdir", frame, bytes.NewReader(input), &stdout, &stderr, senderFor(client), func() {})
+	status, err := streamFrames(client, frame, bytes.NewReader(input), &stdout, &stderr, senderFor(client), func() {}, refusalError)
 	if err != nil || status != 42 || !bytes.Equal(stdout.Bytes(), input) || stderr.String() != "error\x00\xff\n" {
 		t.Errorf("stream result: %d, %v, %d bytes, %q", status, err, stdout.Len(), stderr.String())
 	}
@@ -116,49 +110,23 @@ func TestInputWriteErrorKeepsExitStatusReadable(t *testing.T) {
 }
 
 // A service refusal is reported as such, with status 125, so callers can tell
-// it apart from the host command's own failures.
+// it apart from the transfer's own failures.
 func TestStreamRefusal(t *testing.T) {
 	client, server := net.Pipe()
 	defer client.Close()
 	defer server.Close()
 	client.SetDeadline(time.Now().Add(3 * time.Second))
 	go func() {
-		for range 2 {
-			if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
-				return
-			}
+		if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
+			return
 		}
-		forwardproto.Send(server, 'F', []byte("request does not match the host command policy"))
+		forwardproto.Send(server, 'F', []byte("invalid Git relay request"))
 	}()
 	var stdout, stderr bytes.Buffer
-	status, err := streamRequest(client, "", "unused", strings.NewReader(""), &stdout, &stderr, senderFor(client), func() {})
-	want := "Error: host command forwarding: request does not match the host command policy\n"
-	if err != nil || status != 125 || stdout.Len() != 0 || stderr.String() != want {
+	status, err := streamFrames(client, frame, strings.NewReader(""), &stdout, &stderr, senderFor(client), func() {}, refusalError)
+	want := "invalid Git relay request"
+	if err == nil || err.Error() != want || status != 125 || stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Errorf("refusal: %d, %v, %q, %q", status, err, stdout.String(), stderr.String())
-	}
-}
-
-// Local execution replaces the forwarding client, even outside the project
-// with arguments too large for the forwarding protocol.
-func TestRunOutsideProject(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "command")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$FORWARDCLIENT_MARKER\" \"${#1}\"\ncat\nexit 37\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(os.Args[0], "command", strings.Repeat("x", argv.Limit))
-	command.Dir = dir
-	command.Env = append(os.Environ(), "FORWARDCLIENT_TEST_MODE=local", "FORWARDCLIENT_MARKER=environment", "PATH="+dir+":/usr/bin:/bin")
-	command.Stdin = strings.NewReader("input\n")
-	output, err := command.CombinedOutput()
-	var exit *exec.ExitError
-	resolved, errPath := filepath.EvalSymlinks(dir)
-	if errPath != nil {
-		t.Fatal(errPath)
-	}
-	want := fmt.Sprintf("%s\nenvironment\n%d\ninput\n", resolved, argv.Limit)
-	if !errors.As(err, &exit) || exit.ExitCode() != 37 || string(output) != want {
-		t.Fatalf("local execution: %v, %q", err, output)
 	}
 }
 
@@ -166,8 +134,8 @@ func senderFor(conn net.Conn) sender {
 	return func(kind byte, data []byte) error { return forwardproto.Send(conn, kind, data) }
 }
 
-// An interrupted client exits with the signal's status and says that the host
-// command's outcome is unknown, rather than reporting a result.
+// An interrupted client exits with the signal's status and says that the Git
+// transfer's outcome is unknown.
 func TestForwardInterrupted(t *testing.T) {
 	command := exec.Command(os.Args[0], "-test.run=^$")
 	command.Env = append(os.Environ(), "FORWARDCLIENT_TEST_MODE=interrupt")
@@ -203,20 +171,15 @@ func TestForwardInterrupted(t *testing.T) {
 	err = command.Wait()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT ||
-		!strings.Contains(stderr.String(), "Command outcome is unknown") {
+		!strings.Contains(stderr.String(), "Transfer outcome is unknown") {
 		t.Errorf("interrupted client: %v, %q", err, stderr.String())
 	}
 }
 
 func echoRequest(conn net.Conn, frame string) error {
-	for _, want := range []struct {
-		kind byte
-		data string
-	}{{'D', "subdir"}, {'A', frame}} {
-		kind, data, err := forwardproto.Receive(conn, forwardproto.Chunk)
-		if kind != want.kind || string(data) != want.data || err != nil {
-			return fmt.Errorf("metadata %c %q: %v", kind, data, err)
-		}
+	kind, data, err := forwardproto.Receive(conn, forwardproto.Chunk)
+	if kind != 'R' || string(data) != frame || err != nil {
+		return fmt.Errorf("metadata %c %q: %v", kind, data, err)
 	}
 	if err := forwardproto.Send(conn, 'S', nil); err != nil {
 		return err
@@ -247,10 +210,8 @@ func runSignalTest(name string) int {
 	client, server := net.Pipe()
 	go func() {
 		defer server.Close()
-		for range 2 {
-			if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
-				return
-			}
+		if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
+			return
 		}
 		if err := forwardproto.Send(server, 'S', nil); err != nil {
 			return
@@ -261,7 +222,7 @@ func runSignalTest(name string) int {
 			forwardproto.Send(server, 'X', []byte(name))
 		}
 	}()
-	status, err := forward(client, "", "unused")
+	status, err := forwardWith(client, frame, refusalError)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
@@ -293,43 +254,12 @@ func TestSignalExit(t *testing.T) {
 	}
 }
 
-// A fallback reply must arrive before any reading of stdin, and must never
-// be confused with an execution failure after the command started.
-func TestFallbackResponse(t *testing.T) {
-	for _, started := range []bool{false, true} {
-		client, server := net.Pipe()
-		client.SetDeadline(time.Now().Add(time.Second))
-		go func() {
-			defer server.Close()
-			for range 2 {
-				if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
-					return
-				}
-			}
-			if started {
-				forwardproto.Send(server, 'S', nil)
-			}
-			forwardproto.Send(server, 'L', []byte("unmatched"))
-		}()
-		input := strings.NewReader("untouched")
-		var output bytes.Buffer
-		_, err := streamRequest(client, "", "unused", input, &output, &output, senderFor(client), func() {})
-		var fallback *localFallback
-		if errors.As(err, &fallback) == started || input.Len() != len("untouched") {
-			t.Errorf("started=%v: %v, %d bytes remaining", started, err, input.Len())
-		}
-		client.Close()
-	}
-}
-
 func runRelayTest(interrupt bool) int {
 	client, server := net.Pipe()
 	go func() {
 		defer server.Close()
-		for range 2 {
-			if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
-				return
-			}
+		if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
+			return
 		}
 		if err := forwardproto.Send(server, 'S', nil); err != nil {
 			return
@@ -361,7 +291,7 @@ func runRelayTest(interrupt bool) int {
 		}
 		forwardproto.Send(server, 'X', []byte{37})
 	}()
-	status, err := forward(client, "", "unused")
+	status, err := forwardWith(client, frame, refusalError)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
@@ -422,7 +352,7 @@ func TestNumericExitAndBashInterrupt(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			// A terminal sends Ctrl-C to the entire foreground process group,
-			// including Bash while it waits for the forwarded command.
+			// including Bash while it waits for the Git transfer.
 			command := exec.CommandContext(ctx, "bash", "-c", `while :; do "$1" -test.run='^$'; echo loop-continued; exit 99; done`, "bash", os.Args[0])
 			command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			command.Env = append(os.Environ(), "FORWARDCLIENT_TEST_MODE="+mode)
@@ -453,7 +383,7 @@ func TestNumericExitAndBashInterrupt(t *testing.T) {
 			if !errors.As(err, &exit) || ctx.Err() != nil || strings.Contains(string(tail), "loop-continued") || !(exit.ExitCode() == 130 || exit.Sys().(syscall.WaitStatus).Signal() == syscall.SIGINT) {
 				t.Fatalf("bash loop not interrupted: %v %q", err, tail)
 			}
-			if mode == "interrupt" && !strings.Contains(stderr.String(), "Command outcome is unknown") {
+			if mode == "interrupt" && !strings.Contains(stderr.String(), "Transfer outcome is unknown") {
 				t.Fatalf("missing diagnostic: %s", stderr.String())
 			}
 		})
@@ -466,17 +396,15 @@ func TestConnectionLost(t *testing.T) {
 			client, server := net.Pipe()
 			go func() {
 				defer server.Close()
-				for range 2 {
-					if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
-						return
-					}
+				if _, _, err := forwardproto.Receive(server, forwardproto.Chunk); err != nil {
+					return
 				}
 				if name == "after acknowledgement" {
 					forwardproto.Send(server, 'S', nil)
 				}
 			}()
-			status, err := forward(client, "", "unused")
-			if status == 0 || err == nil || !strings.Contains(err.Error(), "Command outcome is unknown") {
+			status, err := forwardWith(client, frame, refusalError)
+			if status == 0 || err == nil || !strings.Contains(err.Error(), "Transfer outcome is unknown") {
 				t.Fatalf("lost connection: %d %v", status, err)
 			}
 			if name == "before acknowledgement" && !strings.Contains(err.Error(), forwardproto.Unavailable) {
@@ -490,7 +418,7 @@ func TestConnectionLost(t *testing.T) {
 // request. Preserve a known refusal, but never infer an outcome or retry
 // from a failed request write and an unrelated response.
 func TestRequestWriteFailurePreservesOnlyExplicitRefusal(t *testing.T) {
-	for _, kind := range []byte{'F', 'L', 'S', 0} {
+	for _, kind := range []byte{'F', 'Z', 'S', 0} {
 		t.Run(fmt.Sprintf("response-%d", kind), func(t *testing.T) {
 			client, server := net.Pipe()
 			defer client.Close()
@@ -504,9 +432,9 @@ func TestRequestWriteFailurePreservesOnlyExplicitRefusal(t *testing.T) {
 				}
 			}()
 			var stdout, stderr bytes.Buffer
-			status, err := streamFrames(client, func() error { return io.ErrClosedPipe },
-				strings.NewReader(""), &stdout, &stderr, senderFor(client),
-				func() { t.Error("unexpected command start") }, refuseCommand(&stderr))
+			status, err := streamFrames(client, frame, strings.NewReader(""), &stdout, &stderr,
+				func(byte, []byte) error { return io.ErrClosedPipe },
+				func() { t.Error("unexpected command start") }, func(data []byte) error { _, err := stderr.Write(data); return err })
 			<-done
 			if kind == 'F' {
 				if status != 125 || err != nil || !strings.Contains(stderr.String(), "could not start") {

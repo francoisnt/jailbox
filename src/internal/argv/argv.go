@@ -1,4 +1,4 @@
-// Package argv implements the argument frame shared by SSH exec and forwarding.
+// Package argv implements the argument frame used by SSH exec.
 package argv
 
 import (

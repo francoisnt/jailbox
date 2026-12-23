@@ -24,21 +24,21 @@ const (
 	CheckRemote        = "jailbox-check"
 	CheckRefusal       = "jailbox check refused: "
 	CheckNeedsApproval = "jailbox check needs host review: "
-	CheckHaveLimit     = 60 // SHA-256 IDs and request metadata fit in DirectoryLimit.
+	CheckHaveLimit     = 60 // SHA-256 IDs and request metadata fit in RequestLimit.
 	CheckTipEnv        = "JAILBOX_CHECK_NEGOTIATION_TIP"
 	Chunk              = 65536
-	DirectoryLimit     = 4096
+	RequestLimit       = 4096
 	TunnelReady        = "ready\n"
 	Recovery           = "On the host, run 'jailbox stop' (keeps persistent homes and deletes ephemeral homes). Repeat your original launch with the intended settings, including any --config selection. Use 'jailbox up' only with the matching machine environment."
 	Unavailable        = "service unavailable and may be reconnecting. If it does not recover: " + Recovery
 )
 
-// D and A carry request metadata. C grants credit for one I chunk.
+// C grants credit for one I chunk.
 // An empty I ends stdin. O and E carry output, X is a command exit, and
 // S announces a started command before any credit or output. G delivers a
 // signal by name, independently of stdin. X carries a single status byte or
-// a signal name. F refuses a request; L refuses with permission to run locally.
-// P is a readiness challenge or reply. R replaces D and A for a Git relay
+// a signal name. F refuses a request.
+// P is a readiness challenge or reply. R requests a Git relay
 // transfer: the service name, a NUL byte and the remote name. Check pushes
 // may append a NUL byte and IDs acknowledged in client-side negotiation.
 func Receive(r io.Reader, limit uint32) (byte, []byte, error) {

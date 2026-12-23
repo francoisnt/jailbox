@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Check the process-exit observation used by the runtime Git fixture."""
+"""Check the process-exit observation used by the Git relay fixture."""
 
-import runpy
 from pathlib import Path
 from unittest.mock import patch
 from process_identity import identities_gone, running_identity
 from relay_cancellation import running_identity as relay_identity, identities_gone as relay_gone
 
 
-runtime = runpy.run_path(str(Path(__file__).with_name("forwarding-git-cancellation.py")))
-assert runtime["running_identity"] is relay_identity is running_identity
-assert runtime["identities_gone"] is relay_gone is identities_gone
+assert relay_identity is running_identity
+assert relay_gone is identities_gone
 
 for error in (FileNotFoundError, ProcessLookupError):
     with patch.object(Path, "read_text", side_effect=error):
@@ -40,6 +38,4 @@ with patch.object(Path, "read_text", side_effect=[proc_stat("Z", "100"), proc_st
         "one exited process hid a surviving receive-pack"
     )
 
-print(
-    "PASS: runtime and relay cancellation distinguish process exit, PID reuse and surviving transfers"
-)
+print("PASS: relay cancellation distinguishes process exit, PID reuse and surviving transfers")

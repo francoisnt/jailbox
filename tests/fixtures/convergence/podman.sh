@@ -170,7 +170,6 @@ case "$kind $action" in
                 rm -f "$state/container.$name" "$state/container.$name."*
                 ;;
             exec)
-                if [[ ${3:-} = /bin/bash && -n ${CONVERGENCE_FORWARD_ROOT:-} ]]; then exit 0; fi
                 [[ ${CONVERGENCE_PROXY_FAILURE:-} != true ]] || exit 125
                 if [[ "$*" = *route-ok* ]]; then
                     printf 'route-ok\ndenied\n'

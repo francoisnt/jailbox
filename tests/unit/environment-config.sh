@@ -241,6 +241,7 @@ test_rejections() {
     assert_env_rejects "unknown name rejected" \
         "JAILBOX_CONFIG_NOPE" \
         "JAILBOX_CONFIG_NOPE=1"
+    assert_env_rejects "unknown name with empty value rejected" "JAILBOX_CONFIG_NOPE" "JAILBOX_CONFIG_NOPE="
     assert_env_rejects "unknown indexed key rejected" \
         "JAILBOX_CONFIG_NOPE_0" \
         "JAILBOX_CONFIG_NOPE_0=1"

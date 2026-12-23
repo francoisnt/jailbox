@@ -36,7 +36,7 @@ case "$name" in
         ;;
     jailbox-core)
         case "${2:-}" in
-            publish|start|retire|drain|republish|git-clone|git-prepare|git-clean|path-policy-file|store-ssh-port) mutation=true ;;
+            publish|start|retire|git-quiesce|git-clone|git-prepare|git-clean|path-policy-file|store-ssh-port) mutation=true ;;
         esac
         ;;
     git)

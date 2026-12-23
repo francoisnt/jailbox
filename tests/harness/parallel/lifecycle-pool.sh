@@ -40,7 +40,7 @@ cut -d '|' -f1 "$TEST_ROOT/catalog" | LC_ALL=C sort > "$TEST_ROOT/job-ids"
 pass
 
 TEST_CASE='each reconnection scenario is a required fixed job'
-for scenario in hold direct forwarding lifecycle; do
+for scenario in hold direct lifecycle; do
     grep -Fxq "reconnect.$scenario|special|reconnect|$scenario" "$TEST_ROOT/catalog"
     [[ $(lifecycle_case_job "reconnect.$scenario") = "reconnect.$scenario" ]]
 done

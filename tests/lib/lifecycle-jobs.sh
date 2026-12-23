@@ -28,7 +28,7 @@ lifecycle_fault_jobs() {
 }
 
 lifecycle_reconnection_cases() {
-    printf '%s\n' hold direct forwarding lifecycle
+    printf '%s\n' hold direct lifecycle
 }
 
 # A row is one job (each command gets an independent fixture). Each fault job keeps

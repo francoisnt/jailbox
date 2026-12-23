@@ -44,8 +44,6 @@ require_command() {
     command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 }
 
-# Run Git from the repository root so the working directory is also correct
-# when Git is provided by jailbox command forwarding.
 release_git() {
     (cd "$ROOT_DIR" && git "$@")
 }

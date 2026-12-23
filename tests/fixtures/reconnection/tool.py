@@ -23,11 +23,6 @@ def main():
     tool = Path(sys.argv[0]).name
     args = sys.argv[1:]
     root = Path(os.environ["MATRIX_RECONNECT"])
-    if tool == "jailbox-reconnect-command":
-        record(root, "effects", args[0], os.getpid())
-        if args == ["block"]:
-            time.sleep(60)
-        return 0
     if tool == "upload-pack":
         if (root / "block-upload").exists():
             record(root, "uploads", os.getpid())

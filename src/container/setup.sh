@@ -188,7 +188,7 @@ fi
 # Both ChallengeResponseAuthentication (pre-8.7) and
 # KbdInteractiveAuthentication (8.7+) are set to cover all OpenSSH versions.
 #
-# Host command forwarding places a Unix socket in the container through a
+# The Git relay places a Unix socket in the container through a
 # remote forward. OpenSSH refuses every remote forward, Unix sockets included,
 # unless AllowTcpForwarding allows remote forwarding. PermitListen none keeps
 # remote TCP listeners refused; it does not apply to Unix sockets.
@@ -236,13 +236,3 @@ case "$image_git" in
 esac
 printf '%s\n' "$image_git" > /usr/local/lib/jailbox/image-git-path
 chmod 0644 /usr/local/lib/jailbox/image-git-path
-
-# Reapply the prefix after the distribution's login profile sets its PATH.
-profile=/etc/profile.d/jailbox-forward-path.sh
-if [ -L "$profile" ] || [ -d "$profile" ]; then
-    echo "Error: unusable forwarding profile destination: $profile" >&2
-    exit 1
-fi
-mkdir -p /etc/profile.d
-cp /usr/local/lib/jailbox/forward-path.sh "$profile"
-chmod 0644 "$profile"
