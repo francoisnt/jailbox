@@ -52,9 +52,12 @@ podman() {
             [[ $2 = -d ]] || return 0
             printf '%s\n' "$4" > "$FIXTURE/container"
             ;;
-        exec) : ;;
+        exec)
+            # Only the hidden-path checker takes arguments; report a visible file.
+            [[ $CASE != mask || $* != *' bash -s -- '* ]]
+            ;;
         container)
-            if [[ $CASE != image ]]; then printf '/project/lane/Containerfile\n'; fi
+            if [[ $CASE != image && $CASE != mask ]]; then printf '/project/lane/Containerfile\n'; fi
             ;;
         rm|image)
             printf '%s\n' "$*" >> "$FIXTURE/removals"
@@ -66,7 +69,7 @@ podman() {
         *) return 99 ;;
     esac
 }
-for CASE in exposed blocked image; do
+for CASE in exposed mask blocked image; do
     export TMPDIR="$FIXTURE/tmp-$CASE"
     mkdir "$TMPDIR"
     : > "$FIXTURE/removals"
@@ -81,10 +84,12 @@ for CASE in exposed blocked image; do
         echo 'PASS: failed image removal fails a successful probe run'
         continue
     fi
-    grep -Fq 'FAIL: hidden policy emitted a re-exposing overlay' "$FIXTURE/output"
+    reason='hidden policy emitted a re-exposing overlay'
+    if [[ $CASE = mask ]]; then reason='hidden exact under writable parent'; fi
+    grep -Fq "FAIL: $reason" "$FIXTURE/output"
     expected="rm -f --time 0 $name
 rm -f --time 0 --ignore $name"
-    if [[ $CASE = exposed ]]; then
+    if [[ $CASE != blocked ]]; then
         expected+=$'\n'"image rm --ignore $image"
         rmdir "$TMPDIR"
     else
