@@ -1,20 +1,34 @@
 # jAilbox
 
-**Run coding agents in your project's development container with less access to your host.**
+**Give your coding agent a task. You decide what to merge and when to push.**
 
 [![PR checks](https://github.com/francoisnt/jailbox/actions/workflows/pr-checks.yml/badge.svg?event=pull_request)](https://github.com/francoisnt/jailbox/actions/workflows/pr-checks.yml)
 [![Latest release](https://img.shields.io/github/v/release/francoisnt/jailbox)](https://github.com/francoisnt/jailbox/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-jailbox wraps your existing development image with SSH access and runs it in a
-hardened Podman container. Open your project in VS Code or VSCodium and use its
-terminal, tools, and coding agents inside the container.
+Say a test fails in your latest commit and you have unfinished edits. With
+jailbox, your agent can reproduce the failure, fix it, run the suite and
+commit the fix in a separate Git clone. On the host, you can inspect the
+commit, decide whether to bring it into a branch and publish it when ready.
 
-- **Review agent changes.** In a Git project, work in a separate clone and bring committed changes back to your host when you are ready.
-- **Keep your toolchain.** Use your project's Containerfile/Dockerfile or a compatible development image.
-- **Reduce host exposure.** A read-only container root, no Linux capabilities, no privilege escalation, and no container-engine sockets.
-- **Choose access.** Protect or hide project paths and optionally restrict outbound HTTP(S) to allowed domains.
-- **Keep your editor setup.** Separate per-project profiles leave your normal editor settings alone.
+jailbox is an open-source tool that runs your development environment
+locally in a hardened Podman container. Use a compatible development image
+with your project's tools and any coding agent that runs inside it.
+No particular agent provider or hosted workspace is required.
+
+- **Your checkout.** By default in Git projects, a new clone starts at your
+  current host commit, without your pending edits. The host checkout stays
+  unmounted, though launch settings and image builds can still use uncommitted
+  host files. Outside Git, or if you choose a direct mount in Git, the
+  sandbox works on host files.
+- **Your Git access.** The agent can fetch from configured remotes through
+  your host without receiving its Git credentials. By default, the host's
+  Git relay refuses sandbox pushes to those remotes. Changes to paths you
+  mark for review need host approval to pass through the relay.
+- **Network access.** Outbound internet access is unrestricted by default.
+  The agent can send code to external services or push independently with
+  credentials available inside the sandbox. You can
+  [restrict outbound access](#choose-what-the-sandbox-can-access).
 
 Building a script or orchestrator? The same executable provides an
 [automation interface](docs/automation.md) to launch, inspect, connect to, and
@@ -107,7 +121,7 @@ launch when needed, and read the [security limits](#security-limits).
 
 ### 4. Review changes from the sandbox
 
-In a Git project, create a branch in the editor's integrated terminal (for
+With the default Git settings, create a branch in the editor's terminal (for
 example, `git switch -c agent-work`), make changes or let your agent work, and
 commit them normally. The host working tree stays unchanged.
 
@@ -278,17 +292,10 @@ instead of public issues.
 ## Update or uninstall
 
 Re-run the install command to update. It replaces the installed files without
-touching project configuration, containers, or images.
-
-**Upgrading from v0.5.2?** Git projects now default to a separate sandbox
-clone. Check the [Git requirements](docs/development.md#requirements) and
-[hidden-path rules](docs/path-policy.md#requirements-for-every-configured-path).
-The [first clone copies committed work](docs/development.md#use-git-in-the-sandbox).
-Later host changes reach it through remotes. [Review and publish sandbox
-work on the host](docs/development.md#review-and-publish-from-the-host).
-Older sandboxes may need `jailbox stop` followed by your original launch,
-including any `--config` selection. Stop deletes ephemeral homes and keeps
-persistent ones. See [cleanup and retention](docs/automation.md#lifecycle).
+touching project configuration, containers, or images. If a sandbox needs
+a restart after an update, run `jailbox stop` and repeat your original launch
+command, including any `--config` selection. Stopping deletes ephemeral homes
+and keeps persistent ones. See [cleanup and retention](docs/automation.md#lifecycle).
 
 Run `jailbox --uninstall` to remove the installation. Existing sandboxes remain.
 For full removal, save your work before running `jailbox --clean` in each project
