@@ -44,7 +44,7 @@ With Git 2.47.3, three isolated repositories had an existing XDG Git file and ei
 
 ## What still needs verification
 
-- **Retained homes.** Test an upgrade with and without a previously hidden `~/.gitconfig`. Verify existing preferences and deliberate deletions survive and a fresh home receives no automatic host identity.
+- **Retained homes.** Verify existing preferences and deliberate deletions survive container recreation and a fresh home receives no automatic host identity.
 - **Tools and modes.** Compare real global writes from Git, Git LFS, GitHub CLI and editor integrations on supported image Git versions. Check actual commits and hook behavior. Compare relay and direct mounts separately. With the relay off there are no managed remote destinations to protect, so the benefit of changing Git lookup there rests on identity and customization.
 - **Launch and repair.** Verify noninteractive checks finish within a bound and detect misdirected pushes after setup. Observe a login-only rewrite separately in a real terminal without pushing. Demonstrate recovery without losing the retained home or unpublished work. Repeat with 11.5's inherited settings.
 

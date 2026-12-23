@@ -46,7 +46,7 @@ guest requirements below apply to VM mode.
   and editor process. Core owns containers, networks, home state, and their
   readiness in both modes. Invoke it only through its versioned public CLI;
   do not inspect private core files or reproduce its lifecycle logic in Go.
-- Extend the Go public interface and conformance checks from 11.2.4. Host VM settings belong to the frontend. Changed container behavior requires declared core configuration and compatibility-digest coverage. Enforce the frontend's supported core version range inside the guest as well.
+- Extend the Go public interface and conformance checks from 11.2.4. Host VM settings belong to the frontend. Changed container behavior requires declared core configuration and compatibility-digest coverage. Apply 11.1's version check to the guest core as well.
 - The host editor connects through authenticated SSH to the development
   container, with the same editor profile isolation and bootstrap behavior as
   the existing frontend. Guest-local connection paths must be translated into

@@ -203,6 +203,9 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Small fixes to existing Bash tests and tools can stay in place. Move them
   to the appropriate language when substantially reworking them. Preserve
   coverage and avoid unrelated rewrites.
+- When replacing Bash, identify the behavior callers rely on, including
+  failure handling and cleanup. Use the simplest design in the target
+  language that preserves those outcomes. Drop obsolete shell workarounds.
 - Host modules and the portable gate require Bash 4.4 or newer. The `src/jailbox`
   entrypoint before its version guard must remain parseable by macOS Bash 3.2,
   and `src/install.sh` must remain compatible with Bash 3.2.

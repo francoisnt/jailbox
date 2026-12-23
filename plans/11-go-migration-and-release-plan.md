@@ -21,9 +21,11 @@ Keep the Bash installer, shell integration and external tools where they serve t
 
 Address 10.9.6's deferred findings in their assigned plans. Apply the test rules in `AGENTS.md`. Before combining or replacing cases, demonstrate that the retained tests catch each distinct jailbox failure. Retire dependency-only checks. Update `tests/core-verification.md` when coverage moves. Keep real enforcement, interruption, recovery and end-to-end checks. Use standard-library Python for new or substantially rewritten external tests and runners. [R2](#r2-scope)
 
-Verify installation, upgrade and recovery from the latest release, the final public interface and security claims against the candidate. Before approving release, the maintainer compares the intended release commit, exact Go version and packaging inputs with those recorded in 11.6 and repeats any checks affected by differences. [R1](#r1-release-boundary)
+Verify installation, the final public interface and security claims against the release candidate. Create a sandbox clone with the candidate and verify that recovery preserves the clone, uncommitted edits and unpublished commits. The maintainer reviews the assessment from 11.6 and decides whether to repeat any checks or proceed with release. [R1](#r1-release-boundary)
 
-Verify the API comparison against the latest release, including the split between `jailbox` and `jailcore`. Explain what happens to existing homes and when to set `EPHEMERAL_HOME=true` to discard new homes on stop. Separately, create a sandbox clone with the release candidate and verify that recovery preserves the clone, uncommitted edits and unpublished commits.
+Recheck the final `README.md` against 10.9.5's four reader questions and its example of fixing a failing test while the host has unfinished edits.
+
+Verify the API comparison against the latest release, including the split between `jailbox` and `jailcore`. Explain how home retention works and when to set `EPHEMERAL_HOME=true` to discard new homes on stop.
 
 Review the release notes against the candidate. Explain when jailbox asks to mount the original Git checkout directly, and which editor settings developers can change. For 11.5, explain that SSH sessions automatically inherit image settings, including `GIT_*` and, when filtering is off, proxy settings. There is no opt-out. Warn about changes to program startup and relay launch checks. Link to the examples and exceptions in `docs/image-compatibility.md`.
 
