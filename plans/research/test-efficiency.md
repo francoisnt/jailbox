@@ -4,14 +4,93 @@ Approved findings, 2026-12-23. 10.9.7 will remove the shutdown wait for passive 
 
 ## 10.9.7 verification
 
-The working tree based on `50eb5ca` removes the grace period only for the five sleeping mount probes per positive image. The editor keeps two seconds for a clean exit and ten seconds to verify forced shutdown. The test changes leave the gate, worker and matrix schedules unchanged.
+[Run D, 51277245921](https://github.com/francoisnt/jailbox/actions/runs/51277245921) was the first ordinary dev push with the change, attempt 1 on December 23 at `1bbbf08`. All six gates passed, including both editors, all eight shards and the independent matrix coverage job. All 20 mount probes finished without the old timeout. All 32 editor close requests reached fallback and reported exit. **One run cannot establish savings or repeatability.** Another ordinary sample awaits publication.
 
-Local harness checks passed under both `0022` and `0002`. A simulated container inspection exposed the hidden Containerfile and the probe rejected it. The harness checked removal by name, container before image before files, and failures removing the container or image. A simulated editor clock checked both deadlines. Failed bootstrap and final closes failed the conditional stage even when exit cleanup succeeded. These checks use doubles and establish no real shutdown times.
+The local harnesses passed under `0022` and `0002`. Simulated Podman exposed a hidden Containerfile through an overlay. The harness checked rejection, removal by name in container, image and file order, and failed container and image removal. Outside a container, the reviewer ran a path-adjusted copy of the checker against ordinary files. It rejected exposed files in all four combinations. This leaves deliberately broken live mounts untested. A simulated clock checked both editor deadlines. Bootstrap and final close failures survived successful exit cleanup under conditional invocation. The lead's first dev run failed bundle installation on constrained `/tmp`. All 101 checks passed with `TMPDIR=/var/tmp`. These checks supply no CI timings.
 
-Post-push evidence is pending. Compare several ordinary Linux runs with A–C below. Record run IDs and revisions, tools, worker counts, resource limits and cache conditions. Compare matching phases, jobs and shards, total runner time for matching jobs, longest dependency chain and queue delays separately. Report variation, failures and any gaps before attributing savings.
+### Processor matches and workload differences
 
-- Check all five results in each of four positive wrapper logs and count matching shutdown timeouts once per log. Expect zero across 20 probes.
-- Match both clients by stage and record request-to-fallback intervals and graceful, forced or failed exits. Check bootstrap, cache reuse, proof installation and activation, fresh attachment, tasks, reopen, resume, switch and Git relay across runs.
+Only VSCodium had a processor match among the three changed jobs. On AMD 9V74, B and D took 399 and 353s for the job, 325 and 273s for the gate step, 267 and 192s for the system suite and 200 and 57s summed across 18 close intervals. This is one pair with different Fedora images.
+
+Runtime had no match. The reviewer recorded AMD 9V74 in A, AMD 7763 in B and C, and Intel 6975P-C in D. Even the unchanged headless pool took 144s against 190–205s. Processor and image differences prevent attributing the job time to cleanup alone. The missing ten-second waits and shorter close intervals are the direct evidence.
+
+The reviewer also found Intel 6975P-C matches for D's shards 1 (B, C), 3 (A), 7 (B) and 8 (B, C), and AMD 9V74 matches for shards 2 and 5 (both C). VS Code, relay and shards 4 and 6 had no processor match. Portable processor models were unavailable. The tables compare job names across A/B/C/D. The common ubuntu-24.04 label does not establish equivalent hardware.
+
+- **Matrix** used two workers per shard. All 80 jobs and 534 cases stayed on the same shards. Summing job durations in the eight lifecycle timing files gives 5958/5962/6323/5792 worker-seconds, overlapping within each run.
+- **Linux portable** used four shared workers and the same 102 suite names in both Bash jobs. Changes outside 10.9.7 expanded the `implementer` suite. It took 4/3/3/18s on Bash 4.4 and 2/3/4/27s on current Bash.
+- **Relay** system logs each contain 2,983 command lines and 2,980 exit records. The system suite took 582/805/616/750s.
+- **Image inputs** matched for Debian and Alpine. The Fedora image used to build wrappers in runtime, both editors and relay changed from `853c12741a` in A–C to `f9de74fc09` in D (ID prefixes). Fedora preparation and stage times therefore cover different inputs.
+
+### Linux job timings
+
+A–C are the baseline pushes identified below. Each cell gives **job / gate step / start delay** in seconds from final job records. Jobs include setup and uploads. Start delay runs from workflow creation for Go selection, from Go completion for gate jobs, from the last shard for coverage and from the last prerequisite including macOS for the final check. These gaps include scheduling overhead. D used `run.json` only for metadata and `jobs.json` for outcomes and times.
+
+| Job | A | B | C | D |
+|---|---:|---:|---:|---:|
+| Go version | 4/–/3 | 9/–/4 | 5/–/3 | 4/–/3 |
+| PR gates | 3/–/4 | 4/–/4 | 4/–/3 | 4/–/3 |
+| VS Code | 329/258/3 | 382/283/4 | 360/300/3 | 351/254/3 |
+| VSCodium | 363/290/3 | 399/325/4 | 361/289/3 | 353/273/3 |
+| lint | 113/94/3 | 138/119/4 | 124/105/3 | 141/121/4 |
+| matrix (1/8) | 488/445/3 | 416/361/5 | 399/343/3 | 424/368/4 |
+| matrix (2/8) | 470/434/3 | 456/420/4 | 478/442/3 | 456/399/4 |
+| matrix (3/8) | 461/414/3 | 574/532/4 | 502/472/3 | 466/417/3 |
+| matrix (4/8) | 400/367/3 | 394/354/4 | 443/409/3 | 373/311/4 |
+| matrix (5/8) | 505/464/3 | 436/400/5 | 498/449/3 | 539/452/4 |
+| matrix (6/8) | 432/376/4 | 571/536/4 | 552/519/3 | 622/584/4 |
+| matrix (7/8) | 459/429/3 | 446/396/4 | 634/582/3 | 443/394/4 |
+| matrix (8/8) | 442/402/3 | 370/320/5 | 344/291/4 | 357/302/4 |
+| matrix coverage | 10/–/3 | 8/–/3 | 8/–/4 | 9/–/3 |
+| Portable 4.4 | 391/326/3 | 291/231/4 | 294/231/4 | 303/257/4 |
+| Portable current | 382/356/3 | 431/400/4 | 589/474/3 | 555/524/3 |
+| relay | 686/628/4 | 905/873/4 | 699/667/3 | 849/810/3 |
+| runtime | 520/484/3 | 512/475/4 | 507/469/3 | 325/279/3 |
+
+| Seconds | A | B | C | D |
+|---|---:|---:|---:|---:|
+| Successful Linux jobs excluding macOS and final check | 6455 | 6738 | 6797 | 6570 |
+| Runtime and both editors | 1212 | 1293 | 1228 | 1029 |
+| Eight shards | 3657 | 3663 | 3850 | 3680 |
+| Longest Linux chain through relay, before final check | 690 | 914 | 704 | 853 |
+| Creation through final check including delays | 916 | 930 | 717 | 866 |
+
+Including the final check, Linux runner time was 6458/6742/6801/6574s and the longest chain by job duration was 693/918/708/857s. B includes a failed four-second final check after macOS cancellation. A waited for macOS, which finished 212s after relay. D had no Mac job. Its 857s chain plus three 3s start delays accounts for 866s elapsed. Overlapping worker times below do not add to runner totals.
+
+### Runtime and editor logs
+
+D's final artifact inventory identifies runtime (17639580845), VS Code (17639163507), VSCodium (17639626065) and relay (17640041349). All four runs used two workers per wrapper, headless and editor pool. Setup logs match Podman 4.9.3, VS Code 1.150.0 with Remote SSH 0.128.0 and VSCodium 1.143.17232 with Open Remote SSH 0.6.2. Full toolchains, runner load, CPU and memory limits and build cache conditions remain unmatched.
+
+| Gate log phases in seconds | A | B | C | D |
+|---|---:|---:|---:|---:|
+| Runtime build / checkout install / wrapper pool / headless pool | 16/49/229/190 | 22/43/205/205 | 21/43/202/203 | 14/33/88/144 |
+| Headless Alpine / Debian / Fedora / egress | 50/91/55/97 | 52/96/55/105 | 50/94/55/105 | 34/63/36/79 |
+| VS Code build / wrapper preparation / system | 14/20/224 | 17/26/240 | 20/25/254 | 20/30/204 |
+| VSCodium build / wrapper preparation / system | 12/38/240 | 16/41/267 | 13/28/247 | 17/64/192 |
+
+Runtime cells give **stage / container contract / five planned probes** in seconds. The last interval spans the hand-built lane success through the final ancestor mask result, including fixture work. Each positive stage logged the hand-built check, alternating policy and both exact and ancestor masks under writable and read-only parents with host preservation. Counting each stage log once, each image had five ten-second `jailbox-writable` warnings in each baseline and zero in D. The separate user-conflict stage took 26/14/18/9s.
+
+| Wrapper | A | B | C | D |
+|---|---:|---:|---:|---:|
+| alpine | 83/69/56 | 75/61/53 | 78/63/54 | 27/14/2 |
+| debian | 112/67/57 | 104/62/54 | 102/62/53 | 39/14/3 |
+| fedora | 113/83/67 | 99/70/62 | 102/63/54 | 51/29/10 |
+| uid-owned-by-other-user | 117/92/53 | 100/75/54 | 99/76/53 | 41/22/2 |
+
+Editor cells give **stage seconds · phase seconds · individual request-to-fallback seconds** in log order. Phases are fixture, launch, bootstrap, proof installation including bootstrap close, validation, workflows, Git relay (Debian only) and cleanup. Whole-second rounding can separate phase sums from stage totals.
+
+| Client and stage | A | B | C | D |
+|---|---:|---:|---:|---:|
+| Code debian | 144 · 0/23/15/12/8/22/64/0 · 11,11,11,11,11 | 155 · 0/25/18/12/9/23/67/1 · 11,11,11,11,11 | 162 · 0/22/21/12/10/24/73/0 · 11,11,11,11,11 | 139 · 0/25/24/4/13/19/53/1 · 3,3,3,3,3 |
+| Code egress | 114 · 1/6/12/12/6/65/12 · 11,11,11,11,11 | 125 · 0/8/15/11/8/70/13 · 11,11,11,11,11 | 135 · 0/9/17/12/9/76/12 · 11,12,11,11,11 | 99 · 0/11/18/4/10/51/5 · 3,3,3,3,3 |
+| Code fedora | 107 · 0/16/18/12/8/41/12 · 11,11,12,11 | 113 · 0/18/18/12/9/43/13 · 11,11,11,11 | 116 · 0/13/19/13/11/47/13 · 11,11,12,11 | 102 · 0/18/23/5/15/35/6 · 4,3,4,3 |
+| Codium alpine | 102 · 0/14/20/11/7/38/12 · 11,11,11,11 | 115 · 0/16/27/11/8/41/12 · 11,11,11,11 | 115 · 0/10/32/12/8/41/12 · 11,11,11,11 | 87 · 0/17/26/5/8/27/4 · 4,3,4,3 |
+| Codium debian | 133 · 0/20/18/12/6/19/58/0 · 11,11,11,11,11 | 151 · 0/23/24/11/8/21/64/0 · 11,11,11,12,11 | 134 · 0/15/25/11/8/20/55/0 · 11,11,11,11,11 | 112 · 0/24/24/3/8/14/38/1 · 3,4,2,3,3 |
+| Codium egress | 105 · 3/6/3/11/6/64/12 · 11,11,11,11,11 | 114 · 4/7/4/12/6/69/12 · 11,11,12,11,11 | 109 · 3/6/4/11/8/66/11 · 11,11,11,11,11 | 76 · 4/7/4/3/8/45/5 · 3,3,3,3,4 |
+| Codium fedora | 85 · 6/7/4/11/7/38/12 · 11,11,11,11 | 93 · 7/8/6/12/7/41/12 · 11,11,11,11 | 85 · 5/5/4/11/8/40/12 · 11,11,11,11 | 62 · 8/7/6/4/7/26/4 · 3,3,3,3 |
+
+VS Code's 14 intervals summed to 155/154/156/44s and VSCodium's 18 to 198/200/198/57s. Every fallback logged exit, with zero reported graceful or failed closes. Exit followed in the same timestamp second except once each in B's Code Fedora and D's Codium Debian logs (+1s). Intervals include the close command. Bash's whole-second clock gave the reviewer 1.51–2.01s of grace. Exit during the last poll pause can be logged as forced. Logs cannot prove every process needed a kill or independently establish unrelated process survival.
+
+Both clients passed bootstrap, proof installation and activation in a fresh window, shell tasks, reopen, non-Debian resume, egress switch and Debian Git relay publication, fetch and refusal checks. Cache behavior matched A–C. VSCodium captured Debian and Alpine servers and reused the Linux cache on Fedora and egress. VS Code warned on capture in all three stages and missed on Fedora and egress. Cold attachment worked. VS Code cache reuse remains unverified. No new stage failure appeared. VS Code’s 351s job was within 329–382s. VSCodium’s 353s was below 361–399s even though VSCodium wrapper preparation took 64s against 28–41s. Runtime took 325s against 507–520s. Linux runner time and the longest chain remained within baseline variation.
 
 ## CI baseline
 
