@@ -394,8 +394,8 @@ the first failing suite. It validates every selected gate's prerequisites
 before the first suite, so an environment missing Podman, an editor, or a
 display fails immediately instead of after the earlier gates.
 
-Keep platform coverage claims explicit and evidence-based. macOS CI runs portable
-tests and release installs. Runtime, matrix, editor, and relay CI run on Linux.
+Keep platform coverage claims explicit and evidence-based. Releases run
+portable and installation tests on macOS. Runtime, matrix, editor, and relay CI run on Linux.
 Explain the hosted Mac virtualization limitation in user documentation, and do not
 present portable tests, Linux results, or Intel results as Apple Silicon runtime
 verification. Record actual checks and platform/tool versions before claiming
@@ -506,7 +506,8 @@ new test scripts cannot silently escape ShellCheck.
   outdated or its latest version cannot be verified.
 - Every push to `dev` and every pull request runs lint, portable, runtime,
   matrix, editor (both VS Code and VSCodium), and relay, always with the full
-  matrix.
+  matrix. The macOS portable job is paused for these runs because hosted
+  runners are often unavailable. Keep its code and run it for releases.
   Merging into `master` adds no post-merge run. The matrix runs as eight CI
   shards, and a final coverage job proves from every shard's logs that they
   ran the complete matrix. Auto-merge is limited to verified
@@ -516,7 +517,7 @@ new test scripts cannot silently escape ShellCheck.
   Configure these requirements before removing post-merge checks or activating
   auto-merge.
 - Releases use all six gates, always with the
-  full matrix: lint, portable, runtime, matrix, editor, relay. The daily check
+  full matrix: lint, portable (including macOS), runtime, matrix, editor, relay. The daily check
   of the newest release runs only the editor gate, from that release's
   `tests/ci/editor-gate.sh`.
   Run fresh gates on the exact release commit with the Go version used to

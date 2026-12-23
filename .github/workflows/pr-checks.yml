@@ -14,6 +14,8 @@ jobs:
     uses: ./.github/workflows/test-gates.yml
     with:
       run_editor: true
+      # Hosted macOS runners are often unavailable. Releases still run this job.
+      run_macos: false
 
   pr-gates:
     name: PR gates

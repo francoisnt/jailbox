@@ -76,7 +76,8 @@ batch is ready. Use a merge commit so Git records which `dev` commits landed.
 
 Every push to `dev` and every PR runs lint, portable, runtime, matrix, both
 editor variants, and relay through the shared gate workflow, including the full
-lifecycle matrix. The `PR gates` check succeeds only when all six gates succeed. If
+lifecycle matrix. Portable runs only on Linux here because hosted macOS runners
+are often unavailable; releases also run it on macOS. The `PR gates` check succeeds only when all six gates succeed. If
 `master` advances, update the PR branch and let the gates pass again before
 merging. The merge into `master` adds no post-merge run.
 
@@ -183,7 +184,9 @@ The macOS portable gate also needs GNU coreutils and findutils. Run
 `bash tests/ci/setup-portable.sh` to install the test dependencies; for local
 runs, put their Homebrew `libexec/gnubin` directories on `PATH`.
 
-macOS CI runs the portable gate and native release installation checks. Engine and transport doubles in those
+Releases run the portable gate and native installation checks on macOS. Pushes
+to `dev` and pull requests skip macOS. To check a branch there, start the Test
+Gates workflow manually with `run_macos` enabled, its default. Engine and transport doubles in those
 tests verify contracts, not real Podman Machine integration. Runtime, matrix,
 editor, and relay CI jobs run on Linux. Unlike Linux hosts, Macs need a Linux VM to
 run Podman containers. GitHub's hosted ARM Mac runners are already VMs and

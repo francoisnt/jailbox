@@ -33,7 +33,7 @@ choose an image, configure access, and troubleshoot your session.
   image (see [Project image requirements](#project-image-requirements) and
   [Recipes](#recipes))
 
-**macOS CI covers portable tests and release installation. Container and editor
+**Releases run portable and installation tests on macOS. Container and editor
 integration on a Mac remain unverified.** Our hosted Mac CI runners cannot start the Linux VM
 that Podman requires. See [Tested Configurations](#tested-configurations).
 
@@ -812,8 +812,8 @@ command with the intended settings, including any `--config` selection.
 
 ## Tested Configurations
 
-CI runs portable tests on Linux and macOS: shell and CLI contracts, configuration,
-packaging, and installation. These tests use simulated engine/transport behavior
+CI runs portable tests on Linux for every change, and on macOS for releases:
+shell and CLI contracts, configuration, packaging, and installation. These tests use simulated engine/transport behavior
 where needed; they do not start a real Podman container or attach a real editor.
 The runtime, lifecycle matrix, editor, and relay gates run on Linux hosts only. The
 container OS/editor combinations below describe that Linux-host coverage.
@@ -866,7 +866,8 @@ reports a later check of that release with newer editors. Its result is
 `pass`, `fail` for a repeated editor test failure or unsupported Go series,
 or `error` for a check that could not finish. Earlier canary results are
 available in the [historical master records](https://github.com/francoisnt/jailbox/blob/compatibility/master.csv).
-macOS coverage remains limited to portable contracts and release installation.
+macOS coverage remains limited to portable contracts and installation, checked for
+releases.
 
 The Linux relay gate tests authenticated Git transfers, credential isolation,
 publication policy, host review and recovery with disposable SSH and HTTPS

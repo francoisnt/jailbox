@@ -45,12 +45,18 @@ for caller in "$pr_test_gates" "$release_test_gates"; do
     grep -Fxq '      run_editor: true' <<< "$caller"
     if grep -Fq 'lifecycle_jobs:' <<< "$caller"; then exit 1; fi
 done
+# Everyday checks skip the scarce macOS runners. Releases keep the default.
+grep -Fxq '      run_macos: false' <<< "$pr_test_gates"
+if grep -Fq 'run_macos:' <<< "$release_test_gates"; then exit 1; fi
+[[ $(grep -A3 -Fx '      run_macos:' "$gates" | grep -Fxc '        default: true') = 2 ]]
 
 # ShellCheck runs once in its own gate; portable environments do not repeat it.
 lint_job=$(job "$gates" lint)
 grep -Fxq '        run: bash tests/run lint' <<< "$lint_job"
 grep -Fq 'path: testlog/shellcheck-cache/success' <<< "$lint_job"
 portable_job=$(job "$gates" portable)
+# shellcheck disable=SC2016 # Match the GitHub Actions expression literally.
+grep -Fxq '        os: ${{ fromJSON(inputs.run_macos && '\''["ubuntu-24.04", "macos-latest"]'\'' || '\''["ubuntu-24.04"]'\'') }}' <<< "$portable_job"
 if grep -Fq 'shellcheck-cache' <<< "$portable_job"; then exit 1; fi
 # Relay is mandatory on Linux and needs neither editor nor server setup on the host.
 relay_job=$(job "$gates" relay)

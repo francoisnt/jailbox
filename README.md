@@ -49,8 +49,8 @@ the editor workflow, install VS Code or VSCodium and its Remote SSH extension.
 Your project needs a compatible development image or Containerfile/Dockerfile.
 See [full requirements and setup](docs/development.md#requirements).
 
-**Linux runs all integration tests. macOS CI covers portable tests and release
-installation. Container and editor behavior on Mac remains unverified.**
+**Linux runs all integration tests. Releases also run portable and installation
+tests on macOS. Container and editor behavior on Mac remains unverified.**
 [Platform coverage](docs/development.md#tested-configurations) explains the limits.
 
 ### 2. Install

@@ -7,6 +7,10 @@ on:
         description: Run the VS Code and VSCodium editor smoke tests
         type: boolean
         default: true
+      run_macos:
+        description: Run the portable gate on macOS as well as Linux
+        type: boolean
+        default: true
       lifecycle_jobs:
         description: Lifecycle matrix workers per shard (1-16) for measurements; empty sizes automatically
         type: string
@@ -15,6 +19,10 @@ on:
     inputs:
       run_editor:
         description: Run the VS Code and VSCodium editor smoke tests
+        type: boolean
+        default: true
+      run_macos:
+        description: Run the portable gate on macOS as well as Linux
         type: boolean
         default: true
       lifecycle_jobs:
@@ -165,13 +173,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            bash: current
-          - os: ubuntu-24.04
-            bash: "4.4"
+        os: ${{ fromJSON(inputs.run_macos && '["ubuntu-24.04", "macos-latest"]' || '["ubuntu-24.04"]') }}
+        bash: [current, "4.4"]
+        exclude:
           - os: macos-latest
-            bash: current
+            bash: "4.4"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
