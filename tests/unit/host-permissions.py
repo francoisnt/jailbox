@@ -43,7 +43,7 @@ def exercise(root):
 
     def core(*args):
         return subprocess.check_output(
-            [ROOT / "src/libexec/jailbox-core", "dev", *args], cwd=project, env=env
+            [os.environ["CONVERGENCE_TEST_CORE"], "dev", *args], cwd=project, env=env
         ).strip()
 
     # Compare the checksum sent to up with core's independent inspection.

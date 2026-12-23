@@ -201,10 +201,25 @@ func registerReviewRemote(ctx context.Context, git, root string, remote ReviewRe
 	return result, nil
 }
 
+// A safety refusal happens before mutation. Once removal begins, an error
+// can mean partial cleanup and --clean must preserve state for retry.
+type unsafeRemoval struct{ error }
+
 // RemoveReviewRemote is for explicit cleanup of a recorded registration. The
 // caller supplies the receipt rather than recomputing a worktree name from
 // mutable state. A missing or changed registration is left alone.
 func RemoveReviewRemote(ctx context.Context, git, root string, remote ReviewRemote) (bool, error) {
+	err := checkReviewMounts(ctx, root)
+	if err == nil {
+		err = checkRemovalConfig(ctx, git, root)
+	}
+	// Cancellation must stop --clean even if inspection failed.
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err != nil {
+		return false, unsafeRemoval{err}
+	}
 	if err := validateReviewRemote(ctx, git, root, remote); err != nil {
 		return false, err
 	}
@@ -216,7 +231,7 @@ func RemoveReviewRemote(ctx context.Context, git, root string, remote ReviewRemo
 	if err != nil || !owned {
 		return false, err
 	}
-	if err := registrationGit(ctx, git, root, "remote", "remove", remote.Name).runWrite(); err != nil {
+	if err := registrationGit(ctx, git, root, "--git-dir=.git", "--work-tree="+root, "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=", "remote", "remove", remote.Name).runWrite(); err != nil {
 		return false, writeFailure("could not remove host Git review remote", err)
 	}
 	return true, nil

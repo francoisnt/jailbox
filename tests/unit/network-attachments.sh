@@ -28,7 +28,7 @@ check() {
     printf -v net '{"Data":{"name":"%s","id":"%s","created":"%s"}}' "$network" "$id" "$network_created"
     [[ "$inspect_failed" = false ]] || net='{"Error":"failed inspection"}'
     printf -v outside '{"Data":{"name":"%s","id":"%s","created":"%s"}}' "$external" "$id" "$network_created"
-    result=$(core_tool container-policy "$name" "$network" "$external" 10.0.0.2 structure \
+    result=$(fixture_operation container-policy "$name" "$network" "$external" 10.0.0.2 structure \
         <<< "{\"Containers\":{\"$name\":{\"Data\":$dev}},\"Networks\":{\"$network\":$net,\"$external\":$outside}}") || return 1
     [[ "$result" = ok ]]
 }

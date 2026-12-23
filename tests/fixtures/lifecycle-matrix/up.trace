@@ -13,8 +13,8 @@ resource ssh-private-permissions
 resource ssh-public-permissions
 resource ssh-publication
 resource ssh-staging-cleanup
-jailbox-core dev path-policy-file /state/ssh-generation/path-policy off digest '' /project /project
+resource path-policy-file
 resource development-container
 resource launch-write-probes
 resource proxy-session-configuration
-jailbox-core dev store-ssh-port /state/jailbox/projects/abc 62000
+resource store-ssh-port

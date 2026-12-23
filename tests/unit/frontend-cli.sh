@@ -184,22 +184,42 @@ export JAILBOX_CONFIG_PROTECTION_ANCHORS_1=selected.conf JAILBOX_CONFIG_PROTECTI
 launch connection-info > "$FIXTURE/records"
 printf 'PASS: config anchors affect digest and mounts; repetitions require explicit recovery\n'
 
-# Core must recheck the approved workspace after preparation, including resume.
-launch --clean >/dev/null
-printf 'DEV_IMAGE=localhost/convergence\nGIT_RELAY=off\n' > "$FIXTURE/project/jailbox.conf"
-for phase in create resume; do
-    if [[ $phase = resume ]]; then
-        frontend --no-editor </dev/null >/dev/null
-        podman stop "$PREFIX" >/dev/null
-    fi
-    : > "$CONVERGENCE_LOG"
-    if CONVERGENCE_ADD_GIT=true frontend --no-editor </dev/null > "$FIXTURE/out" 2>&1; then
-        fail "unapproved checkout mounted on $phase"
-    fi
-    grep -q 'host permission inputs changed' "$FIXTURE/out"
-    if grep -Eq '^(run|start) ' "$CONVERGENCE_LOG"; then fail "started after workspace change on $phase"; fi
-    rmdir "$FIXTURE/project/.git"
+# The frontend has already sent its approval when core checks its host tools.
+# Switch the workspace at that boundary without changing the approved policy.
+export REAL_REALPATH
+REAL_REALPATH=$(command -v realpath)
+cat > "$FIXTURE/bin/realpath" <<'CHANGE'
+#!/bin/bash
+set -euo pipefail
+if [[ $1 = -e && ${3:-} = / ]]; then
+    case ${CHANGE_WORKSPACE:-} in
+        hold) rmdir .git ;;
+        off) mkdir .git ;;
+    esac
+fi
+exec "$REAL_REALPATH" "$@"
+CHANGE
+chmod 755 "$FIXTURE/bin/realpath"
+for mode in hold off; do
+    launch --clean >/dev/null
+    printf 'DEV_IMAGE=localhost/convergence\nGIT_RELAY=%s\n' "$mode" > "$FIXTURE/project/jailbox.conf"
+    for phase in create reuse resume; do
+        if [[ $phase = reuse ]]; then
+            frontend --no-editor </dev/null >/dev/null
+        elif [[ $phase = resume ]]; then
+            podman stop "$PREFIX" >/dev/null
+        fi
+        if [[ $mode = hold ]]; then mkdir "$FIXTURE/project/.git"; fi
+        : > "$CONVERGENCE_LOG"
+        if CHANGE_WORKSPACE=$mode frontend --no-editor </dev/null > "$FIXTURE/out" 2>&1; then
+            fail "unapproved workspace mounted on $phase with GIT_RELAY=$mode"
+        fi
+        grep -q 'host permission inputs changed' "$FIXTURE/out"
+        if grep -Eq '^(run|start) ' "$CONVERGENCE_LOG"; then fail "started after workspace change on $phase"; fi
+        if [[ $mode = off ]]; then rmdir "$FIXTURE/project/.git"; fi
+    done
 done
+rm "$FIXTURE/bin/realpath"
 launch --clean >/dev/null
 # A single grant continues to cover changes to direct-mount path rules.
 mkdir -p "$FIXTURE/project/.git" "$FIXTURE/project/lane/private/open"
@@ -211,3 +231,9 @@ printf 'DEV_IMAGE=localhost/convergence\nGIT_RELAY=off\nWRITABLE_PATHS=lane,lane
 frontend --no-editor </dev/null >/dev/null
 grep -Fq '/home/jailbox/project/lane/private:Z,ro' "$CONVERGENCE_LOG"
 grep -Fq '/home/jailbox/project/lane/private/open:Z,rw' "$CONVERGENCE_LOG"
+grant="$XDG_STATE_HOME/jailbox/permissions/$HASH-mount"
+cp "$grant" "$FIXTURE/grant"
+launch reset
+cmp "$grant" "$FIXTURE/grant"
+launch --clean
+cmp "$grant" "$FIXTURE/grant"

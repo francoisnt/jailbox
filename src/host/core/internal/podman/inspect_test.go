@@ -137,3 +137,32 @@ func TestInvalidReportsFailClosed(t *testing.T) {
 		t.Fatal("accepted a complete report from an unsuccessful inspection")
 	}
 }
+
+func TestWritableSources(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	list := `[{"Id":"` + id + `","State":"paused"}]`
+	const ps = "ps --all --no-trunc --format json"
+	inspect := "container inspect " + id
+	mounted := `[{"Id":"` + id + `","Mounts":[{"Type":"bind","Source":"/","RW":true},{"Type":"bind","Source":"/missing","RW":false}]}]`
+	failure := errors.New("failed producer")
+	for _, tc := range []struct {
+		name               string
+		containers, mounts reply
+		want               bool
+	}{
+		{"paused", reply{list, nil}, reply{mounted, nil}, true},
+		{"ps failure", reply{"[]", failure}, reply{}, false},
+		{"inspect failure", reply{list, nil}, reply{mounted, failure}, false},
+		{"missing mounts", reply{list, nil}, reply{`[{"Id":"` + id + `"}]`, nil}, false},
+		{"missing mode", reply{list, nil}, reply{strings.Replace(mounted, `,"RW":true`, "", 1), nil}, false},
+		{"missing source", reply{list, nil}, reply{strings.Replace(mounted, `"Source":"/",`, "", 1), nil}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &engine{answers: map[string]reply{ps: tc.containers, inspect: tc.mounts}}
+			got, err := WritableSources(t.Context(), e)
+			if (err == nil) != tc.want || tc.want && !reflect.DeepEqual(got, []string{"/"}) {
+				t.Fatal(got, err, e.calls)
+			}
+		})
+	}
+}

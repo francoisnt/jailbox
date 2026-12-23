@@ -1,25 +1,18 @@
 #!/bin/bash
-# shellcheck disable=SC2329 # Production status handler invokes fixture stubs indirectly.
 # Byte formats, dependency isolation, and fail-closed inventory discovery.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-BASH_BIN=$(command -v bash)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 mkdir -p "$tmp/project" "$tmp/home" "$tmp/bin" "$tmp/source"
 cp "$ROOT/src/jailcore" "$tmp/source/jailbox"
-cp -R "$ROOT/src/host" "$tmp/source/host"
-cp "$ROOT/src/public-api.sh" "$tmp/source/public-api.sh"
-for tool in bash dirname basename tr cut sed cat; do
-    ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
-done
 # No configuration, SSH, editor, digest, or runtime state may be consumed.
 printf 'invalid configuration\n' > "$tmp/project/jailbox.conf"
 export HOME="$tmp/home" XDG_STATE_HOME="$tmp/state"
 export JAILBOX_CONFIG_UNDECLARED=invalid JAILBOX_CONFIG_CPU_LIMIT=invalid
 cd "$tmp/project"
-cli() { PATH="$tmp/bin" "$BASH_BIN" "$tmp/source/jailbox" "$@"; }
+cli() { PATH="$tmp/bin" "$tmp/source/jailbox" "$@"; }
 success() {
     local expected="$1"
     shift
@@ -35,6 +28,10 @@ failure() {
 
 schema=$'DEV_IMAGE\tscalar\nDEV_CONTAINERFILE\tscalar\nDEV_BUILD_CONTEXT\tscalar\nDEV_TARGET_STAGE\tscalar\nMEMORY_LIMIT\tscalar\nCPU_LIMIT\tscalar\nPIDS_LIMIT\tscalar\nEPHEMERAL_HOME\tscalar\nHOME_SETUP_SCRIPT\tscalar\nSETUP_INPUT_SCRIPT\tscalar\nGIT_RELAY\tscalar\nGIT_RELAY_PROJECT_CONFIG\tscalar\nEGRESS_ALLOW\tarray\nREADONLY_PATHS\tarray\nREVIEW_REQUIRED_PATHS\tarray\nPROTECTION_ANCHORS\tarray\nWRITABLE_PATHS\tarray\nHIDDEN_PATHS\tarray\nGIT_RELAY_ALLOW\tarray'
 success "$schema" cli config-schema
+# Only the engine fixture below needs a shell and utilities.
+for tool in bash dirname basename tr cut sed cat; do
+    ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
+done
 failure cli status # Podman is required, even for absence.
 for command in config-schema status; do
     failure cli "$command" extra
@@ -44,26 +41,6 @@ for command in config-schema status; do
     grep -Eq "^  $command +" "$tmp/help" || fail "missing help: $command"
 done
 
-# Newly declared members flow through the real dispatcher, without changing the schema renderer.
-cat >> "$tmp/source/public-api.sh" <<'API'
-CONFIG_SCALAR_KEYS+=(SAMPLE_SCALAR)
-CONFIG_ARRAY_KEYS+=(SAMPLE_ARRAY)
-CONFIG_DEFAULTS+=('SAMPLE_SCALAR=' 'SAMPLE_ARRAY=')
-API
-extended=${schema/$'EGRESS_ALLOW\tarray'/$'SAMPLE_SCALAR\tscalar\nEGRESS_ALLOW\tarray'}
-success "$extended"$'\nSAMPLE_ARRAY\tarray' cli config-schema
-for declaration in \
-    'CONFIG_ARRAY_KEYS+=(DEV_IMAGE)' \
-    'CONFIG_SCALAR_KEYS+=(DEV_IMAGE)' \
-    'CONFIG_SCALAR_KEYS+=(invalid)' \
-    'CONFIG_ARRAY_KEYS+=(MISSING_DEFAULT)' \
-    'CONFIG_ARRAY_KEYS+=(READONLY_PATHS_0)'; do
-    cp "$ROOT/src/public-api.sh" "$tmp/source/public-api.sh"
-    printf '\n%s\n' "$declaration" >> "$tmp/source/public-api.sh"
-    failure cli config-schema
-done
-cp "$ROOT/src/public-api.sh" "$tmp/source/public-api.sh"
-
 # Derive expected names using the existing identity contract, then assert that
 # the stub sees precisely these resources, never images, labels, or SSH state.
 export TEST_PREFIX
@@ -71,11 +48,6 @@ TEST_PREFIX=$(python3 -I -B "$ROOT/tests/lib/project_identity.py" "$(pwd -P)")
 export TEST_CALLS="$tmp/calls" TEST_PRESENT='' TEST_RUNNING=false TEST_FAULT='' TEST_PARTIAL=''
 cp "$ROOT/tests/fixtures/inventory-podman.sh" "$tmp/bin/podman"
 chmod 755 "$tmp/bin/podman"
-failure cli status # Missing identity helper must not reach Podman.
-[[ ! -e "$TEST_CALLS" ]] || fail 'engine called after identity failure'
-mkdir "$tmp/source/libexec"
-ln -s "$ROOT/src/libexec/jailbox-core" "$tmp/source/libexec/jailbox-core"
-
 resources=("$TEST_PREFIX" "$TEST_PREFIX-proxy" "$TEST_PREFIX-net" \
     "$TEST_PREFIX-net-internal" "$TEST_PREFIX-net-external" "$TEST_PREFIX-home")
 # Actual CLI output and inspection scope for absence, every single resource,
@@ -104,23 +76,6 @@ for TEST_RUNNING in '' garbage $'true\n' $'false\nextra' $'true\r'; do
     failure cli status
 done
 TEST_RUNNING=true
-
-# Identity producers may fail after writing plausible bytes. No engine call
-# or success record may follow, even when invoked through a conditional.
-rm "$tmp/source/libexec/jailbox-core"
-cat > "$tmp/source/libexec/jailbox-core" <<'STUB'
-#!/usr/bin/env bash
-printf '%s' "$TEST_PARTIAL"
-exit 42
-STUB
-chmod 755 "$tmp/source/libexec/jailbox-core"
-for TEST_PARTIAL in '' "${TEST_PREFIX##*-}"$'\t'"$TEST_PREFIX"; do
-    : > "$TEST_CALLS"
-    failure cli status
-    [[ ! -s "$TEST_CALLS" ]] || fail 'engine called after failed identity producer'
-done
-rm "$tmp/source/libexec/jailbox-core"
-ln -s "$ROOT/src/libexec/jailbox-core" "$tmp/source/libexec/jailbox-core"
 
 # Physical cwd identity is shared by symlink invocation. The default config
 # file does not affect inventory.

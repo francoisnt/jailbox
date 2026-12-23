@@ -22,10 +22,10 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 (
     CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state
     SSH_CONFIG=/state/config
-    core_tool() {
+    fixture_operation() {
         case "$1 ${2:-}" in
             "resource session") printf 'ssh\n' >> "$fixture/calls"; printf 'ok\n' ;;
-            *) "$ROOT/src/libexec/jailbox-core" dev "$@" ;;
+            *) "$CONVERGENCE_TEST_CORE" dev "$@" ;;
         esac
     }
     compatibility_result() { printf 'inspect\n' >> "$fixture/calls"; }
@@ -56,10 +56,10 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 # Several alternating exceptions in reverse input order; a same-category
 # ancestor cannot make the inner restriction redundant. Automatic files win.
-HIDDEN_PATHS=()
+set_config_array HIDDEN_PATHS
 set_config_array REVIEW_REQUIRED_PATHS
 set_config_array PROTECTION_ANCHORS
-READONLY_PATHS=(a/b/c a)
+set_config_array READONLY_PATHS a/b/c a
 WRITABLE_PATHS=(a/b/c/d a/b a/b/Containerfile)
 SELECTED_DEV_CONTAINERFILE_INPUT=$PROJECT_DIR/a/b/Containerfile
 build_project_mounts
@@ -68,16 +68,16 @@ expected=(-v "$PROJECT_DIR/a/b:/project/a/b:Z,rw,rprivate"
     -v "$PROJECT_DIR/a/b/c:/project/a/b/c:Z,ro,rprivate"
     -v "$PROJECT_DIR/a/b/c/d:/project/a/b/c/d:Z,rw,rprivate")
 [[ ${PROJECT_MOUNTS[*]} = "${expected[*]}" ]] || fail 'alternating mount order'
-READONLY_PATHS=(a a/b/c)
+set_config_array READONLY_PATHS a a/b/c
 WRITABLE_PATHS=(a/b/Containerfile a/b a/b/c/d)
 build_project_mounts
 [[ ${PROJECT_MOUNTS[*]} = "${expected[*]}" ]] || fail 'array order changed mounts'
-READONLY_PATHS=()
+set_config_array READONLY_PATHS
 WRITABLE_PATHS=(a/b/Containerfile)
 build_project_mounts
 [[ -z ${EFFECTIVE_WRITABLE_PATHS[*]-} && -n ${WRITABLE_PATHS[*]-} &&
    -z ${EFFECTIVE_READONLY_PATHS[*]-} ]] || fail 'automatic file tie'
-HIDDEN_PATHS=(a/b)
+set_config_array HIDDEN_PATHS a/b
 build_project_mounts
 [[ -z ${PROJECT_MOUNTS[*]-} && -n ${WRITABLE_PATHS[*]-} ]] || fail 'hidden automatic input'
 
@@ -85,13 +85,17 @@ build_project_mounts
 # checked even with plausible output and under conditional invocation.
 for key in READONLY_PATHS WRITABLE_PATHS HIDDEN_PATHS; do
     (
-        READONLY_PATHS=(); WRITABLE_PATHS=(); HIDDEN_PATHS=(a)
+        set_config_array READONLY_PATHS
+        set_config_array WRITABLE_PATHS
+        set_config_array HIDDEN_PATHS a
         set_config_array "$key" a/missing
         if build_project_mounts; then exit 0; else exit 1; fi
     ) > "$fixture/diagnostic" 2>&1 && fail "suppressed invalid $key accepted"
 done
 (
-    READONLY_PATHS=(a); WRITABLE_PATHS=(); HIDDEN_PATHS=()
+    set_config_array READONLY_PATHS a
+    set_config_array WRITABLE_PATHS
+    set_config_array HIDDEN_PATHS
     SELECTED_DEV_CONTAINERFILE_INPUT=''
     # shellcheck disable=SC2329 # Inject a failed required producer.
     project_config() { printf 'a\n'; return 42; }
@@ -101,7 +105,7 @@ done
 )
 (
     # shellcheck disable=SC2329 # A failed resolver must not publish mask state.
-    core_tool() { printf 'mount-root\ttrue\n'; return 42; }
+    fixture_operation() { printf 'mount-root\ttrue\n'; return 42; }
     if build_project_mounts; then fail 'failed resolution accepted'; fi
     [[ "$PROJECT_PATH_POLICY_READY" = false ]] || fail 'failed resolution retained ready policy'
     [[ -z ${PROJECT_MOUNTS[*]-} && -z ${HIDDEN_MASK_OPTIONS[*]-} &&
@@ -111,7 +115,7 @@ for malformed in $'root\tinvalid\nmount-root\ttrue' $'root\ttrue\nmount-root\tin
     $'root\ttrue\nmount-root\ttrue\nunknown\tpath' $'root\ttrue\nmount-root\ttrue\nmount-ro\t' $'root\ttrue'; do
     if (
         # shellcheck disable=SC2329 # Inject malformed successful resolver output.
-        core_tool() { printf 'root\ttrue\nresolved\n%s\n' "$malformed"; }
+        fixture_operation() { printf 'root\ttrue\nresolved\n%s\n' "$malformed"; }
         finalize_project_path_policy
     ) > "$fixture/output" 2> "$fixture/diagnostic"; then fail 'malformed resolved policy accepted'; fi
     grep -Eq 'invalid resolved path policy|incomplete resolved path policy' "$fixture/diagnostic"
@@ -145,7 +149,7 @@ mkdir -p "$PROJECT_DIR/.git"
 for protected in .git .git/config; do
     (
         apply_config_defaults
-        READONLY_PATHS=("$protected")
+        set_config_array READONLY_PATHS "$protected"
         SELECTED_DEV_CONTAINERFILE_INPUT=""
         GIT_RELAY_ACTIVE=true
         finalize_project_path_policy

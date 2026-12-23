@@ -105,7 +105,7 @@ git -C "$project" remote remove jailbox-check
 # A retained clone can be the only copy of sandbox work even after stop.
 relay="${GENERATION%/*}/git-relay"
 mkdir -m 700 "$relay"
-"$CONVERGENCE_REAL_CORE" dev git-clone "$relay" "$(command -v git)" "$project"
+"$CONVERGENCE_RUNTIME/libexec/jailbox-core" dev git-clone "$relay" "$(command -v git)" "$project"
 printf work > "$relay/clone/uncommitted"
 before=$(snapshot)
 : > "$CONVERGENCE_LOG"
@@ -113,26 +113,4 @@ JAILBOX_CONFIG_EPHEMERAL_HOME=true expect_failure 'Set EPHEMERAL_HOME=false'
 grep -q "skip new-home setup.*Save needed home files first.*run 'jailbox reset'.*permanently deletes all home contents.*preserves the sandbox Git clone.*ephemeral mode.*original launch" "$FIXTURE/output"
 [[ ! -s "$FIXTURE/stdout" ]]
 assert_no_mutation
-# Empty lists skip the helper. Nonempty lists pass the project, selected
-# executable (if any), and unchanged paths to the Go inspection.
-(
-    # shellcheck source=tests/lib/core.sh
-    source "$ROOT/tests/lib/core.sh" "$ROOT/src"
-    PROJECT_DIR="$project"
-    core_tool() { return 42; }
-    HIDDEN_PATHS=()
-    validate_hidden_git_paths
-    calls=0
-    core_tool() {
-        [[ "$#" = 5 && "$1" = git-hidden && "$2" = "$project" &&
-            "$3" = "${GIT_RELAY_GIT:-}" && "$4" = private && "$5" = 'space name' ]] || return 1
-        calls=$((calls + 1))
-    }
-    HIDDEN_PATHS=(private 'space name')
-    GIT_RELAY_GIT=''
-    validate_hidden_git_paths
-    GIT_RELAY_GIT=/fixture/git
-    validate_hidden_git_paths
-    [[ "$calls" = 2 ]]
-)
 printf 'PASS: Git launch validation, initial launch and reuse\n'

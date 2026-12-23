@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-CORE = Path(__file__).resolve().parents[2] / "src/libexec/jailbox-core"
+CORE = Path(os.environ["CONVERGENCE_TEST_CORE"])
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 

@@ -1,7 +1,8 @@
+//go:build jailbox_matrix
+
 package configuration
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -24,31 +25,6 @@ func Run(version, op string, args []string, out io.Writer) error {
 		id := hostinputs.ProjectID(args[0])
 		_, err := fmt.Fprintf(out, "%s\t%s\n", id, resourcePrefix(args[0], id))
 		return err
-	case "project-boundary":
-		if len(args) != 3 {
-			return invalid
-		}
-		return boundary(args[0], args[1], args[2])
-	case "setup-generation":
-		if len(args) != 1 {
-			return invalid
-		}
-		pub, err := os.ReadFile(args[0])
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(out, "%x\n", sha256.Sum256(pub))
-		return err
-	case "setup-interpreter":
-		if len(args) != 2 {
-			return invalid
-		}
-		f, err := os.Open(args[0])
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		return shebang(f, args[1])
 	}
 	c, err := Load(os.Environ())
 	if err != nil {
@@ -77,24 +53,12 @@ func Run(version, op string, args []string, out io.Writer) error {
 			return err
 		}
 		result = s.input + "\n" + s.path + "\n" + s.context + "\n"
-	case "setup-check":
-		if len(args) != 1 || c.Scalars["HOME_SETUP_SCRIPT"] == "" {
-			return invalid
-		}
-		root, err := os.OpenRoot(args[0])
-		if err != nil {
-			return err
-		}
-		defer root.Close()
-		return c.setup(root, "HOME_SETUP_SCRIPT", "initialize")
-	case "config-readonly", "config-policy", "config-digest":
+	case "config-policy", "config-digest":
 		if len(args) < 2 || args[1] != "true" && args[1] != "false" {
 			return invalid
 		}
 		project, relay := args[0], args[1] == "true"
 		switch op {
-		case "config-readonly":
-			return c.checkReadonly(project, relay)
 		case "config-policy":
 			if len(args) != 4 {
 				return invalid

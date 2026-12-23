@@ -46,6 +46,14 @@ render_config() {
     go_list ScalarKeys "${CONFIG_SCALAR_KEYS[@]}"
     go_list ArrayKeys "${CONFIG_ARRAY_KEYS[@]}"
     go_list Defaults "${CONFIG_DEFAULTS[@]}"
+    local flag
+    local -a help=()
+    for flag in "${CLI_FLAGS_WITHOUT_VALUES[@]}"; do
+        help+=("$flag=${CLI_HELP_BY_FLAG[$flag]}")
+    done
+    go_list CoreCommands "${CLI_FLAGS_WITHOUT_VALUES[@]}"
+    go_list CoreArguments "${CLI_ARGUMENT_COMMANDS[@]}"
+    go_list CoreHelp "${help[@]}"
 }
 render_go() {
     local flag

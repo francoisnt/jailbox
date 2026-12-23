@@ -44,21 +44,12 @@ section() {
     printf '\n== %s ==\n' "$1"
 }
 
-reject_macos_system_bash() {
-    local output status
+check_macos_installer_syntax() {
 
     [[ "$(uname -s)" == "Darwin" ]] || return 0
     /bin/bash -n src/install.sh || return 1
     /bin/bash -n src/host/prerequisites.sh || return 1
 
-    set +e
-    output="$(/bin/bash src/jailcore --help 2>&1)"
-    status="$?"
-    set -e
-
-    [[ "$status" -ne 0 ]]
-    grep -Fq "Error: jailcore requires Bash 4.4 or newer (found 3.2." <<<"$output"
-    grep -Fq "Install it on macOS with: brew install bash" <<<"$output"
 }
 
 build_release_tarball() {
@@ -129,7 +120,7 @@ smoke_install_update_uninstall() {
     cp -p src/libexec/jailbox-core "$tmp/jailbox-v9.9.9/libexec/jailbox-core.new"
     mv -f "$tmp/jailbox-v9.9.9/libexec/jailbox-core.new" "$tmp/jailbox-v9.9.9/libexec/jailbox-core"
     if JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" bash "$tmp/jailbox-v9.9.9/install.sh" > "$tmp/install-error" 2>&1; then return 1; fi
-    grep -q 'jailbox helper version mismatch' "$tmp/install-error"
+    grep -q 'incompatible jailbox program' "$tmp/install-error"
     [[ $("$tmp/bin/jailbox" --version) == 'jailbox 9.9.9' ]]
 
     JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin" ./src/install.sh >/dev/null
@@ -163,7 +154,7 @@ refuse_unmanaged_update_target() {
 main() {
     section "syntax"
     bash "$SCRIPT_DIR/syntax.sh"
-    reject_macos_system_bash
+    check_macos_installer_syntax
     build_release_tarball
     smoke_install_update_uninstall
     refuse_unmanaged_update_target

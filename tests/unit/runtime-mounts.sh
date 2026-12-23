@@ -157,7 +157,7 @@ test_policy_launch_wiring() {
         previous=${line%%:*}
     done
     pass 'launch preserves alternating exceptions independent of input order'
-    HIDDEN_PATHS=(lane/protected)
+    set_config_array HIDDEN_PATHS lane/protected
     build_project_mounts
     run_launch_with_stub_podman "$stub_dir" "$argv_file"
     assert_argv_line "native masks form one literal option" "$argv_file" "mask=$REMOTE_PATH/lane/protected"
@@ -192,24 +192,6 @@ test_initialize_container_runtime_state_clears_outputs() {
     fi
 }
 
-with_project_state() {
-    PROJECT_DIR=$(mktemp -d)
-    HOME=$(mktemp -d)
-    XDG_CONFIG_HOME=$(mktemp -d)
-    XDG_STATE_HOME=$(mktemp -d)
-    # macOS temporary paths can traverse /var, a symlink rejected for SSH state.
-    XDG_STATE_HOME=$(cd "$XDG_STATE_HOME" && pwd -P)
-    export HOME XDG_CONFIG_HOME XDG_STATE_HOME
-    MANAGED_USER="jailbox"
-    MANAGED_ID=1001
-    initialize_project_names
-    initialize_ssh_state
-}
-
-cleanup_project_state() {
-    rm -rf "$PROJECT_DIR" "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
-}
-
 main() {
     echo "runtime mounts tests"
     echo ""
@@ -218,19 +200,6 @@ main() {
     test_policy_launch_wiring
     test_initialize_container_runtime_state_clears_outputs
 
-    (
-        with_project_state
-        trap cleanup_project_state EXIT
-        core_tool() { echo 'injected mkdir failure' >&2; return 42; }
-        for mode in 0022 0002; do
-            umask "$mode"
-            if configure_runtime_mounts 2> "$PROJECT_DIR/error"; then exit 1; fi
-            grep -q 'injected mkdir failure' "$PROJECT_DIR/error"
-            [[ "${LAUNCH_ATTEMPTED_HOST_PATHS[*]}" != *"$SSH_GENERATION_DIR"* ]]
-            [[ "${LAUNCH_ATTEMPTED_HOST_PATHS[*]}" == *"$SSH_DIR"* ]]
-        done
-    )
-    pass 'failed runtime directory creation stops conditional mount preparation and retains rollback tracking'
     echo ""
     if [ "$FAILED" -eq 0 ]; then
         echo "runtime mounts tests: $PASSED passed"

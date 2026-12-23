@@ -12,6 +12,22 @@ import (
 // The matrix serializes mutations per worker. Share its trace and FIFO rendezvous
 // with operations still owned by the shell.
 func Do(name string, operation func() error) error {
+	if os.Getenv("CONVERGENCE_ENGINE") != "" {
+		if name == "setup-record-removal" && os.Getenv("CONVERGENCE_FAIL_RECORD_REMOVAL") == "true" {
+			return errors.New("injected removal failure")
+		}
+		if name == "setup-record-publication" {
+			switch os.Getenv("SETUP_TEST_MV_FAILURE") {
+			case "before":
+				return errors.New("injected publication failure")
+			case "after":
+				if err := operation(); err != nil {
+					return err
+				}
+				return errors.New("injected failure after publication")
+			}
+		}
+	}
 	if os.Getenv("LIFECYCLE_READONLY") == "true" {
 		return errors.New("read-only observer attempted " + name)
 	}

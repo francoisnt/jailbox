@@ -42,9 +42,8 @@ clean up sandboxes without an editor.
 
 ### 1. Check requirements
 
-You need Linux or macOS on amd64 or arm64, Podman (rootless preferred), Bash
-4.4+, OpenSSH client tools and GNU coreutils or compatible utilities.
-Installation requires a SHA-256 utility. Git projects also need host Git 2.34 or newer by default. For
+You need Linux or macOS on amd64 or arm64, Podman (rootless preferred), OpenSSH client tools and GNU coreutils or compatible utilities.
+Installation requires Bash 3.2 or newer and a SHA-256 utility. Git projects also need host Git 2.34 or newer by default. For
 the optional editor workflow, install VS Code or VSCodium and its Remote SSH extension.
 Your project needs a compatible development image or Containerfile/Dockerfile.
 See [full requirements and setup](docs/development.md#requirements).
@@ -325,8 +324,7 @@ Run `jailbox --uninstall` to remove the installation. Existing sandboxes remain.
 For full removal, save your work before running `jailbox --clean` in each project
 prior to uninstalling. It deletes the home, runtime state and sandbox clone,
 including uncommitted work and unpublished commits.
-See [uninstall details](docs/development.md#uninstalling), including the fallback
-for macOS system Bash.
+See [uninstall details](docs/development.md#uninstalling) for review remotes that may need manual removal.
 
 ## License
 

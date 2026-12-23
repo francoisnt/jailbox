@@ -2,12 +2,11 @@
 # Local validation has no engine, transport, hash, editor, or state dependency.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-BASH_BIN=$(command -v bash)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 tmp=$(cd "$tmp" && pwd -P)
 mkdir -p "$tmp/project" "$tmp/bin"
-for tool in bash dirname basename realpath sort tr; do
+for tool in realpath sort; do
     ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
 done
 export XDG_STATE_HOME="$tmp/state"
@@ -25,7 +24,7 @@ fail() {
     done
     exit 1
 }
-cli() { PATH="$tmp/bin" "$BASH_BIN" "$ROOT/src/jailcore" "$@"; }
+cli() { PATH="$tmp/bin" "$ROOT/src/jailcore" "$@"; }
 check() {
     local expectation="$1" result=0 caller_line=${BASH_LINENO[0]}
     shift

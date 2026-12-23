@@ -18,13 +18,10 @@ lifecycle_require_fault_coverage() {
 }
 
 # Normalize only fresh allocation identities, retaining the operation and
-# its other operands. Staging names, the container ID used by forwarding
-# start, the home setup generation and the selected SSH port vary across replays.
+# its other operands. Staging names, the home setup generation and the selected SSH port vary across replays.
 lifecycle_event_identity() {
     sed -E 's/(\.ssh-generation\.|\.home-setup-complete\.|\.gitrelay-)[[:alnum:]]+/\1ALLOCATED/g
-        s/^(jailbox-core [^ ]+ start [^ ]+ )[0-9a-f]{64}( |$)/\1CONTAINER\2/
         /^podman run /s/( -p 127\.0\.0\.1:)[0-9]+(:2222 )/\1PORT\2/
-        s/^(jailbox-core [^ ]+ store-ssh-port .* )[0-9]+$/\1PORT/
         /^podman volume create /s/( --label jailbox\.home-generation=)[0-9a-f]{64}( |$)/\1GENERATION\2/'
 }
 

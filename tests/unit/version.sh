@@ -17,28 +17,30 @@ export PATH="$tmp/bin:$PATH"
 printf 'invalid configuration $(touch should-not-exist)\n' > "$tmp/project/jailbox.conf"
 cd "$tmp/project"
 export JAILBOX_CONFIG_UNDECLARED=invalid
-bash "$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"
+"$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"
 printf 'jailbox dev\n' > "$tmp/expected"
 cmp "$tmp/expected" "$tmp/out"
 [[ ! -s "$tmp/err" && ! -e should-not-exist ]]
-if bash "$tmp/source/src/jailcore" --version extra > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+if "$tmp/source/src/jailcore" --version extra > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 [[ ! -s "$tmp/out" ]]
 
 for value in '' 'garbage' '1.2.3' $'1.2.3\n\n' $'01.2.3\n' $'1.2.3\r\n' $'1.2.3\nother\n'; do
     printf '%s' "$value" > "$tmp/source/src/VERSION"
-    if bash "$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    if "$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
     [[ ! -s "$tmp/out" && -s "$tmp/err" ]]
 done
 printf '1.2.3\0\n' > "$tmp/source/src/VERSION"
-if bash "$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+if "$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 [[ ! -s "$tmp/out" && -s "$tmp/err" ]]
 printf '1.2.3\n' > "$tmp/source/src/VERSION"
-[[ $(bash "$tmp/source/src/jailcore" --version) == 'jailbox 1.2.3' ]]
+# Substituting a stamp cannot make a dev binary impersonate a release.
+if "$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+[[ ! -s "$tmp/out" && -s "$tmp/err" ]]
 if bash "$tmp/source/scripts/build-tarball.sh" v1.2.4 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 grep -q 'existing VERSION stamp' "$tmp/err"
 rm "$tmp/source/src/VERSION"
 ln -s /missing-stamp "$tmp/source/src/VERSION"
-if bash "$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+if "$tmp/source/src/jailcore" --version > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 [[ ! -s "$tmp/out" && -s "$tmp/err" ]]
 if bash "$tmp/source/scripts/build-tarball.sh" v1.2.4 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 rm "$tmp/source/src/VERSION"
@@ -89,11 +91,11 @@ mv "$tree/libexec/jailbox" "$tmp/frontend"
 cp "$tree/libexec/jailbox-core" "$tree/libexec/jailbox"
 reject_artifact
 mv "$tmp/frontend" "$tree/libexec/jailbox"
-for body in "printf 'jailbox 1.2.4\\n'" "printf 'jailbox 1.2.3\\n\\n'" "printf 'jailbox 1.2.3\\n'; echo warning >&2" 'exit 1'; do
-    printf '#!/bin/bash\n%s\n' "$body" > "$tree/jailcore"
-    reject_artifact
-done
-cp "$ROOT/src/jailcore" "$tree/jailcore"
+rm "$tree/jailcore"
+ln -s libexec/jailbox "$tree/jailcore"
+reject_artifact
+rm "$tree/jailcore"
+ln -s libexec/jailbox-core "$tree/jailcore"
 repack
 bash "$ROOT/scripts/validate-release.sh" v1.2.3 "$dist"
 # Checksum-valid but mismatched installer assets must not pass validation.

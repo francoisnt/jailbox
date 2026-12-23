@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 state=$CONVERGENCE_ENGINE
+# Change permission inputs after the first inspection, before container creation.
+if [[ $1 = network && $2 = create || $1 = image && $2 = exists ]]; then
+    if [[ -n ${CONVERGENCE_REPLACE_SETUP:-} ]]; then
+        printf '# replaced during launch\n' >> "$CONVERGENCE_REPLACE_SETUP"
+    fi
+fi
 log=$CONVERGENCE_LOG
 kind=${1:-}; action=${2:-}; name=${3:-}
 file="$state/$kind.$name"
@@ -170,6 +176,11 @@ case "$kind $action" in
             rm)
                 name=${!#}
                 printf 'rm %s\n' "$name" >> "$log"
+                if [[ -n ${CONVERGENCE_ROLLBACK_FIFO:-} && $action = -f ]]; then
+                    printf 'ready\n' > "$CONVERGENCE_ROLLBACK_FIFO.ready"
+                    IFS= read -r -t 15 token < "$CONVERGENCE_ROLLBACK_FIFO"
+                    [[ $token = release ]] || exit 125
+                fi
                 [[ ${CONVERGENCE_FAIL_REMOVE:-} != "$name" ]] || exit 125
                 rm -f "$state/container.$name" "$state/container.$name."*
                 ;;

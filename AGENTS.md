@@ -5,7 +5,7 @@
 These instructions apply to the entire repository. Read this file in full at
 the start of each session; instructions supplied by an agent harness may be truncated.
 
-jailbox is a Go frontend and Bash machine CLI that wrap an existing development image
+jailbox is a Go frontend and Go machine CLI that wrap an existing development image
 with OpenSSH and run it as a hardened Podman container. Security behavior and
 the claims in the README are part of the product contract. Prefer small,
 auditable changes and preserve secure defaults.
@@ -88,9 +88,9 @@ run to finish.
 ## Repository map
 
 - `src/jailbox`: checkout launcher for the prepared native frontend.
-- `src/jailcore`: standalone Bash machine CLI.
+- `src/jailcore`: link to the native machine CLI.
 - `src/install.sh`: installer shipped with the runtime bundle.
-- `src/host/`: Go frontend and machine modules loaded by `jailcore`.
+- `src/host/`: Go frontend and machine implementation.
 - `src/container/`: wrapper/proxy image files and container-side scripts.
 - `scripts/`: repository, release, and generated-file tooling.
 - `tests/`: unit, distribution, runtime, editor, and relay tests.
@@ -118,22 +118,19 @@ in `tests/lib/lifecycle-contracts.sh` before the matrix schedules them.
 Keep host orchestration in `src/host/`, container behavior in `src/container/`,
 maintenance tooling in `scripts/`, and test code in `tests/`.
 Frontend implementation lives in `src/host/frontend/`, machine implementation in
-`src/host/core/`. Core command handlers and operation orchestration live in
-`commands/`, resource detection and explicit operations in Go under `internal/resources/`,
-`internal/inventory/` and the shared `internal/podman/` adapter,
-version lookup and Bash adapters in `configuration/`, machine configuration,
-resource naming, path validation and digest calculation in
-`internal/configuration/`, and cross-resource validation in `internal/compatibility/` and
-`internal/readiness/`. Bash modules in `resources/` and `checks/` pass command
-state to Go and sequence checks during the migration. Core module loading
-belongs to `entry.sh`; resource modules do not call public command handlers.
+`src/host/core/`. Core handlers, launch attempts and rollback live in
+`internal/commands/`. Keep explicit operations in `internal/resources/` and
+`internal/inventory/`, engine access in `internal/podman/`, machine configuration,
+resource naming, path validation and digests in `internal/configuration/`,
+and cross-resource validation in `internal/compatibility/` and
+`internal/readiness/`. Resource packages do not call command handlers.
 Shared detectors preserve command-specific inspection scope: status is inventory,
 not attachment readiness, and recovery does not require valid launch policy.
 App-wide declarations live in `src/public-api.sh`, which
 contains data only: no function definitions, initialization calls, or runtime
-configuration mutation. Shared host validation and lookups live in
-`src/host/api-support.sh`; machine CLI parsing, help, and dispatch mappings live
-in `src/host/cli.sh`. Consumers explicitly initialize and validate the declarations.
+configuration mutation. Shell consumers use `src/host/api-support.sh`.
+Generate Go command declarations and help in `src/internal/configapi/`.
+Consumers explicitly initialize and validate the declarations.
 The native frontend checks the exact bundled core version before delegation. Frontend code invokes core only through public CLI child
 processes; it never sources core modules or accesses private core state.
 The frontend parses and composes configuration for core, including its required
@@ -198,8 +195,7 @@ remain relative to the executable. Keep both layouts covered by tests.
 
 - Avoid new Bash scripts. Aim to retire Bash tests and leave very little
   Bash in the repository. Keep shell where the shell itself must act or
-  bootstrap installation requires it. Keep existing host Bash changes thin
-  during the Go migration. Preserve `set -euo pipefail` in executable Bash.
+  bootstrap installation requires it. Preserve `set -euo pipefail` in executable Bash.
 - Write unit tests for Go code in Go alongside the package. Move unit
   coverage with each component, including its failure cases. Introduce
   in-process test doubles as their consumers move.
@@ -213,9 +209,8 @@ remain relative to the executable. Keep both layouts covered by tests.
 - When replacing Bash, identify the behavior callers rely on, including
   failure handling and cleanup. Use the simplest design in the target
   language that preserves those outcomes. Drop obsolete shell workarounds.
-- Host modules and the portable gate require Bash 4.4 or newer. The `src/jailcore`
-  entrypoint before its version guard must remain parseable by macOS Bash 3.2,
-  and `src/install.sh` must remain compatible with Bash 3.2.
+- Bash test suites require Bash 4.4 or newer. Keep `src/install.sh` compatible
+  with Bash 3.2. Installed Go programs must run without Bash.
 - In Bash 4.4-or-newer code, expand possibly empty arrays normally with
   `"${array[@]}"`. Keep the Bash 3.2-safe `${array[@]+"${array[@]}"}` form in
   `src/install.sh` and any code explicitly required to support Bash 3.2. For an
@@ -243,11 +238,8 @@ remain relative to the executable. Keep both layouts covered by tests.
   Include extracted programs in the applicable lint, syntax, packaging, and
   runtime checks, preserving stdin, exit status, cleanup, and cache behavior.
 - Declare mutable host state in the module that owns its lifecycle. Keep shared
-  project ID calculation in `src/internal/hostinputs/`, image state in
-  `src/host/core/resources/images.sh`, SSH state in `src/host/core/resources/ssh.sh`, editor state in
-  `src/host/frontend/cmd/jailbox/editor.go`, network state in `src/host/core/resources/network.sh`, and mount/runtime state
-  in `src/host/core/resources/container.sh`. Launch attempts and rollback inventory
-  belong to `src/host/core/commands/up.sh`.
+  project ID calculation in `src/internal/hostinputs/`, and editor state in
+  `src/host/frontend/cmd/jailbox/editor.go`.
 - Check critical prerequisites and mutations explicitly; `set -e` alone is not
   a failure contract. Before calling a function through `if`, `!`, `&&`, or
   `||`, check its callees too: that context can suppress errexit throughout the

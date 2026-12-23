@@ -150,3 +150,5 @@ func stateOperation(op, dir string) error {
 	}
 	return err
 }
+
+func SSHExists(dir string) (bool, error) { paths, err := generations(dir); return len(paths) > 0, err }

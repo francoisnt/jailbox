@@ -6,18 +6,8 @@ set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JAILBOX_DIR="$(cd "$TEST_DIR/../../.." && pwd)"
 
-# shellcheck disable=SC1091
-source "$JAILBOX_DIR/src/public-api.sh"
-# shellcheck source=src/host/api-support.sh
-source "$JAILBOX_DIR/src/host/api-support.sh"
-initialize_public_api_lookups
-# shellcheck source=src/host/core/configuration/version.sh
-source "$JAILBOX_DIR/src/host/core/configuration/version.sh"
-# shellcheck source=src/host/core/checks/host.sh
-source "$JAILBOX_DIR/src/host/core/checks/host.sh"
-SCRIPT_DIR="$JAILBOX_DIR/src"
-# shellcheck source=src/host/core/configuration/helpers.sh
-source "$SCRIPT_DIR/host/core/configuration/helpers.sh"
+# shellcheck source=tests/lib/core.sh
+source "$JAILBOX_DIR/tests/lib/core.sh" "$JAILBOX_DIR/src"
 # shellcheck disable=SC1091
 source "$JAILBOX_DIR/tests/lib/resource-ledger.sh"
 

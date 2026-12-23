@@ -166,11 +166,7 @@ func validSessionToken(token string) bool {
 	return err == nil && n >= 0 && strconv.Itoa(n) == index
 }
 
-func Run(ctx context.Context, release string, args []string, output, stderr io.Writer) error {
-	return run(ctx, release, args, output, stderr, (*exec.Cmd).Run)
-}
-
-func run(ctx context.Context, release string, args []string, output, stderr io.Writer, execute func(*exec.Cmd) error) error {
+func Run(ctx context.Context, release string, args []string, output, stderr io.Writer, execute func(*exec.Cmd) error) error {
 	if len(args) < 4 || !version.MatchString(release) {
 		return errors.New("invalid readiness invocation")
 	}

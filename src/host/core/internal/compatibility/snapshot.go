@@ -390,3 +390,56 @@ func checkDigest(s snapshot, want, dev, proxy, network string) error {
 	}
 	return nil
 }
+
+type Snapshot = snapshot
+type Refusal = refusal
+type SSHRefusal = sshRefusal
+
+func Observe(ctx context.Context, engine podman.Engine, dev, proxy, network string, volumes ...string) Snapshot {
+	return observe(ctx, engine, os.Stderr, []string{dev, proxy}, []string{network, network + "-internal", network + "-external"}, volumes)
+}
+func (s snapshot) CheckDigest(want, dev, proxy, network string) error {
+	return checkDigest(s, want, dev, proxy, network)
+}
+func (s snapshot) Network(dev, proxy, network, home string, egress bool) (string, error) {
+	subnet, err := networkPolicy(s, dev, proxy, network)
+	if err != nil {
+		return "", err
+	}
+	return subnet, dependencies(s, dev, proxy, network, home, egress)
+}
+func (s snapshot) Check(args ...string) error              { return containerPolicy(s, args) }
+func (s snapshot) SSH(out io.Writer, args ...string) error { return sshContainerResult(out, s, args) }
+func (s snapshot) Port(name string) (int, error) {
+	c, err := podman.Decode[podman.Container](s.Containers[name])
+	if err != nil || c == nil {
+		return 0, fmt.Errorf("could not inspect SSH port publication on '%s'", name)
+	}
+	return sshPublication(c)
+}
+func (s snapshot) State(name string) (string, error) {
+	c, err := podman.Decode[podman.Container](s.Containers[name])
+	if err != nil {
+		return "", fmt.Errorf("could not determine whether container '%s' exists with Podman", name)
+	}
+	if c == nil {
+		return "absent", nil
+	}
+	kind, value, _ := strings.Cut(lifecycleState(c.State), ":")
+	switch kind {
+	case "usable":
+		return value, nil
+	case "unsupported":
+		return "", refused("container '%s' has unsupported state '%s'", name, value)
+	}
+	return "", fmt.Errorf("could not inspect state of '%s'", name)
+}
+func (s snapshot) Gateway(name, external string) string {
+	c, err := podman.Decode[podman.Container](s.Containers[name])
+	if err == nil && c != nil && c.NetworkSettings != nil {
+		if e := c.NetworkSettings.Networks[external]; e != nil && gateway.MatchString(e.Gateway) {
+			return e.Gateway
+		}
+	}
+	return ""
+}

@@ -588,28 +588,6 @@ test_up_ignores_editor_environment_override() {
     esac
 }
 
-# A missing helper cannot yield a usable project identity.
-test_identity_requires_helper() {
-    local runtime="$FIXTURE/incomplete" output command
-    mkdir "$runtime"
-    cp "$JAILBOX_DIR/src/"{jailcore,public-api.sh} "$runtime/"
-    ln -s "$JAILBOX_DIR/src/host" "$runtime/host"
-    for command in stop reset --clean status connection-info ssh-config up; do
-        new_project
-        declare_resource container "$PREFIX"
-        mkdir -p "$STATE_DIR"
-        printf 'key\n' > "$STATE_DIR/key"
-        if output=$( (cd "$PROJECT" && PATH="$FIXTURE/bin:$PATH" XDG_STATE_HOME="$FIXTURE/xdg-state" \
-            "$runtime/jailcore" "$command") 2>&1) ||
-            [[ $output != *"helper is missing"* || -n $(actions) || ! -f "$STATE_DIR/key" ]] ||
-            ! resource_present container "$PREFIX"; then
-            fail "$command must refuse without the core helper (got: $output)"
-        else
-            pass "$command touches no resource without the core helper"
-        fi
-    done
-}
-
 # The CLI canonicalizes the project directory with `pwd -P`, so equivalent
 # spellings of one directory must derive one identity. Existing SHA-256-derived
 # names therefore need no migration.
@@ -644,14 +622,14 @@ test_identity_is_stable_across_path_spellings() {
 }
 
 test_launch_runs_without_replace() {
-    if grep -Fq -- '--replace' "$JAILBOX_DIR/src/host/core/resources/container.sh" ||
-        grep -Fq -- '--replace' "$JAILBOX_DIR/src/host/core/resources/network.sh"; then
+    if grep -Fq -- '--replace' "$JAILBOX_DIR/src/host/core/internal/resources/container.go" ||
+        grep -Fq -- '--replace' "$JAILBOX_DIR/src/host/core/internal/resources/network.go"; then
         fail "development and proxy runs do not use --replace"
     else
         pass "development and proxy runs do not use --replace"
     fi
-    if grep -Fq 'Replacing existing' "$JAILBOX_DIR/src/host/core/resources/container.sh" ||
-        grep -Fq 'Replacing existing' "$JAILBOX_DIR/src/host/core/resources/network.sh"; then
+    if grep -Fq 'Replacing existing' "$JAILBOX_DIR/src/host/core/internal/resources/container.go" ||
+        grep -Fq 'Replacing existing' "$JAILBOX_DIR/src/host/core/internal/resources/network.go"; then
         fail "dead replacement notices are removed"
     else
         pass "dead replacement notices are removed"
@@ -775,60 +753,6 @@ test_home_recovery() {
         pass "invalid home mode exits 1 before lifecycle mutation"
     else
         fail "invalid home mode refusal (got: $output)"
-    fi
-}
-
-# These fixtures intentionally isolate configuration and project state.
-# shellcheck disable=SC2030
-run_home_function() (
-    # Exercise creation/reuse at the owning layer, without a complete fake
-    # image build/SSH stack. The CLI refusal cases above test dispatch wiring.
-    # shellcheck source=tests/lib/core.sh
-    source "$JAILBOX_DIR/tests/lib/core.sh" "$JAILBOX_DIR/src"
-    PROJECT_DIR="$PROJECT"
-    initialize_project_names
-    EPHEMERAL_HOME="$1"
-    PATH="$FIXTURE/bin:$PATH"
-    shift
-    if [[ "$1" = require_compatible_home ]]; then refresh_compatibility_observation || exit 1; fi
-    "$@"
-)
-
-test_home_creation_and_generation() {
-    local mode output status
-
-    for mode in true false; do
-        new_project
-        run_home_function "$mode" create_home_volume plain >/dev/null
-        if [ "$(cat "$FAKE_PODMAN_STATE/volume.$PREFIX-home")" = "jailbox.ephemeral-home=$mode"$'\n''jailbox.home-generation=plain' ]; then
-            pass "new home labels effective $mode mode"
-        else
-            fail "new home labels effective $mode mode"
-        fi
-    done
-    new_project
-    # Isolate home eligibility here; public convergence additionally validates
-    # the surviving generation, networks, image and runtime structure.
-    declare_resource volume "$PREFIX-home" 'jailbox.ephemeral-home=true'
-    declare_resource container "$PREFIX"
-    if run_home_function true require_compatible_home; then
-        pass "ephemeral home is eligible only with its surviving generation"
-    else
-        fail "ephemeral home is eligible with surviving generation"
-    fi
-    status=0
-    output=$(run_home_function false require_compatible_home 2>&1) || status=$?
-    if [ "$status" -ne 0 ] && [[ "$output" == *"jailbox stop"* ]] && [ -z "$(actions)" ]; then
-        pass "ephemeral-to-persistent refuses before mutation with stop recovery"
-    else
-        fail "ephemeral-to-persistent recovery (got: $output)"
-    fi
-    status=0
-    output=$(FAKE_PODMAN_INSPECT_ERROR_KIND=volume run_home_function true require_compatible_home 2>&1) || status=$?
-    if [ "$status" -ne 0 ] && [ -z "$(actions)" ] && [[ "$output" == *"could not inspect"* ]]; then
-        pass "up inspection failure preserves the existing generation"
-    else
-        fail "up inspection failure (got: $output)"
     fi
 }
 
@@ -987,7 +911,6 @@ test_stop_requires_podman_only
 test_clean_removes_every_derived_target
 test_clean_removes_foreign_targets_of_any_type
 test_clean_leaves_undeclared_names_alone
-test_identity_requires_helper
 test_identity_is_stable_across_path_spellings
 test_launch_rejects_legacy_containers
 test_configuration_precedes_convergence
@@ -1000,7 +923,6 @@ test_up_ignores_editor_environment_override
 test_launch_runs_without_replace
 test_home_retention_and_inspection
 test_home_recovery
-test_home_creation_and_generation
 test_interrupted_stop_and_exact_images
 test_vanished_cleanup_targets
 

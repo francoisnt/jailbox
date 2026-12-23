@@ -66,7 +66,7 @@ for remove_receipt in false true; do
         END {
             for (name in phases) {
                 wanted = " setup damage observe"
-                if (name != "upstream") wanted = wanted " recover verify"
+                if (name != "upstream") wanted = wanted " stop relaunch verify"
                 if (phases[name] != wanted " end") exit 1
                 count++
             }

@@ -83,6 +83,7 @@ func (state StateLayout) recordReviewReceipt(project string, remote ReviewRemote
 		}
 		return errors.New("a different Git review registration is already recorded")
 	}
+
 	data, err := json.Marshal(receipt)
 	if err != nil {
 		return err

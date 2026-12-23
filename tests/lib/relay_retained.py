@@ -148,7 +148,10 @@ class RelayCase:
         return host_snapshot(self.fixture, self.project, ignore_review)
 
     def sandbox_state(self):
-        return self.sandbox("bash", "-euo", "pipefail", "-c", SNAPSHOT_SCRIPT).stdout
+        return self.fixture.case(
+            "sandbox checkout snapshot",
+            lambda: self.sandbox("bash", "-euo", "pipefail", "-c", SNAPSHOT_SCRIPT).stdout,
+        )
 
     def container_state(self):
         if not self.fixture.exists("container", self.container):

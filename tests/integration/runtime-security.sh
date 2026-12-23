@@ -144,7 +144,7 @@ assert_probe_hardening() {
     local interfaces capabilities
 
     interfaces=$(
-        "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-probe --entrypoint /bin/sh "$image" -c 'ls /sys/class/net' 2>/dev/null || true
+        "$CONVERGENCE_TEST_CORE" dev resource image-probe --entrypoint /bin/sh "$image" -c 'ls /sys/class/net' 2>/dev/null || true
     )
     if [ "$interfaces" = "lo" ]; then
         pass "dev-image probe has no network interfaces"
@@ -153,7 +153,7 @@ assert_probe_hardening() {
     fi
 
     capabilities=$(
-        "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-probe --entrypoint /bin/sh "$image" -c 'grep ^CapEff: /proc/self/status' 2>/dev/null || true
+        "$CONVERGENCE_TEST_CORE" dev resource image-probe --entrypoint /bin/sh "$image" -c 'grep ^CapEff: /proc/self/status' 2>/dev/null || true
     )
     case "$capabilities" in
         *0000000000000000)
@@ -175,24 +175,8 @@ assert_readonly_mount_validation() {
     # Host validation resolves its shipped payload relative to the CLI root.
     local SCRIPT_DIR="$JAILBOX_DIR/src"
 
-    # shellcheck source=src/host/core/configuration/helpers.sh
-    source "$JAILBOX_DIR/src/host/core/configuration/helpers.sh"
-    # shellcheck source=src/host/core/configuration/version.sh
-    source "$JAILBOX_DIR/src/host/core/configuration/version.sh"
-    # shellcheck source=src/host/core/resources/ssh.sh
-    source "$JAILBOX_DIR/src/host/core/resources/ssh.sh"
-    # shellcheck source=src/host/core/checks/attachment.sh
-    source "$JAILBOX_DIR/src/host/core/checks/attachment.sh"
-    # shellcheck source=src/host/core/resources/container.sh
-    source "$JAILBOX_DIR/src/host/core/resources/container.sh"
-    # shellcheck source=src/host/core/resources/proxy.sh
-    source "$JAILBOX_DIR/src/host/core/resources/proxy.sh"
-    # shellcheck source=src/host/core/resources/downloader.sh
-    source "$JAILBOX_DIR/src/host/core/resources/downloader.sh"
-    # shellcheck source=src/host/core/commands/connection-info.sh
-    source "$JAILBOX_DIR/src/host/core/commands/connection-info.sh"
-    # shellcheck source=src/host/core/checks/compatibility.sh
-    source "$JAILBOX_DIR/src/host/core/checks/compatibility.sh"
+    # shellcheck source=tests/lib/core.sh
+    source "$JAILBOX_DIR/tests/lib/core.sh" "$JAILBOX_DIR/src"
     # shellcheck disable=SC2329 # Resource validators invoke this refusal callback.
     refuse_sandbox() { echo "$*" >&2; exit 1; }
 
@@ -428,7 +412,7 @@ SSH
     READONLY_PATHS=(lane/protected/generated/restricted lane/protected lane/protected)
     WRITABLE_PATHS=(lane/protected/generated/restricted/output lane/protected/generated lane
         lane/protected/generated/Containerfile lane/protected/generated/restricted/output/hidden)
-    HIDDEN_PATHS=(lane/protected/generated/restricted/output/hidden lane/protected/generated/restricted/output/hidden)
+    set_config_array HIDDEN_PATHS lane/protected/generated/restricted/output/hidden lane/protected/generated/restricted/output/hidden
     build_project_mounts || return 1
     grace=(--time 0)
     podman run -d --name "$probe_container" --network none --read-only \
@@ -456,7 +440,7 @@ SSH
             WRITABLE_PATHS=()
             READONLY_PATHS=(lane/hidden/child)
             if [[ "$parent_policy" = writable ]]; then WRITABLE_PATHS=(lane); else READONLY_PATHS+=(lane); fi
-            HIDDEN_PATHS=("$hidden")
+            set_config_array HIDDEN_PATHS "$hidden"
             project_options=Z,rprivate
             [[ -z ${WRITABLE_PATHS[*]-} ]] || project_options=Z,ro,rprivate
             build_project_mounts || return 1

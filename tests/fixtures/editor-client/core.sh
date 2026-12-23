@@ -3,18 +3,17 @@ set -euo pipefail
 if [[ $1 == --version ]]; then echo "jailbox ${FAKE_VERSION:-dev}"; exit "${FAKE_VERSION_STATUS:-0}"; fi
 printf 'core:%s\n' "$1" >> "$FAKE_TRACE"
 if [[ ${FAKE_WAIT:-} == true ]]; then exec sleep 10; fi
-if [[ $1 == up && -n ${FAKE_INTERRUPT_MODULE:-} ]]; then
-    # shellcheck source=src/host/core/commands/up.sh
-    source "$FAKE_INTERRUPT_MODULE"
-    # shellcheck disable=SC2329 # Invoked by the launch EXIT trap.
-    rollback_launch() {
+if [[ $1 == up && ${FAKE_INTERRUPT:-} == true ]]; then
+    # shellcheck disable=SC2329 # Invoked by the signal trap.
+    interrupt() {
+        trap '' HUP INT TERM
+        echo 'home setup was interrupted' >&2
         echo cleaning
         sleep 0.5
         echo finished
+        exit 1
     }
-    arm_launch_rollback
-    # shellcheck disable=SC2034 # Read by the interruption trap.
-    LAUNCH_SETUP_ACTIVE=true
+    trap interrupt HUP INT TERM
     echo ready
     while :; do :; done
 fi

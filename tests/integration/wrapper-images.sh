@@ -64,7 +64,7 @@ stage_port() {
 # ── SSH helpers ───────────────────────────────────────────────────────────────
 
 setup_ssh_keys() {
-    "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource ssh-create "$1" jailbox-test "$2" jailbox ''
+    "$CONVERGENCE_TEST_CORE" dev resource ssh-create "$1" jailbox-test "$2" jailbox ''
 }
 
 ssh_run() {
@@ -263,7 +263,7 @@ run_case() {
     printf 'FROM scratch\n' > "$project_dir/Containerfile"
     printf 'FROM scratch\n' > "$project_dir/Dockerfile"
 
-    printf 'root\ttrue\n' | "$JAILBOX_DIR/src/libexec/jailbox-core" dev path-policy-file "$ssh_dir/rules" off "$(printf '%064d' 0)" '' \
+    printf 'root\ttrue\n' | "$CONVERGENCE_TEST_CORE" dev path-policy-file "$ssh_dir/rules" off "$(printf '%064d' 0)" '' \
         "$project_dir" "$project_dir" || return 1
 
     # Mirror production: immutable authentication and separate writable daemon state.
@@ -351,20 +351,21 @@ run_case() {
 }
 
 test_validate_dev_image() {
-    "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-validate "$1" ''
+    "$CONVERGENCE_TEST_CORE" dev resource image-validate "$1" ''
 }
 
 wrapper_install_cache_bust() {
-    "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-cache "$JAILBOX_DIR/src/container"
+    "$CONVERGENCE_TEST_CORE" dev resource image-cache "$JAILBOX_DIR/src/container"
 }
 
 test_build_wrapper() {
-    "$JAILBOX_DIR/src/libexec/jailbox-core" dev resource image-wrapper "$JAILBOX_DIR/src" "$1" "$2" "$(id -u)" "$3" "$4"
+    "$CONVERGENCE_TEST_CORE" dev resource image-wrapper "$JAILBOX_DIR/src" "$1" "$2" "$(id -u)" "$3" "$4"
 }
 
 # shellcheck source=tests/lib/stage-pool.sh
 source "$JAILBOX_DIR/tests/lib/stage-pool.sh"
-STAGE_WORKER_VARIABLES="PREPARE_ONLY"
+STAGE_WORKER_VARIABLES="PREPARE_ONLY CONVERGENCE_TEST_CORE"
+wrapper_fixture_dir=
 
 # ── main ──────────────────────────────────────────────────────────────────────
 
@@ -374,6 +375,7 @@ cleanup_wrapper_pool() {
     trap - EXIT
     trap '' INT TERM HUP
     stage_pool_cancel || { ((status != 0)) || status=1; }
+    if [[ -n "$wrapper_fixture_dir" ]]; then rm -rf -- "$wrapper_fixture_dir"; fi
     test_progress_complete
     exit "$status"
 }
@@ -434,6 +436,9 @@ main() {
     echo "Stages : ${stages[*]}"
     echo ""
 
+    wrapper_fixture_dir=$(mktemp -d)
+    export CONVERGENCE_TEST_CORE="$wrapper_fixture_dir/jailbox-core"
+    bash "$JAILBOX_DIR/scripts/build-programs.sh" --matrix-core "$CONVERGENCE_TEST_CORE"
     local pool_result=0
     run_stage_pool runtime "${JAILBOX_TEST_GATE:-runtime}/wrapper" "$log_dir" run_case "${BASH_SOURCE[0]}" "${stages[@]}" || pool_result=1
 

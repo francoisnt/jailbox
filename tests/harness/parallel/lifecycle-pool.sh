@@ -230,7 +230,7 @@ piece_trace() {
         "chmod 644 /tmp/jailbox-e2e-lifecycle.$1/state/jailbox/projects/$3/tinyproxy.conf" \
         "mktemp -d /tmp/jailbox-e2e-lifecycle.$1/state/.ssh-generation.$4" \
         "podman run -d --name jailbox-project-$3 -p 127.0.0.1:$5:2222 --label jailbox.config-digest=${3}${3}" \
-        "jailbox-core dev store-ssh-port /tmp/jailbox-e2e-lifecycle.$1/state/jailbox/projects/$3 $5"
+        "resource store-ssh-port"
 }
 piece_trace AAAA1111 21 0123456789ab Xy12 63213 > "$run/worker-1/trace.up.false.p1/events"
 piece_trace BBBB2222 99 ba9876543210 Qr34 61901 > "$run/worker-2/trace.up.false.p2/events"
@@ -323,7 +323,7 @@ cp "$ROOT/tests/fixtures/lifecycle-matrix/up.trace" "$TEST_ROOT/focused-up.trace
 {
     cat "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace"
     printf '%s\n' 'resource remove volume jailbox-project-abc-home' 'resource remove image jailbox-project-abc-image' \
-        'rm -rf -- /state/jailbox/projects/abc'
+        'resource state-removal'
 } > "$TEST_ROOT/focused-cleanup.trace"
 record_focused_traces
 lifecycle_check_focused_traces "$run"
@@ -396,7 +396,7 @@ printf '%s\n' 'resource proxy-container' \
     'ssh-keygen -t ed25519 -f /state/key' 'resource launch-write-probes' \
     'resource proxy-session-configuration' > "$TEST_ROOT/launch-trace"
 printf '%s\n' 'resource remove container jailbox-project-abc' 'resource remove volume jailbox-project-abc-home' \
-    'resource ssh-removal' 'rm -rf -- /state/jailbox/projects/abc' > "$TEST_ROOT/cleanup-trace"
+    'resource ssh-removal' 'resource state-removal' > "$TEST_ROOT/cleanup-trace"
 printf '%s\n' 'resource setup-record-removal' >> "$TEST_ROOT/cleanup-trace"
 for command in "${CLI_LIFECYCLE_COMMANDS[@]}"; do
     case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}" in
@@ -418,7 +418,7 @@ pass
 TEST_CASE='clean sweeps break only the removals stop does not share'
 cp "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace" "$TEST_ROOT/clean-trace"
 printf '%s\n' 'resource remove volume jailbox-project-abc-home' 'resource remove image jailbox-project-abc-image' \
-    'resource remove image jailbox-project-abc-proxy' 'rm -rf -- /state/jailbox/projects/abc' >> "$TEST_ROOT/clean-trace"
+    'resource remove image jailbox-project-abc-proxy' 'resource state-removal' >> "$TEST_ROOT/clean-trace"
 for point in 7 8 9 10; do
     for fault in before after barrier; do printf 'interrupt.--clean.false.%s.%s\n' "$point" "$fault"; done
 done > "$TEST_ROOT/expected-faults"

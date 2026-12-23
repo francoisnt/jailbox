@@ -59,7 +59,7 @@ func openHiddenCheckout(ctx context.Context, git, project string) (*hiddenChecko
 		return nil, nil
 	}
 	if git == "" {
-		git = hostGit()
+		git = HostGit()
 	}
 	if !filepath.IsAbs(git) {
 		return nil, errors.New("host Git must be available outside the checkout")

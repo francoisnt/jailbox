@@ -21,7 +21,7 @@ chmod 755 "$PROJECT_DIR" "$PROJECT_DIR/open" "$PROJECT_DIR/open/protected" "$PRO
 : > "$clone/clone-only-review"
 chmod 644 "$PROJECT_DIR/open/"*conf "$PROJECT_DIR/open/host-only-ro" "$clone/open/clone-only-ro" "$clone/open/protected/edit" "$clone/clone-only-review"
 set_config_array WRITABLE_PATHS open open/protected/lane open/protected/unknown
-READONLY_PATHS=(open/protected open/host-only-ro open/clone-only-ro open/neither)
+set_config_array READONLY_PATHS open/protected open/host-only-ro open/clone-only-ro open/neither
 set_config_array REVIEW_REQUIRED_PATHS open/protected/edit clone-only-review review-missing
 set_config_array PROTECTION_ANCHORS open/host-only.conf
 initialize_dev_image_state

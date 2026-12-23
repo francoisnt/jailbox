@@ -672,6 +672,7 @@ func TestHostReviewRefusesAfterRemoveReview(t *testing.T) {
 	p := prepareReviewForTest(t, r, "main")
 
 	ctx := t.Context()
+	emptyPodman(t)
 	if err := RemoveReview(ctx, r.state.root, r.git, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -693,6 +694,7 @@ func TestHostReviewAppliesAfterRegistrationRollback(t *testing.T) {
 	}
 
 	ctx := t.Context()
+	emptyPodman(t)
 	if err := RemoveReview(ctx, r.state.root, r.git, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}

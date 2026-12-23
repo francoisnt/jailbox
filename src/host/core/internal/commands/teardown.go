@@ -1,0 +1,112 @@
+package commands
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/francoisnt/jailbox/host/core/internal/fault"
+	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/inventory"
+	"github.com/francoisnt/jailbox/host/core/internal/resources"
+)
+
+const resetWarning = "Reset permanently deletes all home contents but preserves the sandbox Git clone."
+const cleanWarning = "Save your work first. 'jailbox --clean' permanently deletes this project's home and runtime state and the sandbox Git clone, including uncommitted work and unpublished commits. It also removes the three derived image names."
+
+func missing(path string) bool { _, err := os.Lstat(path); return errors.Is(err, os.ErrNotExist) }
+
+func (m *machine) teardown(action string) error {
+	if err := require("podman"); err != nil {
+		return err
+	}
+	clean := action == "--clean"
+	targets := m.targets()
+	if clean {
+		targets = append(targets, "image:"+m.dev+"-image", "image:"+m.proxy, "image:"+m.dev+"-dev")
+	}
+	present, err := inventory.Present(m.ctx, m.engine, targets)
+	if err != nil {
+		return err
+	}
+	keep := false
+	if !clean && slices.Contains(present, "volume:"+m.home) {
+		policy, err := m.inventory("retention", m.home)
+		if err != nil {
+			return err
+		}
+		keep = action == "stop" && policy != "true"
+		if keep {
+			if policy == "corrupt" {
+				fmt.Fprintf(os.Stderr, "Warning: home '%s' has corrupt retention metadata; preserving it.\n", m.home)
+			}
+			present = slices.DeleteFunc(present, func(target string) bool { return target == "volume:"+m.home })
+		}
+	}
+	if clean {
+		_, err = fmt.Fprintln(os.Stderr, "Warning:", cleanWarning)
+	} else if action == "reset" {
+		_, err = fmt.Fprintln(os.Stderr, "Warning:", resetWarning)
+	}
+	if err != nil {
+		return err
+	}
+	if err = m.retire(); err != nil {
+		return err
+	}
+	if clean {
+		fmt.Println("🧹 Cleaning up...")
+	} else if len(present) > 0 {
+		fmt.Println("🛑 Stopping jailbox...")
+	}
+	if len(present) > 0 {
+		if _, err = m.inventory("remove", present...); err != nil {
+			return err
+		}
+	}
+	// Plain container removal (or confirmed absence) precedes any host Git.
+	if clean {
+		if !missing(m.relay) {
+			if err = fault.Do("git-clean", func() error { return gitrelay.RemoveReview(m.ctx, m.relay, gitrelay.HostGit(), true, os.Stderr) }); err != nil {
+				return err
+			}
+		}
+		if err = fault.Do("state-removal", func() error {
+			if err := m.ctx.Err(); err != nil {
+				return err
+			}
+			return os.RemoveAll(m.dir)
+		}); err != nil {
+			return err
+		}
+		fmt.Println("✅ Done")
+		return nil
+	}
+	if !keep {
+		if err = m.do("home-remove", m.dir); err != nil {
+			return err
+		}
+	}
+	if len(present) == 0 {
+		exists, err := resources.SSHExists(m.dir)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			fmt.Printf("No jailbox resources to %s.\n", action)
+			return nil
+		}
+	}
+	if err = m.do("ssh-remove", m.dir); err != nil {
+		return err
+	}
+	if len(present) == 0 {
+		fmt.Println("🧹 Removed orphaned SSH credentials.")
+	} else if action == "reset" {
+		fmt.Println("✅ Reset complete")
+	} else {
+		fmt.Println("✅ Stopped")
+	}
+	return nil
+}

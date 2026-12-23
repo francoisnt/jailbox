@@ -10,7 +10,7 @@ import (
 
 func TestFailedTransportWithCompleteRecord(t *testing.T) {
 	var reply strings.Builder
-	err := run(t.Context(), "dev", []string{"config", "host", "downloader", "1", "check-disable"}, &reply, io.Discard, func(cmd *exec.Cmd) error {
+	err := Run(t.Context(), "dev", []string{"config", "host", "downloader", "1", "check-disable"}, &reply, io.Discard, func(cmd *exec.Cmd) error {
 		if cmd.Args[0] != "ssh" || cmd.Args[2] != "config" {
 			t.Fatal(cmd.Args)
 		}

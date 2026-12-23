@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
@@ -69,13 +70,22 @@ func (o operations) change(ctx context.Context, op string, a []string) error {
 	return invalid
 }
 
-// Run adapts the private process interface used during lifecycle migration.
-func Run(ctx context.Context, release string, args []string) error {
-	if len(args) == 0 {
-		return invalid
+type Operations = operations
+
+func New(engine podman.Mutable, execute func(*exec.Cmd) error, out io.Writer) Operations {
+	return operations{engine, execute, out, os.Stderr, pause}
+}
+
+func (o operations) Query(ctx context.Context, release, op string, a ...string) (string, error) {
+	var out strings.Builder
+	o.out = &out
+	err := o.Do(ctx, release, op, a...)
+	return strings.TrimSuffix(out.String(), "\n"), err
+}
+func (o operations) Do(ctx context.Context, release, op string, a ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	o := operations{podman.CLI{}, (*exec.Cmd).Run, os.Stdout, os.Stderr, pause}
-	op, a := args[0], args[1:]
 	switch op {
 	case "forwarding-state":
 		if len(a) == 3 {
@@ -149,7 +159,7 @@ func Run(ctx context.Context, release string, args []string) error {
 			return o.downloader(ctx, a[0], a[1], a[2])
 		}
 	case "session":
-		return session(ctx, release, a)
+		return o.session(ctx, release, a)
 	case "mounts":
 		if len(a) >= 2 {
 			return writeMounts(o.out, a)

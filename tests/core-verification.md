@@ -4,10 +4,12 @@ Core commands compose resource observations and explicit operations. Resource
 modules own detailed checks; compatibility and attachment modules coordinate
 them. Inventory, launch compatibility, and attachment readiness are distinct:
 `status` does not need healthy credentials, and recovery does not need valid
-launch configuration. Tests call production resource helpers with independently
+launch configuration. The tagged test build exposes individual resource operations to the remaining shell fixtures. Tests call production resource helpers with independently
 specified fixture expectations. No public state protocol is added.
 
-Machine tests call `src/jailcore` directly. The frontend suites separately cover file composition, consent, the workspace check on creation and resume, and terminal attachment after editor failure. See [frontend verification](frontend-verification.md). The lifecycle matrix continues to exercise the declared core operations.
+Machine tests call `src/jailcore` directly. The frontend suites separately cover file composition, consent, the workspace check on creation, reuse and resume, and terminal attachment after editor failure. See [frontend verification](frontend-verification.md). The lifecycle matrix continues to exercise the declared core operations.
+
+[Lifecycle tests](../src/host/core/internal/commands/lifecycle_test.go) check that a failed survivor inspection keeps credentials and dependencies (TestRollbackUnknownSurvivor). TestEgressFailureOrder covers external network creation, proxy policy writes, partial proxy launch and failed restart. TestFailedDrain blocks forwarding publication and preserves the clone on rollback. TestRelayProofInSession checks the challenge in the SSH request and refuses a wrong response.
 
 ## Resource checks
 
@@ -17,7 +19,7 @@ credentials and proxy files. They inject command errors, including failed
 commands returning usable output. [Signal tests](unit/resource-signals.py)
 run the core with a stand-in Podman in a private process group. They check
 that Podman can finish after an interrupt, rollback ignores repeated signals
-and warnings reach the caller directly. Runtime inspects real detached launches.
+and warnings reach the caller directly. `home-setup.sh` also sends HUP, INT and TERM during rollback after a provider failure and checks the original exit status and cleanup. Runtime inspects real detached launches.
 The matrix records each persistent operation by name in a separate tagged
 build. The shared state directory is created once. Its failure stops all
 dependent file creation. Publication and cleanup still have separate faults.
@@ -56,15 +58,15 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Machine defaults, environment grammar, compatibility digest and path validation | [Go configuration tests](../src/host/core/internal/configuration/), `validate-command.sh` and `schema-consumer.sh` |
 | Project identity and SSH state layout | Go project naming tests, `project-state.sh`, `lifecycle.sh` and `machine-inventory.sh` compare against independent fixture names and check failed helper output before Podman |
 | Setup, retention defaults and reporting through both launch interfaces | `home-setup.sh`, connection records and launch summaries, headless and editor workflows |
-| Resource absence, fresh inventory, failed producers with plausible output, exact status framing | [Go inventory tests](../src/host/core/internal/inventory/) cover every presence combination and failure before removal. `resource-inventory.sh`, `resource-detection.sh`, `machine-inventory.sh`, all matrix status observations |
-| Running versus stopped versus unsupported container state; structure, hardening, mounts, and failed inspections | `resource-detection.sh`, `convergence.sh`, `validation-batches.sh`, runtime security, constructed matrix and health variants |
-| Ordinary/internal/external network suitability, attachment identity, recreated networks, unrelated members, subnet collision | `network.sh`, `network-attachments.sh`, `convergence.sh`, corresponding matrix rows and runtime egress |
-| Persistent/ephemeral/legacy/empty/corrupt/newline home metadata, ownership, data retention and recovery precedence | `resource-detection.sh`, `lifecycle.sh`, all home and combined-defect matrix rows; marker assertions before/after interrupted recovery |
+| Resource absence, fresh inventory, failed producers with plausible output, exact status framing | [Go inventory tests](../src/host/core/internal/inventory/) cover every presence combination and failure before removal. `machine-inventory.sh`, all matrix status observations |
+| Running versus stopped versus unsupported container state; structure, hardening, mounts, and failed inspections | [Go lifecycle tests](../src/host/core/internal/commands/), `convergence.sh`, `validation-batches.sh`, runtime security, constructed matrix and health variants |
+| Ordinary/internal/external network suitability, attachment identity, recreated networks, unrelated members, subnet collision | Go network tests, `network-attachments.sh`, `convergence.sh`, corresponding matrix rows and runtime egress |
+| Persistent/ephemeral/legacy/empty/corrupt/newline home metadata, ownership, data retention and recovery precedence | [Go lifecycle tests](../src/host/core/internal/commands/), `lifecycle.sh`, all home and combined-defect matrix rows; marker assertions before/after interrupted recovery |
 | SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `ssh-generation.sh`, `project-state.sh`, Go credential tests and the live host-key mismatch check, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
 | A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime-restart.sh` with simulated Podman, real mount checks in runtime |
 | Developer-owned Git settings | `lifecycle-git.sh` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects the old mount. |
 | Runtime files, safe publication, cleanup ownership and failure propagation | `runtime-mounts.sh`, `test-cleanup.sh`, existing fault-role requirements and interrupted cleanup assertions |
-| Effective filter equivalence, configuration file safety and live SSH proxy delivery | `network.sh`, `ssh-generation.sh`, `ssh-session.sh`, runtime egress, editor task inheritance |
+| Effective filter equivalence, configuration file safety and live SSH proxy delivery | Go network tests, `ssh-generation.sh`, `ssh-session.sh`, runtime egress, editor task inheritance |
 | Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `readonly-paths.sh`, `convergence.sh`, runtime mounts and lifecycle cleanup |
 | Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.sh`, `attachment.sh` |
 | Exec and shell delegate to the same attachment boundary and refuse before execution | `exec.sh`, `shell.sh`; all constructed-state and targeted-failure matrix exec/shell observations |
@@ -72,7 +74,7 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Healthy creation/reuse/resume; persistent and ephemeral stop/relaunch, reset/relaunch and clean/relaunch | Existing constructed-state matrix command cases and every interrupted recovery sequence |
 | Interrupted launch/stop/reset/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, persistent home reset with setup, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle-contracts.sh`, fixture snapshots/marker assertions and real recovery remain unchanged |
 | Observer effectiveness and missing coverage | `lifecycle-observer.sh`, `lifecycle-recovery.sh`, `connection-observer.sh`, `exec-observer.sh`, `shell-observer.sh`, `lifecycle-matrix.sh`, `lifecycle-pool.sh`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
-| Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Portable declaration/dispatch/boundary/distribution suites, `core-layout.sh`, `bundle-install.sh` |
+| Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Portable declaration/dispatch/boundary/distribution suites, `bundle-install.sh` |
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
 | The Git relay reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.lifecycle` |
 
@@ -89,6 +91,23 @@ The portable `attachment-health-fixtures` suite checks the changes and phase
 records. The matrix writes `running.up/health-times` for all 13 cases.
 See the [measurements](../plans/research/podman-comparison.md) for the phase
 boundaries and why inspection alone cannot replace these live checks.
+
+## CI timing records
+
+CI keeps the following logs for seven days. Compare the same cases and
+worker settings across runs. Nested timings overlap their enclosing cases.
+
+- Each matrix worker writes `observation-times` with the case, phase, workload,
+  start and end of successful observations, including any required snapshots.
+  Fixture creation and repair are outside that interval. The home setup trace
+  records the setup SSH command and its exit status in `events.live.setup-times`.
+- Portable's `suites/unit/home-setup.sh.log` records the launch that fails in
+  the provider, the pause and release during rollback, and a separate retry
+  with a retained completion marker. These are simulated launches. Exclude
+  the deliberate pause when comparing elapsed times.
+- Both relay shards write `system/commands.log`. Across the pair, match the
+  seven `relay isolation` cases, individual setup commands and the
+  `sandbox checkout snapshot` cases on each side of a refusal.
 
 ## Observation workloads
 

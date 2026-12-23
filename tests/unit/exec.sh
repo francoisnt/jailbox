@@ -12,24 +12,6 @@ mkdir -m 700 "$TMPDIR"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 export JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com
 expect_success </dev/null
-# Payload/status permutations belong to the real exec handler and decoder.
-# Full CLI cases below separately cover attachment, stdin isolation, signals,
-# and concurrent callers. Stub only the already-tested attachment preparation.
-# shellcheck source=src/host/core/commands/exec.sh
-source "$ROOT/src/host/core/commands/exec.sh"
-# shellcheck source=src/host/core/resources/ssh.sh
-source "$ROOT/src/host/core/resources/ssh.sh"
-# shellcheck source=src/host/core/configuration/helpers.sh
-source "$ROOT/src/host/core/configuration/helpers.sh"
-# shellcheck source=src/host/core/configuration/version.sh
-source "$ROOT/src/host/core/configuration/version.sh"
-REMOTE_PATH=/home/jailbox/project
-SCRIPT_DIR="$ROOT/src"
-transport_exec() (
-    load_environment_config() { return 0; }
-    validate_attachment() { SSH_CONFIG=$GENERATION/ssh_config; CONTAINER_NAME=$PREFIX; }
-    run_exec "$@"
-)
 # shellcheck disable=SC2016 # Shell syntax is deliberately literal argv data.
 args=('' ' ' '"quotes"' "'" '*' $'a\nb\n' $'\377\376' --config --help -- '$(touch forbidden)' '; exit 99')
 printf '%s\0' "${args[@]}" > "$FIXTURE/expected"
@@ -43,12 +25,12 @@ expected_umask=$(umask)
 for status in 0 1 42 126 127 130 255; do
     result=0
     # shellcheck disable=SC2016 # Expanded by the command being executed.
-    transport_exec bash -c 'exit "$1"' bash "$status" > "$FIXTURE/output" 2> "$FIXTURE/error" || result=$?
+    launch exec bash -c 'exit "$1"' bash "$status" > "$FIXTURE/output" 2> "$FIXTURE/error" || result=$?
     [[ "$result" = "$status" ]] || fail "status $status became $result"
 done
 result=0
 # shellcheck disable=SC2016 # The remote shell signals itself.
-transport_exec bash -c 'kill -s PIPE "$$"; exit 42' > "$FIXTURE/output" 2> "$FIXTURE/error" || result=$?
+launch exec bash -c 'kill -s PIPE "$$"; exit 42' > "$FIXTURE/output" 2> "$FIXTURE/error" || result=$?
 [[ "$result" = 141 ]] || fail 'exec lost the command default SIGPIPE disposition'
 result=0
 launch exec bash -c 'exit 42' > "$FIXTURE/output" 2> "$FIXTURE/error" || result=$?
@@ -124,23 +106,6 @@ if CONVERGENCE_EXEC_PROJECT="$FIXTURE/missing-directory" bash "$CONVERGENCE_EXEC
 fi
 [[ ! -s "$FIXTURE/output" ]] || fail 'command ran after cd failure'
 
-# Even a complete-looking encoded frame cannot mask producer failure.
-make_convergence_runtime "$FIXTURE/encoder-tools" "$ROOT/tests/fixtures/exec/encoder.sh"
-for interrupt in false true; do
-    if SCRIPT_DIR="$FIXTURE/encoder-tools" EXEC_INTERRUPT_ENCODE="$interrupt" transport_exec printf should-not-run > "$FIXTURE/output" 2> "$FIXTURE/error"; then
-        fail 'failed/interrupted encoder accepted'
-    fi
-    [[ ! -s "$FIXTURE/output" ]] || fail 'command ran after encoding failure'
-done
-printf 'PASS: shared codec preserves lookup and stops on producer or directory failure\n'
-
-# Missing or stale programs fail before SSH.
-if SCRIPT_DIR="$FIXTURE/project" transport_exec true > "$FIXTURE/out" 2> "$FIXTURE/err"; then fail 'missing encoder accepted'; fi
-grep -Fq 'jailbox helper is missing' "$FIXTURE/err"
-ln -s "$ROOT/src/libexec" "$FIXTURE/project/libexec"
-printf '9.9.9\n' > "$FIXTURE/project/VERSION"
-if SCRIPT_DIR="$FIXTURE/project" transport_exec true > "$FIXTURE/out" 2> "$FIXTURE/err"; then fail 'stale encoder accepted'; fi
-grep -Fq 'jailbox helper version mismatch' "$FIXTURE/err"
 if "$CONVERGENCE_CONTAINER_PROGRAM" 9.9.9 exec "$FIXTURE/project" cHdkAA== > "$FIXTURE/out" 2> "$FIXTURE/err"; then fail 'stale decoder accepted'; fi
 [[ ! -s "$FIXTURE/out" ]]
 grep -Fq 'jailbox helper version mismatch' "$FIXTURE/err"

@@ -1,14 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-BASH_BIN=$(command -v bash)
 tmp=$(mktemp -d)
 # macOS /var and a caller-provided TMPDIR may traverse symlinks. Match the
 # physical project identity used by the public CLI.
 tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/project" "$tmp/bin"
-for tool in bash dirname basename tr cut sed; do ln -s "$(command -v "$tool")" "$tmp/bin/$tool"; done
 export XDG_STATE_HOME="$tmp/state with spaces"
 export JAILBOX_CONFIG_UNKNOWN=invalid
 cd "$tmp/project"
@@ -17,7 +15,7 @@ hash=${prefix##*-}
 config="$XDG_STATE_HOME/jailbox/projects/$hash/ssh-generation/ssh_config"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 observe() {
-    PATH="$tmp/bin" "$BASH_BIN" "$ROOT/src/jailcore" ssh-config > "$tmp/out" || fail 'instructions require engine, SSH, or policy'
+    PATH="$tmp/bin" "$ROOT/src/jailcore" ssh-config > "$tmp/out" || fail 'instructions require engine, SSH, or policy'
     grep -Fq "Include \"$config\"" "$tmp/out" || fail 'Include is not quoted'
     grep -q 'does not establish safe attachment' "$tmp/out" || fail 'instructions claim health'
     if grep -q 'HostName\|remote.SSH.configFile' "$tmp/out"; then fail 'instructions render guessed policy/editor settings'; fi
@@ -40,9 +38,9 @@ rm "$config"
 mkfifo "$config"
 observe
 for suffix in '$' '%' '*' '?' '[' $'\t' $'\n'; do
-    XDG_STATE_HOME="$tmp/$suffix" PATH="$tmp/bin" "$BASH_BIN" "$ROOT/src/jailcore" ssh-config > "$tmp/out"
+    XDG_STATE_HOME="$tmp/$suffix" PATH="$tmp/bin" "$ROOT/src/jailcore" ssh-config > "$tmp/out"
     grep -q 'cannot be represented safely' "$tmp/out" || fail 'unsafe Include emitted'
     if grep -q '^  Include ' "$tmp/out"; then fail 'unsafe path has Include'; fi
 done
-if PATH="$tmp/bin" "$BASH_BIN" "$ROOT/src/jailcore" ssh-config extra >/dev/null 2>&1; then fail 'trailing argument accepted'; fi
+if PATH="$tmp/bin" "$ROOT/src/jailcore" ssh-config extra >/dev/null 2>&1; then fail 'trailing argument accepted'; fi
 printf 'PASS: human SSH instructions are safely quoted and never execute configuration\n'

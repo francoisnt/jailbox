@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Run dispatches private resource operations from the Bash core.
+// Run dispatches forwarding operations in their own process.
 func Run(operation string, args []string) error {
 	counts := map[string]int{
 		"describe": 3, "publish": 3, "storage": 1, "retire": 1, "check": 2,

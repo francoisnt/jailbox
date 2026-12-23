@@ -134,7 +134,14 @@ run_portable_suites() {
     workers=$(worker_tool_budget portable) || return 1
     test_suite_directory "$JAILBOX_DIR" "${GATE:-portable}" suites || return 1
     run=$TEST_SUITE_LOG_DIR
-    portable_suite_pool "$run" "$workers" "$@" || result=$?
+    (
+        local fixture_dir
+        fixture_dir=$(mktemp -d) || exit 1
+        trap 'rm -rf -- "$fixture_dir"' EXIT
+        export CONVERGENCE_TEST_CORE="$fixture_dir/jailbox-core"
+        bash "$JAILBOX_DIR/scripts/build-programs.sh" --matrix-core "$CONVERGENCE_TEST_CORE" || exit 1
+        portable_suite_pool "$run" "$workers" "$@"
+    ) || result=$?
     if [[ -f "$run/summary" ]]; then
         IFS='|' read -r passed failed < "$run/summary" || return 1
     fi

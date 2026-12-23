@@ -15,6 +15,7 @@ for violation in 'exec.Command("podman", "ps")' 'os.ReadFile("host/core/entry.sh
     grep -q 'private core' "$tmp/error"
 done
 rm "$tmp/host/frontend/violation.go"
+printf '%s\n' 'configure_network() { :; }' 'SSH_CONFIG=""' 'declare -A NETWORK_STATE' > "$tmp/host/core/fixture.sh"
 # shellcheck disable=SC2016 # Literal shell references are boundary fixtures.
 for violation in 'configure_network' 'configure_network() { :; }' 'DEV_IMAGE=bad' 'declare -g DEV_IMAGE=unexpected' 'declare -g "DEV_IMAGE=unexpected"' 'printf -v SSH_CONFIG %s /tmp/private' 'printf -v "SSH_CONFIG" %s /tmp/private' 'bad() { NETWORK_STATE[proxy_url]=unexpected; }' 'printf "%s" "$SSH_CONFIG"' 'cat "$HOME/.local/state/jailbox/projects/id/ssh-generation/ssh_config"' 'podman ps' '"podman" ps' 'if podman ps; then :; fi' 'env podman ps' 'source host/core/configuration/load.sh'; do
     printf '%s\n' "$violation" > "$tmp/host/frontend/violation.sh"

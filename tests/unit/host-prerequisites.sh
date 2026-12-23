@@ -103,20 +103,4 @@ for command in validate connection-info exec; do
     grep -Fq 'sort supporting -z' "$tmp/err"
     grep -Fq 'brew install coreutils' "$tmp/err"
 done
-(
-    # shellcheck source=src/host/core/checks/host.sh
-    source "$ROOT/src/host/core/checks/host.sh"
-    # shellcheck source=src/host/core/checks/attachment.sh
-    source "$ROOT/src/host/core/checks/attachment.sh"
-    # shell uses this same boundary with errexit suppressed by its caller.
-    if PATH="$tmp/tools:$PATH" validate_attachment; then fail 'attachment accepted incompatible sort'; fi
-) > "$tmp/out" 2>&1
-grep -Fq 'sort supporting -z' "$tmp/out"
-(
-    # A prerequisite may report failure by returning, rather than exiting.
-    # shellcheck source=src/host/core/checks/host.sh
-    source "$ROOT/src/host/core/checks/host.sh"
-    require_command() { [[ $1 != podman ]]; }
-    if host_preflight; then fail 'conditional preflight discarded prerequisite failure'; fi
-)
 printf 'PASS: host utility capabilities, setup guidance, and installation preservation\n'

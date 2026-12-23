@@ -29,26 +29,20 @@ PREFIX=$(python3 -I -B "$ROOT/tests/lib/project_identity.py" "$FIXTURE/project")
 HASH=${PREFIX##*-}
 GENERATION="$XDG_STATE_HOME/jailbox/projects/$HASH/ssh-generation"
 
-make_convergence_runtime() (
-    local runtime=$1 core_stub=$2 entry
-    shopt -s dotglob nullglob
-    mkdir -p "$runtime/libexec" || return 1
-    cp -p "$ROOT/src/jailcore" "$runtime/jailcore" || return 1
-    cp -p "$ROOT/src/libexec/jailbox" "$runtime/libexec/jailbox" || return 1
-    for entry in host container public-api.sh; do
-        ln -s "$ROOT/src/$entry" "$runtime/$entry" || return 1
-    done
-    for entry in "$ROOT/src/libexec/"*; do
-        [[ "${entry##*/}" != jailbox-core && "${entry##*/}" != jailbox ]] || continue
-        ln -s "$entry" "$runtime/libexec/" || return 1
-    done
-    install -m 755 "$core_stub" "$runtime/libexec/jailbox-core"
-)
-
-# Stub port probes while keeping real engine observations and record writes.
+# Use the same hook-enabled build as the interruption matrix, with a
+# disposable runtime so the ordinary checkout and installed binaries stay clean.
 CONVERGENCE_RUNTIME="$FIXTURE/convergence-runtime"
-export CONVERGENCE_REAL_CORE="$ROOT/src/libexec/jailbox-core"
-make_convergence_runtime "$CONVERGENCE_RUNTIME" "$ROOT/tests/fixtures/convergence/core.sh"
+mkdir -p "$CONVERGENCE_RUNTIME/libexec"
+ln -s libexec/jailbox-core "$CONVERGENCE_RUNTIME/jailcore"
+cp -p "$ROOT/src/libexec/jailbox" "$CONVERGENCE_RUNTIME/libexec/"
+for entry in container host public-api.sh libexec/linux-amd64 libexec/linux-arm64; do
+    ln -s "$ROOT/src/$entry" "$CONVERGENCE_RUNTIME/$entry"
+done
+if [[ -n ${CONVERGENCE_TEST_CORE:-} ]]; then
+    cp -p "$CONVERGENCE_TEST_CORE" "$CONVERGENCE_RUNTIME/libexec/jailbox-core"
+else
+    bash "$ROOT/scripts/build-programs.sh" --matrix-core "$CONVERGENCE_RUNTIME/libexec/jailbox-core"
+fi
 
 frontend() { (cd "$FIXTURE/project" && "$CONVERGENCE_RUNTIME/libexec/jailbox" "$@"); }
 launch() { (cd "$FIXTURE/project" && "${CONVERGENCE_CLI:-$CONVERGENCE_RUNTIME/jailcore}" "$@"); }
@@ -81,7 +75,6 @@ write_convergence_exec_helper() {
     export CONVERGENCE_EXEC_PROJECT="${1:-$CONVERGENCE_ENGINE}"
     export CONVERGENCE_CONTAINER_PROGRAM="$ROOT/src/libexec/native/jailbox-container"
     export CONVERGENCE_GENERATION="$GENERATION"
-    export CONVERGENCE_CORE_PROGRAM="$ROOT/src/libexec/jailbox-core"
     cat > "$CONVERGENCE_EXEC_HELPER" <<'HELPER'
 #!/bin/bash
 if [[ "$#" != 1 ]]; then
@@ -89,7 +82,7 @@ if [[ "$#" != 1 ]]; then
 fi
 frame=$1
 if [[ "$frame" = "$(printf '/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')" ]]; then
-    frame=$("$CONVERGENCE_CORE_PROGRAM" dev encode fixture "$CONVERGENCE_GENERATION/server/home-setup")
+    frame=$(printf '%s\0' "$CONVERGENCE_GENERATION/server/home-setup" | base64 | tr -d '\n')
 fi
 exec "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$frame"
 HELPER

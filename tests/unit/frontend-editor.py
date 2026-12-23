@@ -20,7 +20,7 @@ def terminal_interrupt(cli, project, env, trace):
     terminal = runpy.run_path(str(ROOT / "tests/lib/shell-terminal.py"))["Terminal"]
     trace.write_text("")
     output = trace.with_name("interrupt")
-    env = env | {"FAKE_INTERRUPT_MODULE": str(ROOT / "src/host/core/commands/up.sh")}
+    env = env | {"FAKE_INTERRUPT": "true"}
     with terminal([cli, "--no-editor"], project, output, env=env) as tty:
         tty.until(b"ready")
         # Delay the frontend's copy of Ctrl-C until core is cleaning up.

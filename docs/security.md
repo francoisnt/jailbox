@@ -268,6 +268,7 @@ copy.
   review remote, an explicit check or a direct push. Each other commit still
   needs its own trust or approval under those rules. A changed path policy
   invalidates the match. The approval itself leaves host Git state in place.
+- A direct mount can leave changed Git settings and hooks behind even after stop. Cleanup first removes the development container or verifies absence. Uninstall leaves it running. Before removing a review remote, both commands check Podman mounts for write access to the checkout and shared Git directory. They skip removal on uncertain inspection, disable hook files and the filesystem monitor for removal, and skip repositories with hooks defined in Git configuration or repository-level includes that can load settings from outside the checked paths. Inspect the checkout before [manual removal](development.md#uninstalling).
 - The review remote checks branches on every fetch, including the last
   branch snapshot when the sandbox is stopped. It withholds an entire
   failing branch. This keeps ordinary fetches and merges from delivering

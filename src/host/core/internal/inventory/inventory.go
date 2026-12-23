@@ -173,10 +173,9 @@ func (i inventory) run(args []string) (string, error) {
 	return "", errors.New("invalid inventory operation")
 }
 
-func Run(ctx context.Context, args []string) error {
-	result, err := (inventory{ctx, podman.CLI{}, os.Stdout}).run(args)
-	if err == nil && result != "" {
-		_, err = fmt.Fprintln(os.Stdout, result)
-	}
-	return err
+func Present(ctx context.Context, engine podman.Mutable, targets []string) ([]string, error) {
+	return (inventory{ctx, engine, os.Stdout}).present(targets, true)
+}
+func Query(ctx context.Context, engine podman.Mutable, op string, args ...string) (string, error) {
+	return (inventory{ctx, engine, os.Stdout}).run(append([]string{op}, args...))
 }

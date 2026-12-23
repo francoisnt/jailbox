@@ -72,3 +72,6 @@ func boundary(project, home, state string) error {
 	}
 	return nil
 }
+
+func ResourcePrefix(project, id string) string   { return resourcePrefix(project, id) }
+func Boundary(project, home, state string) error { return boundary(project, home, state) }

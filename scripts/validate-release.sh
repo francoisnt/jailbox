@@ -58,14 +58,8 @@ for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
     cmp -s "$dist_dir/install.sh" "$tree/install.sh" || die 'release installers differ'
     [[ -f "$tree/VERSION" && ! -L "$tree/VERSION" ]] || die 'release stamp is missing or invalid'
     cmp -s "$tree/VERSION" <(printf '%s\n' "${version#v}") || die 'release stamp differs from selected version'
-    [[ -x "$tree/jailcore" && ! -L "$tree/jailcore" && -L "$tree/jailbox" && $(readlink "$tree/jailbox") = libexec/jailbox ]] ||
+    [[ -x "$tree/jailcore" && -L "$tree/jailcore" && $(readlink "$tree/jailcore") = libexec/jailbox-core && -L "$tree/jailbox" && $(readlink "$tree/jailbox") = libexec/jailbox ]] ||
         die 'missing or invalid public command'
-    if ! bash "$tree/jailcore" --version > "$tmp/output" 2> "$tmp/error"; then
-        die 'packaged --version failed'
-    fi
-    if [[ -s "$tmp/error" ]] || ! cmp -s "$tmp/output" <(printf 'jailbox %s\n' "${version#v}"); then
-        die 'packaged --version differs from selected version'
-    fi
     verify_program "$tree/libexec/jailbox-core" "$platform" host/core/cmd/jailbox-core
     verify_program "$tree/libexec/jailbox" "$platform" host/frontend/cmd/jailbox
     for arch in amd64 arm64; do

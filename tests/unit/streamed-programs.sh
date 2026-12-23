@@ -2,33 +2,15 @@
 # Exercise host callers with real payloads across simulated transport boundaries.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=src/host/core/configuration/helpers.sh
-source "$ROOT/src/host/core/configuration/helpers.sh"
-# shellcheck source=src/host/core/configuration/version.sh
-source "$ROOT/src/host/core/configuration/version.sh"
-# shellcheck source=src/host/core/resources/ssh.sh
-source "$ROOT/src/host/core/resources/ssh.sh"
-# shellcheck source=src/host/core/checks/attachment.sh
-source "$ROOT/src/host/core/checks/attachment.sh"
-# shellcheck source=src/host/core/resources/container.sh
-source "$ROOT/src/host/core/resources/container.sh"
-# shellcheck source=src/host/core/resources/proxy.sh
-source "$ROOT/src/host/core/resources/proxy.sh"
-# shellcheck source=src/host/core/resources/downloader.sh
-source "$ROOT/src/host/core/resources/downloader.sh"
-# shellcheck source=src/host/core/commands/connection-info.sh
-source "$ROOT/src/host/core/commands/connection-info.sh"
-# shellcheck source=src/host/core/checks/compatibility.sh
-source "$ROOT/src/host/core/checks/compatibility.sh"
+# shellcheck source=tests/lib/core.sh
+source "$ROOT/tests/lib/core.sh" "$ROOT/src"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 die() { printf '%s\n' "$*" >&2; exit 1; }
 refuse_sandbox() { die "$@"; }
 SCRIPT_DIR=$ROOT/src
-LAUNCH_CONVERGING=false
 EGRESS_ALLOW=(example.com)
-NETWORK_NAME=fixture-net
 PROXY_NAME=fixture-proxy
 declare -A NETWORK_STATE=([proxy_url]=http://10.0.0.2:8888)
 transport_status=0

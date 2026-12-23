@@ -450,10 +450,11 @@ func (state StateLayout) registerReview(ctx context.Context, git, root, projectI
 		return Registration{}, err
 	}
 	if previous != nil && (string(previous.Project) != root || previous.Remote() != remote) {
-		if previousRoot, err := filepath.EvalSymlinks(string(previous.Project)); err == nil {
-			if _, err := RemoveReviewRemote(ctx, git, previousRoot, previous.Remote()); err != nil {
+		if err := state.removeReceiptRemote(ctx, git, *previous, diagnostics); err != nil {
+			if ctx.Err() != nil {
 				return Registration{}, err
 			}
+			warnReviewRemoval(diagnostics, *previous, err)
 		}
 		if err := state.forgetReviewRegistration(); err != nil {
 			return Registration{}, err
@@ -515,30 +516,40 @@ func RemoveReview(ctx context.Context, relayDir, git string, retireLaunch bool, 
 		return err
 	}
 	if receipt != nil {
-		if err := removeReceiptRemote(ctx, git, *receipt, diagnostics); err != nil {
+		if err := state.removeReceiptRemote(ctx, git, *receipt, diagnostics); err != nil {
+			var unsafe unsafeRemoval
+			if !retireLaunch || !errors.As(err, &unsafe) {
+				return err
+			}
+			warnReviewRemoval(diagnostics, *receipt, err)
+		} else if err := state.forgetReviewRegistration(); err != nil {
 			return err
 		}
-		if err := state.forgetReviewRegistration(); err != nil {
-			return err
-		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if !retireLaunch {
 		return nil
 	}
-	// Prevent new reviews from entering before the shell deletes relay state.
+	// Prevent new reviews from entering before cleanup deletes relay state.
 	if err := os.Remove(filepath.Join(state.root, manifestFile)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("could not remove Git relay launch manifest: %w", err)
 	}
 	return nil
 }
 
-func removeReceiptRemote(ctx context.Context, git string, receipt ReviewReceipt, diagnostics io.Writer) error {
-	root, err := filepath.EvalSymlinks(string(receipt.Project))
-	if err != nil {
-		fmt.Fprintf(diagnostics, "Notice: could not reach host repository %s to remove its %s remote.\n",
-			strconv.Quote(string(receipt.Project)), strconv.Quote(string(receipt.Name)))
-		return nil
+func warnReviewRemoval(w io.Writer, receipt ReviewReceipt, err error) {
+	var unsafe unsafeRemoval
+	if errors.As(err, &unsafe) {
+		fmt.Fprintf(w, "Warning: left review remote %q in %q. Inspect the repository before removing it manually. %v\n", receipt.Name, receipt.Project, unsafe)
+		return
 	}
+	fmt.Fprintf(w, "Warning: %v. Check the repository before retrying.\n", err)
+}
+
+func (state StateLayout) removeReceiptRemote(ctx context.Context, git string, receipt ReviewReceipt, diagnostics io.Writer) error {
+	root := string(receipt.Project)
 	removed, err := RemoveReviewRemote(ctx, git, root, receipt.Remote())
 	if err != nil {
 		return fmt.Errorf("could not remove the %s remote from %s: %w", strconv.Quote(string(receipt.Name)),
@@ -601,10 +612,8 @@ func UninstallReviews(ctx context.Context, stateHome, git string, input io.Reade
 		fmt.Fprintln(output, "\nLeft the remotes in place.")
 		return nil
 	}
-	if git == "" {
-		return errors.New("host Git is required to remove the remotes")
-	}
-	var result error
+
+	fmt.Fprintln(output)
 	for _, item := range found {
 		err := func() error {
 			lock, err := item.state.CacheLock(ctx, ServedCache, "", reviewLockNotice(output))
@@ -619,12 +628,15 @@ func UninstallReviews(ctx context.Context, stateHome, git string, input io.Reade
 			if current.Remote() != item.receipt.Remote() || !bytes.Equal(current.Project, item.receipt.Project) {
 				return errors.New("a Git review registration changed after confirmation; left it in place")
 			}
-			if err := removeReceiptRemote(ctx, git, item.receipt, output); err != nil {
-				return err
+			if err := item.state.removeReceiptRemote(ctx, git, *current, output); err != nil {
+				warnReviewRemoval(output, *current, err)
+				return nil
 			}
 			return item.state.forgetReviewRegistration()
 		}()
-		result = errors.Join(result, err)
+		if err != nil {
+			fmt.Fprintf(output, "Warning: could not finish review cleanup for %q in %q: %v\n", item.receipt.Name, item.receipt.Project, err)
+		}
 	}
-	return result
+	return nil
 }

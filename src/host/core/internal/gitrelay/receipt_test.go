@@ -1,12 +1,17 @@
 package gitrelay
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestReviewReceiptPersistenceAndOwnership(t *testing.T) {
@@ -48,6 +53,7 @@ func TestReviewReceiptPersistenceAndOwnership(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(receipt, want) {
 		t.Fatalf("original receipt was not preserved: %#v, %v", receipt, err)
 	}
+	emptyPodman(t)
 	removed, err := RemoveReviewRemote(ctx, f.git, string(receipt.Project), receipt.Remote())
 	if err != nil || !removed {
 		t.Fatalf("owned registration cleanup: %t, %v", removed, err)
@@ -126,11 +132,220 @@ func TestReviewRegistrationIntentBeforeMutation(t *testing.T) {
 		t.Fatalf("registration intent: %t, %v", called, err)
 	}
 	// Do not perform the post-registration receipt write.
+	emptyPodman(t)
 	if err := RemoveReview(ctx, state.root, f.git, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	exists, _, err := remoteInventory(ctx, f.git, f.project, remote.Name)
 	if err != nil || exists {
 		t.Fatalf("interrupted registration survived cleanup: %t, %v", exists, err)
+	}
+}
+func emptyPodman(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(`#!/bin/sh
+case "$1" in
+ ps) printf '%s\n' "$TEST_CONTAINERS" ;;
+ container) printf '%s\n' "$TEST_INSPECT" ;;
+ *) exit 125 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("TEST_CONTAINERS", "[]")
+}
+
+func writableMount(t *testing.T, kind, path string) {
+	id := strings.Repeat("a", 64)
+	t.Setenv("TEST_CONTAINERS", `[{"Id":"`+id+`","State":"running"}]`)
+	source, _ := json.Marshal(path)
+	t.Setenv("TEST_INSPECT", `[{"Id":"`+id+`","Mounts":[{"Type":"`+kind+`","Source":`+string(source)+`,"RW":true}]}]`)
+}
+
+type confirmation func()
+
+func (confirm confirmation) Read(b []byte) (int, error) {
+	confirm()
+	return copy(b, "yes\n"), io.EOF
+}
+
+func TestRemovalChecksCurrentRegistrationAndMounts(t *testing.T) {
+	for _, change := range []string{"registration", "direct", "linked", "unknown", "safe", "vm-volume", "overlap", "missing-bind"} {
+		t.Run(change, func(t *testing.T) {
+			f := newCloneFixture(t)
+			isolatedRegistrationConfig(t, f.root)
+			emptyPodman(t)
+			project := f.project
+			if change == "linked" {
+				project = filepath.Join(f.root, "linked")
+				f.run(f.project, "worktree", "add", "-qb", "linked", project)
+			}
+			id := "0123456789ab"
+			relay := filepath.Join(f.root, "jailbox", "projects", id, "git-relay")
+			if err := os.MkdirAll(relay, 0700); err != nil {
+				t.Fatal(err)
+			}
+			state, err := OpenStateLayout(relay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg, err := state.registerReview(t.Context(), f.git, project, id, io.Discard)
+			if err != nil || !reg.Created {
+				t.Fatal(reg, err)
+			}
+			confirm := confirmation(func() {
+				switch change {
+				case "registration":
+					if err := state.forgetReviewRegistration(); err != nil {
+						t.Fatal(err)
+					}
+					if err := state.recordReviewReceipt(project, ReviewRemote{"jailbox-new", reg.Remote.Address}); err != nil {
+						t.Fatal(err)
+					}
+				case "direct", "linked":
+					writableMount(t, "bind", f.project)
+				case "unknown":
+					t.Setenv("TEST_CONTAINERS", "")
+				case "vm-volume":
+					writableMount(t, "volume", filepath.Join(f.root, "vm", "_data"))
+				case "overlap":
+					writableMount(t, "volume", filepath.Join(f.project, "vm", "_data"))
+				case "missing-bind":
+					writableMount(t, "bind", filepath.Join(f.root, "missing"))
+				case "safe":
+					if err := os.Mkdir(state.ClonePath(), 0700); err != nil {
+						t.Fatal(err)
+					}
+					writableMount(t, "bind", state.ClonePath())
+				}
+			})
+			var out bytes.Buffer
+			if err := UninstallReviews(t.Context(), f.root, f.git, confirm, &out); err != nil {
+				t.Fatal(err)
+			}
+			exists, _, err := remoteInventory(t.Context(), f.git, project, reg.Remote.Name)
+			receipt, readErr := state.ReadReviewReceipt()
+			want := change != "safe" && change != "vm-volume"
+			_, warning, warned := strings.Cut(out.String(), "Warning:")
+			if change == "missing-bind" && !strings.Contains(warning, "could not resolve writable Podman mount") {
+				t.Fatal(out.String())
+			}
+			if (change == "direct" || change == "linked" || change == "overlap") && !strings.Contains(warning, "a container can write") {
+				t.Fatal(out.String())
+			}
+			if err != nil || readErr != nil || exists != want || (receipt != nil) != want || warned != want || want && !strings.Contains(warning, project) {
+				t.Fatal(out.String(), exists, receipt, err, readErr)
+			}
+		})
+	}
+}
+
+func TestCleanupRefusesConfiguredHooksAcrossRegistrations(t *testing.T) {
+	f := newCloneFixture(t)
+	isolatedRegistrationConfig(t, f.root)
+	emptyPodman(t)
+	state := testStateLayout(t, f.root)
+	id := "0123456789ab"
+	old := ReviewRemote{"jailbox-old", "jailbox::" + id}
+	f.run(f.project, "remote", "add", old.Name, old.Address)
+	if err := state.recordReviewReceipt(f.project, old); err != nil {
+		t.Fatal(err)
+	}
+	// The direct launch may predate any receipt. Even after state deletion
+	// and a fresh registration the effective settings must be checked.
+	f.run(f.project, "config", "hook.unsafe.command", "exit 1")
+	f.run(f.project, "config", "hook.unsafe.event", "reference-transaction")
+	for range 2 {
+		var out bytes.Buffer
+		reg, err := state.registerReview(t.Context(), f.git, f.project, id, &out)
+		if err != nil || !reg.Available || reg.Remote.Name != "jailbox" || reg.Created && !strings.Contains(out.String(), "jailbox-old") {
+			t.Fatal(reg, err, out.String())
+		}
+		if err := RemoveReview(t.Context(), state.root, f.git, true, &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "defines hooks") || f.run(f.project, "remote") != "jailbox\njailbox-old" {
+			t.Fatal(out.String())
+		}
+		if err := state.forgetReviewRegistration(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCleanupRefusesLocalIncludes(t *testing.T) {
+	f := newCloneFixture(t)
+	isolatedRegistrationConfig(t, f.root)
+	emptyPodman(t)
+	remote := ReviewRemote{"jailbox", "jailbox::0123456789ab"}
+	f.run(f.project, "remote", "add", remote.Name, remote.Address)
+	f.run(f.project, "config", "include.path", filepath.Join(f.root, "mutable"))
+	if removed, err := RemoveReviewRemote(t.Context(), f.git, f.project, remote); removed || err == nil || !strings.Contains(err.Error(), "include another file") {
+		t.Fatal(removed, err)
+	}
+	if f.run(f.project, "remote") != remote.Name {
+		t.Fatal("removed remote despite local include")
+	}
+}
+
+func TestFailedReviewRemovalPreservesReceipt(t *testing.T) {
+	f := newCloneFixture(t)
+	isolatedRegistrationConfig(t, f.root)
+	emptyPodman(t)
+	state := testStateLayout(t, f.root)
+	reg, err := state.registerReview(t.Context(), f.git, f.project, "0123456789ab", io.Discard)
+	if err != nil || !reg.Created {
+		t.Fatal(reg, err)
+	}
+	f.write(f.project, ".git/config.lock", "locked")
+	if err := RemoveReview(t.Context(), state.root, f.git, true, io.Discard); err == nil {
+		t.Fatal("ignored failed Git mutation")
+	}
+	receipt, err := state.ReadReviewReceipt()
+	if err != nil || receipt == nil || receipt.Remote() != reg.Remote {
+		t.Fatal(receipt, err)
+	}
+}
+
+func TestCancelDuringMountInspectionPreservesReview(t *testing.T) {
+	f := newCloneFixture(t)
+	isolatedRegistrationConfig(t, f.root)
+	state := testStateLayout(t, f.root)
+	reg, err := state.registerReview(t.Context(), f.git, f.project, "0123456789ab", io.Discard)
+	if err != nil || !reg.Created {
+		t.Fatal(reg, err)
+	}
+	bin := t.TempDir()
+	started := filepath.Join(bin, "started")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("TEST_STARTED", started)
+	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(`#!/bin/sh
+: > "$TEST_STARTED"
+exec sleep 15
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- RemoveReview(ctx, state.root, f.git, true, &out) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err = os.Stat(started)
+		if !os.IsNotExist(err) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if result := <-done; err != nil || !errors.Is(result, context.Canceled) || strings.Contains(out.String(), "Warning:") {
+		t.Fatal(err, result, out.String())
+	}
+	receipt, err := state.ReadReviewReceipt()
+	if err != nil || receipt == nil || receipt.Remote() != reg.Remote || f.run(f.project, "remote") != reg.Remote.Name {
+		t.Fatal(receipt, err)
 	}
 }

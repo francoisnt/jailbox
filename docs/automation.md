@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Development](development.md) · [Automation](automation.md) · [Security](security.md)
 
-Use `jailcore` to manage development sandboxes from scripts or an orchestrator. It ships with the human command `jailbox` and works independently with the bundled runtime files. Neither installed command requires Go.
+Use `jailcore` to manage development sandboxes from scripts or an orchestrator. It ships with the human command `jailbox` and works independently with the bundled runtime files. The installed commands run without Go or Bash. The installer uses Bash 3.2 or newer.
 
 **Breaking change for scripts.** Replace environment-driven `jailbox COMMAND` invocations with `jailcore COMMAND`, including validation, launch, attachment, review preparation and application, and cleanup. Keep the same environment, arguments and output parsers. This requires a minor version bump before 1.0 or a major bump thereafter. Check your supported range against `jailcore --version` before use.
 
@@ -406,8 +406,7 @@ running. Repeat the original launch once the build is fixed.
 Save your work first. `--clean` is the full teardown: containers, the home volume, all three
 project networks, the project's runtime state, and the exact derived dev,
 wrapper, and proxy image names. It also deletes the sandbox clone with any
-unpublished commits and uncommitted work, and removes the registered host review
-remote and its tracking refs. An external `DEV_IMAGE` is untouched unless
+unpublished commits and uncommitted work, and removes the owned host review remote and its tracking refs when safe. Cleanup confirms container removal or absence before invoking host Git. If that fails, the registration survives for retry. Uninstall leaves sandboxes running. Even with confirmation it skips unsafe removals. Both commands warn and leave the remote in place if a running container can write to the checkout or shared Git directory, Podman inspection fails, or Git settings prevent safe removal. An external `DEV_IMAGE` is untouched unless
 deliberately named as one of those three derived images.
 
 All three commands act on the project's exact derived Podman names and on no others —

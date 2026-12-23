@@ -7,10 +7,6 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/tool/libexec" "$tmp/tool/host" "$tmp/project"
 cp "$ROOT/src/libexec/jailbox" "$tmp/tool/libexec/jailbox"
 cp "$ROOT/src/public-api.sh" "$tmp/tool/"
-cp "$ROOT/src/host/"{api-support,cli,prerequisites}.sh "$tmp/tool/host/"
-mkdir "$tmp/tool/host/core"
-mkdir -p "$tmp/tool/host/core/commands"
-cp "$ROOT/src/host/core/commands/config-schema.sh" "$tmp/tool/host/core/commands/"
 cp -R "$ROOT/src/host/frontend" "$tmp/tool/host/"
 cli() { (cd "$tmp/project" && "$tmp/tool/libexec/jailbox" "$@"); }
 cli --help > "$tmp/help"

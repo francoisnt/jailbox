@@ -18,7 +18,7 @@ lifecycle_setup() {
     export JAILBOX_TEST_LEDGER_DIR="${JAILBOX_TEST_LEDGER_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/jailbox-test-ledger}"
     export XDG_STATE_HOME="$FIXTURE/state"
     export LIFECYCLE_REAL_BIN="$FIXTURE/real"
-    for tool in podman ssh ssh-keygen mkdir cp chmod mv rm mktemp; do
+    for tool in podman ssh ssh-keygen; do
         ln -s "$(command -v "$tool")" "$LIFECYCLE_REAL_BIN/$tool"
         ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/$tool"
     done
@@ -27,14 +27,13 @@ lifecycle_setup() {
     ln -s "$(command -v git)" "$LIFECYCLE_REAL_BIN/git"
     cp "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/git"
     chmod 755 "$FIXTURE/bin/git"
-    # Interpose the private executable only in this worker's runtime tree.
+    # Each worker runs a private copy of the hook-enabled native core.
     local runtime="$FIXTURE/runtime"
     mkdir -p "$runtime/libexec"
-    cp -p "$ROOT/src/jailcore" "$runtime/jailcore"
+    ln -s libexec/jailbox-core "$runtime/jailcore"
     for asset in host container public-api.sh; do ln -s "$ROOT/src/$asset" "$runtime/$asset"; done
     for asset in linux-amd64 linux-arm64; do ln -s "$ROOT/src/libexec/$asset" "$runtime/libexec/$asset"; done
-    ln -s "${LIFECYCLE_MATRIX_CORE:-$ROOT/src/libexec/jailbox-core}" "$LIFECYCLE_REAL_BIN/jailbox-core"
-    ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$runtime/libexec/jailbox-core"
+    cp -p "${LIFECYCLE_MATRIX_CORE:-$ROOT/src/libexec/jailbox-core}" "$runtime/libexec/jailbox-core"
     LIFECYCLE_CLI="$runtime/jailcore"
     ledger_begin_run lifecycle-worker
     printf '%s\n' "$LEDGER_FILE" > "$LOG/ledger"
@@ -187,7 +186,7 @@ status_snapshot_required() {
 }
 
 matrix_observe() {
-    local phase="$1" status="$2" attachment="$3" workload="${4-full}"
+    local phase="$1" status="$2" attachment="$3" workload="${4-full}" started=${EPOCHREALTIME:-$SECONDS}
     case "$workload" in
         full|readiness) ;;
         *) matrix_die "unknown observation workload: $workload" ;;
@@ -218,6 +217,8 @@ matrix_observe() {
         cmp -s "$output.before" "$output.after" || matrix_die 'status mutated resources or host state'
         cmp -s "$output.images-before" "$output.images-after" || matrix_die 'status mutated images'
     fi
+    printf '%s|%s|%s|%s|%s\n' "$CASE_KEY" "$phase" "$workload" "$started" "${EPOCHREALTIME:-$SECONDS}" >> "$LOG/observation-times" ||
+        matrix_die 'cannot record observation timing'
     printf '%s|%s|%s|%s|%s\n' "$CASE_KEY" "$phase" "$status" "$attachment" "$workload" >> "$LOG/observations"
 }
 shell_observer_exec() {
@@ -684,8 +685,9 @@ observe_health_variants() {
         # Every refusal's explicit stop/up recovery must retain persistent home.
         if [[ "$expected" = refuse ]]; then
             grep -q 'jailbox stop' "$LOG/$CASE_KEY/health-$variant.connection.stderr" || matrix_die 'health failure lacks recovery'
-            health_boundary "$variant" recover
+            health_boundary "$variant" stop
             expect_success stop
+            health_boundary "$variant" relaunch
             expect_success up
             assert_marker keep
             health_boundary "$variant" verify

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 	"golang.org/x/sys/unix"
 )
@@ -34,9 +35,9 @@ func TestIdentity(t *testing.T) {
 		"/projects/équipe-日本語":                   "087ccf322362\tjailbox-quipe-087ccf322362",
 		"/projects/ABC-__a-01234567890123456789": "c09eecfff23d\tjailbox-abc-a-0123456789012345-c09eecfff23d",
 	} {
-		var out strings.Builder
-		if err := Run("dev", "project-identity", []string{path}, &out); err != nil || out.String() != want+"\n" {
-			t.Errorf("%s: %q %v", path, out.String(), err)
+		id := hostinputs.ProjectID(path)
+		if got := id + "\t" + resourcePrefix(path, id); got != want {
+			t.Errorf("%s: %q", path, got)
 		}
 	}
 }

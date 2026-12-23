@@ -41,7 +41,7 @@ version="${1:-}"
 release_name="$APP_NAME-$version"
 platforms=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
 
-for script in "$ROOT_DIR/src/install.sh" "$ROOT_DIR/src/jailcore" "$ROOT_DIR/src/public-api.sh"; do
+for script in "$ROOT_DIR/src/install.sh" "$ROOT_DIR/src/public-api.sh"; do
     bash -n "$script" || die "invalid shell syntax: $script"
 done
 while IFS= read -r script; do
@@ -71,7 +71,7 @@ sed "s/^RELEASE_VERSION=\"\"$/RELEASE_VERSION=\"$version\"/" \
     "$ROOT_DIR/src/install.sh" > "$stage_dir/install.sh"
 rm "$stage_dir/jailbox"
 ln -s libexec/jailbox "$stage_dir/jailbox"
-chmod 755 "$stage_dir/jailcore" "$stage_dir/install.sh" "$stage_dir"/container/*.sh
+chmod 755 "$stage_dir/install.sh" "$stage_dir"/container/*.sh
 cp "$stage_dir/install.sh" "$stage/install.sh"
 
 # Build every program once, then give each archive its own core program.

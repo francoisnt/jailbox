@@ -216,7 +216,14 @@ func receipt(root string) (string, error) {
 	}
 	return id, nil
 }
-func (o operations) resume(ctx context.Context, s credentials) error {
+func (o operations) Resume(ctx context.Context, state compatibility.Snapshot, dir, host, port, proxy string) error {
+	s := credentials{dir, host, port, "jailbox", proxy}
+	if err := o.validate(ctx, s, s.root()); err != nil {
+		return err
+	}
+	return o.resume(ctx, s, state)
+}
+func (o operations) resume(ctx context.Context, s credentials, snapshots ...compatibility.Snapshot) error {
 	id, err := receipt(s.root())
 	if err != nil {
 		return err
@@ -231,7 +238,11 @@ func (o operations) resume(ctx context.Context, s credentials) error {
 		return errors.New("SSH generation belongs to a different container.")
 	}
 	var problem strings.Builder
-	err = compatibility.Run(ctx, "ssh-container", []string{s.host, id, s.root(), s.root() + "/server", s.proxy}, os.Stdin, &problem)
+	if len(snapshots) > 0 {
+		err = snapshots[0].SSH(&problem, s.host, id, s.root(), s.root()+"/server", s.proxy)
+	} else {
+		err = compatibility.Run(ctx, "ssh-container", []string{s.host, id, s.root(), s.root() + "/server", s.proxy}, os.Stdin, &problem)
+	}
 	if err != nil {
 		return err
 	}

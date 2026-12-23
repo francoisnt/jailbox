@@ -13,7 +13,11 @@ export JAILBOX_INSTALL_DIR="$tmp/share/jailbox" JAILBOX_BIN_DIR="$tmp/bin"
 [[ $("$tmp/bin/jailbox" --version) = "jailbox ${version#v}" ]]
 "$tmp/bin/jailcore" config-schema >/dev/null
 [[ -L "$JAILBOX_BIN_DIR/git-remote-jailbox" && $(readlink "$JAILBOX_BIN_DIR/git-remote-jailbox") == "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
-[[ $("$JAILBOX_INSTALL_DIR/libexec/jailbox-core" "${version#v}" encode 'release smoke' pwd) = cHdkAA== ]]
+[[ $("$tmp/bin/jailcore" --version) = "jailbox ${version#v}" ]]
+if "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" "${version#v}" resource ssh-instructions /unused fixture >/dev/null 2>&1; then
+    echo 'Release exposes test resource operations' >&2
+    exit 1
+fi
 for arch in amd64 arm64; do
     [[ -x "$JAILBOX_INSTALL_DIR/libexec/linux-$arch/jailbox-container" ]]
 done

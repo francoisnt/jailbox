@@ -206,6 +206,7 @@ func TestNativeReviewRemote(t *testing.T) {
 		t.Errorf("review refs after prune: %q", refs)
 	}
 	// --clean removes the remote and its tracking refs.
+	emptyPodman(t)
 	if err := RemoveReview(ctx, r.state.root, r.git, true, os.Stderr); err != nil {
 		t.Fatal(err)
 	}

@@ -14,8 +14,6 @@ PROJECT_STATE_ROOT="$FIXTURE/state"
 PROJECT_HASH="test"
 CONTAINER_NAME=jailbox-test
 MANAGED_USER=jailbox
-PROXY_NAME=jailbox-test-proxy
-VOLUME_NAME=jailbox-test-home
 declare -A NETWORK_STATE=([proxy_url]="")
 initialize_ssh_state
 LOCAL_PORT=50222
@@ -35,17 +33,6 @@ reject_state_path() {
     # that neither command can carry out through a substituted state path.
     grep -q "SSH state path '$SSH_DIR'" "$FIXTURE/error" &&
         ! grep -q 'jailbox stop' "$FIXTURE/error"
-}
-
-# Retained material must announce itself: the message is the only thing telling
-# a caller which state survived a failed rollback and how to recover it.
-reject_rollback() {
-    local expected="$1"
-    shift
-    if "$@" > "$FIXTURE/error" 2>&1; then
-        echo "FAIL: expected refusal: $*" >&2; exit 1
-    fi
-    grep -q "$expected" "$FIXTURE/error"
 }
 
 snapshot() {
@@ -124,40 +111,6 @@ printf '%s\n' "$container_id" > "$SSH_GENERATION_DIR/container-id"
 # Podman writes this receipt under the caller's umask; fix a representative
 # mode here so the suite exercises the engine's range rather than one default.
 chmod 640 "$SSH_GENERATION_DIR/container-id"
-LAUNCH_ATTEMPTED_RESOURCES=("container:$CONTAINER_NAME")
-LAUNCH_ATTEMPTED_HOST_PATHS=("$SSH_GENERATION_DIR")
-container_present=true
-# shellcheck source=tests/fixtures/ssh-rollback.sh
-source "$JAILBOX_DIR/tests/fixtures/ssh-rollback.sh"
-podman() {
-    case "$1 $2" in
-        'container exists') [ "$3" = "$CONTAINER_NAME" ] && [ "$container_present" = true ] ;;
-        'rm -f') [ "$3" = "$CONTAINER_NAME" ] && [ -f "$KEY_FILE" ]; container_present=false ;;
-        *) return 1 ;;
-    esac
-}
-rollback_launch_on_exit 1
-if ssh_generation_present; then echo 'FAIL: rollback leaked state'; exit 1; fi
-create_ssh_generation
-printf '%s\n' "$container_id" > "$SSH_GENERATION_DIR/container-id"
-chmod 600 "$SSH_GENERATION_DIR/container-id"
-# shellcheck disable=SC2329 # Called indirectly through reject_rollback.
-podman() { return 125; }
-reject_rollback 'cleanup could not remove' rollback_launch_on_exit 1
-[ -f "$KEY_FILE" ]
-
-# Before container creation, confirmed absence permits cleanup. An engine
-# inspection error must retain the generation for explicit stop recovery.
-rm "$SSH_GENERATION_DIR/container-id"
-reject_rollback 'cleanup could not remove' rollback_launch_on_exit 1
-[ -f "$KEY_FILE" ]
-podman() { return 1; }
-rollback_launch_on_exit 1
-if ssh_generation_present; then echo 'FAIL: pre-container rollback leaked state'; exit 1; fi
-create_ssh_generation
-printf '%s\n' "$container_id" > "$SSH_GENERATION_DIR/container-id"
-chmod 640 "$SSH_GENERATION_DIR/container-id"
-
 # Material, identity, and the immutable runtime mount/session values are all
 # required before callers may attempt an SSH connection.
 generation_snapshot() {
@@ -211,43 +164,4 @@ ln -s "$FIXTURE/actual/child" "$FIXTURE/state-link"
     if validate_ssh_state_path > "$FIXTURE/error" 2>&1; then exit 1; fi
     grep -Fq "SSH state path '$FIXTURE/state-link' is a symlink" "$FIXTURE/error"
 )
-# Exercise the production launch ordering and EXIT trap with actual key creation.
-# Only image/network work is stubbed; each failure runs in a fresh Bash process
-# so errexit has its normal CLI semantics.
-sed -n '/^bring_up_sandbox() {$/,/^}$/p' "$JAILBOX_DIR/src/host/core/commands/up.sh" > "$FIXTURE/launch-function"
-grep -q '^bring_up_sandbox() {' "$FIXTURE/launch-function"
-cp "$JAILBOX_DIR/tests/fixtures/ssh-generation-launch.sh" "$FIXTURE/launch-test"
-for phase in before during readiness; do
-    if GENERATION_REPO="$JAILBOX_DIR" GENERATION_FIXTURE="$FIXTURE" GENERATION_FAILURE="$phase" \
-        bash "$FIXTURE/launch-test"; then
-        echo "FAIL: launch ignored $phase failure"; exit 1
-    fi
-    case "$phase" in
-        before) expected=mounts ;;
-        during) expected=$'mounts\nrun' ;;
-        readiness) expected=$'mounts\nrun\nwait' ;;
-    esac
-    [[ $(< "$FIXTURE/reached-$phase") = "$expected" ]]
-    [ ! -e "$FIXTURE/container-$phase" ]
-    [ ! -e "$FIXTURE/launch-state/projects/$phase/ssh-generation" ]
-    echo "PASS: launch trap rolls back $phase failure"
-done
-
-# A fresh Bash has no prior background PID, even on Bash 4.4 under nounset.
-# Verify the first setup job as well as the next one with a previous PID.
-if ! bash -euo pipefail -c '
-    source "$1"
-    reset_launch_attempts
-    run_setup_job ssh true
-    [[ $- = *u* && -z "$LAUNCH_PREVIOUS_JOB" && -z "$LAUNCH_SETUP_JOB" ]]
-    first_job=$!
-    status=0
-    run_setup_job ssh false || status=$?
-    [[ $- = *u* && "$LAUNCH_PREVIOUS_JOB" = "$first_job" && -z "$LAUNCH_SETUP_JOB" && "$status" = 1 ]]
-' bash "$JAILBOX_DIR/src/host/core/commands/up.sh"; then
-    printf 'FAIL: setup job tracking did not preserve the previous PID, status, and nounset\n' >&2
-    exit 1
-fi
-echo 'PASS: first and subsequent setup jobs preserve status and nounset'
-
 echo 'SSH generation tests passed'

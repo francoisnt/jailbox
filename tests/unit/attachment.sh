@@ -5,17 +5,6 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=tests/lib/convergence-fixture.sh
 source "$ROOT/tests/lib/convergence-fixture.sh"
-# Load production handlers once; each observation still gets fresh shell state.
-# The full policy matrix uses the shared attachment boundary via its record
-# publisher. Public transport checks below prove each CLI caller gates sessions.
-# shellcheck source=tests/lib/core.sh
-source "$ROOT/tests/lib/core.sh" "$ROOT/src"
-attachment_records() (
-    hash -r # Fixture tools may have been installed since the previous observation.
-    # shellcheck disable=SC2030 # Each handler observation has isolated invocation state.
-    PROJECT_DIR=$FIXTURE/project
-    run_connection_info
-)
 export CONVERGENCE_SSH_LOG="$FIXTURE/ssh-calls"
 ATTACH_PYTHON=$(command -v python3)
 write_convergence_exec_helper
@@ -26,11 +15,7 @@ observe() {
     before=$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)
     : > "$CONVERGENCE_LOG"
     : > "$CONVERGENCE_SSH_LOG"
-    if [[ ${ATTACH_PUBLIC:-false} = true ]]; then
-        launch connection-info > "$FIXTURE/records" 2> "$FIXTURE/diagnostic" || result=$?
-    else
-        attachment_records > "$FIXTURE/records" 2> "$FIXTURE/diagnostic" || result=$?
-    fi
+    launch connection-info > "$FIXTURE/records" 2> "$FIXTURE/diagnostic" || result=$?
     [[ "$before" = "$(snapshot; find "$FIXTURE/project" -type f -exec cksum {} + | LC_ALL=C sort)" && ! -s "$CONVERGENCE_LOG" ]] || fail 'attachment mutated resources, images, home, or credentials'
     if [[ "$expected" = allow ]]; then
         [[ "$result" = 0 ]] || { cat "$FIXTURE/diagnostic"; fail 'healthy attachment failed'; }
@@ -192,15 +177,8 @@ CONVERGENCE_SESSION_RESULT=project-write observe refuse 'correct host project ow
 if grep -q 'jailbox stop\|jailbox --clean' "$FIXTURE/diagnostic"; then fail 'host permission failure recommends destructive recovery'; fi
 # Missing local payloads require installation repair, not sandbox replacement.
 mkdir "$FIXTURE/missing-installation"
-ln -s "$ROOT/src/libexec" "$FIXTURE/missing-installation/libexec"
-if (
-    SCRIPT_DIR="$FIXTURE/missing-installation"
-    LAUNCH_CONVERGING=false
-    PROJECT_PATH_POLICY_READY=true # Isolate the missing-payload diagnostic.
-    EFFECTIVE_READONLY_PATHS=()
-    EGRESS_ALLOW=()
-    validate_development_session full
-) > "$FIXTURE/records" 2> "$FIXTURE/diagnostic"; then fail 'missing payload accepted'; fi
+cp "$ROOT/src/jailcore" "$FIXTURE/missing-installation/jailcore"
+if CONVERGENCE_CLI="$FIXTURE/missing-installation/jailcore" launch connection-info > "$FIXTURE/records" 2> "$FIXTURE/diagnostic"; then fail 'missing payload accepted'; fi
 [[ ! -s "$FIXTURE/records" ]] || fail 'missing payload published success'
 grep -q 'repair the jailbox installation' "$FIXTURE/diagnostic" || fail 'missing installation repair guidance'
 if grep -q 'jailbox stop\|jailbox --clean' "$FIXTURE/diagnostic"; then fail 'missing payload recommends destructive recovery'; fi
@@ -215,7 +193,7 @@ launch stop >/dev/null
 export JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com
 proxy=http://10.240.57.2:8888
 expect_success
-SCRIPT_DIR="$FIXTURE/missing-installation" observe refuse 'could not read or render.*repair the jailbox installation'
+CONVERGENCE_CLI="$FIXTURE/missing-installation/jailcore" observe refuse 'could not read or render.*repair the jailbox installation'
 [[ ! -s "$CONVERGENCE_SSH_LOG" ]] || fail 'transport preceded proxy template validation'
 if grep -Eq 'jailbox (stop|reset|--clean)' "$FIXTURE/diagnostic"; then
     fail 'missing proxy template recommends destructive recovery'

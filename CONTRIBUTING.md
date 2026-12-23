@@ -10,7 +10,7 @@ glossary. The guide describes the implemented frontend and machine boundary.
 .
 ├── src/
 │   ├── jailbox              # Checkout launcher for the native Go frontend
-│   ├── jailcore             # Bash machine CLI
+│   ├── jailcore             # Link to the native machine CLI
 │   ├── install.sh           # Installer for the jailbox bundle
 │   ├── public-api.sh        # App-wide declarations only
 │   ├── host/                # Shared CLI/API helpers, frontend/, and core/
@@ -176,10 +176,7 @@ servers. Matrix keeps relay lifecycle and interruption checks, editor keeps
 relay behavior inside both editors, and portable keeps the Go relay transport
 and policy tests.
 
-The Bash core and the portable test gate require Bash 4.4 or newer. On
-macOS, install it with `brew install bash`. The `jailcore` entrypoint remains
-Bash 3.2-parseable through its version guard, and `src/install.sh` remains Bash
-3.2-compatible.
+The installed Go programs run without Bash. The installer supports Bash 3.2, including the macOS system shell. Checkout builds use Bash and Podman or the development image's Go toolchain. The Bash test suites require Bash 4.4 or newer (`brew install bash` on macOS).
 
 The macOS portable gate also needs GNU coreutils and findutils. Run
 `bash tests/ci/setup-portable.sh` to install the test dependencies; for local

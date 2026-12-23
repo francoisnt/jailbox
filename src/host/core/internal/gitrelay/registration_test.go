@@ -22,6 +22,7 @@ func isolatedRegistrationConfig(t *testing.T, directory string) string {
 }
 
 func TestReviewRegistrationAndOwnedCleanup(t *testing.T) {
+	emptyPodman(t)
 	f := newCloneFixture(t)
 	isolatedRegistrationConfig(t, f.root)
 	ctx := context.Background()
@@ -60,6 +61,7 @@ func TestReviewRegistrationAndOwnedCleanup(t *testing.T) {
 }
 
 func TestReviewRegistrationPreservesUserRemotes(t *testing.T) {
+	emptyPodman(t)
 	f := newCloneFixture(t)
 	global := isolatedRegistrationConfig(t, f.root)
 	ctx := context.Background()
@@ -112,6 +114,7 @@ func TestReviewRegistrationPreservesUserRemotes(t *testing.T) {
 }
 
 func TestReviewRegistrationNamesLinkedWorktrees(t *testing.T) {
+	emptyPodman(t)
 	f := newCloneFixture(t)
 	isolatedRegistrationConfig(t, f.root)
 	ctx := context.Background()

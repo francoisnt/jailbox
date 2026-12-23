@@ -70,7 +70,7 @@ the Git relay and the host review remote, and encodes SSH command
 arguments. The container program decodes those arguments and serves the
 sandbox Git relay interface. Both use the
 shared codec in `src/internal/` and require the caller's release version to
-match. The Go frontend runs only the bundled Bash `jailcore` through its public CLI, checking exact versions before delegation.
+match. The Go frontend runs only the bundled Go `jailcore` through its public CLI, checking exact versions before delegation.
 
 This is one repository, two installed commands (`jailbox` and `jailcore`), and one release.
 The frontend/core boundary is a division of responsibilities inside that product.
@@ -104,33 +104,9 @@ orchestrator is planned, so the machine interface has a concrete consumer.
 | Container programs | Install wrapper dependencies, start SSH, perform streamed checks, support remote execution | `src/container/` |
 | Maintenance and tests | Package releases, check declarations, construct fixtures, verify behavior | `scripts/` and `tests/` |
 
-Core is organized by command and resource. `commands/` owns public handlers,
-sequencing and rollback. Go packages under `internal/` own observations and
-operations. `inventory` handles status and recovery, `resources` handles
-launch operations and `podman` supplies structured engine data.
-`compatibility` checks the project snapshot and `readiness` probes live
-services. The shell modules in `resources/` connect these operations to
-command state.
-The Go package `internal/configuration/` reads the environment, derives
-resource names, validates project paths and computes the compatibility digest.
-It uses the same generated keys and defaults as the frontend
-(`src/internal/configapi/`) and calls the shared path resolver directly.
-`configuration/` connects the Bash commands to the Go helper and reads the
-version stamp. `checks/` coordinates compatibility and attachment validation.
-`entry.sh` loads the modules. The schema command reads the public declarations
-without loading the runtime or inspecting the engine.
+Under `src/host/core/internal/`, `commands` owns dispatch, sequencing and rollback. Each launch records attempted creations before mutation. Refreshing observations never clears that list. On failure the same launch checks which resources survived before removing dependencies.
 
-Resource operations report attempted creations through `record_launch_resource_attempt` and
-`record_launch_host_path_attempt`, the update interface owned by command orchestration.
-Launch orchestration starts a fresh attempt inventory through
-`reset_launch_attempts`. Compatibility inspection updates only observations and
-derived inspection inputs; it never clears launch attempts. Refusal handling
-reads `LAUNCH_CONVERGING` to distinguish
-preflight refusal from failed convergence. These internal dependencies keep
-rollback state under one owner without calling public command handlers.
-Tests using the complete core load its entry boundary through `tests/lib/core.sh`
-before setting fixture state or stubbing operations; focused tests may load
-individual resource modules.
+`inventory` handles status and recovery, `resources` handles launch operations and `podman` supplies structured engine data. `compatibility` checks the project snapshot and `readiness` probes live services. `configuration` reads the environment, derives resource names, validates project paths and computes the compatibility digest. Both host programs use declarations generated in `src/internal/configapi/`. The schema command needs no engine or launch configuration.
 
 Shared observations do not impose shared prerequisites on every command.
 Inventory can report a running container with broken SSH credentials. Stop, reset and
@@ -140,7 +116,7 @@ boundary. Tests exercise production observations with independent expected
 states and verify that failed inspection never becomes permission to mutate.
 
 The frontend may know the public configuration keys. It must not inspect Podman,
-read core's private state files, or call core's Bash functions. Running
+read core's private state files, or call private core operations. Running
 `jailcore connection-info` is how it obtains validated connection information.
 The separation prevents a second, subtly different implementation of readiness
 and recovery from growing inside the editor workflow.
@@ -453,7 +429,7 @@ relay state, review remote, approvals, port record and images. The next launch
 creates a home and runs configured setup.
 
 `jailbox --clean` additionally removes project runtime state, the sandbox clone,
-the registered host review remote and its tracking refs, and exact derived image
+the safely removable review remote and its tracking refs, and exact derived image
 names. All three commands ignore launch configuration, preserve editor profiles and probe targets before deletion. The frontend asks before reset or full cleanup. Only after core succeeds does it forget the launch mode for all three commands and clear permissions for reset and cleanup. Direct core calls leave frontend state untouched. Stop and reset also require
 successful home retention inspection. A partial removal can be retried.
 
@@ -461,7 +437,11 @@ Legacy unlabeled homes are persistent. A corrupt label makes stop warn and
 preserve the home. Launch and attachment check for incomplete setup before
 offering reuse under a matching retention policy. See [home recovery](docs/automation.md#lifecycle).
 
+Core confirms container removal or absence before review cleanup. A failure to establish absence leaves the registration available for retry. The receipt identifies the remote and repository. Under the registration lock, cleanup and confirmed uninstall check Podman mounts against the checkout and shared Git directory before starting Git. They disable file hooks and the filesystem monitor for removal and skip configured hooks. If safety is uncertain, they warn and leave the remote in place. Uninstall leaves containers running.
+
 ### Rollback is bounded cleanup
+
+During launch rollback, core ignores further HUP, INT and TERM to finish cleanup and preserve the original failure. A hung cleanup can require forced termination and a subsequent stop or full cleanup.
 
 A refusal before lifecycle mutation preserves sandbox resources. After a start
 or creation attempt, failure cleanup removes only invocation-created resources
@@ -647,8 +627,7 @@ or copying stops installation. Packaging and installation regressions verify
 that new runtime files survive both steps. README ships with the runtime; the
 architecture and contributor guides remain repository-only. See the
 [bundle regressions](tests/unit/bundle-install.sh).
-Installation retains Bash 3.2 compatibility, while host modules
-require Bash 4.4 or newer. Container startup/setup scripts retain POSIX `sh`
+The installer supports Bash 3.2. Installed host commands run natively. Bash test suites require Bash 4.4. Container startup/setup scripts retain POSIX `sh`
 compatibility where declared.
 
 The release version governs machine-interface compatibility. External consumers

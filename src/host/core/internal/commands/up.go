@@ -1,0 +1,460 @@
+package commands
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
+	"github.com/francoisnt/jailbox/host/core/internal/fault"
+	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/host/core/internal/resources"
+	"github.com/francoisnt/jailbox/host/core/internal/sshport"
+	"github.com/francoisnt/jailbox/internal/argv"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
+)
+
+type launch struct {
+	*sandbox
+	attempted, paths                                                      []string
+	tags                                                                  map[string]string
+	forwarding, collision, setupActive, retainHome                        bool
+	check, scope, inputs, manifest, commit, uid, frame, provider, setupID string
+}
+
+func up(m *machine, _ []string) error {
+	check := os.Getenv("_JAILBOX_LAUNCH_CHECK")
+	os.Unsetenv("_JAILBOX_LAUNCH_CHECK")
+	s, err := m.load("launch")
+	if err != nil {
+		return err
+	}
+	l := &launch{sandbox: s, check: check}
+	if err = l.prepare(); err != nil {
+		return err
+	}
+	l.converging = true
+	err = l.converge()
+	if err == nil {
+		err = l.ctx.Err()
+	}
+	if err != nil {
+		// The original failure owns the exit status, including during a second
+		// terminal interrupt. Children started during cleanup inherit the ignores.
+		signal.Ignore(syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		l.rollback()
+		var f failure
+		if errors.As(err, &f) {
+			return gitrelay.ExitStatus(f.code)
+		}
+		return gitrelay.ExitStatus(1)
+	}
+	// Port publication is advisory once the sandbox is ready.
+	if err = fault.Do("store-ssh-port", func() error {
+		return sshport.Run(l.ctx, "store-ssh-port", []string{l.dir, l.port}, os.Stdout, os.Stderr)
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not store local SSH port %s; the sandbox is ready.\n", l.port)
+	}
+	fmt.Println("✅ Sandbox is ready")
+	return nil
+}
+
+func (l *launch) inputDigest(provider, recipient string) (string, error) {
+	pair, err := hostinputs.SetupPair(l.project, l.Scalars["SETUP_INPUT_SCRIPT"], l.Scalars["HOME_SETUP_SCRIPT"], provider, recipient)
+	if err != nil {
+		return "", err
+	}
+	workspace, err := hostinputs.Workspace(l.project, l.Scalars["GIT_RELAY"])
+	if err != nil {
+		return "", err
+	}
+	if (workspace == "clone") != (l.git != "") {
+		return "", errors.New("workspace changed before launch. Review it and launch again")
+	}
+	return hostinputs.Digest(l.project, workspace, pair, l.scope, l.Scalars["GIT_RELAY"], l.Scalars["GIT_RELAY_PROJECT_CONFIG"], strings.Join(l.Arrays["GIT_RELAY_ALLOW"], ",")), nil
+}
+
+func (l *launch) checkInputs() error {
+	// Podman will bind by path, while this process stays in the original directory.
+	if l.check != "" {
+		cwd, err := os.Stat(".")
+		target, targetErr := os.Stat(l.project)
+		if err != nil || targetErr != nil || !os.SameFile(cwd, target) {
+			return errors.New("project changed before launch. Review it and launch again")
+		}
+	}
+	inputs, err := l.inputDigest("", "")
+	if err != nil {
+		return err
+	}
+	if l.check != "" && l.check != inputs {
+		return errors.New("host permission inputs changed before launch. Review them and launch again")
+	}
+	l.inputs = inputs
+	return nil
+}
+
+func (l *launch) prepare() error {
+	if err := l.detect(true); err != nil {
+		return err
+	}
+	if err := l.observe(false); err != nil {
+		return err
+	}
+	if err := l.inspect("launch"); err != nil {
+		return err
+	}
+	var err error
+	if l.devState != "absent" && l.devState != "running" {
+		free, e := l.available()
+		if e != nil {
+			return e
+		}
+		if !free {
+			return l.refuse("local SSH port " + l.port + " is in use. Free the port and launch again to resume this container")
+		}
+	}
+	if err = l.checkForwarding(); err != nil {
+		return err
+	}
+	projectConfig := l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true"
+	if l.git != "" && (l.mode() == "direct" || projectConfig) {
+		existing := ""
+		if l.devState != "absent" {
+			existing = l.relay
+		}
+		l.scope, err = gitrelay.Scope(l.ctx, l.git, l.project, projectConfig, l.mode(), existing)
+		if err != nil {
+			return err
+		}
+	}
+	if l.check != "" {
+		if err = l.checkInputs(); err != nil {
+			return err
+		}
+	}
+	if l.git != "" && (l.devState == "absent" || l.recovery) {
+		if !l.recovery {
+			if err = gitrelay.ValidateRemotes(l.ctx, l.git, l.project); err != nil {
+				return err
+			}
+		}
+		l.manifest, err = l.describe()
+		if err != nil {
+			return err
+		}
+		if l.recovery {
+			if err = l.storage(); err != nil {
+				return err
+			}
+		}
+	}
+	if l.devState == "absent" {
+		if l.retention == "" && l.Scalars["HOME_SETUP_SCRIPT"] != "" {
+			l.frame, err = argv.Encode("jailcore up home setup", []string{"/run/jailbox-sshd/home-setup"})
+			if err != nil {
+				return err
+			}
+			if l.Scalars["SETUP_INPUT_SCRIPT"] != "" && l.inputs == "" {
+				if err = l.checkInputs(); err != nil {
+					return err
+				}
+			}
+		}
+		if err = l.images(); err != nil {
+			return err
+		}
+	}
+	if l.egress() && l.proxyState == "absent" {
+		if err = l.do("image-proxy", l.proxy, l.root+"/container/tinyproxy"); err != nil {
+			return err
+		}
+	}
+	if err = l.health(false); err != nil {
+		return err
+	}
+	if l.devState == "absent" {
+		l.port, err = l.selectPort()
+		if err != nil {
+			return err
+		}
+	}
+	return l.ctx.Err()
+}
+
+func (l *launch) images() error {
+	image, stage, wrapper := l.Scalars["DEV_IMAGE"], l.Scalars["DEV_TARGET_STAGE"], l.dev+"-image"
+	external := image != ""
+	if l.git != "" {
+		names := []string{wrapper}
+		if !external {
+			names = append(names, l.dev+"-dev")
+		}
+		if l.egress() && l.proxyState == "absent" {
+			names = append(names, l.proxy)
+		}
+		l.tags = make(map[string]string)
+		for _, name := range names {
+			tag := "localhost/" + name + ":latest"
+			id, err := l.query("image-tag", tag)
+			if err != nil {
+				return fmt.Errorf("could not inspect project image tag '%s' before launch", tag)
+			}
+			l.tags[tag] = id
+		}
+	}
+	if external {
+		fmt.Println("📦 Using dev image:", image)
+	} else {
+		image = l.dev + "-dev"
+		build, err := l.Build(l.project, "build")
+		if err != nil {
+			return err
+		}
+		if build.Path != l.build.Path {
+			return errors.New("Containerfile selection changed during launch. Check the project build files and launch again.")
+		}
+		l.build = build
+		if err = l.do("image-build", l.project, image, build.Path, stage, build.Context); err != nil {
+			return err
+		}
+	}
+	fmt.Println("🔍 Validating dev image...")
+	manager, err := l.query("image-validate", image, stage)
+	if err != nil {
+		return err
+	}
+	fmt.Println("  Package manager:", manager)
+	if err = l.resolve("mounted"); err != nil {
+		return err
+	}
+	if err = l.do("image-prepare", l.root, image, wrapper, strconv.Itoa(os.Geteuid()), strconv.FormatBool(external), stage, manager); err != nil {
+		return err
+	}
+	l.uid, err = l.query("image-user", wrapper)
+	return err
+}
+
+func (l *launch) runtimeDir() error {
+	if missing(l.dir) {
+		l.paths = append(l.paths, l.dir)
+	}
+	return l.do("state-create", l.dir)
+}
+
+func (l *launch) networkSetup() error {
+	if l.snapshot.Networks[l.networkName].Data == nil {
+		l.attempted = append(l.attempted, "network:"+l.networkName)
+		if !l.egress() {
+			return l.do("create-plain-network", l.networkName, l.label())
+		}
+		if err := l.do("internal-network", l.networkName, l.id, l.label()); err != nil {
+			return err
+		}
+	}
+	if !l.egress() {
+		return nil
+	}
+	external := l.network + "-external"
+	if l.snapshot.Networks[external].Data == nil {
+		l.attempted = append(l.attempted, "network:"+external)
+		if err := l.do("create-external-network", external, l.label()); err != nil {
+			return err
+		}
+	}
+	subnet, err := l.query("subnet", l.networkName)
+	if err != nil {
+		return fmt.Errorf("could not determine subnet of internal network %s: %w", l.networkName, err)
+	}
+	if err = l.setProxy(subnet); err != nil {
+		return err
+	}
+	switch l.proxyState {
+	case "running":
+		return nil
+	case "absent":
+		if err = l.runtimeDir(); err != nil {
+			return err
+		}
+		filter, conf := l.dir+"/tinyproxy-filter", l.dir+"/tinyproxy.conf"
+		for _, path := range []string{filter, conf} {
+			if missing(path) {
+				l.paths = append(l.paths, path)
+			}
+		}
+		if err = l.proxyFiles("proxy-files", subnet); err != nil {
+			return err
+		}
+		l.attempted = append(l.attempted, "container:"+l.proxy)
+		return l.do("proxy-run", append([]string{l.proxy, l.label(), external, l.networkName, l.ip, filter, conf, l.proxy}, l.Arrays["EGRESS_ALLOW"]...)...)
+	default:
+		return l.do("start-proxy", l.proxy)
+	}
+}
+
+func (l *launch) create() error {
+	if err := l.runtimeDir(); err != nil {
+		return err
+	}
+	l.paths = append(l.paths, l.generation)
+	if err := l.do("ssh-create", l.dir, l.dev, l.port, "jailbox", l.url); err != nil {
+		return err
+	}
+	if err := l.prepareRelay(); err != nil {
+		return err
+	}
+	mode := "bind"
+	if l.frame != "" {
+		mode = "initialize"
+	}
+	if err := l.resolve(mode); err != nil {
+		return err
+	}
+	if err := fault.Do("path-policy-file", func() error {
+		return pathpolicy.PublishFile(strings.NewReader(l.policy.Declarations), os.Stderr, l.generation+"/path-policy", l.mode(), l.digest, l.commit, l.project, l.source())
+	}); err != nil {
+		return err
+	}
+	if l.retention == "" {
+		generation := "plain"
+		if l.frame != "" {
+			if err := l.stageSetup(); err != nil {
+				return err
+			}
+			generation = l.setupID
+		}
+		l.attempted = append(l.attempted, "volume:"+l.home)
+		if _, err := l.inventory("create-home", l.home, l.Scalars["EPHEMERAL_HOME"], generation); err != nil {
+			return preserve(err)
+		}
+	}
+	if l.git != "" {
+		if err := l.storage(); err != nil {
+			return err
+		}
+		return l.publish()
+	}
+	return nil
+}
+
+func (l *launch) start() error {
+	switch l.devState {
+	case "running":
+		return nil
+	case "absent":
+		c := resources.Config{
+			Name: l.dev, Generation: l.generation, Label: l.label(), UID: l.uid,
+			Network: l.networkName, Proxy: l.url, Volume: l.home, User: "jailbox", Port: l.port,
+			Source: l.source(), Remote: remote, Memory: l.Scalars["MEMORY_LIMIT"],
+			CPU: l.Scalars["CPU_LIMIT"], PIDs: l.Scalars["PIDS_LIMIT"],
+			Writable: l.policy.Writable, Overlays: l.policy.Overlays, Hidden: l.policy.Hidden,
+		}
+		fmt.Println("🚢 Starting jailbox...")
+		l.attempted = append(l.attempted, "container:"+l.dev)
+		return preserve(l.ops.Launch(l.ctx, c, l.dev+"-image"))
+	default:
+		if err := l.do("start-development", l.dev); err != nil {
+			return l.refuse("could not start development container '" + l.dev + "'")
+		}
+		return nil
+	}
+}
+
+func (l *launch) converge() error {
+	if l.recovery {
+		if err := l.retire(); err != nil {
+			return err
+		}
+		if err := l.publish(); err != nil {
+			return err
+		}
+	}
+	if err := l.networkSetup(); err != nil {
+		return err
+	}
+	if l.devState == "absent" {
+		if err := l.create(); err != nil {
+			return err
+		}
+	}
+	if l.check != "" {
+		if err := l.checkInputs(); err != nil {
+			return err
+		}
+	}
+	if err := l.start(); err != nil {
+		return err
+	}
+	l.snapshot = compatibility.Observe(l.ctx, l.engine, l.dev, l.proxy, l.network)
+	port, err := l.snapshot.Port(l.dev)
+	if err != nil {
+		return l.problem(err)
+	}
+	if strconv.Itoa(port) != l.port {
+		return l.refuse(fmt.Sprintf("development container publishes SSH port %d; expected %s", port, l.port))
+	}
+	if err = l.do("ssh-wait", l.ssh, l.dev); err != nil {
+		return err
+	}
+	if err = l.structure(); err != nil {
+		return err
+	}
+	mode := "launch"
+	if l.devState == "running" {
+		mode = "full"
+	}
+	if err = l.session(mode); err != nil {
+		return err
+	}
+	if l.egress() {
+		if err = l.proxyReady(); err != nil {
+			return err
+		}
+	}
+	if err = l.do("downloader", l.ssh, l.dev, l.url); err != nil {
+		return preserve(err)
+	}
+	if l.egress() {
+		if err = l.checkEgress("launch"); err != nil {
+			return err
+		}
+	} else if err = l.batch("downloader", "1", "check-disable"); err != nil {
+		return l.refuse("stale managed downloader settings remain")
+	}
+	if mode == "full" {
+		l.reconcile()
+	}
+	if l.forwarding {
+		if err = l.startForwarding(); err != nil {
+			return err
+		}
+	}
+	if l.setupID != "" {
+		if err = l.setup(); err != nil {
+			return err
+		}
+		l.reconcile()
+		if l.forwarding && l.forwardHealth(false) != nil {
+			return l.refuse("host forwarding is unavailable after home setup")
+		}
+	}
+	return nil
+}
+
+func (l *launch) realSelectPort() (string, error) {
+	var out strings.Builder
+	err := sshport.Run(l.ctx, "select-ssh-port", []string{l.dir}, &out, os.Stderr)
+	return strings.TrimSpace(out.String()), err
+}
+
+func (l *launch) realAvailable() (bool, error) {
+	var out strings.Builder
+	err := sshport.Run(l.ctx, "check-ssh-port", []string{l.port}, &out, os.Stderr)
+	return out.String() == "true\n", err
+}

@@ -7,6 +7,9 @@ import (
 )
 
 func TestFrame(t *testing.T) {
+	if frame, err := Encode("release smoke", []string{"pwd"}); err != nil || frame != "cHdkAA==" {
+		t.Fatal(frame, err)
+	}
 	want := []string{"printf", "", "two words", "'\";$()", "\x00\xff"[1:], "a\nb\n"}
 	frame, err := Encode("test", want)
 	if err != nil {

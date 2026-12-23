@@ -43,6 +43,7 @@ cp "$ROOT/scripts/lib/"{process-pool,worker-resources}.sh "$tmp/tree/scripts/lib
 mkdir -p "$tmp/tree/src"
 cat > "$tmp/tree/scripts/build-programs.sh" <<'BUILD'
 #!/bin/bash
+if [[ $1 = --matrix-core && $2 = */jailbox-core ]]; then set -- --matrix-core; fi
 printf 'scripts/build-programs|%s\n' "$*" >> "$SUITE_TRACE"
 exit "${FIXTURE_BUILD_STATUS:-0}"
 BUILD
@@ -183,6 +184,7 @@ go|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault
 go|build -mod=readonly ./internal/... ./host/frontend/...
 scripts/gen-tested-matrix|--check
 scripts/gen-public-api|--check
+scripts/build-programs|--matrix-core
 tests/portable/smoke|
 scripts/build-programs|--local
 integration/build-checkout|
@@ -264,13 +266,13 @@ for suite in fast slow new harness-fast harness-slow; do
 done
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nharness-fast\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nscripts/build-programs|--matrix-core\nfast\nnew\nharness-fast\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev defaults, discovery, or phase ownership'
 grep -Fq 'Development checks passed — partial coverage' "$tmp/output"
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 12 ]] || fail 'wrong dev result labels'
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev slow slow.sh fast harness-slow > "$tmp/output"
-printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
+printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/gen-public-api|--check\nscripts/build-programs|--matrix-core\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'explicit additions were omitted or duplicated'
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 14 ]] || fail 'wrong explicit-suite result labels'
 : > "$SUITE_TRACE"

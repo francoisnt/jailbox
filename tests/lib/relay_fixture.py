@@ -399,7 +399,7 @@ class RelayFixture:
         for output in (stdout, stderr):
             if output:
                 self.log(output)
-        self.log(f"exit {status} ({time.monotonic() - start:.1f}s)")
+        self.log(f"exit {status} ({time.monotonic() - start:.3f}s)")
 
     def git(self, *args, cwd=None, **kwargs):
         return self.run("git", *args, cwd=cwd, umask=0o077, **kwargs)
@@ -811,9 +811,9 @@ class RelayFixture:
         try:
             result = function()
         except Exception:
-            self.log(f"FAIL {name} ({time.monotonic() - started:.1f}s)")
+            self.log(f"FAIL {name} ({time.monotonic() - started:.3f}s)")
             raise
-        self.log(f"PASS {name} ({time.monotonic() - started:.1f}s)")
+        self.log(f"PASS {name} ({time.monotonic() - started:.3f}s)")
         return result
 
     def cleanup(self, failed):

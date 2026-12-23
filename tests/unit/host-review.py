@@ -12,7 +12,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CLI = ROOT / "src/jailbox"
-CORE = ROOT / "src/libexec/jailbox-core"
+CORE = pathlib.Path(os.environ["CONVERGENCE_TEST_CORE"])
 
 
 def exercise(root):
@@ -123,7 +123,7 @@ def exercise(root):
         "fixture",
         config,
         server,
-        CORE,
+        ROOT / "src/libexec/jailbox-core",
         stdin=b"root\ttrue\nanchor\tjailbox.conf\n",
     )
     [session] = generation.glob("git-relay-*")
@@ -146,7 +146,7 @@ def exercise(root):
     candidate = oid("HEAD", cwd=clone)
 
     helper = root / "git-remote-jailbox"
-    helper.symlink_to(CORE)
+    helper.symlink_to(ROOT / "src/libexec/jailbox-core")
 
     def prepare(*branch):
         raw = run(ROOT / "src/jailcore", "review-prepare", *branch)
@@ -158,11 +158,24 @@ def exercise(root):
         assert {"expected", "checkout", "sandbox_branch"}.isdisjoint(result)
         return result
 
+    def host_snapshot():
+        return (
+            run(git, "for-each-ref", "refs/heads"),
+            (project / ".git/index").read_bytes(),
+            {
+                p: p.read_bytes()
+                for p in project.rglob("*")
+                if ".git" not in p.parts and p.is_file()
+            },
+        )
+
     def apply(token):
+        before = host_snapshot()
         raw = run(ROOT / "src/jailcore", "review-apply", "sandbox", candidate, token)
         assert raw.endswith(b"\n") and raw.count(b"\n") == 1
         reply = json.loads(raw)
         assert reply["result"] == "applied", reply
+        assert host_snapshot() == before
 
     run(ROOT / "src/jailcore", "review-prepare", "a", "b", status=2)
     run(CLI, "review", "a", "b", status=2)
@@ -211,7 +224,7 @@ def exercise(root):
     assert without_remote["remote"] == ""
     recorded = run(CLI, "review", stdin=b"approve\n")
     assert b"no usable review remote" in recorded and b"[y/N]" not in recorded
-    helper.symlink_to(CORE)
+    helper.symlink_to(ROOT / "src/libexec/jailbox-core")
 
     run(git, "switch", "-qc", "ordinary", cwd=clone)
     for i in range(20):

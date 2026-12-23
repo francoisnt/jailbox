@@ -19,14 +19,6 @@ case "$name" in
         fi
         if [[ ${1:-} = rm && ${LIFECYCLE_FAIL_REMOVE:-false} = true ]]; then exit 125; fi
         ;;
-    mkdir|cp|chmod|mv|rm|mktemp)
-        case " $* " in *"$XDG_STATE_HOME/"*) mutation=true ;; esac
-        ;;
-    jailbox-core)
-        case "${2:-}" in
-            publish|start|retire|git-quiesce|git-clone|git-prepare|git-clean|path-policy-file|store-ssh-port) mutation=true ;;
-        esac
-        ;;
     git)
         # Pause after the native clone has populated its private staging
         # directory, before the core process can publish that directory.
@@ -66,7 +58,15 @@ if [[ "$mutation" = true && -n ${LIFECYCLE_EVENTS:-} ]]; then
 fi
 if [[ "$mutation" != true || -z ${LIFECYCLE_EVENTS:-} ]]; then exec "$real" "$@"; fi
 if [[ "$selected" = true && ${LIFECYCLE_FAULT_MODE:-} = before ]]; then exit 125; fi
-"$real" "$@"
+if [[ "$name" = ssh ]]; then
+    printf 'setup-start|%s\n' "${EPOCHREALTIME:-$SECONDS}" >> "$LIFECYCLE_EVENTS.setup-times"
+fi
+result=0
+"$real" "$@" || result=$?
+if [[ "$name" = ssh ]]; then
+    printf 'setup-end|%s|%s\n' "${EPOCHREALTIME:-$SECONDS}" "$result" >> "$LIFECYCLE_EVENTS.setup-times"
+fi
+if ((result != 0)); then exit "$result"; fi
 if [[ "$selected" = true ]]; then
     case "${LIFECYCLE_FAULT_MODE:-}" in
         after) exit 125 ;;

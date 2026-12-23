@@ -3,8 +3,6 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 export CONVERGENCE_REAL_SLEEP
 CONVERGENCE_REAL_SLEEP=$(command -v sleep)
-export SETUP_TEST_REAL_MV
-SETUP_TEST_REAL_MV=$(command -v mv)
 # shellcheck source=tests/lib/convergence-fixture.sh
 source "$ROOT/tests/lib/convergence-fixture.sh"
 
@@ -35,6 +33,13 @@ PROVIDER
     chmod 755 "$SETUP_TEST_PROJECT/setup" "$SETUP_TEST_PROJECT/provider"
 }
 
+assert_not_ready() {
+    if grep -q 'Sandbox is ready' "$FIXTURE/stdout"; then
+        echo 'Failed launch reported a ready sandbox' >&2
+        exit 1
+    fi
+}
+
 expect_exit() {
     local expected=$1 diagnostic=$2 status=0
     shift 2
@@ -44,7 +49,7 @@ expect_exit() {
         printf 'Expected exit %s and %s, got %s\n' "$expected" "$diagnostic" "$status" >&2
         exit 1
     fi
-    ! grep -q 'Sandbox is ready' "$FIXTURE/stdout"
+    assert_not_ready
 }
 
 assert_private_cleanup() {
@@ -70,9 +75,6 @@ for key in HOME_SETUP_SCRIPT SETUP_INPUT_SCRIPT; do
 done
 JAILBOX_CONFIG_HIDDEN_PATHS_0=provider expect_exit 1 'conflicts with HIDDEN_PATHS' up
 JAILBOX_CONFIG_HOME_SETUP_SCRIPT='' expect_exit 1 'SETUP_INPUT_SCRIPT requires HOME_SETUP_SCRIPT' up
-runtime="$FIXTURE/runtime"
-make_convergence_runtime "$runtime" "$ROOT/tests/fixtures/exec/encoder.sh"
-CONVERGENCE_CLI="$runtime/jailcore" expect_exit 1 'could not encode jailcore up home setup arguments' up
 [[ ! -e "$CONVERGENCE_LOG" && ! -e "$FIXTURE/calls" ]]
 
 for path in setup provider; do
@@ -233,7 +235,28 @@ launch --clean
 write_scripts
 printf '\nexit 42\n' >> "$SETUP_TEST_PROJECT/provider"
 export JAILBOX_CONFIG_SETUP_INPUT_SCRIPT=provider JAILBOX_CONFIG_EPHEMERAL_HOME=false
-expect_exit 42 'SETUP_INPUT_SCRIPT failed' up
+# Hold the real launch in rollback after a provider failure. A second
+# signal must neither skip removal nor replace the original provider status.
+fifo=$FIXTURE/rollback
+mkfifo "$fifo" "$fifo.ready"
+exec {ready}<>"$fifo.ready" {release}<>"$fifo"
+provider_launch=${EPOCHREALTIME:-$SECONDS}
+(cd "$SETUP_TEST_PROJECT" && CONVERGENCE_ROLLBACK_FIFO="$fifo" exec "$CONVERGENCE_RUNTIME/jailcore" up) > "$FIXTURE/stdout" 2> "$FIXTURE/stderr" &
+rollback_pid=$!
+IFS= read -r -t 15 token <&"$ready"
+[[ $token = ready ]]
+rollback_ready=${EPOCHREALTIME:-$SECONDS}
+for sig in HUP INT TERM; do kill -s "$sig" "$rollback_pid"; done
+rollback_release=${EPOCHREALTIME:-$SECONDS}
+printf 'release\n' >&"$release"
+status=0
+wait "$rollback_pid" || status=$?
+printf 'provider failure|launch|%s|rollback ready|%s|release|%s|exit|%s\n' \
+    "$provider_launch" "$rollback_ready" "$rollback_release" "${EPOCHREALTIME:-$SECONDS}"
+exec {ready}>&- {release}>&-
+[[ $status = 42 ]]
+grep -Fq 'SETUP_INPUT_SCRIPT failed' "$FIXTURE/stderr"
+assert_not_ready
 if [[ $(tail -n 1 "$FIXTURE/calls") != provider || -e "$volume" || -e "$record" ]]; then
     cat "$FIXTURE/stderr" >&2
     printf 'Failed provider reached setup or left a new home or setup record behind.\n' >&2
@@ -260,18 +283,7 @@ grep -Fq 'relaunch to create a new home' "$FIXTURE/stderr"
 assert_private_cleanup
 
 write_scripts
-cat > "$FIXTURE/bin/mv" <<'BLOCK'
-#!/bin/bash
-if [[ ${!#} = */home-setup-complete ]]; then
-    case ${SETUP_TEST_MV_FAILURE:-} in
-        before) exit 45 ;;
-        after) "$SETUP_TEST_REAL_MV" "$@" && exit 45; exit 1 ;;
-    esac
-fi
-exec "$SETUP_TEST_REAL_MV" "$@"
-BLOCK
-chmod 755 "$FIXTURE/bin/mv"
-SETUP_TEST_MV_FAILURE=before expect_exit 45 'The persistent home is retained' up
+SETUP_TEST_MV_FAILURE=before expect_exit 1 'The persistent home is retained' up
 [[ $(grep -Fc 'The persistent home is retained' "$FIXTURE/stderr") = 1 ]]
 [[ $(tail -n 1 "$FIXTURE/calls") = setup && -f "$volume" && ! -e "$record" ]]
 assert_private_cleanup
@@ -291,12 +303,13 @@ launch stop
 [[ ! -e "$volume" && ! -e "$record" ]]
 
 # An error reported after the rename still leaves a completed persistent home.
-SETUP_TEST_MV_FAILURE=after expect_exit 45 'Repeat your original launch' up
+SETUP_TEST_MV_FAILURE=after expect_exit 1 'Repeat your original launch' up
 cmp "$generation" "$record"
 if grep -Eq 'jailbox (reset|stop|--clean)' "$FIXTURE/stderr"; then exit 1; fi
-rm "$FIXTURE/bin/mv"
 before=$(cat "$FIXTURE/calls")
+retry_start=${EPOCHREALTIME:-$SECONDS}
 expect_success
+printf 'retained setup marker|retry|%s|exit|%s\n' "$retry_start" "${EPOCHREALTIME:-$SECONDS}"
 [[ $(cat "$FIXTURE/calls") = "$before" ]]
 launch reset
 

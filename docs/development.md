@@ -18,7 +18,7 @@ choose an image, configure access, and troubleshoot your session.
 ## Requirements
 
 - **Linux or macOS on amd64 or arm64** with **Podman** (rootless preferred)
-- **Bash 4.4 or newer** (`brew install bash` on macOS)
+- **Bash 3.2 or newer** for the installer. The installed Go commands run without Bash.
 - **GNU coreutils or compatible utilities**, including `realpath` with `-e`,
   `-m`, and `--relative-to`, and `sort -z`. Installation, launch, validation,
   and attachment check these capabilities and refuse with setup instructions
@@ -41,8 +41,8 @@ On macOS, install coreutils and put its commands first on `PATH` before installi
 or running jailbox:
 
 ```bash
-brew install bash coreutils
-export PATH="$(brew --prefix bash)/bin:$(brew --prefix coreutils)/libexec/gnubin:$PATH"
+brew install coreutils
+export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
 ```
 
 Add that `export` line to your shell startup file to retain it in new terminals.
@@ -52,6 +52,7 @@ The installer does not install system packages or edit shell startup files.
 Release archives include the host program and the Linux programs for amd64 and
 arm64 development images. Jailbox selects the program for the development
 image's architecture, including when the host emulates that architecture.
+Checkout builds use Bash. The repository’s Bash test suites require Bash 4.4 or newer.
 To install a source checkout, run `bash src/install.sh`. It builds missing or
 outdated programs automatically, using Podman on the host (with a running
 Podman machine on macOS) or the development image's Go inside jailbox. No host
@@ -476,7 +477,7 @@ The review remote is read-only. If Git already has a conflicting remote
 name, launch reports it and skips registration. Resolve the conflict and
 stop and relaunch with the relay. The installer places `git-remote-jailbox`
 beside `jailbox`. Launch warns if the helper is missing from `PATH`.
-`jailbox --clean` removes the review remote, its tracking refs and approvals.
+`jailbox --clean` deletes approvals and removes the review remote and its tracking refs when safe.
 `jailbox --uninstall` offers to remove each project's review remote.
 
 Upstream operations use your user-level Git and SSH configuration and the
@@ -511,9 +512,7 @@ containers and images remain. For full removal, save your work before running
 `jailbox --clean` per project before uninstalling. It deletes the home, runtime
 state and sandbox clone, including uncommitted work and unpublished commits.
 
-If modern Bash is unavailable, run the installed copy of
-`install.sh --uninstall` directly; the installer remains compatible with the
-macOS system Bash 3.2.
+Cleanup waits for the development container to be removed. If removal fails and the container might still exist, fix the Podman error and retry. Uninstall leaves running containers alone. Both commands warn and name the repository if another container can write to it or Git settings such as configured hooks or repository-level includes prevent safe removal. Uninstall still finishes even if Podman is unavailable and the remote must be removed manually. Stop any sandbox with write access, inspect Git settings and hooks in a trusted editor, and remove the remaining remote manually once you trust the checkout.
 
 ## Recipes
 

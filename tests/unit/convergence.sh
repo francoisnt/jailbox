@@ -25,20 +25,6 @@ check_managed_settings_failure() {
     echo "PASS: $1 blocks readiness and permits retry without resource replacement"
 }
 
-# Failed identity conversion must stop the public CLI before engine work.
-cat > "$FIXTURE/bin/tr" <<'TR'
-#!/bin/bash
-printf '%s' "${CONVERGENCE_PARTIAL:-}"
-exit 42
-TR
-chmod 755 "$FIXTURE/bin/tr"
-for partial in '' plausible; do
-    : > "$CONVERGENCE_LOG"
-    if CONVERGENCE_PARTIAL="$partial" launch up > "$FIXTURE/output" 2>&1; then exit 1; fi
-    [[ ! -s "$CONVERGENCE_LOG" ]]
-done
-rm "$FIXTURE/bin/tr"
-
 # Direct mounts must wait for retained relay transfers to finish.
 relay_state="${GENERATION%/*}/git-relay"
 (umask 077; mkdir -p "$relay_state/transfers.lock")
@@ -96,35 +82,6 @@ if grep -q '^readiness session launch ' "$FIXTURE/reuse-ssh"; then exit 1; fi
 [[ "$before" == "$(snapshot)" ]]
 if grep -Eq '^(build|probe|run|start|stop|rm|network create|volume create)' "$CONVERGENCE_LOG"; then exit 1; fi
 echo 'PASS: absent creation and running reuse preserve identities and home'
-
-# Inspect through both callers in one shell with existing rollback inventory.
-# The real detectors may refresh observations, but only a new launch may clear
-# attempts. Use the existing engine fixture and real SSH material, not detector
-# stubs, so the complete compatibility path is exercised conditionally too.
-(
-    # shellcheck source=tests/lib/core.sh
-    source "$ROOT/tests/lib/core.sh" "$ROOT/src"
-    # shellcheck disable=SC2030 # Each handler observation has isolated invocation state.
-    PROJECT_DIR="$FIXTURE/project"
-    prepare_launch
-    initialize_runtime_ids
-    LAUNCH_ATTEMPTED_RESOURCES=(network:attempted)
-    LAUNCH_ATTEMPTED_HOST_PATHS=("$FIXTURE/attempted")
-    for mode in launch attach; do
-        refresh_compatibility_observation
-        if ! inspect_sandbox_compatibility "$mode"; then exit 1; fi
-        [[ ${LAUNCH_ATTEMPTED_RESOURCES[*]} = network:attempted ]]
-        [[ ${LAUNCH_ATTEMPTED_HOST_PATHS[*]} = "$FIXTURE/attempted" ]]
-        [[ "$OBSERVED_DEV_STATE" = running && "$OBSERVED_PROXY_STATE" = absent ]]
-        observed_resource_present "container:$PREFIX"
-    done
-    # Healthy reuse should start with fresh bookkeeping and record no creations.
-    bring_up_sandbox > "$FIXTURE/reuse-state-output" 2>&1
-    [[ -z ${LAUNCH_ATTEMPTED_RESOURCES[*]-} && -z ${LAUNCH_ATTEMPTED_HOST_PATHS[*]-} ]]
-)
-[[ "$before" == "$(snapshot)" ]]
-if grep -Eq '^(build|probe|run|start|stop|rm|network create|volume create)' "$CONVERGENCE_LOG"; then exit 1; fi
-echo 'PASS: compatibility inspection preserves attempts; launch owns their reset'
 
 echo exited > "$CONVERGENCE_ENGINE/container.$PREFIX.status"
 keys=$(find "$GENERATION" -type f -exec cksum {} + | sort)
@@ -189,20 +146,12 @@ echo 'PASS: unsafe directory metadata names a manual correction that preserves t
 # Exhaust structure variations at the production validator; one actual up
 # refusal retains dispatch, ordering, recovery guidance and non-mutation proof.
 (
-    # shellcheck source=tests/lib/core.sh
-    source "$ROOT/tests/lib/core.sh" "$ROOT/src"
-    # shellcheck disable=SC2030 # Each handler observation has isolated invocation state.
-    PROJECT_DIR=$FIXTURE/project
-    prepare_launch
-    initialize_runtime_ids
-    refresh_compatibility_observation
-    inspect_sandbox_compatibility
     before=$(snapshot)
     for property in ReadonlyRootfs SecurityOpt PortBindings Mounts NetworkSettings; do
         : > "$CONVERGENCE_LOG"
         if (
             export CONVERGENCE_BAD_PROPERTY=$property
-            refresh_compatibility_observation && inspect_sandbox_compatibility
+            launch up
         ) > "$FIXTURE/output" 2>&1; then exit 1; fi
         grep -q 'incompatible\|unsafe authentication' "$FIXTURE/output"
         assert_no_mutation
@@ -212,7 +161,7 @@ echo 'PASS: unsafe directory metadata names a manual correction that preserves t
     # the launch health boundary preserves real fixture state on every refusal.
     for result in authorized-keys sockets mount:0 hardening proxy-env direct-route malformed; do
         : > "$CONVERGENCE_LOG"
-        if (CONVERGENCE_SESSION_RESULT=$result validate_existing_sandbox_health) > "$FIXTURE/output" 2>&1; then exit 1; fi
+        if (CONVERGENCE_SESSION_RESULT=$result launch up) > "$FIXTURE/output" 2>&1; then exit 1; fi
         grep -q 'refusing sandbox reuse' "$FIXTURE/output"
         assert_no_mutation
     done

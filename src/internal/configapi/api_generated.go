@@ -45,3 +45,42 @@ var Defaults = []string{
 	`HIDDEN_PATHS=`,
 	`GIT_RELAY_ALLOW=`,
 }
+var CoreCommands = []string{
+	`up`,
+	`stop`,
+	`reset`,
+	`--clean`,
+	`exec`,
+	`shell`,
+	`review-prepare`,
+	`review-apply`,
+	`config-schema`,
+	`status`,
+	`connection-info`,
+	`validate`,
+	`ssh-config`,
+	`--version`,
+	`--help`,
+}
+var CoreArguments = []string{
+	`exec`,
+	`review-prepare`,
+	`review-apply`,
+}
+var CoreHelp = []string{
+	`up=Launch the sandbox using environment configuration`,
+	`stop=Stop and remove this project's jailbox containers, networks, and ephemeral home`,
+	`reset=Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone`,
+	`--clean=Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits`,
+	`exec=Run a command: exec [--] CMD [ARG...]`,
+	`shell=Open an interactive login shell in a running sandbox`,
+	`review-prepare=Prepare checked sandbox commits: review-prepare [BRANCH]`,
+	`review-apply=Record approval: review-apply BRANCH CANDIDATE TOKEN`,
+	`config-schema=Print machine configuration key names and types`,
+	`status=Print this project's resource inventory state`,
+	`connection-info=Print validated NUL-delimited connection and workspace metadata`,
+	`validate=Check configuration and local launch inputs`,
+	`ssh-config=Print manual SSH config instructions for this project`,
+	`--version=Show the build version without reading configuration`,
+	`--help=Show this help`,
+}

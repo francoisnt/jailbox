@@ -97,3 +97,10 @@ func (c Config) selectBuild(project, mode string) (selection, error) {
 	}
 	return selection{}, errors.New("no Containerfile found. Configure DEV_IMAGE or DEV_CONTAINERFILE, or add a Containerfile to the project root.")
 }
+
+type Build struct{ Input, Path, Context string }
+
+func (c Config) Build(project, mode string) (Build, error) {
+	s, err := c.selectBuild(project, mode)
+	return Build{s.input, s.path, s.context}, err
+}

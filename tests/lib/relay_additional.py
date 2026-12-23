@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import shlex
+import shutil
 import sys
 
 from relay_fixture import DEV_IMAGE, ROOT, write_file
@@ -96,6 +97,10 @@ def check_transfer_cleanup(project_state):
 
 
 def check_isolation(case):
+    case.fixture.case("relay isolation", lambda: inspect_isolation(case))
+
+
+def inspect_isolation(case):
     fixture = case.fixture
     # These observations are deliberately limited to the disposable sandbox.
     # No credential values are supplied to the observer as command arguments.
@@ -700,7 +705,7 @@ def exercise_collision(fixture):
     unchanged(case, host, server)
 
 
-def uninstall(fixture, cases, answer):
+def uninstall(fixture, cases, answer, *, unsafe=False):
     """Uninstall publicly; exactly the given cases' review remotes must be listed."""
     result = fixture.run(
         "bash",
@@ -714,6 +719,14 @@ def uninstall(fixture, cases, answer):
     # Uninstall continues past registrations it cannot inspect or remove. An empty
     # list proves nothing then.
     problems = [line for line in output.splitlines() if line.startswith(("Notice:", "Warning:"))]
+    if unsafe:
+        require(
+            len(problems) == 1
+            and "left review remote" in problems[0]
+            and str(cases[0].project) in problems[0],
+            "missing unsafe registration warning",
+        )
+        problems.clear()
     require(not problems, f"uninstall could not handle every registration: {problems}")
     expected = {f'  "jailbox" in "{case.project}"' for case in cases}
     listed = {line for line in output.splitlines() if line.startswith('  "jailbox')}
@@ -779,3 +792,70 @@ def exercise_uninstall(fixture, cases):
             )
             same_host(snapshot, case.host_state(ignore_review=True))
             require(case.server_refs() == refs, "uninstall changed upstream refs")
+
+
+def exercise_direct_cleanup(fixture):
+    """Git may run only after removal and must never run the checkout hook."""
+    for action in ("clean", "uninstall"):
+        case = seed_case(fixture, f"direct-{action}")
+        case.cli("up")
+        case.host("fetch", "jailbox")
+        require(case.host("for-each-ref", "refs/remotes/jailbox/").stdout, "missing review refs")
+        case.cli("stop")
+        case.env = fixture.project_config(GIT_RELAY="off")
+        case.cli("up")
+        marker = fixture.root / f"ran-{action}"
+        hook = case.project / ".git/hooks/reference-transaction"
+        case.sandbox("git", "config", "core.hooksPath", ".git/hooks")
+        case.shell(
+            "mkdir -p .git/hooks && printf '%s\\n' '#!/bin/sh' "
+            + shlex.quote(f"touch {shlex.quote(str(marker))}")
+            + " > .git/hooks/reference-transaction && chmod +x .git/hooks/reference-transaction"
+        )
+        require(hook.exists(), "sandbox did not write host Git metadata")
+        config = case.project / ".git/config"
+        before = config.read_bytes()
+        require(b'[remote "jailbox"]' in before, "missing review registration")
+        # Catch even read-only Git invocations independently of the hook.
+        probe = fixture.root / "bin/git"
+        require(not probe.exists(), "fixture Git path already occupied")
+        git = shutil.which("git", path=fixture.original["PATH"])
+        write_file(
+            probe,
+            f"""#!/bin/sh
+podman container exists {shlex.quote(case.container)}
+if [ "$?" != 1 ]; then touch {shlex.quote(str(marker))}; exit 91; fi
+exec {shlex.quote(git)} "$@"
+""",
+            0o755,
+        )
+        try:
+            if action == "uninstall":
+                with restored_installation(fixture):
+                    uninstall(fixture, (case,), "y", unsafe=True)
+                    running = fixture.run(
+                        "podman",
+                        "container",
+                        "inspect",
+                        "--format",
+                        "{{.State.Running}}",
+                        case.container,
+                    )
+                    require(running.stdout.strip() == "true", "uninstall stopped the sandbox")
+                    receipt = (
+                        fixture.root
+                        / "state/jailbox/projects"
+                        / case.container.rsplit("-", 1)[1]
+                        / "git-relay/review-registration"
+                    )
+                    require(receipt.exists(), "unsafe uninstall forgot the review registration")
+                require(config.read_bytes() == before and not marker.exists(), "uninstall used Git")
+            case.cli("--clean")
+        finally:
+            probe.unlink()
+        require(not marker.exists(), "clean used Git too early or executed a checkout hook")
+        require(
+            b'[remote "jailbox"]' not in config.read_bytes()
+            and not case.host("for-each-ref", "refs/remotes/jailbox/").stdout,
+            "clean left an owned remote or tracking refs",
+        )

@@ -7,20 +7,23 @@ trap 'printf "FAIL [%s] line %s: %s\n" "$TEST_CASE" "$LINENO" "$BASH_COMMAND" >&
 pass() { printf 'PASS: %s\n' "$TEST_CASE"; }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 FIXTURE=$(mktemp -d)
+FIXTURE=$(cd "$FIXTURE" && pwd -P)
 trap 'rm -rf "$FIXTURE"' EXIT
 mkdir -p "$FIXTURE/bin" "$FIXTURE/real" "$FIXTURE/state"
 export XDG_STATE_HOME="$FIXTURE/state" LIFECYCLE_REAL_BIN="$FIXTURE/real"
 export LIFECYCLE_EVENTS="$FIXTURE/events" LIFECYCLE_FAULT_AT=1
-ln -s "$(command -v mkdir)" "$FIXTURE/real/mkdir"
-ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/mkdir"
-ln -s "$(command -v mktemp)" "$FIXTURE/real/mktemp"
-ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/mktemp"
+ln -s "$(command -v git)" "$FIXTURE/real/git"
+cp "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/git"
+chmod 755 "$FIXTURE/bin/git"
+export GIT_CONFIG_GLOBAL="$FIXTURE/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git init -q -b main "$FIXTURE/clone-source"
+git -C "$FIXTURE/clone-source" -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -qm seed
 for mode in before after; do
-    TEST_CASE="mkdir failure $mode mutation"
+    TEST_CASE="clone failure $mode mutation"
     export LIFECYCLE_FAULT_MODE="$mode"
     : > "$LIFECYCLE_EVENTS"
     result=0
-    "$FIXTURE/bin/mkdir" "$XDG_STATE_HOME/space and ' quote" || result=$?
+    "$FIXTURE/bin/git" clone --no-local "$FIXTURE/clone-source" "$XDG_STATE_HOME/space and ' quote" || result=$?
     [[ "$result" = 125 ]]
     if [[ "$mode" = before ]]; then
         [[ ! -d "$XDG_STATE_HOME/space and ' quote" ]]
@@ -33,58 +36,36 @@ done
 # An unrelated path must never be intercepted, even with a selected fault.
 : > "$LIFECYCLE_EVENTS"
 TEST_CASE='unrelated paths pass through'
-"$FIXTURE/bin/mkdir" "$FIXTURE/unrelated"
+"$FIXTURE/bin/git" clone --no-local "$FIXTURE/clone-source" "$FIXTURE/unrelated"
 [[ -d "$FIXTURE/unrelated" && ! -s "$LIFECYCLE_EVENTS" ]]
 pass
 
-export LIFECYCLE_FAULT_MODE=barrier
-TEST_CASE='mkdir barrier follows real mutation'
 export LIFECYCLE_READY="$FIXTURE/ready" LIFECYCLE_RELEASE="$FIXTURE/release"
 mkfifo "$LIFECYCLE_READY" "$LIFECYCLE_RELEASE"
-exec {ready}<> "$LIFECYCLE_READY"
-exec {release}<> "$LIFECYCLE_RELEASE"
-"$FIXTURE/bin/mkdir" "$XDG_STATE_HOME/barrier" &
-worker=$!
-trap 'kill "$worker" 2>/dev/null || true; rm -rf "$FIXTURE"' EXIT
-IFS= read -r -t 5 token <&"$ready"
-[[ "$token" = ready && -d "$XDG_STATE_HOME/barrier" ]]
-kill -0 "$worker" # The mutation has happened, but the wrapper is paused.
-printf 'release\n' >&"$release"
-result=0
-wait "$worker" || result=$?
-[[ "$result" = 125 ]]
-trap 'rm -rf "$FIXTURE"' EXIT
-exec {ready}>&-
-exec {release}>&-
-pass
-
-TEST_CASE='staging allocation failure before creation'
-export LIFECYCLE_FAULT_MODE=before
-: > "$LIFECYCLE_EVENTS"
-result=0
-"$FIXTURE/bin/mktemp" -d "$XDG_STATE_HOME/.ssh-generation.XXXXXXXX" > "$FIXTURE/allocation" || result=$?
-[[ "$result" = 125 && ! -s "$FIXTURE/allocation" ]]
-if compgen -G "$XDG_STATE_HOME/.ssh-generation.*" >/dev/null; then echo "FAIL: $TEST_CASE" >&2; exit 1; fi
-pass
-
-TEST_CASE='staging allocation has its own interruption barrier'
-export LIFECYCLE_FAULT_MODE=barrier
-: > "$LIFECYCLE_EVENTS"
-exec {ready}<> "$LIFECYCLE_READY"
-exec {release}<> "$LIFECYCLE_RELEASE"
-"$FIXTURE/bin/mktemp" -d "$XDG_STATE_HOME/.ssh-generation.XXXXXXXX" > "$FIXTURE/allocation" &
-worker=$!
-trap 'kill "$worker" 2>/dev/null || true; rm -rf "$FIXTURE"' EXIT
-IFS= read -r -t 5 token <&"$ready"
-allocated=$(cat "$FIXTURE/allocation")
-[[ "$token" = ready && -d "$allocated" && ! -e "$allocated/server" ]]
-printf 'release\n' >&"$release"
-result=0
-wait "$worker" || result=$?
-[[ "$result" = 125 ]]
-trap 'rm -rf "$FIXTURE"' EXIT
-exec {ready}>&-
-exec {release}>&-
+TEST_CASE='native staging allocation failure and interruption precede key generation'
+stage="$FIXTURE/stage"
+mkdir -m 700 "$stage"
+for mode in before barrier; do
+    : > "$LIFECYCLE_EVENTS"
+    export LIFECYCLE_FAULT_MODE="$mode"
+    "$CONVERGENCE_TEST_CORE" dev resource ssh-create "$stage" jailbox-test 50222 jailbox '' 2> "$FIXTURE/error" &
+    worker=$!
+    trap 'kill "$worker" 2>/dev/null || true; rm -rf "$FIXTURE"' EXIT
+    if [[ "$mode" = barrier ]]; then
+        exec {ready}<> "$LIFECYCLE_READY"
+        IFS= read -r -t 5 token <&"$ready"
+        allocated=("$stage"/.ssh-generation.*)
+        [[ "$token" = ready && -d "${allocated[0]}" && ! -e "${allocated[0]}/server" ]]
+        printf 'release\n' > "$LIFECYCLE_RELEASE"
+        exec {ready}>&-
+    fi
+    result=0
+    wait "$worker" || result=$?
+    trap 'rm -rf "$FIXTURE"' EXIT
+    [[ "$result" = 1 ]]
+    grep -Fq 'matrix interruption at ssh-allocation' "$FIXTURE/error"
+    if compgen -G "$stage/.ssh-generation.*" >/dev/null; then exit 1; fi
+done
 pass
 
 TEST_CASE='failed removal does not reach the engine'
@@ -164,7 +145,7 @@ TEST_CASE='port record follows the launch result and the record write boundary'
     published_ssh_port() { printf '61357\n'; }
     matrix_die() { printf '%s\n' "$*" >&2; exit 1; }
     network_event='podman network create --internal --subnet 10.240.200.0/24 fixture-net-internal'
-    write_event='jailbox-core dev store-ssh-port /state 61357'
+    write_event='resource store-ssh-port'
 
     assert_fault_ssh_port_record "$network_event" before 125 ''
     if (assert_fault_ssh_port_record "$network_event" before 0 '') > "$FIXTURE/port-error" 2>&1; then exit 1; fi
@@ -256,39 +237,39 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
     if [[ "$policy" = git-relay-new || "$policy" = git-relay-existing || "$policy" = git-relay-repair ]]; then
         : > "$FIXTURE/coverage"
         if [[ "$policy" = git-relay-new ]]; then
-            printf '%s\n' 'mkdir -m 700 -- /state/git-relay' >> "$FIXTURE/coverage"
+            printf '%s\n' 'resource relay-directory' >> "$FIXTURE/coverage"
         fi
-        printf '%s\n' 'jailbox-core dev git-clone /state/git-relay /usr/bin/git /project' >> "$FIXTURE/coverage"
+        printf '%s\n' 'resource git-clone' >> "$FIXTURE/coverage"
         if [[ "$policy" = git-relay-new ]]; then
             printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-123' >> "$FIXTURE/coverage"
         fi
-        printf '%s\n' 'jailbox-core dev git-prepare /state/git-relay /usr/bin/git /project' \
-            'jailbox-core dev path-policy-file /state/ssh-generation/path-policy hold digest commit' >> "$FIXTURE/coverage"
+        printf '%s\n' 'resource git-prepare' \
+            'resource path-policy-file' >> "$FIXTURE/coverage"
         if [[ "$policy" != git-relay-existing ]]; then
             printf '%s\n' 'git remote add jailbox jailbox::0123456789ab' >> "$FIXTURE/coverage"
         fi
         printf '%s\n' 'resource development-container' >> "$FIXTURE/coverage"
         if [[ "$policy" = git-relay-new ]]; then
-            printf '%s\n' 'jailbox-core dev publish /project /state/forwarding /usr/bin/git' \
-                'jailbox-core dev start /state/forwarding abc /ssh fixture' >> "$FIXTURE/coverage"
+            printf '%s\n' 'resource publish' \
+                'resource start' >> "$FIXTURE/coverage"
         fi
         remote_event='resource sandbox-local-remote-configuration'
         printf '%s\n' "$remote_event" >> "$FIXTURE/coverage"
         lifecycle_fault_event_applies "$command" "$policy" "$remote_event"
     elif [[ "$policy" = git-relay-resume ]]; then
-        printf '%s\n' 'jailbox-core dev retire /state/forwarding' 'jailbox-core dev git-quiesce /state/git-relay' \
-            'jailbox-core dev publish /project /state/forwarding /usr/bin/git' \
-            'resource development-start' 'jailbox-core dev start /state/forwarding abc /ssh fixture' > "$FIXTURE/coverage"
+        printf '%s\n' 'resource retire' 'resource git-quiesce' \
+            'resource publish' \
+            'resource development-start' 'resource start' > "$FIXTURE/coverage"
     elif [[ "$policy" = git-relay ]]; then
-        printf '%s\n' 'jailbox-core dev git-clean /state/git-relay --retire-launch' \
-            'rm -rf -- /state/jailbox/projects/abc' > "$FIXTURE/coverage"
+        printf '%s\n' 'resource remove container jailbox-project-abc' 'resource git-clean' \
+            'resource state-removal' > "$FIXTURE/coverage"
     elif [[ "$policy" = resume ]]; then
         printf '%s\n' 'resource proxy-start' 'resource development-start' > "$FIXTURE/coverage"
     elif [[ "$policy" = plain-network ]]; then
         printf '%s\n' 'resource plain-network' > "$FIXTURE/coverage"
     elif [[ "$policy" = home-setup ]]; then
-        printf '%s\n' 'ssh -F /ssh -T jailbox-project-abc /usr/local/lib/jailbox/jailbox-container\ dev\ exec\ /home/jailbox/project\ Zml4dHVyZQA=' \
-            'mv -f -- /state/.home-setup-complete.temp /state/home-setup-complete' > "$FIXTURE/coverage"
+        printf '%s\n' 'resource setup-recipient' 'ssh -F /ssh -T jailbox-project-abc /usr/local/lib/jailbox/jailbox-container\ dev\ exec\ /home/jailbox/project\ Zml4dHVyZQA=' \
+            'resource setup-record-publication' > "$FIXTURE/coverage"
     elif [[ "$policy" = new-ephemeral ]]; then
         grep -E -- '^resource (development-container|launch-write-probes|proxy-session-configuration)$' "$FIXTURE/up-trace" > "$FIXTURE/coverage"
         printf '%s\n' 'resource home-creation-and-ownership' >> "$FIXTURE/coverage"
@@ -310,7 +291,7 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
         if [[ "$command" = --clean ]]; then
             printf '%s\n' 'resource remove volume jailbox-project-abc-home' >> "$FIXTURE/coverage"
             printf '%s\n' 'resource remove image jailbox-project-abc-image' 'resource remove image jailbox-project-abc-proxy' \
-                'rm -rf -- /state/jailbox/projects/abc' >> "$FIXTURE/coverage"
+                'resource state-removal' >> "$FIXTURE/coverage"
         else
             printf '%s\n' 'resource ssh-removal' >> "$FIXTURE/coverage"
         fi
@@ -390,12 +371,6 @@ if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then exi
 pass
 
 TEST_CASE='native clone barrier pauses before publishing the destination'
-ln -s "$(command -v git)" "$FIXTURE/real/git"
-cp "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/git"
-chmod 755 "$FIXTURE/bin/git"
-export GIT_CONFIG_GLOBAL="$FIXTURE/gitconfig" GIT_CONFIG_NOSYSTEM=1
-git init -q -b main "$FIXTURE/clone-source"
-git -C "$FIXTURE/clone-source" -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -qm seed
 clone_events="$FIXTURE/clone-events"
 clone_ready="$FIXTURE/clone-ready"
 clone_release="$FIXTURE/clone-release"

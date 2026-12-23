@@ -15,7 +15,7 @@ cp "$ROOT/scripts/lib/lint-cache-key.py" "$tmp/scripts/lib/"
 cp "$ROOT/tests/lib/"{logging.sh,run-suite.py} "$tmp/tests/lib/"
 # shellcheck source=scripts/lib/container-shells.sh
 source "$ROOT/scripts/lib/container-shells.sh"
-for script in src/jailbox src/jailcore src/public-api.sh src/install.sh tests/run; do
+for script in src/jailbox src/public-api.sh src/install.sh tests/run; do
     printf '#!/bin/bash\ntrue\n' > "$tmp/$script"
 done
 # Discovery and dialect routing do not require repeatedly analyzing miniature
@@ -38,7 +38,7 @@ for script in tests/harness/parallel/future.sh tests/harness/exclusive/future.sh
     grep -Eq -- "--shell=bash .*${script//./\\.}($| )" "$LINT_INVOCATIONS" || fail "missed Bash source $script"
 done
 grep -Eq -- '--shell=sh .*src/container/checks/portable\.sh($| )' "$LINT_INVOCATIONS" || fail 'POSIX script routed as Bash'
-grep -Eq -- '--check-sourced --external-sources --shell=bash .*src/jailcore($| )' "$LINT_INVOCATIONS" || fail 'lost entrypoint source analysis'
+grep -Eq -- '--check-sourced --external-sources --shell=bash .*src/jailbox($| )' "$LINT_INVOCATIONS" || fail 'lost entrypoint source analysis'
 rm "$tmp/bin/shellcheck"
 # Real ShellCheck establishes clean success, output/timings, cache reuse and
 # failure propagation below. Its dialect semantics need no per-file retesting.

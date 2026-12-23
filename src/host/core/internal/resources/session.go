@@ -11,15 +11,15 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 )
 
-func batch(ctx context.Context, release string, args []string) (string, error) {
+func (o operations) Batch(ctx context.Context, release string, args []string) (string, error) {
 	var result strings.Builder
-	if err := readiness.Run(ctx, release, args, &result, os.Stderr); err != nil {
+	if err := readiness.Run(ctx, release, args, &result, o.diagnostic, o.execute); err != nil {
 		return "", err
 	}
 	return strings.TrimSuffix(result.String(), "\n"), nil
 }
 
-func session(ctx context.Context, release string, a []string) error {
+func (o operations) session(ctx context.Context, release string, a []string) error {
 	if len(a) < 13 {
 		return invalid
 	}
@@ -79,11 +79,11 @@ func session(ctx context.Context, release string, a []string) error {
 	steps = append(steps, hidden...)
 	steps = append(steps, paths...)
 	steps = append(steps, args...)
-	result, err := batch(ctx, release, steps)
+	result, err := o.Batch(ctx, release, steps)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Println(sessionResult(result, paths))
+	_, err = fmt.Fprintln(o.out, sessionResult(result, paths))
 	return err
 }
 func sessionResult(result string, paths []string) string {
@@ -153,7 +153,7 @@ func (o operations) egress(ctx context.Context, release string, a []string) (str
 		case "attach":
 			steps = append(steps, "downloader", "2", "check-enable", url)
 		}
-		result, err := batch(ctx, release, steps)
+		result, err := o.Batch(ctx, release, steps)
 		if err != nil {
 			return "", err
 		}

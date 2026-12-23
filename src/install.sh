@@ -155,7 +155,7 @@ assert_replaceable_target_dir() {
 # Check bundle shape; recursive copying owns the runtime file inventory.
 validate_source_tree() {
     local path
-    for path in jailcore install.sh public-api.sh host/prerequisites.sh; do
+    for path in install.sh public-api.sh host/prerequisites.sh; do
         [ -f "$SOURCE_DIR/$path" ] || die "installer bundle is missing required file: $path"
     done
     for path in host container; do
@@ -185,7 +185,7 @@ validate_programs() {
     if [ -f "$SOURCE_DIR/VERSION" ]; then
         version=$(cat "$SOURCE_DIR/VERSION") || die "could not read the jailbox version"
     fi
-    [ -x "$SOURCE_DIR/jailcore" ] && [ ! -L "$SOURCE_DIR/jailcore" ] ||
+    [ -x "$SOURCE_DIR/jailcore" ] && [ "$(readlink "$SOURCE_DIR/jailcore")" = libexec/jailbox-core ] && [ ! -L "$SOURCE_DIR/libexec/jailbox-core" ] ||
         die "missing or unsafe jailcore"
     if [ ! -f "$SOURCE_DIR/go.mod" ]; then
         [ -L "$SOURCE_DIR/jailbox" ] && [ "$(readlink "$SOURCE_DIR/jailbox")" = libexec/jailbox ] ||
@@ -193,7 +193,7 @@ validate_programs() {
     fi
     reported=$("$SOURCE_DIR/libexec/jailbox" --version) && [ "$reported" = "jailbox $version" ] ||
         die "incompatible jailbox frontend. Rebuild or reinstall jailbox."
-    "$SOURCE_DIR/libexec/jailbox-core" "$version" version ||
+    reported=$("$SOURCE_DIR/jailcore" --version) && [ "$reported" = "jailbox $version" ] ||
         die "incompatible jailbox program. Build checkout programs or download the release for your platform."
 }
 

@@ -29,7 +29,7 @@ def options(name):
     host = name == "src/public-api.sh" or (name.startswith("src/host/") and name.endswith(".sh"))
     bash = (
         host
-        or name in ("src/jailbox", "src/jailcore", "src/install.sh", "tests/run")
+        or name in ("src/jailbox", "src/install.sh", "tests/run")
         or (name.startswith(("scripts/", "tests/")) and name.endswith(".sh"))
     )
     container = name.startswith("src/container/")
@@ -47,7 +47,7 @@ def options(name):
         if path.suffix == ".sh" or name.startswith("src/container/runtime/bin/"):
             raise ValueError(f"unsupported shell shebang in {name}")
         return None
-    if name == "src/jailcore":
+    if name == "src/jailbox":
         return ("--check-sourced", "--external-sources", "--shell=bash")
     if host:
         return ("--external-sources", "--shell=bash", "--exclude=SC2034,SC2329")

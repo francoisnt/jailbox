@@ -22,7 +22,7 @@ type Config struct {
 }
 
 func (c Config) mounts() ([]string, string, error) {
-	var mounts, hidden []string
+	var mounts []string
 	for _, record := range c.Overlays {
 		mode, path, ok := strings.Cut(record, "\t")
 		if !ok || (mode != "ro" && mode != "rw") || path == "" {
@@ -30,13 +30,18 @@ func (c Config) mounts() ([]string, string, error) {
 		}
 		mounts = append(mounts, "-v", c.Source+"/"+path+":"+c.Remote+"/"+path+":Z,"+mode+",rprivate")
 	}
+	return mounts, c.Mask(), nil
+}
+
+func (c Config) Mask() string {
+	var hidden []string
 	for _, path := range c.Hidden {
 		hidden = append(hidden, c.Remote+"/"+path)
 	}
 	if len(hidden) > 0 {
-		return mounts, "mask=" + strings.Join(hidden, ":"), nil
+		return "mask=" + strings.Join(hidden, ":")
 	}
-	return mounts, "", nil
+	return ""
 }
 
 func (c Config) Arguments() ([]string, error) {
@@ -113,6 +118,9 @@ func (o operations) launch(ctx context.Context, a []string) error {
 		return invalid
 	}
 	c.Writable = a[12] == "true"
+	return o.Launch(ctx, c, a[13])
+}
+func (o operations) Launch(ctx context.Context, c Config, image string) error {
 	args, err := c.Arguments()
 	if err != nil {
 		return err
@@ -121,5 +129,5 @@ func (o operations) launch(ctx context.Context, a []string) error {
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("container launch requires initialized SSH credentials")
 	}
-	return o.mutate(ctx, "development-container", append(append([]string{"run", "-d"}, args...), a[13])...)
+	return o.mutate(ctx, "development-container", append(append([]string{"run", "-d"}, args...), image)...)
 }

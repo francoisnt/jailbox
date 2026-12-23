@@ -177,7 +177,11 @@ func (in invocation) execute(ctx context.Context) error {
 		return initialize(ctx, project, filepath.Join(root, "host", "frontend"))
 	}
 	cli := filepath.Join(root, "jailcore")
-	if info, err := os.Lstat(cli); err != nil || !info.Mode().IsRegular() {
+	target := cli
+	if link, _ := os.Readlink(cli); link == "libexec/jailbox-core" {
+		target = filepath.Join(root, link)
+	}
+	if info, err := os.Lstat(target); err != nil || !info.Mode().IsRegular() {
 		return errors.New("missing or unsafe bundled jailcore. Rebuild the checkout or reinstall jailbox")
 	}
 	core := func(args ...string) *exec.Cmd {

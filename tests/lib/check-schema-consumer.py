@@ -10,7 +10,7 @@ import tempfile
 
 
 def main():
-    cli = [sys.argv[2], sys.argv[1]]
+    cli = [sys.argv[1]]
     prefix = "JAILBOX_CONFIG_"
     environment = {k: v for k, v in os.environ.items() if not k.startswith(prefix)}
     with tempfile.TemporaryDirectory(prefix="jailbox-schema-consumer.") as directory:

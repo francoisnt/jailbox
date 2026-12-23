@@ -182,7 +182,7 @@ assert_published_ssh_port_record() {
 
 assert_fault_ssh_port_record() {
     local event="$1" fault="$2" result="$3" old_port="$4"
-    if [[ "$event" = jailbox-core\ dev\ store-ssh-port\ * ]]; then
+    if [[ "$event" = resource\ store-ssh-port ]]; then
         # This fault point follows convergence. The before fault skips the
         # write. The after and barrier faults run the write first.
         if [[ "$fault" != barrier ]]; then
@@ -287,10 +287,14 @@ run_mutation_faults() {
         unset LIFECYCLE_EVENTS LIFECYCLE_FAULT_AT LIFECYCLE_FAULT_MODE
         inventory=$(fault_inventory) || matrix_die "could not observe interrupted inventory"
         event=$(sed -n "${point}p" "$trace")
+        if [[ "$contract:$policy" = clean:git-relay && "$fault" != after && "$event" = resource\ remove\ container\ * ]]; then
+            assert_relay_registration
+            ! grep -Fxq 'resource git-clean' "$LOG/$CASE_KEY/events" || matrix_die 'review cleanup followed failed removal'
+        fi
         if [[ "$check_port_record" = true ]]; then
             assert_fault_ssh_port_record "$event" "$fault" "$result" "$old_port"
         fi
-        if [[ "$policy" = git-relay-resume || "$event" = jailbox-core\ dev\ start\ * ]]; then
+        if [[ "$policy" = git-relay-resume || "$event" = resource\ start ]]; then
             matrix_observe_fault interrupted readiness live-forwarding
         else
             matrix_observe_fault interrupted readiness
@@ -326,7 +330,7 @@ run_mutation_faults() {
                 cmp -s "$LOG/$CASE_KEY/generation-before" "$LOG/$CASE_KEY/generation-after" || matrix_die 'interrupted resume changed credentials'
                 if grep -Eq '^resource (stop|remove|rollback)' "$LOG/$CASE_KEY/events"; then matrix_die 'interrupted resume removed or stopped survivors'; fi
                 [[ "$result" != 0 ]] || assert_service
-            elif [[ "$result" = 0 || "$event" = jailbox-core\ dev\ store-ssh-port\ * ]]; then
+            elif [[ "$result" = 0 || "$event" = resource\ store-ssh-port ]]; then
                 # Some idempotent operations can confirm success even
                 # after a tool reports failure. Success still owes all
                 # readiness checks, not merely surviving resources.

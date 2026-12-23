@@ -255,6 +255,7 @@ class FixtureTests(unittest.TestCase):
             "exercise_permissions_hooks",
             "exercise_project_config",
             "exercise_collision",
+            "exercise_direct_cleanup",
             "exercise_empty_uninstall",
         ]
         second = [

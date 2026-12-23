@@ -86,28 +86,29 @@ lifecycle_fault_piece_count() {
 # Keep original trace positions so fault injection still reaches the same call.
 # --clean removes containers and networks through the same shared probe and
 # removal helpers as stop, so its sweep breaks only its own removals: the home,
-# the images and the project state. Rows still run --clean from partial states.
+# the images and the project state. Relay cleanup also interrupts development
+# container removal to check that the registration stays available for retry.
 lifecycle_fault_event_applies() {
     local command="$1" policy="$2" event="$3"
     case "${LIFECYCLE_COMMAND_CONTRACTS[$command]}:$policy" in
         launch:git-relay-resume)
-            [[ "$event" = jailbox-core\ dev\ retire\ * || "$event" = jailbox-core\ dev\ git-quiesce\ * ||
-                "$event" = jailbox-core\ dev\ publish\ * || "$event" = resource\ development-start || "$event" = resource\ proxy-start ||
-                "$event" = jailbox-core\ dev\ start\ * ]]
+            [[ "$event" = resource\ retire || "$event" = resource\ git-quiesce ||
+                "$event" = resource\ publish || "$event" = resource\ development-start || "$event" = resource\ proxy-start ||
+                "$event" = resource\ start ]]
             ;;
         launch:resume) [[ "$event" = resource\ development-start || "$event" = resource\ proxy-start ]] ;;
         launch:plain-network) [[ "$event" = resource\ plain-network ]] ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
-            [[ ( "$policy" = git-relay-new && ( "$event" = jailbox-core\ dev\ publish\ * || "$event" = jailbox-core\ dev\ start\ * ) ) ||
-                "$event" = jailbox-core\ dev\ git-clone\ * || "$event" = jailbox-core\ dev\ git-prepare\ * ||
-                "$event" = jailbox-core\ dev\ path-policy-file\ * ||
-                "$event" = git\ *\ clone\ * || "$event" = git\ remote\ add\ jailbox\ jailbox::* || ( "$event" = mkdir\ * && "$event" = */git-relay ) ||
+            [[ ( "$policy" = git-relay-new && ( "$event" = resource\ publish || "$event" = resource\ start ) ) ||
+                "$event" = resource\ git-clone || "$event" = resource\ git-prepare ||
+                "$event" = resource\ path-policy-file ||
+                "$event" = git\ *\ clone\ * || "$event" = git\ remote\ add\ jailbox\ jailbox::* || "$event" = resource\ relay-directory ||
                 "$event" = resource\ development-container || "$event" = resource\ sandbox-local-remote-configuration ]]
             ;;
         clean:git-relay)
-            [[ "$event" = jailbox-core\ dev\ git-clean\ * || "$event" = rm\ -rf\ --\ * ]]
+            [[ "$event" =~ ^resource\ remove\ container\ jailbox-project-[[:xdigit:]]+$ || "$event" = resource\ git-clean || "$event" = resource\ state-removal ]]
             ;;
-        launch:home-setup) [[ "$event" = ssh\ *jailbox-container*exec* || "$event" = mv\ *home-setup-complete* ]] ;;
+        launch:home-setup) [[ "$event" = resource\ setup-recipient || "$event" = ssh\ *jailbox-container*exec* || "$event" = resource\ setup-record-publication ]] ;;
         # From home creation on, the temporary home exists and recovery must
         # delete it, unlike the persistent home of the covering sweep.
         launch:new-ephemeral)
@@ -123,7 +124,7 @@ lifecycle_fault_event_applies() {
             ;;
         clean:true) [[ "$event" = resource\ remove\ volume\ * ]] ;;
         clean:false)
-            [[ "$event" = resource\ remove\ volume\ * || "$event" = resource\ remove\ image\ * || "$event" = rm\ -rf\ --\ * ]]
+            [[ "$event" = resource\ remove\ volume\ * || "$event" = resource\ remove\ image\ * || "$event" = resource\ state-removal ]]
             ;;
         *) return 0 ;;
     esac
@@ -141,11 +142,11 @@ lifecycle_fault_requirements() {
     case "$contract:$policy" in
         launch:git-relay-resume)
             requirements=(
-                'retirement|1|^jailbox-core dev retire '
-                'transfer-drain|1|^jailbox-core dev git-quiesce .*/git-relay$'
-                'replacement-state|1|^jailbox-core dev publish '
+                'retirement|1|^resource retire$'
+                'transfer-drain|1|^resource git-quiesce$'
+                'replacement-state|1|^resource publish$'
                 'development-start|1|^resource development-start$'
-                'forwarding-transport-start|1|^jailbox-core dev start '
+                'forwarding-transport-start|1|^resource start$'
             )
             ;;
         launch:resume)
@@ -159,9 +160,9 @@ lifecycle_fault_requirements() {
             ;;
         launch:git-relay-new|launch:git-relay-existing|launch:git-relay-repair)
             requirements=(
-                'clone-preparation|1|^jailbox-core dev git-clone '
-                'rules-publication|1|^jailbox-core dev path-policy-file '
-                'relay-cache-and-registration|1|^jailbox-core dev git-prepare '
+                'clone-preparation|1|^resource git-clone$'
+                'rules-publication|1|^resource path-policy-file$'
+                'relay-cache-and-registration|1|^resource git-prepare$'
                 'post-registration-launch|1|^resource development-container$'
                 'sandbox-local-remote-configuration|1|^resource sandbox-local-remote-configuration$'
             )
@@ -170,23 +171,25 @@ lifecycle_fault_requirements() {
             fi
             if [[ "$policy" = git-relay-new ]]; then
                 requirements+=(
-                    'transport-publication|1|^jailbox-core dev publish '
-                    'forwarding-transport-start|1|^jailbox-core dev start '
-                    'relay-directory|1|^mkdir .* /.*git-relay$'
+                    'transport-publication|1|^resource publish$'
+                    'forwarding-transport-start|1|^resource start$'
+                    'relay-directory|1|^resource relay-directory$'
                     'unpublished-clone|1|^git .* clone .*--no-local'
                 )
             fi
             ;;
         clean:git-relay)
             requirements=(
-                'review-remote-removal|1|^jailbox-core dev git-clean .* --retire-launch$'
-                'clone-and-cache-removal|1|^rm -rf -- .*/projects/[[:xdigit:]]+$'
+                'development-removal|1|^resource remove container jailbox-project-[[:xdigit:]]+$'
+                'review-remote-removal|1|^resource git-clean$'
+                'clone-and-cache-removal|1|^resource state-removal$'
             )
             ;;
         launch:home-setup)
             requirements=(
+                'setup-recipient|1|^resource setup-recipient$'
                 'setup-execution|1|^ssh .*jailbox-container.*exec'
-                'setup-record-publication|1|^mv .* /.*home-setup-complete$'
+                'setup-record-publication|1|^resource setup-record-publication$'
             )
             ;;
         launch:new-ephemeral)
@@ -213,8 +216,8 @@ lifecycle_fault_requirements() {
                 'ssh-authorization|1|^resource ssh-authorization$'
                 'ssh-private-permissions|1|^resource ssh-private-permissions$'
                 'ssh-public-permissions|1|^resource ssh-public-permissions$'
-                'rules-publication|1|^jailbox-core dev path-policy-file '
-                'stored-ssh-port|1|^jailbox-core dev store-ssh-port '
+                'rules-publication|1|^resource path-policy-file$'
+                'stored-ssh-port|1|^resource store-ssh-port$'
                 'ssh-publication|1|^resource ssh-publication$'
                 'ssh-staging-cleanup|1|^resource ssh-staging-cleanup$'
                 'launch-write-probes|1|^resource launch-write-probes$'
@@ -252,7 +255,7 @@ lifecycle_fault_requirements() {
                     'home-removal|1|^resource remove volume .*-home$'
                     'development-image-removal|1|^resource remove image .*-image$'
                     'proxy-image-removal|1|^resource remove image .*-proxy$'
-                    'state-removal|1|^rm -rf -- .*/projects/[[:xdigit:]]+$'
+                    'state-removal|1|^resource state-removal$'
                 )
             else
                 requirements+=('ssh-removal|1|^resource ssh-removal$')

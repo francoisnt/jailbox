@@ -100,7 +100,7 @@ func (c Config) checkReadonly(project string, relay bool) error {
 
 // The runtime rules file uses declarations, including the distinction
 // between explicit paths and automatic anchors. Resolve that same input for
-// mounts and relay publication before returning anything to the shell.
+// mounts and relay publication from the same declarations.
 func (c Config) policy(project, mode, containerfile string, relay bool) (string, error) {
 	if mode != "mounted" && mode != "initialize" && mode != "bind" {
 		return "", errors.New("invalid setup validation mode")
@@ -154,4 +154,70 @@ func (c Config) policy(project, mode, containerfile string, relay bool) (string,
 		return "", err
 	}
 	return output.String(), nil
+}
+
+func (c Config) CheckReadonly(project string, relay bool) error {
+	return c.checkReadonly(project, relay)
+}
+
+type Policy struct {
+	Declarations, Publication         string
+	Writable                          bool
+	ReadOnly, Write, Hidden, Overlays []string
+}
+
+func (c Config) Resolve(project, mode, containerfile string, relay bool) (Policy, error) {
+	records, err := c.policy(project, mode, containerfile, relay)
+	if err != nil {
+		return Policy{}, err
+	}
+	declarations, resolved, _ := strings.Cut(records, "\nresolved\n")
+	declarations += "\n"
+	p := Policy{Declarations: declarations}
+	var publication strings.Builder
+	for line := range strings.SplitSeq(strings.TrimSuffix(resolved, "\n"), "\n") {
+		kind, path, _ := strings.Cut(line, "\t")
+		switch kind {
+		case "mount-root":
+			p.Writable = path == "true"
+		case "mount-ro", "mount-rw":
+			p.Overlays = append(p.Overlays, strings.TrimPrefix(line, "mount-"))
+			if kind == "mount-ro" {
+				p.ReadOnly = append(p.ReadOnly, path)
+			} else {
+				p.Write = append(p.Write, path)
+			}
+		case "mount-hidden":
+			p.Hidden = append(p.Hidden, path)
+		case "root", "ro", "rw", "review", "anchor", "hidden":
+			publication.WriteString(line + "\n")
+		default:
+			return Policy{}, errors.New("invalid resolved path policy")
+		}
+	}
+	p.Publication = publication.String()
+	return p, nil
+}
+
+func (c Config) Stage(project, key string, dest *os.File) error {
+	root, err := os.OpenRoot(project)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err = c.setup(root, key, "initialize"); err != nil {
+		return err
+	}
+	src, err := root.OpenFile(c.Scalars[key], os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if _, err = io.Copy(dest, src); err != nil {
+		return err
+	}
+	if _, err = dest.Seek(0, 0); err != nil {
+		return err
+	}
+	return shebang(dest, key)
 }

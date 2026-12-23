@@ -142,6 +142,8 @@ matrix_observe recovered running allow full
 printf 'connection\nexec\nshell\n' > "$tmp/expected-checks"
 cmp "$tmp/checks" "$tmp/expected-checks"
 grep -Fxq "$CASE_KEY|interrupted|running|allow|readiness" "$LOG/observations"
+grep -Fq "$CASE_KEY|interrupted|readiness|" "$LOG/observation-times"
+grep -Fq "$CASE_KEY|recovered|full|" "$LOG/observation-times"
 cp "$LOG/observations" "$tmp/before-refusal"
 # shellcheck disable=SC2329 # Invoked inside the observer under test.
 observe_connection() { return 42; }
