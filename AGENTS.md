@@ -667,10 +667,11 @@ it happens.
   construction steps the implementer will choose.
 - When you finish implementing a plan, move it into `plans/archive/` (with
   `git mv`) as part of the same work, without waiting to be asked. Archiving
-  does not authorize a commit. At archive time, add brief implementation
-  notes only when a significant departure from the proposed approach,
-  its rationale or a remaining limitation would help future maintainers.
-  Preserve the original plan and keep review transcripts and CI logs out.
+  does not authorize a commit. At archive time, end the plan with a
+  short implementation report: the result and departures from the plan, each
+  review finding and how it was resolved, how the reviewers reached agreement,
+  the user's decisions, and the checks and their limits. Preserve the original
+  plan and keep review transcripts and CI logs out.
 - Whenever the user gives a new standing instruction about how agents should
   work in this repository, update this `AGENTS.md` in the same change so later
   sessions inherit it.

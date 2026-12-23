@@ -99,9 +99,15 @@ def first_thread(run, number):
         # Only retry a confirmed startup failure. An interruption may have
         # lost the event identifying an existing conversation.
         status = turn / "status"
-        if not status.exists() or int(status.read_text()) <= 0 or (turn / "reply.md").exists():
+        if not status.exists() or int(status.read_text()) <= 0 or has_reply(turn):
             raise ValueError(f"Cannot verify the original thread. Inspect {turn}.")
     return None
+
+
+def has_reply(turn):
+    # Codex can leave an empty file when it fails to start.
+    reply = turn / "reply.md"
+    return reply.is_file() and bool(reply.read_bytes().strip())
 
 
 def result(turn):
@@ -118,11 +124,10 @@ def result(turn):
     if code:
         print(f"{turn} failed with exit status {code}")
         return 3
-    reply = turn / "reply.md"
-    if not reply.is_file() or not reply.read_bytes().strip():
+    if not has_reply(turn):
         print(f"{turn} exited successfully without a reply")
         return 5
-    print(f"Completed {reply}")
+    print(f"Completed {turn / 'reply.md'}")
     return 0
 
 
@@ -506,7 +511,7 @@ def execute(run, role, cli, model, number, lock):
             code = child.wait()
     if cli == "claude" and code == 0:
         save_claude_reply(turn)
-    if code or not (turn / "reply.md").exists():
+    if code or not has_reply(turn):
         record_limit(cli, turn)
     status = turn / "status.tmp"
     status.write_text(f"{code if code >= 0 else 128 - code}\n")

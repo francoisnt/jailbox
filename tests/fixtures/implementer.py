@@ -36,6 +36,8 @@ if args == ["app-server"]:
     sys.exit()
 prompt = sys.stdin.read()
 if prompt == "startup failure":
+    if not CLAUDE:
+        Path(args[args.index("-o") + 1]).touch()
     sys.exit(2)
 if CLAUDE:
     emit({"type": "system", "subtype": "init", "session_id": THREAD})

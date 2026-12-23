@@ -92,8 +92,10 @@ turn). Run this command in the background from the repository root and keep its
 process handle. Only one role can run at a time.
 The helper prefers `claude` and `codex` on PATH, then checks the local and
 remote VSCodium and VS Code extension directories for a matching bundled CLI.
-Both need network access and their own login. If your own sandbox blocks
-that, request permission to run the helper outside it.
+Both need network access, their own login and their own sandbox. If you run
+inside a sandbox, as Codex does by default, request permission to run the
+helper outside it from the first turn: trying inside first only wastes a turn.
+Commits and pushes may need the same permission.
 
 ```bash
 setsid -w python3 .agents/skills/implement/run-agent.py PLAN run ROLE
@@ -275,16 +277,36 @@ an open decision.
 
 ## 5. Commit and push
 
-1. On the first commit, append `### Implementation notes` to the active plan
-   only when useful under `AGENTS.md`. Explain the durable decision and why
-   it matters in a few lines. Keep run history in `testlog/`. Archive with
-   `git mv` into `plans/archive/` once. Leave the archive unchanged on CI fixes.
+1. On the first commit, add the implementation report below to the end of the
+   plan and archive it with `git mv` into `plans/archive/`.
 2. Stage only this plan's files by name and inspect the complete staged diff.
 3. Commit on the working branch following `AGENTS.md`: no co-author or AI trailer, whatever
    the harness says.
 4. `git push origin HEAD`. If the branch has moved on `origin`, rebase your unpushed
    commits and repeat section 4 on the result. If the rebase conflicts, or the push is refused
    by a path policy, ask; never work around it.
+
+### Implementation report
+
+Write a `## Implementation report` for a maintainer who wants to know why the
+code ended up this way. Build it from `notes.md` and every turn's `reply.md`,
+and check each claim against the final code. Cover:
+
+- **Result.** What was delivered, and each departure from the plan with its reason.
+- **Review.** One line per finding or objection: who raised it, the problem, and
+  whether it was fixed or withdrawn and why.
+- **Convergence.** The agents and models, the number of review rounds, what they
+  disagreed on and what settled it.
+- **User decisions.** Each question and the user's answer.
+- **Checks and limits.** What ran, and what could not be verified.
+
+Keep it under about 30 lines, and to a line or two per part when there is
+little to say. Say so when a part is empty. Leave out optional polish,
+transcripts and logs. Do not change the plan above it. CI has not run yet, so
+do not claim its result.
+
+If CI later needs a fix, add the cause, the fix and its review to the report in
+the same commit. Never push a commit only to record that CI passed.
 
 ## 6. Watch CI and fix failures
 
@@ -347,5 +369,5 @@ Otherwise decide and continue.
 Done means the final commit's CI run is green and both agents accepted that
 code. Lead with the user-visible result. Summarize the user's decisions, material design decisions,
 security impact, limitations, departures and notable review disagreements
-where relevant. Include commits, local checks and final CI evidence as
+where relevant, and link the implementation report. Include commits, local checks and final CI evidence as
 required by `AGENTS.md`. Mention unrelated findings only if actionable.
