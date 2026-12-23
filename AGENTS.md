@@ -328,11 +328,8 @@ documented security-model change:
 - With the Git relay active, host Git never runs in a directory the sandbox
   can write. Without the relay, the sandbox can modify the host repository's
   Git metadata. In that checkout, permit only read-only host Git inspections
-  for hidden-path validation and project reuse. Neither may run configured
-  programs. In both Git modes, limit reuse checks to reading the host
-  `HEAD` commit ID and checking for the recorded commit locally. Never
-  fetch missing objects or contact remotes for these checks. An inspection
-  failure must block reuse. Commit presence cannot prove repository identity.
+  for hidden-path validation. They must not run configured programs, fetch
+  missing objects or contact remotes. An inspection failure must block launch.
 - Protected project paths are validated before launch. With the relay, file
   permissions in the writable clone are advisory and only the relay enforces
   publication. Enforced read-only mounts remain in use without the relay.

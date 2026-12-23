@@ -13,9 +13,10 @@ Start after the user reviews 10.9.6 and any approved work in 10.9.7 is complete.
 5. **11.4** separates management settings from development settings and verifies which checks require a real user session.
 6. **11.5** inherits image settings in development sessions, checks their interaction with Git preferences, ignores application startup defaults and ships the image guide. Investigate whether the session environment alone supports downloads without editing personal curl and wget settings.
 7. **11.5.1** retires avoidable Bash tests and tooling in seven separately reviewed plans through 11.5.1.7. Share Python modules across tests, packaging and release automation where behavior overlaps.
-8. **11.6** assesses the installed release candidate in a disposable Linux VM, following a task from a failing test in the sandbox through host review. Review findings and remaining risks before release.
+8. **11.5.2** gives values still copied by hand one source or a check that catches drift.
+9. **11.6** assesses the installed release candidate in a disposable Linux VM, following a task from a failing test in the sandbox through host review. Review findings and remaining risks before release.
 
-Keep the Bash installer, shell integration and external tools where they serve their purpose. Replacing OpenSSH, eliminating package managers, expanding distribution support, the VM frontend in 12 and image compatibility work beyond 11.5 are outside this release. [R2](#r2-scope)
+Keep the Bash installer, shell integration and external tools where they serve their purpose. Replacing OpenSSH, eliminating package managers, expanding distribution support, VM execution and image compatibility work beyond 11.5 are outside this release. [R2](#r2-scope)
 
 ### Acceptance
 

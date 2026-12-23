@@ -75,6 +75,14 @@ are distinct dimensions. Concurrent read-only attachments remain covered by the
 current attachment plans; supported concurrent lifecycle use begins only with
 the locking contract.
 
+Start with the Go core from 11.2.3. A per-project file lock held for each lifecycle command would stop two terminals from changing the same sandbox at once. Covering a sequence of commands, which the planned orchestrator needs, can follow separately.
+
+### Recognizing a replaced project
+
+A sandbox is tied to the project's path. If an unrelated project later takes that path, it can reuse the earlier project's home, cached credentials, sandbox clone and approval to mount the checkout directly. Consider asking before reuse when the project appears to have been replaced.
+
+No check fully proves identity. Remembering a host commit requires running Git on a checkout the sandbox may have changed, and forks share commits. Comparing the identity of the project's `.git` entry on disk avoids running Git but needs testing across filesystems, linked worktrees and restored backups. Until then, `jailbox --clean` before replacing a project removes its saved state.
+
 ### Consolidated sandbox health check
 
 Consider a read-only health-check command for the current project if practical
@@ -373,11 +381,11 @@ do not depend on resolving this investigation.
 
 ### Go migration and next release
 
-Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together before VM frontend work in 12.
+Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, complete 11.5.2, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together.
 
 ### VM execution (deferred)
 
-`12-go-vm-frontend-plan.md` preserves the VM specification for later: live
+The archived, unimplemented `12-go-vm-frontend-plan.md` preserves the VM specification for later: live
 protected file sharing, guest Podman access, host-enforced egress, managed QEMU,
 reusable guest bases, and host editor integration. Resume only with a practical
 verification strategy for Linux, macOS, and Windows and a viable Windows
