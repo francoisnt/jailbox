@@ -536,9 +536,11 @@ new test scripts cannot silently escape ShellCheck.
   generated public API diff and documentation when changing config keys or CLI
   flags.
 
-Review-required paths such as `.github/workflows` and `src/jailbox` may be
-edited and committed normally in the relay clone; the maintainer reviews
-their changes on the host before publication.
+The path policy set at launch decides which changes need host approval before
+publication. Defer those changes as described under "User interaction". When
+the policy lets `.github/workflows` and `src/jailbox` through without approval,
+commit them normally and list them at handoff. The maintainer reviews them
+before release and before running `src/jailbox` on the host.
 
 When a protected path is actually mounted read-only, do not bypass that protection. Write the replacement
 beside the original in the repository as `<original-name>.new`, matching the
@@ -713,11 +715,15 @@ it happens.
   if nothing depends on it. Keep a decision log in the work notes and share
   it at handoff. Record the choice, reason, tradeoff and when to revisit it.
   Distinguish agent choices from the user's answers.
-- Ask before a choice has material downstream consequences or becomes hard
-  to reverse. Recheck provisional choices before later work relies on them.
+- Ask before a choice, or its effect on later work, becomes hard to reverse.
+  A reversible choice does not need an answer just because later work uses it. Recheck provisional choices before later work relies on them.
   This discretion never overrides explicit permission requirements, user
   instructions or scope. Stop only when a required decision, permission or
   genuine blocker leaves no independent work.
+- Apply the same rule to files that need host review. Do not reject a better
+  design because it changes them. Defer that change when the rest works without
+  it and it is easy to add later. Log it with a saved patch for the user. Never
+  publish it without approval.
 - When working through a list of decisions, start the next discussion in
   the same reply once a decision is settled. Do not wait for a separate
   request to continue.

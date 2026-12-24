@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement a numbered plan end to end. One agent writes the code and another reviews it until both agree, using the models set in the skill whichever agent leads. Log provisional choices and ask the user about consequential or hard-to-reverse decisions. The lead then pushes the current branch and has CI failures fixed until every job is green. Use only when the user explicitly invokes it.
+description: Implement a numbered plan end to end. One agent writes the code and another reviews it until both agree, using the models set in the skill whichever agent leads. Log provisional choices and ask the user about decisions that are hard to reverse. The lead then pushes the current branch and has CI failures fixed until every job is green. Use only when the user explicitly invokes it.
 argument-hint: <plan number, e.g. 10.6.1>
 disable-model-invocation: true
 ---
@@ -282,16 +282,52 @@ Recheck it on resume and before later work depends on it.
 For decisions requiring the user, follow "When to ask the user". Do not
 commit work that depends on a required answer or permission until it arrives.
 
+### Files that need host review
+
+The sandbox cannot publish changes to some files until the user approves them
+on the host. `/run/jailbox/path-policy.txt` lists them as `review` or `anchor`
+paths. A stricter rule still wins: `ro` and `hidden` paths cannot be published from
+the sandbox at all, even with approval. Apply the same
+decision rules, so that such a file rarely stops the run:
+
+1. Choose the best design on its merits, including one that changes or
+   simplifies these files. Needing review affects when a change is
+   published, not whether it is worth making.
+2. Defer the change to the protected file if the rest works and passes CI
+   without it, and adding it later is easy. Keep it out of every commit. Save it as a patch in
+   `testlog/implement-PLAN/pending-review/`. Log the file, the reason, what is
+   missing until it is applied, how to check it and which later plans touch it.
+   Have the reviewer review the patch too.
+3. Stop and ask only when the plan's main result or later work depends on the
+   change, or when leaving it out would weaken security or be hard to undo.
+
+Work that needs a deferred change must wait until the change is in the tree and
+verified. If a deferred change is part of the plan's acceptance criteria, report
+that criterion as unmet. It stays open until the change is applied and verified or
+the user drops it.
+
+Never bypass the protection, publish the change another way or claim that a
+deferred requirement is done. Files the sandbox can publish follow the normal
+rules. List changes to `.github/workflows` and `src/jailbox` in the summary
+even then, so the user can check them later.
+
 ## 5. Commit and push
 
 1. On the first commit, add the implementation report below to the end of the
    plan and archive it with `git mv` into `plans/archive/`.
 2. Stage only this plan's files by name and inspect the complete staged diff.
+   Compare the file names with the path policy and leave out changes deferred for host review.
 3. Commit on the working branch following `AGENTS.md`: no co-author or AI trailer, whatever
    the harness says.
 4. `git push origin HEAD`. If the branch has moved on `origin`, rebase your unpushed
-   commits and repeat section 4 on the result. If the rebase conflicts, or the push is refused
-   by a path policy, ask; never work around it.
+   commits and repeat section 4 on the result. If the rebase conflicts, ask. If the path
+   policy refuses the push, read the refusal to find which path and rule caused it, then
+   follow "Files that need host review". If leaving that change out would not fix the
+   refusal, such as when the relay is on hold, ask. To defer the change,
+   rebuild only this run's unpushed commits without it. Keep the original commits on a
+   local backup branch until the push succeeds. Drop anything that depended on the change,
+   update the implementation report and repeat section 4. Each rebuilt commit must still
+   pass the checks the plan requires of it. Never force-push.
 
 ### Implementation report
 
@@ -305,7 +341,7 @@ and check each claim against the final code. Cover:
 - **Convergence.** The agents and models, the number of review rounds, what they
   disagreed on and what settled it.
 - **Decisions.** Separate the user's answers from provisional choices and
-  deferrals logged by the lead.
+  deferrals logged by the lead. Include changes waiting for host review.
 - **Checks and limits.** What ran, and what could not be verified.
 
 Keep it under about 30 lines, and to a line or two per part when there is
@@ -351,14 +387,14 @@ user to rerun it.
 
 Ask promptly with numbered options and a recommendation when:
 
-- a choice has material downstream effects, is hard to reverse or requires
-  explicit permission or review;
+- a choice, or its effect on later plans, is hard to reverse, or it requires
+  explicit permission or a review that cannot be deferred;
 - the plan is ambiguous, contradictory or wrong in a way that needs such a
   decision;
 - the agents still disagree on a finding after three exchanges;
 - the same CI failure survives three fixes;
-- something only the user can do is blocking: a rerun, opening a pull request, a protected file, a
-  login, a usage limit with a distant or unknown renewal, or access.
+- something only the user can do is blocking: a rerun, opening a pull request, a protected file
+  change that cannot be deferred, a login, a usage limit with a distant or unknown renewal, or access.
 
 For each, explain in plain words what would change, why it matters and where
 each agent stands.
@@ -377,7 +413,8 @@ Otherwise decide and continue.
 
 Done means the final commit's CI run is green and both agents accepted that
 code. Lead with the user-visible result. Share the provisional decision log
-separately from the user's answers. Summarize material design decisions,
+separately from the user's answers. List changes waiting for host review with their
+patches and what is missing without them. Summarize material design decisions,
 security impact, limitations, departures and notable review disagreements
 where relevant, and link the implementation report. Include commits, local checks and final CI evidence as
 required by `AGENTS.md`. Mention unrelated findings only if actionable.

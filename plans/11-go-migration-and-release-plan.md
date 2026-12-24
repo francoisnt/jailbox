@@ -12,9 +12,11 @@ Start after the user reviews 10.9.6 and any approved work in 10.9.7 is complete.
 4. **11.3** moves substantive container management into Go and separates editor test setup from shipped behavior.
 5. **11.4** separates management settings from development settings and verifies which checks require a real user session.
 6. **11.5** inherits image settings in development sessions, checks their interaction with Git preferences, ignores application startup defaults and ships the image guide. Investigate whether the session environment alone supports downloads without editing personal curl and wget settings.
-7. **11.5.1** retires avoidable Bash tests and tooling in seven separately reviewed plans through 11.5.1.7. Share Python modules across tests, packaging and release automation where behavior overlaps.
-8. **11.5.2** gives values still copied by hand one source or a check that catches drift.
-9. **11.6** assesses the installed release candidate in a disposable Linux VM, following a task from a failing test in the sandbox through host review. Review findings and remaining risks before release.
+7. **11.5.0.1** removes the GNU coreutils requirement from installed copies and fixes small defects found while reviewing the migration.
+8. **11.5.0.2** replaces the text interface left between the core's packages with direct Go calls, without visible changes other than separate fixes for existing bugs.
+9. **11.5.1** retires avoidable Bash tests and tooling in seven separately reviewed plans through 11.5.1.7. Share Python modules across tests, packaging and release automation where behavior overlaps.
+10. **11.5.2** gives values still copied by hand one source or a check that catches drift.
+11. **11.6** assesses the installed release candidate in a disposable Linux VM, following a task from a failing test in the sandbox through host review. Review findings and remaining risks before release.
 
 Keep the Bash installer, shell integration and external tools where they serve their purpose. Replacing OpenSSH, eliminating package managers, expanding distribution support, VM execution and image compatibility work beyond 11.5 are outside this release. [R2](#r2-scope)
 
@@ -30,7 +32,11 @@ Verify the API comparison against the latest release, including the split betwee
 
 Review the release notes against the candidate. Explain when jailbox asks to mount the original Git checkout directly, and which editor settings developers can change. For 11.5, explain that SSH sessions automatically inherit image settings, including `GIT_*` and, when filtering is off, proxy settings. There is no opt-out. Warn about changes to program startup and relay launch checks. Link to the examples and exceptions in `docs/image-compatibility.md`.
 
+Explain that installed copies no longer need GNU coreutils, while source builds still need `sort -z` (11.5.0.1).
+
 Explain that jailbox stops copying the host's Git name and email. Removing the old mount can reveal a previously hidden `~/.gitconfig` or leave Git without a configured identity. Warn that an image's `GIT_AUTHOR_EMAIL` can override `user.email` for the commit author, including on commits published through the relay. Link to the instructions for checking and setting the identity before committing.
+
+Before release, and before running `src/jailbox` from the checkout on the host, the maintainer reviews every change to `.github/workflows` and `src/jailbox` since `3a20a1f`, the host commit before the migration. The sandbox can publish them without host approval. List those changes in the release handoff, for example with `git log -p 3a20a1f..HEAD -- .github/workflows src/jailbox`.
 
 Use the packaging tools from 11.5.1.4 and the release workflow from 11.5.1.6. Verify current dependency pins, run fresh lint, portable, runtime, full matrix, editor with both editors, and relay on the exact release commit, and validate the versioned package built with the same Go release before publication. This plan does not authorize publishing a release.
 

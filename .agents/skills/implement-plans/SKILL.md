@@ -31,7 +31,9 @@ with the same authorization and limits. It covers no other plan or action.
    umbrella plans whose work is done entirely by their members.
 3. Skip archived plans, except those with a `testlog/implement-PLAN/notes.md`
    that does not record completion. Resume those first: a
-   plan is archived before its CI is green.
+   plan is archived before its CI is green. From the notes of completed plans in
+   the same series, collect provisional choices and changes still waiting for host
+   review, and pass the relevant ones to each lead.
 4. Tell the user the queue and the branch, then start without waiting for
    confirmation. On `master`, `main` or a detached HEAD, ask for the branch first.
 
@@ -114,8 +116,9 @@ Check each `NEEDS USER` against prior answers and `AGENTS.md`. If already
 settled, pass the answer to the lead. If the decision rules in `AGENTS.md`
 allow a provisional choice or deferral, have the lead log it and continue.
 
-Stop for consequential or hard-to-reverse decisions, required permissions
-or reviews, and blockers the lead cannot resolve. Relay the question with its
+Stop for decisions that are hard to reverse, including through their effect on
+later plans, for required permissions or reviews, and blockers the lead cannot resolve. A change to a file that needs
+host review is deferred when the `implement` skill allows it. Relay the question with its
 options and recommendation, and wait. Silence is never approval. Do not skip
 ahead to a later plan.
 
@@ -125,7 +128,7 @@ is gone. If the answer affects later plans, include it in their messages too.
 ## Finish
 
 After `LAST`, stop even if more plans remain, and name the next one. List each plan with its result, final commit and CI
-link. Point to each plan's provisional decision log in `notes.md`. Add the
+link. Point to each plan's provisional decision log in `notes.md`. Check every plan in the queue for unmet acceptance criteria. If any remain, say the queue is finished except for them, not complete. List together every change waiting for host review, with its patch, and every published change to `.github/workflows` and `src/jailbox`. Add the
 limitations and follow-ups the leads reported, any plans not
 completed and why, and any umbrella plan whose members are now all archived so
 the user can decide whether to archive it.
