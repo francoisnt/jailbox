@@ -97,8 +97,50 @@ def exercise(root):
                 data = path.read_bytes()
                 assert not any(value in data for value in forbidden), path.relative_to(state)
 
+    # Only fail Git when serving a fetch from the local relay mirror.
+    worker = ROOT / "src/libexec/jailbox-core"
+    wrapper = root / "git"
+    wrapper.write_text(
+        '#!/bin/sh\ncase "$FAIL_TRANSFER:$*" in yes:*" upload-pack --strict "*) exit 42;; esac\n'
+        'exec "$REVIEW_FIXTURE_GIT" "$@"\n'
+    )
+    wrapper.chmod(0o755)
+
+    def transfer(remote, status):
+        # Keep the worker's lifetime pipe (fd 3) open and supply its admission fd.
+        reader, writer = os.pipe()
+        try:
+            result = subprocess.run(
+                [
+                    "/bin/sh",
+                    "-c",
+                    'exec "$@" 3<&0 4</dev/null </dev/null',
+                    "worker",
+                    worker,
+                    "dev",
+                    "git-transfer",
+                    relay,
+                    remote,
+                    "git-upload-pack",
+                ],
+                cwd=root,
+                env={**env, "FAIL_TRANSFER": "yes"},
+                stdin=reader,
+                capture_output=True,
+                timeout=30,
+            )
+        finally:
+            os.close(reader)
+            os.close(writer)
+        assert result.returncode == status and not result.stderr, result
+        return result.stdout
+
     run(CORE, "up")
     try:
+        assert b"ERR unknown host Git remote" in transfer("unknown", 128)
+        assert transfer("embedded", 42) == b""
+        invalid = subprocess.run([worker, "dev", "git-transfer"], env=env, capture_output=True)
+        assert invalid.returncode == 1 and b"invalid Git check transfer arguments" in invalid.stderr
         [session] = generation.glob("git-relay-*")
         assert session.stat().st_mode & 0o777 == 0o700
         for filename in ("scope.json", "remotes"):
