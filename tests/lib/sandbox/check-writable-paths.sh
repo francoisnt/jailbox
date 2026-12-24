@@ -13,6 +13,8 @@ mv lane/created lane/renamed
 rm lane/renamed
 if touch lane/protected/denied 2>/dev/null; then exit 1; fi
 if printf changed > lane/policy 2>/dev/null; then exit 1; fi
+# Podman exec inherits the Fedora fixture's deliberate repository overrides.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_CONFIG
 # Repository identity is fixture-local; no developer Git configuration is used.
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 printf commit > lane/tracked

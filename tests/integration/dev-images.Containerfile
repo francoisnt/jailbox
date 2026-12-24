@@ -25,6 +25,9 @@ ENV PATH="/opt/tools/bin:${PATH}" TOOLCHAIN_ROOT=/opt/tools
 FROM ${BASE_IMAGE_FEDORA} AS fedora
 RUN mkdir -p /opt/tools/bin && printf '#!/bin/sh\nexec /bin/sh "$@"\n' > /opt/tools/bin/image-shell && chmod 755 /opt/tools/bin/image-shell
 ENV PATH="/opt/tools/bin:${PATH}" TOOLCHAIN_ROOT=/opt/tools
+# Keep the usual global file for Fedora sessions. The relay fixture supplies
+# its own contents and checks that only the global selector reaches Git.
+ENV GIT_CONFIG_GLOBAL=/home/jailbox/.gitconfig GIT_DIR=/wrong GIT_COMMON_DIR=/wrong GIT_WORK_TREE=/wrong GIT_INDEX_FILE=/wrong GIT_OBJECT_DIRECTORY=/wrong GIT_CONFIG=/wrong
 
 # ── Arbitrary existing user conflict ──────────────────────────────────────────
 # The host UID already belongs to a non-managed image user. Wrapper setup

@@ -140,7 +140,12 @@ git config --global remote.jailbox-check.pushurl private-destination
 
 def exercise_image_settings(fixture):
     case = seed_case(fixture, "image-settings")
-    case.env = fixture.project_config(DEV_IMAGE="", GIT_RELAY="hold", EPHEMERAL_HOME="false")
+    case.env = fixture.project_config(
+        DEV_IMAGE="jailbox-test-fedora",
+        GIT_RELAY="hold",
+        EPHEMERAL_HOME="false",
+        HOME_SETUP_SCRIPT="setup.sh",
+    )
 
     def container_and_image():
         result = fixture.podman(
@@ -148,24 +153,19 @@ def exercise_image_settings(fixture):
         )
         return result.stdout.split()
 
+    # Without the image selector Git would also read the XDG file, so
+    # check_hook_collision would see two commands instead of one.
     write_file(
-        case.project / "Containerfile",
-        """FROM localhost/jailbox-test-fedora
-COPY git-settings /etc/image-git
-ENV GIT_CONFIG_GLOBAL=/etc/image-git GIT_DIR=/wrong GIT_COMMON_DIR=/wrong GIT_WORK_TREE=/wrong GIT_INDEX_FILE=/wrong GIT_OBJECT_DIRECTORY=/wrong GIT_CONFIG=/wrong
+        case.project / "setup.sh",
+        """#!/bin/sh
+set -eu
+test "$GIT_CONFIG_GLOBAL" = "$HOME/.gitconfig"
+git config --global remote.origin.pushurl private-destination
+git config --global hook.jailbox-path-permissions.command personal-hook
+mkdir -p "$HOME/.config/git"
+git config --file "$HOME/.config/git/config" hook.jailbox-path-permissions.command unexpected-hook
 """,
-        0o644,
-    )
-    write_file(
-        case.project / "git-settings",
-        """[remote "origin"]
- pushurl = private-destination
-[hook "jailbox-path-permissions"]
- command = personal-hook
-[include]
- path = /home/jailbox/image-settings
-""",
-        0o644,
+        0o755,
     )
     launch_session(
         case,
@@ -189,9 +189,7 @@ ENV GIT_CONFIG_GLOBAL=/etc/image-git GIT_DIR=/wrong GIT_COMMON_DIR=/wrong GIT_WO
     )
     same_host(host, case.host_state())
     container, image = container_and_image()
-    # Change Git's input in the retained home. Changing the image would
-    # invalidate the cached Fedora package installation on the next launch.
-    case.shell('umask 077; echo "[private-destination" > "$HOME/image-settings"')
+    case.shell('echo "[private-destination" > "$GIT_CONFIG_GLOBAL"')
     case.cli("stop")
     launch_session(case, "could not verify the sandbox Git")
     next_container, next_image = container_and_image()
@@ -292,11 +290,26 @@ def exercise_checks(fixture):
         before = case.value("git", "rev-parse", "HEAD")
         dropped = tunnel.drop()
         try:
+            # Direct Podman execution bypasses SSH's filtering of Fedora's
+            # repository overrides. Keep the global file for the commit author.
             failure = fixture.podman(
                 "exec",
                 "-w",
                 "/home/jailbox/project",
                 case.container,
+                "env",
+                "-u",
+                "GIT_DIR",
+                "-u",
+                "GIT_WORK_TREE",
+                "-u",
+                "GIT_COMMON_DIR",
+                "-u",
+                "GIT_INDEX_FILE",
+                "-u",
+                "GIT_OBJECT_DIRECTORY",
+                "-u",
+                "GIT_CONFIG",
                 "git",
                 *commit,
                 check=False,
