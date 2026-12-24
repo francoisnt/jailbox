@@ -65,30 +65,15 @@ JAILBOX_CONFIG_DEV_IMAGE=example JAILBOX_CONFIG_DEV_CONTAINERFILE=Containerfile 
 rmdir Containerfile
 printf 'FROM debian\n' > Dockerfile
 check valid validate
-# A required producer failure must not become a successful local check.
-export VALIDATE_REALPATH VALIDATE_PROJECT
-VALIDATE_REALPATH=$(command -v realpath)
-VALIDATE_PROJECT=$(pwd -P)
-rm "$tmp/bin/realpath"
-# Fail the project boundary check after the utility capability probe.
-# Plausible output must not hide the producer's nonzero status.
-cat > "$tmp/bin/realpath" <<'REALPATH'
-#!/bin/bash
-"$VALIDATE_REALPATH" "$@" || exit $?
-[[ "$*" != "-e -- $VALIDATE_PROJECT" ]] || exit 42
-REALPATH
-chmod 755 "$tmp/bin/realpath"
-check invalid validate
-grep -q 'cannot resolve project' "$tmp/err" || fail 'containment failure was hidden'
+HOME="$tmp/missing" check invalid validate
+grep -q 'cannot resolve host HOME' "$tmp/err" || fail 'home resolution failure was hidden'
+[[ ! -e "$tmp/missing" ]] || fail 'validation created HOME'
 # A genuinely outside Containerfile remains valid and needs no project mount.
-cp "$VALIDATE_REALPATH" "$tmp/bin/realpath"
 printf 'FROM debian\n' > "$tmp/outside.Containerfile"
 chmod 644 "$tmp/outside.Containerfile"
 JAILBOX_CONFIG_DEV_CONTAINERFILE="$tmp/outside.Containerfile" check valid validate
-rm "$tmp/bin/realpath"
-printf '#!/bin/bash\nprintf plausible\nexit 42\n' > "$tmp/bin/realpath"
-chmod 755 "$tmp/bin/realpath"
-check invalid validate
+XDG_STATE_HOME="$tmp/outside.Containerfile/state" check invalid validate
+grep -q 'cannot resolve runtime state' "$tmp/err" || fail 'state resolution failure was hidden'
 [[ ! -e injected ]] || fail 'configuration was executed'
 # No command alias remains.
 check invalid doctor

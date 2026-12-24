@@ -3,7 +3,7 @@ package configuration
 import (
 	"errors"
 	"fmt"
-	"os/exec"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -34,16 +34,71 @@ func resourcePrefix(project, id string) string {
 	return "jailbox-" + slug.String() + "-" + id
 }
 
-// GNU realpath -m resolves symlinks even across missing ancestors, including
-// dangling symlinks whose targets would be created inside the project.
-func physical(name, path, mode string) (string, error) {
+func physical(name, path string, allowMissing bool) (string, error) {
 	if control.MatchString(path) {
 		return "", fmt.Errorf("%s path contains an ASCII control character", name)
 	}
-	out, err := exec.Command("realpath", mode, "--", path).Output()
-	resolved, ok := strings.CutSuffix(string(out), "\n")
-	if err != nil || !ok || !filepath.IsAbs(resolved) || control.MatchString(resolved) {
-		return "", fmt.Errorf("cannot resolve %s for isolation checks", name)
+	failure := fmt.Errorf("cannot resolve %s for isolation checks", name)
+	if path == "" {
+		return "", failure
+	}
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", failure
+		}
+		path = cwd + "/" + path
+	}
+
+	// Expand links before processing .., even when a target is missing.
+	// Cleaning the whole path first could hide a link into the project.
+	resolved := "/"
+	links := 0
+	for path != "" {
+		part, rest, more := strings.Cut(path, "/")
+		path = rest
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			resolved = filepath.Dir(resolved)
+			continue
+		}
+		next := filepath.Join(resolved, part)
+		info, err := os.Lstat(next)
+		if allowMissing && errors.Is(err, os.ErrNotExist) {
+			resolved = next
+			continue
+		}
+		if err != nil {
+			return "", failure
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			links++
+			target, err := os.Readlink(next)
+			if err != nil || links > 255 {
+				return "", failure
+			}
+			if filepath.IsAbs(target) {
+				resolved = "/"
+			}
+			if more {
+				target += "/" + path
+			}
+			path = target
+			continue
+		}
+		// Looking up . requires search permission, even before .. or at
+		// the end of the path. Listing the directory would require read too.
+		if info.IsDir() || more {
+			if _, err := os.Stat(next + "/."); err != nil {
+				return "", failure
+			}
+		}
+		resolved = next
+	}
+	if control.MatchString(resolved) {
+		return "", failure
 	}
 	return resolved, nil
 }
@@ -52,15 +107,15 @@ func boundary(project, home, state string) error {
 	if home == "" {
 		return errors.New("HOME is required for project isolation")
 	}
-	project, err := physical("project", project, "-e")
+	project, err := physical("project", project, false)
 	if err != nil {
 		return err
 	}
-	home, err = physical("host HOME", home, "-e")
+	home, err = physical("host HOME", home, false)
 	if err != nil {
 		return err
 	}
-	state, err = physical("runtime state", state, "-m")
+	state, err = physical("runtime state", state, true)
 	if err != nil {
 		return err
 	}

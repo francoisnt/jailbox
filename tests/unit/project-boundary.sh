@@ -22,26 +22,29 @@ for XDG_STATE_HOME in "$PROJECT_DIR/state" "$PROJECT_DIR/missing/state" "$PROJEC
     if (validate_project_boundary) > "$fixture/out" 2> "$fixture/err"; then fail 'project contains state'; fi
     grep -q 'contains jailbox runtime state' "$fixture/err"
 done
-ln -s "$PROJECT_DIR" "$fixture/state-alias"
-XDG_STATE_HOME=$fixture/state-alias
-if (validate_project_boundary); then fail 'symlinked state overlap accepted'; fi
-XDG_STATE_HOME=$fixture/state
-ln -s "$PROJECT_DIR" "$fixture/home-alias"
-if (HOME=$fixture/home-alias; validate_project_boundary); then fail 'symlinked HOME overlap accepted'; fi
-printf '#!/bin/bash\nprintf "/plausible\\n"\nexit 42\n' > "$fixture/bin/realpath"
-chmod 755 "$fixture/bin/realpath"
-if PATH="$fixture/bin:$PATH" validate_project_boundary; then fail 'failed canonicalization accepted'; fi
-rm "$fixture/bin/realpath"
+ln -s "$PROJECT_DIR" "$fixture/alias"
+ln -s "$fixture/alias/missing" "$fixture/dangling"
+ln -s loop "$fixture/loop"
 # Real CLI refuses before Podman inspection/mutation or credential generation.
 # shellcheck disable=SC2016 # Expanded by the executable fixture, not this writer.
 printf '#!/bin/bash\nprintf called >> "$BOUNDARY_ENGINE_LOG"\nexit 125\n' > "$fixture/bin/podman"
 chmod 755 "$fixture/bin/podman"
 export BOUNDARY_ENGINE_LOG=$fixture/engine
-for command in validate up connection-info; do
-    if (cd "$PROJECT_DIR"; XDG_STATE_HOME="$PROJECT_DIR/state" PATH="$fixture/bin:$PATH" "$ROOT/src/jailcore" "$command") > "$fixture/out" 2> "$fixture/err"; then
-        fail "$command allowed project-contained state"
+refuse() {
+    local command=$1 home=$2 state=$3 diagnostic=$4
+    if (cd "$PROJECT_DIR"; HOME="$home" XDG_STATE_HOME="$state" PATH="$fixture/bin:$PATH" "$ROOT/src/jailcore" "$command") > "$fixture/out" 2> "$fixture/err"; then
+        fail "$command allowed unsafe home or state"
     fi
-    grep -q 'contains jailbox runtime state' "$fixture/err"
-    [[ ! -e "$fixture/engine" && ! -e "$PROJECT_DIR/state" ]] || fail 'boundary refusal touched engine or state'
+    grep -Fq "$diagnostic" "$fixture/err" || fail "$command did not report $diagnostic"
+    [[ ! -e "$fixture/engine" && ! -e "$PROJECT_DIR/state" && ! -e "$PROJECT_DIR/missing" ]] || fail 'boundary refusal touched engine or state'
+}
+for command in validate up connection-info; do
+    for path in "$PROJECT_DIR" "$fixture/alias"; do
+        refuse "$command" "$path" "$fixture/state" 'contains host HOME'
+        refuse "$command" "$HOME" "$path/state" 'contains jailbox runtime state'
+    done
+    refuse "$command" "$fixture/dangling" "$fixture/state" 'cannot resolve host HOME'
+    refuse "$command" "$HOME" "$fixture/dangling" 'contains jailbox runtime state'
+    refuse "$command" "$HOME" "$fixture/loop" 'cannot resolve runtime state'
 done
-printf 'PASS: home/state containment, physical paths, failed producers, and pre-mutation CLI refusal\n'
+printf 'PASS: home/state containment and failed resolution before engine or state changes\n'
