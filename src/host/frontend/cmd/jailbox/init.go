@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 func initialize(ctx context.Context, project, assets string) error {
@@ -16,7 +17,7 @@ func initialize(ctx context.Context, project, assets string) error {
 	for _, candidate := range []string{"Containerfile", "Dockerfile", ".devcontainer/Containerfile", ".devcontainer/Dockerfile"} {
 		if _, err := os.Lstat(filepath.Join(project, candidate)); err == nil {
 			return publishTemplates(ctx, project, assets, names)
-		} else if !os.IsNotExist(err) {
+		} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
 			return err
 		}
 	}

@@ -217,6 +217,49 @@ func TestInitialize(t *testing.T) {
 	}
 }
 
+func TestInitializeDevcontainerParent(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, ".devcontainer"), "regular file")
+	if err := initialize(t.Context(), root, "../.."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Containerfile")); err != nil {
+		t.Fatal(err)
+	}
+
+	root = t.TempDir()
+	parent := filepath.Join(root, ".devcontainer")
+	if err := os.Symlink(".devcontainer", parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := initialize(t.Context(), root, "../.."); err == nil {
+		t.Fatal("ignored symlink loop")
+	}
+	for _, name := range []string{"jailbox.conf", "Containerfile"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatal("unexpected template", name, err)
+		}
+	}
+}
+
+func TestInitializeUnsearchableDevcontainer(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can search directories without execute permission")
+	}
+	root := t.TempDir()
+	parent := filepath.Join(root, ".devcontainer")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0400); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(parent, 0700)
+	if err := initialize(t.Context(), root, "../.."); !os.IsPermission(err) {
+		t.Fatalf("expected inspection failure, got %v", err)
+	}
+}
+
 func TestInitializationFailure(t *testing.T) {
 	dir := t.TempDir()
 	names := []string{"jailbox.conf", "Containerfile"}
