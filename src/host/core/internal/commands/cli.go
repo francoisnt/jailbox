@@ -115,7 +115,7 @@ func handlers() map[string]handler {
 		"stop":            func(m *machine, _ []string) error { return m.teardown("stop") },
 		"reset":           func(m *machine, _ []string) error { return m.teardown("reset") },
 		"--clean":         func(m *machine, _ []string) error { return m.teardown("--clean") },
-		"ssh-config":      func(m *machine, _ []string) error { return m.ops.Instructions(m.ctx, m.ssh, m.dev) },
+		"ssh-config":      func(m *machine, _ []string) error { return m.ops.Instructions(m.ctx, m.target()) },
 		"review-prepare":  reviewPrepare,
 		"review-apply":    reviewApply,
 		"exec":            execute,

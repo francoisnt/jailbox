@@ -184,18 +184,20 @@ func TestSSHPublication(t *testing.T) {
 
 func TestLifecycleState(t *testing.T) {
 	for _, state := range []string{"running", "exited", "stopped", "created", "configured"} {
-		if got := lifecycleState(&podman.ContainerState{Status: state}); got != "usable:"+state {
-			t.Errorf("%s: %s", state, got)
+		if got, err := lifecycleState("dev", &podman.ContainerState{Status: state}); got != state || err != nil {
+			t.Errorf("%s: %s %v", state, got, err)
 		}
 	}
 	for _, state := range []string{"paused", "unknown", "usable:running"} {
-		if got := lifecycleState(&podman.ContainerState{Status: state}); got != "unsupported:"+state {
-			t.Errorf("%s: %s", state, got)
+		var refusal Refusal
+		if got, err := lifecycleState("dev", &podman.ContainerState{Status: state}); got != "" || !errors.As(err, &refusal) || !strings.Contains(err.Error(), state) {
+			t.Errorf("%s: %s %v", state, got, err)
 		}
 	}
 	for _, state := range []*podman.ContainerState{nil, {}, {Status: "running\n"}, {Status: "running\taddress"}, {Status: "running\x00"}} {
-		if got := lifecycleState(state); got != "unreadable" {
-			t.Errorf("%v: %s", state, got)
+		var refusal Refusal
+		if got, err := lifecycleState("dev", state); got != "" || err == nil || errors.As(err, &refusal) {
+			t.Errorf("%v: %s %v", state, got, err)
 		}
 	}
 }

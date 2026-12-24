@@ -14,6 +14,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/host/core/internal/sshport"
 	"github.com/francoisnt/jailbox/internal/argv"
@@ -400,7 +401,7 @@ func (l *launch) converge() error {
 	if err := l.start(); err != nil {
 		return err
 	}
-	l.snapshot = compatibility.Observe(l.ctx, l.engine, l.dev, l.proxy, l.network)
+	l.snapshot = compatibility.Observe(l.ctx, l.engine, l.names())
 	port, err := l.snapshot.Port(l.dev)
 	if err != nil {
 		return l.problem(err)
@@ -408,7 +409,7 @@ func (l *launch) converge() error {
 	if strconv.Itoa(port) != l.port {
 		return l.refuse(fmt.Sprintf("development container publishes SSH port %d; expected %s", port, l.port))
 	}
-	if err = l.ops.WaitSSH(l.ctx, l.ssh, l.dev); err != nil {
+	if err = l.ops.WaitSSH(l.ctx, l.target()); err != nil {
 		return err
 	}
 	if err = l.structure(); err != nil {
@@ -418,7 +419,7 @@ func (l *launch) converge() error {
 	if l.devState == "running" {
 		mode = "reuse"
 	}
-	if err = l.session(mode); err != nil {
+	if err = l.session(resources.Session{Mode: mode}); err != nil {
 		return err
 	}
 	if l.egress() {
@@ -433,8 +434,12 @@ func (l *launch) converge() error {
 		if err = l.checkEgress("launch"); err != nil {
 			return err
 		}
-	} else if err = l.batch("downloader", "1", "check-disable"); err != nil {
-		return l.refuse("stale managed downloader settings remain")
+	} else {
+		var b readiness.Batch
+		b.Downloader("")
+		if err = l.ops.Batch(l.ctx, l.target(), b); err != nil {
+			return l.refuse("stale managed downloader settings remain")
+		}
 	}
 	if mode == "reuse" {
 		l.reconcile()
@@ -454,7 +459,7 @@ func (l *launch) converge() error {
 		}
 	}
 	if l.git != "" {
-		return l.ops.GitSession(l.ctx, version, l.ssh, l.dev)
+		return l.ops.GitSession(l.ctx, l.target())
 	}
 	return nil
 }

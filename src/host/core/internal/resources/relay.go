@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/francoisnt/jailbox/host/core/internal/fault"
+	batch "github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
@@ -31,15 +32,15 @@ func (o operations) ReconcilePermissions(ctx context.Context, release, host stri
 	return o.management(ctx, release, host, "reconcile-permissions")
 }
 
-func (o operations) GitSession(ctx context.Context, release, config, host string) error {
+func (o operations) GitSession(ctx context.Context, target batch.Target) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	check, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	result := readiness.Buffer{Limit: 3}
-	err := o.command(check, &result, o.diagnostic, "ssh", "-F", config, "-T", "-o", "ConnectTimeout=3", host,
-		forwardproto.ContainerHelper+" "+release+" git-session")
+	err := o.command(check, &result, o.diagnostic, "ssh", "-F", target.Config, "-T", "-o", "ConnectTimeout=3", target.Host,
+		forwardproto.ContainerHelper+" "+target.Release+" git-session")
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

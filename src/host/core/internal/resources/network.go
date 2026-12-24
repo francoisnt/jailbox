@@ -142,42 +142,47 @@ func localPayload(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func (o operations) ProxyReady(ctx context.Context, release string, a []string) (string, error) {
+type ProxyProbe struct {
+	Gateway, Name, URL string
+	Hosts              []string
+}
+
+func (o operations) ProxyReady(ctx context.Context, release string, p ProxyProbe) error {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
-	gateway, proxy, url := a[0], a[1], a[2]
+	gateway, proxy, url := p.Gateway, p.Name, p.URL
 	if ip, err := netip.ParseAddr(gateway); err != nil || !ip.Is4() {
-		return "refuse proxy external gateway is missing or invalid", nil
+		return compatibility.Refusal("proxy external gateway is missing or invalid")
 	}
 	if !validURL(url) {
-		return "", invalid
+		return invalid
 	}
 	ip := strings.TrimSuffix(strings.TrimPrefix(url, "http://"), ":8888")
-	cmd := exec.CommandContext(ctx, "podman", "exec", proxy, "/usr/local/lib/jailbox/jailbox-container", release, "proxy-ready", gateway, ip, deniedHost(a[3:]))
+	cmd := exec.CommandContext(ctx, "podman", "exec", proxy, "/usr/local/lib/jailbox/jailbox-container", release, "proxy-ready", gateway, ip, deniedHost(p.Hosts))
 	cmd.Stderr = os.Stderr
 	reply := readiness.Buffer{Limit: readiness.OutputLimit}
 	cmd.Stdout = &reply
 	err := o.execute(cmd)
 	if reply.Extra {
-		return "refuse proxy readiness probe failed", nil
+		return compatibility.Refusal("proxy readiness probe failed")
 	}
-	return probeResult(string(reply.Bytes()), err), nil
+	return probeResult(string(reply.Bytes()), err)
 }
 
-func probeResult(data string, err error) string {
+func probeResult(data string, err error) error {
 	if !strings.HasPrefix(data, "route-ok\n") {
-		return "refuse proxy external default route is not ready"
+		return compatibility.Refusal("proxy external default route is not ready")
 	}
 	if err == nil {
 		switch data {
 		case "route-ok\ndenied\n":
-			return "ok"
+			return nil
 		case "route-ok\nallowlist-failed\n":
-			return "refuse proxy did not demonstrate allowlist denial"
+			return compatibility.Refusal("proxy did not demonstrate allowlist denial")
 		}
 	}
-	return "refuse proxy readiness probe failed"
+	return compatibility.Refusal("proxy readiness probe failed")
 }
 
 func ProxyIP(ctx context.Context, subnet string) (string, error) {
@@ -218,16 +223,16 @@ func (p ProxyFiles) Write(ctx context.Context) error {
 	return p.apply(true)
 }
 
-func (p ProxyFiles) Check(ctx context.Context) (string, error) {
+func (p ProxyFiles) Check(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
 	err := p.apply(false)
 	if errors.Is(err, errProxyTemplate) {
-		return "local " + err.Error(), nil
+		return LocalProblem(err.Error())
 	}
 	if err != nil {
-		return "refuse " + err.Error(), nil
+		return compatibility.Refusal(err.Error())
 	}
-	return "ok", nil
+	return nil
 }

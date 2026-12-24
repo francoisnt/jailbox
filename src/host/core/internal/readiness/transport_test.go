@@ -4,13 +4,13 @@ import (
 	"errors"
 	"io"
 	"os/exec"
-	"strings"
 	"testing"
 )
 
 func TestFailedTransportWithCompleteRecord(t *testing.T) {
-	var reply strings.Builder
-	err := Run(t.Context(), "dev", []string{"config", "host", "downloader", "1", "check-disable"}, &reply, io.Discard, func(cmd *exec.Cmd) error {
+	var b Batch
+	b.Downloader("")
+	reply, err := b.Run(t.Context(), Target{Config: "config", Host: "host", Release: "dev"}, io.Discard, func(cmd *exec.Cmd) error {
 		if cmd.Args[0] != "ssh" || cmd.Args[2] != "config" {
 			t.Fatal(cmd.Args)
 		}
@@ -20,7 +20,7 @@ func TestFailedTransportWithCompleteRecord(t *testing.T) {
 		}
 		return errors.New("transport failed")
 	})
-	if err != nil || reply.String() != "downloader transport 255\n" {
-		t.Fatal(reply.String(), err)
+	if err != nil || reply != (Failure{Kind: "downloader", Reason: "transport", Status: 255}) {
+		t.Fatal(reply, err)
 	}
 }

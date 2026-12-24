@@ -11,6 +11,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/configuration"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/internal/configapi"
 )
@@ -26,7 +27,7 @@ type sandbox struct {
 	policy                                                                   configuration.Policy
 	build                                                                    configuration.Build
 	git, digest, networkName, ip, url, port, devState, proxyState, retention string
-	proof                                                                    []string
+	proof                                                                    *readiness.Proof
 	recovery, converging                                                     bool
 }
 
@@ -126,8 +127,12 @@ func validate(m *machine, _ []string) error {
 	return err
 }
 
+func (s *sandbox) names() compatibility.Names {
+	return compatibility.Names{Dev: s.dev, Proxy: s.proxy, Network: s.network}
+}
+
 func (s *sandbox) observe(attach bool) error {
-	s.snapshot = compatibility.Observe(s.ctx, s.engine, s.dev, s.proxy, s.network, s.home)
+	s.snapshot = compatibility.Observe(s.ctx, s.engine, s.names(), s.home)
 	for _, target := range s.targets() {
 		if target.Kind == "volume" {
 			continue
@@ -260,7 +265,7 @@ func (s *sandbox) inspect(mode string) error {
 	if err != nil {
 		return err
 	}
-	if err = s.snapshot.CheckDigest(s.digest, s.dev, s.proxy, s.network); err != nil {
+	if err = s.snapshot.CheckDigest(s.digest, s.names()); err != nil {
 		var refusal compatibility.Refusal
 		if !errors.As(err, &refusal) {
 			return err
@@ -288,7 +293,7 @@ func (s *sandbox) inspect(mode string) error {
 	if err != nil {
 		return s.problem(err)
 	}
-	subnet, err := s.snapshot.Network(s.dev, s.proxy, s.network, s.home, s.egress())
+	subnet, err := s.snapshot.Network(s.names(), s.home, s.egress())
 	if err != nil {
 		return s.problem(err)
 	}

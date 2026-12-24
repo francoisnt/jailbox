@@ -11,6 +11,7 @@ import (
 
 	"github.com/francoisnt/jailbox/host/core/internal/fault"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
@@ -81,12 +82,14 @@ func (s *sandbox) forwardHealth(deferProof bool) error {
 	if !validProof(challenge) || !validProof(expected) {
 		return errors.New("invalid forwarding challenge")
 	}
-	proof := []string{"proof", "2", challenge, expected}
+	proof := readiness.Proof{Challenge: challenge, Expected: expected}
 	if deferProof {
-		s.proof = proof
+		s.proof = &proof
 		return nil
 	}
-	return s.batch(proof...)
+	var b readiness.Batch
+	b.Proof(proof)
+	return s.ops.Batch(s.ctx, s.target(), b)
 }
 
 func (s *sandbox) checkForwarding() error {

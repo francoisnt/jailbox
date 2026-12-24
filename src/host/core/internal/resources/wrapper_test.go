@@ -13,10 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/configuration"
 	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 	"github.com/francoisnt/jailbox/host/core/internal/podmantest"
+	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 )
 
 // testing normally exits successfully if a renamed check no longer matches.
@@ -85,16 +87,11 @@ func TestWrapperSecurity(t *testing.T) {
 	}
 }
 
-func checkMountSession(t *testing.T, o operations, config, project, remote string, p configuration.Policy, want string) {
+func checkMountSession(t *testing.T, o operations, config, project, remote string, p configuration.Policy, want error) {
 	t.Helper()
-	args := []string{config, "jailbox-test", "mounts", remote, "", strconv.FormatBool(p.Writable), project, project, "", ""}
-	for _, paths := range [][]string{p.Write, p.Hidden, p.ReadOnly} {
-		args = append(args, strconv.Itoa(len(paths)))
-		args = append(args, paths...)
-	}
-	reply, err := o.Session(t.Context(), "dev", args)
-	if err != nil || reply != want {
-		t.Fatalf("mount validation: %q %v, want %q", reply, err, want)
+	err := o.Session(t.Context(), readiness.Target{Config: config, Host: "jailbox-test", Release: "dev"}, Session{Mode: "mounts", Remote: remote, Source: project, Project: project, Writable: p.Writable, Write: p.Write, Hidden: p.Hidden, ReadOnly: p.ReadOnly})
+	if err != want {
+		t.Fatalf("mount validation: %v want %v", err, want)
 	}
 }
 
@@ -117,11 +114,11 @@ func TestWrapperDecoys(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := configuration.Policy{Writable: true, ReadOnly: []string{"Containerfile", ".git/hooks"}}
-	checkMountSession(t, o, config, project, remote, p, "ok")
+	checkMountSession(t, o, config, project, remote, p, nil)
 	p.ReadOnly = append(p.ReadOnly, "Dockerfile", ".github/workflows")
-	checkMountSession(t, o, config, project, remote, p, "refuse read-only mount '"+remote+"/Dockerfile' could not be established")
+	checkMountSession(t, o, config, project, remote, p, compatibility.Refusal("read-only mount '"+remote+"/Dockerfile' could not be established"))
 	p.ReadOnly = []string{".github/workflows"}
-	checkMountSession(t, o, config, project, remote, p, "refuse read-only mount '"+remote+"/.github/workflows' could not be established")
+	checkMountSession(t, o, config, project, remote, p, compatibility.Refusal("read-only mount '"+remote+"/.github/workflows' could not be established"))
 	entries, err := os.ReadDir(directory)
 	dir, statErr := os.Lstat(directory)
 	if err != nil || statErr != nil || len(entries) != 0 || !os.SameFile(original, dir) || original.Mode() != dir.Mode() || original.ModTime() != dir.ModTime() {
@@ -195,7 +192,7 @@ func TestWrapperLanes(t *testing.T) {
 	if err = o.engine.Stream(t.Context(), os.Stdout, os.Stderr, args...); err != nil {
 		t.Fatal(err)
 	}
-	checkMountSession(t, o, "", project, "/project", p, "ok")
+	checkMountSession(t, o, "", project, "/project", p, nil)
 }
 
 func TestWrapperProxy(t *testing.T) {

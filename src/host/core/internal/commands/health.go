@@ -3,10 +3,10 @@ package commands
 import (
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 
+	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 )
 
@@ -35,24 +35,26 @@ func (s *sandbox) structure() error {
 		}
 		if name == s.dev {
 			mask := resources.Config{Remote: remote, Hidden: s.policy.Hidden}.Mask()
-			args := []string{name, s.networkName, "", "", "development", s.source(), remote, "/home/jailbox", s.home, strconv.FormatBool(s.policy.Writable), s.generation, s.generation + "/server", s.url, mask, strconv.Itoa(len(s.policy.ReadOnly))}
-			args = append(args, s.policy.ReadOnly...)
-			args = append(args, s.policy.Write...)
-			if err := s.snapshot.Check(args...); err != nil {
+			err := s.snapshot.CheckDevelopment(compatibility.Development{
+				Name: name, Network: s.networkName, Source: s.source(), Remote: remote, Home: "/home/jailbox", Volume: s.home,
+				Writable: s.policy.Writable, Generation: s.generation, Proxy: s.url, Mask: mask, ReadOnly: s.policy.ReadOnly, Write: s.policy.Write,
+			})
+			if err != nil {
 				return s.problem(err)
 			}
 		} else {
-			if err := s.snapshot.Check(name, s.networkName, s.network+"-external", s.ip, "structure"); err != nil {
+			if err := s.snapshot.CheckProxyNetwork(compatibility.ProxyNetwork{Name: name, Internal: s.networkName, External: s.network + "-external", IP: s.ip}); err != nil {
 				return s.problem(err)
 			}
 			n, err := podman.Decode[podman.Network](s.snapshot.Networks[s.networkName])
 			if err != nil || n == nil || len(n.Subnets) != 1 {
 				return errors.New("could not inspect proxy subnet")
 			}
-			if err = s.validation(s.proxyFiles(n.Subnets[0].Subnet).Check(s.ctx)); err != nil {
+			files := s.proxyFiles(n.Subnets[0].Subnet)
+			if err = s.validation(files.Check(s.ctx)); err != nil {
 				return err
 			}
-			if err = s.snapshot.Check(name, "", "", "", "proxy", s.dir+"/tinyproxy-filter", s.dir+"/tinyproxy.conf"); err != nil {
+			if err = s.snapshot.CheckProxy(compatibility.ProxyFiles{Name: name, Filter: files.Filter, Conf: files.Conf}); err != nil {
 				return s.problem(err)
 			}
 		}
@@ -62,66 +64,45 @@ func (s *sandbox) structure() error {
 
 const forwardingFailure = "host forwarding is unavailable for the current container generation and may be reconnecting. Retry first. If it stays unavailable, recreate the sandbox"
 
-func (s *sandbox) validation(result string, err error) error {
-	if err != nil {
-		return err
-	}
-	kind, detail, _ := strings.Cut(result, " ")
-	switch kind {
-	case "ok":
-		return nil
-	case "proof":
-		return s.refuse(forwardingFailure)
-	case "refuse":
-		return s.refuse(detail)
-	case "local", "downloader":
+func (s *sandbox) validation(err error) error {
+	switch e := err.(type) {
+	case resources.LocalProblem, resources.StaleDownloader:
 		if s.converging {
-			return s.refuse(detail)
+			return s.refuse(e.Error())
 		}
-		if kind == "downloader" {
-			detail += ". " + relaunch
+		if _, stale := e.(resources.StaleDownloader); stale {
+			return errors.New(e.Error() + ". " + relaunch)
 		}
-		return errors.New(detail)
+		return e
 	}
-	return errors.New("invalid validation reply")
+	if errors.Is(err, resources.ErrProof) {
+		return s.refuse(forwardingFailure)
+	}
+	return s.problem(err)
 }
 
-func (s *sandbox) session(mode string, steps ...string) error {
-	args := []string{s.ssh, s.dev, mode, remote, s.url, strconv.FormatBool(s.policy.Writable), s.source(), s.project, s.Scalars["HOME_SETUP_SCRIPT"], s.Scalars["SETUP_INPUT_SCRIPT"]}
-	for _, paths := range [][]string{s.policy.Write, s.policy.Hidden, s.policy.ReadOnly} {
-		args = append(args, strconv.Itoa(len(paths)))
-		args = append(args, paths...)
-	}
-	return s.validation(s.ops.Session(s.ctx, version, append(args, steps...)))
+func (s *machine) target() readiness.Target {
+	return readiness.Target{Config: s.ssh, Host: s.dev, Release: version}
+}
+
+func (s *sandbox) session(check resources.Session) error {
+	check.Remote, check.Proxy, check.Source, check.Project = remote, s.url, s.source(), s.project
+	check.Setup, check.Provider = s.Scalars["HOME_SETUP_SCRIPT"], s.Scalars["SETUP_INPUT_SCRIPT"]
+	check.Writable, check.Write, check.Hidden, check.ReadOnly = s.policy.Writable, s.policy.Write, s.policy.Hidden, s.policy.ReadOnly
+	return s.validation(s.ops.Session(s.ctx, s.target(), check))
 }
 
 func (s *sandbox) proxyReady() error {
-	gateway := s.snapshot.Gateway(s.proxy, s.network+"-external")
-	return s.validation(s.ops.ProxyReady(s.ctx, version, append([]string{gateway, s.proxy, s.url}, s.Arrays["EGRESS_ALLOW"]...)))
+	return s.validation(s.ops.ProxyReady(s.ctx, version, resources.ProxyProbe{Gateway: s.snapshot.Gateway(s.proxy, s.network+"-external"), Name: s.proxy, URL: s.url, Hosts: s.Arrays["EGRESS_ALLOW"]}))
 }
 
 func (s *sandbox) checkEgress(phase string) error {
-	return s.validation(s.ops.Egress(s.ctx, version, append([]string{s.ssh, s.dev, phase, s.proxyState, s.url}, s.Arrays["EGRESS_ALLOW"]...)))
-}
-
-func (s *sandbox) batch(steps ...string) error {
-	result, err := s.ops.Batch(s.ctx, version, append([]string{s.ssh, s.dev}, steps...))
-	if err != nil {
-		return err
-	}
-	if result != "ok" {
-		return errors.New("validation failed")
-	}
-	return nil
+	return s.validation(s.ops.Egress(s.ctx, s.target(), resources.Egress{Phase: phase, State: s.proxyState, URL: s.url, Allowed: s.Arrays["EGRESS_ALLOW"]}))
 }
 
 func (s *sandbox) health(attach bool) error {
 	if s.devState == "running" {
-		steps := s.proof
-		if attach && !s.egress() {
-			steps = append(steps, "downloader", "1", "check-disable")
-		}
-		if err := s.session("full", steps...); err != nil {
+		if err := s.session(resources.Session{Mode: "full", Proof: s.proof, CheckDisabled: attach && !s.egress()}); err != nil {
 			return err
 		}
 	}

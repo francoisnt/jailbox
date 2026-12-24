@@ -8,137 +8,147 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 )
 
-func (o operations) Batch(ctx context.Context, release string, args []string) (string, error) {
-	var result strings.Builder
-	if err := readiness.Run(ctx, release, args, &result, o.diagnostic, o.execute); err != nil {
-		return "", err
+type LocalProblem string
+
+func (e LocalProblem) Error() string { return string(e) }
+
+type StaleDownloader string
+
+func (e StaleDownloader) Error() string { return string(e) }
+
+var ErrProof = errors.New("forwarding proof failed")
+
+func (o operations) Batch(ctx context.Context, target readiness.Target, b readiness.Batch) error {
+	result, err := b.Run(ctx, target, o.diagnostic, o.execute)
+	if err != nil {
+		return err
 	}
-	return strings.TrimSuffix(result.String(), "\n"), nil
+	if result.Kind != "" {
+		return errors.New("validation failed")
+	}
+	return nil
 }
 
-func (o operations) Session(ctx context.Context, release string, a []string) (string, error) {
+type Session struct {
+	Mode, Remote, Proxy, Source, Project, Setup, Provider string
+	Writable, CheckDisabled                               bool
+	Write, Hidden, ReadOnly                               []string
+	Proof                                                 *readiness.Proof
+}
+
+func (o operations) Session(ctx context.Context, target readiness.Target, s Session) error {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
-	if len(a) < 13 {
-		return "", invalid
+	check := readiness.Session{Mode: s.Mode, Remote: s.Remote, Proxy: s.Proxy, Writable: s.Writable, Required: []string{"/"}}
+	if !s.Writable {
+		check.Required = append(check.Required, s.Remote)
 	}
-	mode, remote, proxy, root, source, project, setup, provider := a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]
-	paths := []string{"/"}
-	if root == "false" {
-		paths = append(paths, remote)
+	for _, path := range s.Write {
+		check.Write = append(check.Write, s.Remote+"/"+path)
 	}
-	var write, hidden, missing []string
-	args := a[10:]
-	for i := 0; i < 3; i++ {
-		if len(args) == 0 {
-			return "", invalid
-		}
-		n, err := strconv.Atoi(args[0])
-		if err != nil || n < 0 || n >= len(args) {
-			return "", invalid
-		}
-		for _, path := range args[1 : 1+n] {
-			dst := remote + "/" + path
-			switch i {
-			case 0:
-				write = append(write, dst)
-			case 1:
-				kind := "special"
-				if info, err := os.Stat(source + "/" + path); err == nil {
-					if info.IsDir() {
-						kind = "directory"
-					} else if info.Mode().IsRegular() {
-						kind = "file"
-					}
-				}
-				hidden = append(hidden, kind, dst)
-			case 2:
-				// A host rename can move a direct bind. Only a genuinely missing
-				// setup input may be absent during a read-only attachment.
-				if (mode == "full" || mode == "reuse") && (path == setup || path == provider) {
-					if _, err := os.Lstat(project + "/" + path); errors.Is(err, os.ErrNotExist) {
-						missing = append(missing, dst)
-						continue
-					}
-				}
-				paths = append(paths, dst)
+	for _, path := range s.Hidden {
+		kind := "special"
+		if info, err := os.Stat(s.Source + "/" + path); err == nil {
+			if info.IsDir() {
+				kind = "directory"
+			} else if info.Mode().IsRegular() {
+				kind = "file"
 			}
 		}
-		args = args[1+n:]
+
+		check.Hidden = append(check.Hidden, readiness.Mask{Kind: kind, Path: s.Remote + "/" + path})
 	}
-	steps := []string{a[0], a[1]}
-	if len(args) >= 4 && args[0] == "proof" {
-		steps = append(steps, args[:4]...)
-		args = args[4:]
+	for _, path := range s.ReadOnly {
+		dst := s.Remote + "/" + path
+		// Only a genuinely missing setup input may be absent during read-only checks.
+		if (s.Mode == "full" || s.Mode == "reuse") && (path == s.Setup || path == s.Provider) {
+			if _, err := os.Lstat(s.Project + "/" + path); errors.Is(err, os.ErrNotExist) {
+				check.Optional = append(check.Optional, dst)
+				continue
+			}
+		}
+		check.Required = append(check.Required, dst)
 	}
-	required := strconv.Itoa(len(paths))
-	paths = append(paths, missing...)
-	steps = append(steps, "session", strconv.Itoa(7+len(write)+len(hidden)+len(paths)), mode, remote, proxy, root, strconv.Itoa(len(write)), strconv.Itoa(len(hidden)), required)
-	steps = append(steps, write...)
-	steps = append(steps, hidden...)
-	steps = append(steps, paths...)
-	steps = append(steps, args...)
-	result, err := o.Batch(ctx, release, steps)
+	var b readiness.Batch
+	if s.Proof != nil {
+		b.Proof(*s.Proof)
+	}
+	if err := b.Session(check); err != nil {
+		return err
+	}
+	if s.CheckDisabled {
+		b.Downloader("")
+	}
+	result, err := b.Run(ctx, target, o.diagnostic, o.execute)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return sessionResult(result, paths), nil
+	return sessionResult(result, append(check.Required, check.Optional...))
 }
 
-func sessionResult(result string, paths []string) string {
-	switch result {
-	case "ok":
-		return "ok"
-	case "session check identity":
-		return "refuse live SSH user differs from managed identity"
-	case "session check authorized-keys":
-		return "refuse authorized_keys is unavailable"
-	case "session check project-write":
-		return "local managed user cannot write the project; correct host project ownership and permissions before retrying"
-	case "session check lane-write":
-		return "local managed user cannot write a declared writable lane; correct host ownership and permissions before retrying"
-	case "session check hidden-mask":
-		return "refuse hidden path mask differs from policy"
-	case "session check lane-mount":
-		return "refuse writable lane mount differs from policy"
-	case "session check probe-cleanup":
-		return "local could not remove writable-lane readiness marker"
-	case "session check sockets":
-		return "refuse runtime socket isolation could not be established"
-	case "session check hardening":
-		return "refuse live process hardening could not be established"
-	case "session check proxy-env":
-		return "refuse live SSH proxy settings differ from policy"
-	case "session check direct-route":
-		return "refuse direct-route isolation could not be established"
-	}
-	switch {
-	case strings.HasPrefix(result, "proof "):
-		return "proof"
-	case strings.HasPrefix(result, "downloader "):
-		return "downloader stale managed downloader settings remain"
-	case strings.HasPrefix(result, "session exit "), strings.HasPrefix(result, "session transport "):
-		return "refuse SSH validation command failed (exit " + result[strings.LastIndexByte(result, ' ')+1:] + "; transport or remote execution error)"
-	case strings.HasPrefix(result, "session check mount:"):
-		n, err := strconv.Atoi(strings.TrimPrefix(result, "session check mount:"))
-		if err == nil && n >= 0 && n < len(paths) {
-			return fmt.Sprintf("refuse read-only mount '%s' could not be established", paths[n])
+func sessionResult(result readiness.Failure, paths []string) error {
+	switch result.Kind {
+	case "":
+		return nil
+	case "proof":
+		return ErrProof
+	case "downloader":
+		return StaleDownloader("stale managed downloader settings remain")
+	case "session":
+		if result.Reason == "exit" || result.Reason == "transport" {
+			return compatibility.Refusal(fmt.Sprintf("SSH validation command failed (exit %d; transport or remote execution error)", result.Status))
 		}
 	}
-	return "refuse invalid SSH validation response: expected one result; check shell startup files for unexpected output"
+	switch result.Token {
+	case "identity":
+		return compatibility.Refusal("live SSH user differs from managed identity")
+	case "authorized-keys":
+		return compatibility.Refusal("authorized_keys is unavailable")
+	case "project-write":
+		return LocalProblem("managed user cannot write the project; correct host project ownership and permissions before retrying")
+	case "lane-write":
+		return LocalProblem("managed user cannot write a declared writable lane; correct host ownership and permissions before retrying")
+	case "hidden-mask":
+		return compatibility.Refusal("hidden path mask differs from policy")
+	case "lane-mount":
+		return compatibility.Refusal("writable lane mount differs from policy")
+	case "probe-cleanup":
+		return LocalProblem("could not remove writable-lane readiness marker")
+	case "sockets":
+		return compatibility.Refusal("runtime socket isolation could not be established")
+	case "hardening":
+		return compatibility.Refusal("live process hardening could not be established")
+	case "proxy-env":
+		return compatibility.Refusal("live SSH proxy settings differ from policy")
+	case "direct-route":
+		return compatibility.Refusal("direct-route isolation could not be established")
+	}
+	if index, ok := strings.CutPrefix(result.Token, "mount:"); ok {
+		n, err := strconv.Atoi(index)
+		if err == nil && n >= 0 && n < len(paths) {
+			return compatibility.Refusal(fmt.Sprintf("read-only mount '%s' could not be established", paths[n]))
+		}
+	}
+	return compatibility.Refusal("invalid SSH validation response: expected one result; check shell startup files for unexpected output")
 }
 
-func (o operations) Egress(ctx context.Context, release string, a []string) (string, error) {
+type Egress struct {
+	Phase, State, URL string
+	Allowed           []string
+}
+
+func (o operations) Egress(ctx context.Context, target readiness.Target, e Egress) error {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
-	phase, state, url, allowed := a[2], a[3], a[4], a[5:]
-	if !validURL(url) {
-		return "", invalid
+	phase, state, url, allowed := e.Phase, e.State, e.URL, e.Allowed
+	if !validURL(url) || len(allowed) == 0 {
+		return invalid
 	}
 	timeout, attempts := "8", 1
 	if state != "running" {
@@ -146,45 +156,45 @@ func (o operations) Egress(ctx context.Context, release string, a []string) (str
 	}
 	denied := deniedHost(allowed)
 	for i := 1; i <= attempts; i++ {
-		steps := []string{a[0], a[1]}
+		var b readiness.Batch
 		if phase == "launch" && i == 1 {
-			steps = append(steps, "downloader", "2", "check-enable", url)
+			b.Downloader(url)
 		}
-		steps = append(steps, "denial", "3", url, denied, timeout)
+		b.Denial(url, denied, timeout)
 		switch phase {
 		case "launch":
-			steps = append(steps, "upstream", "2", url, allowed[0])
+			b.Upstream(url, allowed[0])
 		case "attach":
-			steps = append(steps, "downloader", "2", "check-enable", url)
+			b.Downloader(url)
 		}
-		result, err := o.Batch(ctx, release, steps)
+		result, err := b.Run(ctx, target, o.diagnostic, o.execute)
 		if err != nil {
-			return "", err
+			return err
 		}
-		if strings.HasPrefix(result, "downloader ") {
-			return "downloader managed downloader settings are not synchronized", nil
+		if result.Kind == "downloader" {
+			return StaleDownloader("managed downloader settings are not synchronized")
 		}
-		switch result {
-		case "ok":
-			return "ok", nil
-		case "denial policy":
-			return "refuse proxy allowed a host outside the allowlist", nil
-		case "upstream unavailable":
+		switch {
+		case result.Kind == "":
+			return nil
+		case result.Kind == "denial" && result.Reason == "policy":
+			return compatibility.Refusal("proxy allowed a host outside the allowlist")
+		case result.Kind == "upstream" && result.Reason == "unavailable":
 			fmt.Fprintf(o.diagnostic, "Warning: upstream availability for %s was not verified; local proxy policy/readiness checks passed.\n", allowed[0])
-			return "ok", nil
-		case "upstream invalid":
-			return "refuse invalid SSH response for upstream availability check", nil
-		case "denial exit 7", "denial exit 28":
+			return nil
+		case result.Kind == "upstream" && result.Reason == "invalid":
+			return compatibility.Refusal("invalid SSH response for upstream availability check")
+		case result.Kind == "denial" && result.Reason == "exit" && (result.Status == 7 || result.Status == 28):
 			// A recreated proxy may have a new MAC. Retry only connectivity failures.
 			if i < attempts {
 				fmt.Fprintf(o.diagnostic, "Waiting for development-to-proxy connectivity (%d/%d)...\n", i, attempts)
 				if err := o.pause(ctx); err != nil {
-					return "", err
+					return err
 				}
 				continue
 			}
 		}
 		break
 	}
-	return "refuse proxy transport failed; policy denial is unverified", nil
+	return compatibility.Refusal("proxy transport failed; policy denial is unverified")
 }

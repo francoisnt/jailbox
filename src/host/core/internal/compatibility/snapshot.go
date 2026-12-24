@@ -48,15 +48,15 @@ func observe(ctx context.Context, engine podman.Engine, stderr io.Writer, contai
 	return state
 }
 
-func lifecycleState(state *podman.ContainerState) string {
+func lifecycleState(name string, state *podman.ContainerState) (string, error) {
 	if state == nil || state.Status == "" || strings.ContainsAny(state.Status, "\n\r\t\x00") {
-		return "unreadable"
+		return "", fmt.Errorf("could not inspect state of '%s'", name)
 	}
 	switch state.Status {
 	case "running", "exited", "stopped", "created", "configured":
-		return "usable:" + state.Status
+		return state.Status, nil
 	default:
-		return "unsupported:" + state.Status
+		return "", refused("container '%s' has unsupported state '%s'", name, state.Status)
 	}
 }
 
@@ -261,21 +261,26 @@ type Snapshot = snapshot
 type Refusal = refusal
 type SSHRefusal = sshRefusal
 
-func Observe(ctx context.Context, engine podman.Engine, dev, proxy, network string, volumes ...string) Snapshot {
+type Names struct{ Dev, Proxy, Network string }
+
+func Observe(ctx context.Context, engine podman.Engine, n Names, volumes ...string) Snapshot {
+	dev, proxy, network := n.Dev, n.Proxy, n.Network
 	return observe(ctx, engine, os.Stderr, []string{dev, proxy}, []string{network, network + "-internal", network + "-external"}, volumes)
 }
-func (s snapshot) CheckDigest(want, dev, proxy, network string) error {
-	return checkDigest(s, want, dev, proxy, network)
+
+func (s snapshot) CheckDigest(want string, n Names) error {
+	return checkDigest(s, want, n.Dev, n.Proxy, n.Network)
 }
-func (s snapshot) Network(dev, proxy, network, home string, egress bool) (string, error) {
+
+func (s snapshot) Network(n Names, home string, egress bool) (string, error) {
+	dev, proxy, network := n.Dev, n.Proxy, n.Network
 	subnet, err := networkPolicy(s, dev, proxy, network)
 	if err != nil {
 		return "", err
 	}
 	return subnet, dependencies(s, dev, proxy, network, home, egress)
 }
-func (s snapshot) Check(args ...string) error              { return containerPolicy(s, args) }
-func (s snapshot) SSH(out io.Writer, args ...string) error { return sshContainerResult(out, s, args) }
+
 func (s snapshot) Port(name string) (int, error) {
 	c, err := podman.Decode[podman.Container](s.Containers[name])
 	if err != nil || c == nil {
@@ -283,6 +288,7 @@ func (s snapshot) Port(name string) (int, error) {
 	}
 	return sshPublication(c)
 }
+
 func (s snapshot) State(name string) (string, error) {
 	c, err := podman.Decode[podman.Container](s.Containers[name])
 	if err != nil {
@@ -291,15 +297,9 @@ func (s snapshot) State(name string) (string, error) {
 	if c == nil {
 		return "absent", nil
 	}
-	kind, value, _ := strings.Cut(lifecycleState(c.State), ":")
-	switch kind {
-	case "usable":
-		return value, nil
-	case "unsupported":
-		return "", refused("container '%s' has unsupported state '%s'", name, value)
-	}
-	return "", fmt.Errorf("could not inspect state of '%s'", name)
+	return lifecycleState(name, c.State)
 }
+
 func (s snapshot) Gateway(name, external string) string {
 	c, err := podman.Decode[podman.Container](s.Containers[name])
 	if err == nil && c != nil && c.NetworkSettings != nil {

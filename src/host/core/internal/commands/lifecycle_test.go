@@ -12,9 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/configuration"
 	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	batch "github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/internal/configapi"
 	"github.com/francoisnt/jailbox/internal/readiness"
@@ -222,15 +224,30 @@ func TestHomeAdvice(t *testing.T) {
 	}
 }
 
-func TestForwardingProofFailure(t *testing.T) {
+func TestValidationAdvice(t *testing.T) {
 	l := fixtureLaunch(t, nil)
-	for _, reply := range []string{"proof", "refuse stale", "invalid"} {
-		if err := l.validation(reply, nil); err == nil || reply == "proof" && !strings.Contains(err.Error(), "Retry first") {
-			t.Errorf("%s: %v", reply, err)
+	for _, tc := range []struct {
+		problem error
+		want    string
+		refuse  bool
+	}{
+		{resources.ErrProof, "Retry first", true},
+		{compatibility.Refusal("unsafe"), "unsafe", true},
+		{resources.LocalProblem("permissions"), "permissions", false},
+		{resources.StaleDownloader("stale"), "stale. " + relaunch, false},
+	} {
+		l.converging = false
+		err := l.validation(tc.problem)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "refusing sandbox reuse") != tc.refuse {
+			t.Fatal(tc.problem, err)
+		}
+		l.converging = true
+		if err := l.validation(tc.problem); err == nil || !strings.Contains(err.Error(), "sandbox convergence failed") {
+			t.Fatal(tc.problem, err)
 		}
 	}
-	if l.validation("ok", io.ErrUnexpectedEOF) == nil {
-		t.Fatal("accepted failed producer")
+	if l.validation(io.ErrUnexpectedEOF) != io.ErrUnexpectedEOF {
+		t.Fatal("lost failed inspection")
 	}
 }
 
@@ -395,7 +412,7 @@ func TestRelayProofInSession(t *testing.T) {
 	l.root = l.project
 	l.devState = "running"
 	l.git = "git"
-	l.proof = []string{"proof", "2", strings.Repeat("a", 64), strings.Repeat("b", 64)}
+	l.proof = &batch.Proof{Challenge: strings.Repeat("a", 64), Expected: strings.Repeat("b", 64)}
 	calls := 0
 	l.ops = resources.New(nil, func(cmd *exec.Cmd) error {
 		calls++
@@ -403,7 +420,7 @@ func TestRelayProofInSession(t *testing.T) {
 		if err := json.NewDecoder(cmd.Stdin).Decode(&checks); err != nil {
 			t.Fatal(err)
 		}
-		if len(checks) != 3 || checks[0].Kind != "proof" || len(checks[0].Args) != 1 || string(checks[0].Args[0]) != l.proof[2] || checks[1].Kind != "session" || checks[2].Kind != "downloader" {
+		if len(checks) != 3 || checks[0].Kind != "proof" || len(checks[0].Args) != 1 || string(checks[0].Args[0]) != l.proof.Challenge || checks[1].Kind != "session" || checks[2].Kind != "downloader" {
 			t.Fatal(checks)
 		}
 		return readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "proof", Output: []byte("wrong\n")})

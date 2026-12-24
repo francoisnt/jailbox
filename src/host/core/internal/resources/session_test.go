@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
+	batch "github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
@@ -38,11 +40,17 @@ func TestSessionTransport(t *testing.T) {
 	}, io.Discard)
 	query := func(mode, want string, ro ...string) {
 		t.Helper()
-		args := []string{"config", "box", mode, remote, "", "true", "", dir, "setup", "input", "0", "0", fmt.Sprint(len(ro))}
-		got, err := o.Session(t.Context(), "dev", append(args, ro...))
-		if err != nil || !strings.Contains(got, want) {
-			t.Fatalf("response %q status %d: %q %v, want %q", response, status, got, err, want)
+		err := o.Session(t.Context(), batch.Target{Config: "config", Host: "box", Release: "dev"}, Session{Mode: mode, Remote: remote, Writable: true, Project: dir, Setup: "setup", Provider: "input", ReadOnly: ro})
+		if want == "ok" && err == nil {
+			return
 		}
+		if _, local := err.(LocalProblem); local && want == "local" {
+			return
+		}
+		if refusal, ok := err.(compatibility.Refusal); ok && (want == "refuse" || strings.Contains(refusal.Error(), want)) {
+			return
+		}
+		t.Fatalf("response %q status %d: %T %v, want %q", response, status, err, err, want)
 	}
 	pathsToCheck := []string{"policy with spaces", "literal\\path\nnext"}
 	query("full", "ok", pathsToCheck...)
@@ -51,9 +59,9 @@ func TestSessionTransport(t *testing.T) {
 	}
 	for _, token := range strings.Fields("identity authorized-keys project-write sockets hardening proxy-env direct-route mount:0 mount:1 mount:2 mount:999999999999999999999999 garbage") {
 		response = token + "\n"
-		want := "refuse "
+		want := "refuse"
 		if token == "project-write" {
-			want = "local "
+			want = "local"
 		}
 		query("full", want, pathsToCheck...)
 	}
@@ -86,9 +94,29 @@ func TestSidecarCommand(t *testing.T) {
 			fmt.Fprint(cmd.Stdout, "route-ok\ndenied\n")
 			return transport
 		}, io.Discard)
-		got, err := o.ProxyReady(t.Context(), "1.2.3", []string{"10.89.0.1", "fixture-proxy", "http://10.0.0.2:8888", "example.com"})
-		if err != nil || (got == "ok") != (transport == nil) {
-			t.Fatal(got, err)
+		err := o.ProxyReady(t.Context(), "1.2.3", ProxyProbe{Gateway: "10.89.0.1", Name: "fixture-proxy", URL: "http://10.0.0.2:8888", Hosts: []string{"example.com"}})
+		if (err == nil) != (transport == nil) {
+			t.Fatal(err)
 		}
+	}
+}
+
+func TestAttachmentChecksAreReadOnly(t *testing.T) {
+	o := New(nil, func(cmd *exec.Cmd) error {
+		var checks []readiness.Check
+		if err := json.NewDecoder(cmd.Stdin).Decode(&checks); err != nil {
+			t.Fatal(err)
+		}
+		if len(checks) != 2 || checks[0].Kind != "session" || string(checks[0].Args[0]) != "full" || checks[1].Kind != "downloader" || string(checks[1].Args[0]) != "check-disable" {
+			t.Fatal(checks)
+		}
+		if err := readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "session", Output: []byte("ok\n")}); err != nil {
+			return err
+		}
+		return readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "downloader", Exit: 1})
+	}, io.Discard)
+	err := o.Session(t.Context(), batch.Target{Release: "dev"}, Session{Mode: "full", Remote: "/project", Write: []string{"lane"}, CheckDisabled: true})
+	if _, ok := err.(StaleDownloader); !ok {
+		t.Fatal(err)
 	}
 }

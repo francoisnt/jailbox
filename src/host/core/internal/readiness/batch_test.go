@@ -12,10 +12,10 @@ import (
 func TestForwardingRequestContainsOnlyChallenge(t *testing.T) {
 	challenge := strings.Repeat("a", 64)
 	proof := strings.Repeat("b", 64)
-	b, err := request([]string{"proof", "2", challenge, proof, "downloader", "1", "check-disable"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	var b Batch
+	b.Proof(Proof{challenge, proof})
+	b.Downloader("")
+
 	data, err := json.Marshal(b.checks)
 	if err != nil {
 		t.Fatal(err)
@@ -42,10 +42,10 @@ func encoded(checks ...readiness.Result) string {
 
 func TestStrictBatchResult(t *testing.T) {
 	proof := strings.Repeat("b", 64)
-	b, err := request([]string{"proof", "2", "challenge", proof, "downloader", "1", "check-disable", "upstream", "2", "proxy", "host"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	var b Batch
+	b.Proof(Proof{"challenge", proof})
+	b.Downloader("")
+	b.Upstream("proxy", "host")
 	pr := readiness.Result{Kind: "proof", Output: []byte(proof + "\n")}
 	downloader := readiness.Result{Kind: "downloader"}
 	upstream := readiness.Result{Kind: "upstream"}
@@ -54,21 +54,21 @@ func TestStrictBatchResult(t *testing.T) {
 		name, transcript string
 		exit             int
 		extra            bool
-		want             failure
+		want             Failure
 	}{
-		{"valid", encoded(pr, downloader, upstream), 0, false, failure{}},
-		{"downloader output", encoded(pr, readiness.Result{Kind: "downloader", Output: []byte("diagnostic")}, upstream), 0, false, failure{"downloader", "invalid"}},
-		{"upstream output", encoded(pr, downloader, readiness.Result{Kind: "upstream", Output: []byte("diagnostic")}), 0, false, failure{"upstream", "invalid"}},
-		{"missing", encoded(pr, downloader), 0, false, failure{"upstream", "invalid"}},
-		{"wrong-order", encoded(pr, upstream, downloader), 0, false, failure{"downloader", "invalid"}},
-		{"truncated", strings.TrimSuffix(encoded(pr, downloader, upstream), "\n"), 0, false, failure{"upstream", "invalid"}},
-		{"noise", "shell startup\n" + encoded(pr, downloader, upstream), 0, false, failure{"proof", "invalid"}},
-		{"extra", encoded(pr, downloader, upstream, upstream), 0, false, failure{"upstream", "invalid"}},
-		{"overflow", encoded(pr, downloader, upstream), 0, true, failure{"upstream", "invalid"}},
-		{"nonzero", encoded(pr, downloader, upstream), 255, false, failure{"upstream", "unavailable"}},
-		{"transport-incomplete", encoded(pr), 255, false, failure{"downloader", "transport 255"}},
-		{"earlier wrong proof", encoded(wrong, readiness.Result{Kind: "downloader", Exit: 1}), 255, false, failure{"proof", "invalid"}},
-		{"wrong proof and extra output", encoded(wrong, downloader, upstream, upstream), 0, false, failure{"proof", "invalid"}},
+		{"valid", encoded(pr, downloader, upstream), 0, false, Failure{}},
+		{"downloader output", encoded(pr, readiness.Result{Kind: "downloader", Output: []byte("diagnostic")}, upstream), 0, false, Failure{Kind: "downloader", Reason: "invalid"}},
+		{"upstream output", encoded(pr, downloader, readiness.Result{Kind: "upstream", Output: []byte("diagnostic")}), 0, false, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"missing", encoded(pr, downloader), 0, false, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"wrong-order", encoded(pr, upstream, downloader), 0, false, Failure{Kind: "downloader", Reason: "invalid"}},
+		{"truncated", strings.TrimSuffix(encoded(pr, downloader, upstream), "\n"), 0, false, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"noise", "shell startup\n" + encoded(pr, downloader, upstream), 0, false, Failure{Kind: "proof", Reason: "invalid"}},
+		{"extra", encoded(pr, downloader, upstream, upstream), 0, false, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"overflow", encoded(pr, downloader, upstream), 0, true, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"nonzero", encoded(pr, downloader, upstream), 255, false, Failure{Kind: "upstream", Reason: "unavailable"}},
+		{"transport-incomplete", encoded(pr), 255, false, Failure{Kind: "downloader", Reason: "transport", Status: 255}},
+		{"earlier wrong proof", encoded(wrong, readiness.Result{Kind: "downloader", Exit: 1}), 255, false, Failure{Kind: "proof", Reason: "invalid"}},
+		{"wrong proof and extra output", encoded(wrong, downloader, upstream, upstream), 0, false, Failure{Kind: "proof", Reason: "invalid"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := evaluate(b, []byte(tc.transcript), tc.extra, tc.exit); got != tc.want {
@@ -80,31 +80,32 @@ func TestStrictBatchResult(t *testing.T) {
 
 func TestRelayOnlyAttachmentBatch(t *testing.T) {
 	proof := strings.Repeat("b", 64)
-	args := []string{"proof", "2", "challenge", proof, "session", "8", "full", "/project", "", "true", "0", "0", "1", "/", "downloader", "1", "check-disable"}
-	b, err := request(args)
+	var b Batch
+	b.Proof(Proof{"challenge", proof})
+	err := b.Session(Session{Mode: "full", Remote: "/project", Writable: true, Required: []string{"/"}})
+	b.Downloader("")
 	if err != nil || len(b.checks) != 3 {
 		t.Fatalf("batch: %+v, %v", b, err)
 	}
 	pr := readiness.Result{Kind: "proof", Output: []byte(proof + "\n")}
 	session := readiness.Result{Kind: "session", Output: []byte("ok\n")}
 	downloader := readiness.Result{Kind: "downloader"}
-	if got := evaluate(b, []byte(encoded(pr, session, downloader)), false, 0); got != (failure{}) {
+	if got := evaluate(b, []byte(encoded(pr, session, downloader)), false, 0); got != (Failure{}) {
 		t.Fatalf("valid relay attachment refused: %+v", got)
 	}
-	if got := evaluate(b, []byte(encoded(pr, session, downloader)), false, 255); got != (failure{"downloader", "transport 255"}) {
+	if got := evaluate(b, []byte(encoded(pr, session, downloader)), false, 255); got != (Failure{Kind: "downloader", Reason: "transport", Status: 255}) {
 		t.Fatalf("final transport failure attributed to %+v", got)
 	}
-	args[6] = "launch"
-	if _, err := request(args); err == nil {
+	if err := b.Session(Session{Mode: "launch"}); err == nil {
 		t.Fatal("launch write probes accepted behind a host-verified proof")
 	}
 }
 
 func TestFailedCheckRequiresCleanTermination(t *testing.T) {
-	b, err := request([]string{"downloader", "1", "check-enable", "denial", "3", "proxy", "host", "8", "upstream", "2", "proxy", "host"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	var b Batch
+	b.Downloader("proxy")
+	b.Denial("proxy", "host", "8")
+	b.Upstream("proxy", "host")
 	download := readiness.Result{Kind: "downloader"}
 	refused := readiness.Result{Kind: "denial", Exit: 7}
 	timedOut := readiness.Result{Kind: "denial", Exit: 28}
@@ -114,18 +115,18 @@ func TestFailedCheckRequiresCleanTermination(t *testing.T) {
 		name, transcript string
 		status           int
 		overflow         bool
-		want             failure
+		want             Failure
 	}{
-		{"terminal refusal", encoded(download, refused), 0, false, failure{"denial", "exit 7"}},
-		{"terminal timeout", encoded(download, timedOut), 0, false, failure{"denial", "exit 28"}},
-		{"terminal policy failure", encoded(download, policy), 0, false, failure{"denial", "policy"}},
-		{"refusal plus SSH error", encoded(download, refused), 255, false, failure{"denial", "transport 255"}},
-		{"timeout plus trailing bytes", encoded(download, timedOut) + "extra", 0, false, failure{"denial", "invalid"}},
-		{"timeout plus overflow", encoded(download, timedOut), 0, true, failure{"denial", "invalid"}},
-		{"refusal plus later record", encoded(download, refused, upstream), 0, false, failure{"denial", "invalid"}},
-		{"policy failure plus SSH error", encoded(download, policy), 255, false, failure{"denial", "transport 255"}},
-		{"downloader failure plus later record", encoded(readiness.Result{Kind: "downloader", Exit: 1}, refused), 0, false, failure{"downloader", "invalid"}},
-		{"downloader diagnostic in record", encoded(readiness.Result{Kind: "downloader", Output: []byte("diagnostic")}, refused), 0, false, failure{"downloader", "invalid"}},
+		{"terminal refusal", encoded(download, refused), 0, false, Failure{Kind: "denial", Reason: "exit", Status: 7}},
+		{"terminal timeout", encoded(download, timedOut), 0, false, Failure{Kind: "denial", Reason: "exit", Status: 28}},
+		{"terminal policy failure", encoded(download, policy), 0, false, Failure{Kind: "denial", Reason: "policy"}},
+		{"refusal plus SSH error", encoded(download, refused), 255, false, Failure{Kind: "denial", Reason: "transport", Status: 255}},
+		{"timeout plus trailing bytes", encoded(download, timedOut) + "extra", 0, false, Failure{Kind: "denial", Reason: "invalid"}},
+		{"timeout plus overflow", encoded(download, timedOut), 0, true, Failure{Kind: "denial", Reason: "invalid"}},
+		{"refusal plus later record", encoded(download, refused, upstream), 0, false, Failure{Kind: "denial", Reason: "invalid"}},
+		{"policy failure plus SSH error", encoded(download, policy), 255, false, Failure{Kind: "denial", Reason: "transport", Status: 255}},
+		{"downloader failure plus later record", encoded(readiness.Result{Kind: "downloader", Exit: 1}, refused), 0, false, Failure{Kind: "downloader", Reason: "invalid"}},
+		{"downloader diagnostic in record", encoded(readiness.Result{Kind: "downloader", Output: []byte("diagnostic")}, refused), 0, false, Failure{Kind: "downloader", Reason: "invalid"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := evaluate(b, []byte(tc.transcript), tc.overflow, tc.status); got != tc.want {
@@ -136,10 +137,10 @@ func TestFailedCheckRequiresCleanTermination(t *testing.T) {
 }
 
 func TestUpstreamIsAdvisoryAfterDenial(t *testing.T) {
-	b, err := request([]string{"downloader", "1", "check-enable", "denial", "3", "proxy", "host", "8", "upstream", "2", "proxy", "host"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	var b Batch
+	b.Downloader("proxy")
+	b.Denial("proxy", "host", "8")
+	b.Upstream("proxy", "host")
 	download := readiness.Result{Kind: "downloader"}
 	denial := readiness.Result{Kind: "denial", Output: []byte("403")}
 	upstream := readiness.Result{Kind: "upstream"}
@@ -148,18 +149,18 @@ func TestUpstreamIsAdvisoryAfterDenial(t *testing.T) {
 		name, transcript string
 		status           int
 		overflow         bool
-		want             failure
+		want             Failure
 	}{
-		{"valid", prefix + encoded(upstream), 0, false, failure{}},
-		{"upstream exit", prefix + encoded(readiness.Result{Kind: "upstream", Exit: 22}), 0, false, failure{"upstream", "unavailable"}},
-		{"upstream transport", prefix, 255, false, failure{"upstream", "unavailable"}},
-		{"SSH failed after upstream record", prefix + encoded(upstream), 255, false, failure{"upstream", "unavailable"}},
-		{"SSH failed before denial record", encoded(download), 255, false, failure{"denial", "transport 255"}},
-		{"missing record", prefix, 0, false, failure{"upstream", "invalid"}},
-		{"truncated record", prefix + strings.TrimSuffix(encoded(upstream), "\n"), 255, false, failure{"upstream", "invalid"}},
-		{"extra record", prefix + encoded(upstream, upstream), 0, false, failure{"upstream", "invalid"}},
-		{"unexpected upstream payload", prefix + encoded(readiness.Result{Kind: "upstream", Output: []byte("unexpected")}), 0, false, failure{"upstream", "invalid"}},
-		{"overflow", prefix, 255, true, failure{"upstream", "invalid"}},
+		{"valid", prefix + encoded(upstream), 0, false, Failure{}},
+		{"upstream exit", prefix + encoded(readiness.Result{Kind: "upstream", Exit: 22}), 0, false, Failure{Kind: "upstream", Reason: "unavailable"}},
+		{"upstream transport", prefix, 255, false, Failure{Kind: "upstream", Reason: "unavailable"}},
+		{"SSH failed after upstream record", prefix + encoded(upstream), 255, false, Failure{Kind: "upstream", Reason: "unavailable"}},
+		{"SSH failed before denial record", encoded(download), 255, false, Failure{Kind: "denial", Reason: "transport", Status: 255}},
+		{"missing record", prefix, 0, false, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"truncated record", prefix + strings.TrimSuffix(encoded(upstream), "\n"), 255, false, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"extra record", prefix + encoded(upstream, upstream), 0, false, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"unexpected upstream payload", prefix + encoded(readiness.Result{Kind: "upstream", Output: []byte("unexpected")}), 0, false, Failure{Kind: "upstream", Reason: "invalid"}},
+		{"overflow", prefix, 255, true, Failure{Kind: "upstream", Reason: "invalid"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := evaluate(b, []byte(tc.transcript), tc.overflow, tc.status); got != tc.want {
@@ -170,7 +171,8 @@ func TestUpstreamIsAdvisoryAfterDenial(t *testing.T) {
 }
 
 func TestReuseReportsWarningsWithReadOnlyChecks(t *testing.T) {
-	b, err := request([]string{"session", "8", "reuse", "/project", "", "true", "0", "0", "1", "/"})
+	var b Batch
+	err := b.Session(Session{Mode: "reuse", Remote: "/project", Writable: true, Required: []string{"/"}})
 	if err != nil || b.label != "reuse" || string(b.checks[0].Args[0]) != "full" {
 		t.Fatal(b, err)
 	}

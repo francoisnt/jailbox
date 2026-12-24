@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 )
 
 func TestOpenSSHConfig(t *testing.T) {
@@ -117,7 +119,7 @@ func TestSSHFailure(t *testing.T) {
 				return nil
 			}
 		}}
-	if err := o.WaitSSH(t.Context(), "config", "box"); err == nil || calls != 30 || !strings.Contains(diagnostics.String(), "podman logs box") || !strings.Contains(diagnostics.String(), "daemon diagnostic") || !strings.Contains(diagnostics.String(), "engine warning") || strings.Contains(stdout.String(), "logs") {
+	if err := o.WaitSSH(t.Context(), readiness.Target{Config: "config", Host: "box"}); err == nil || calls != 30 || !strings.Contains(diagnostics.String(), "podman logs box") || !strings.Contains(diagnostics.String(), "daemon diagnostic") || !strings.Contains(diagnostics.String(), "engine warning") || strings.Contains(stdout.String(), "logs") {
 		t.Fatalf("readiness %v %q", err, diagnostics.String())
 	}
 	for _, url := range []string{"", "http://10.240.57.2:8888"} {
@@ -166,7 +168,7 @@ func TestSSHReadyOnRetry(t *testing.T) {
 		},
 		pause: func(context.Context) error { pauses++; return nil },
 	}
-	if err := o.WaitSSH(t.Context(), "config", "box"); err != nil || attempts != 3 || pauses != 2 || !strings.Contains(out.String(), "attempt 3") {
+	if err := o.WaitSSH(t.Context(), readiness.Target{Config: "config", Host: "box"}); err != nil || attempts != 3 || pauses != 2 || !strings.Contains(out.String(), "attempt 3") {
 		t.Fatal(err, attempts, pauses, out.String())
 	}
 }
@@ -190,7 +192,7 @@ func TestGitSessionWarning(t *testing.T) {
 			io.WriteString(cmd.Stdout, test.response)
 			return test.err
 		}}
-		err := o.GitSession(t.Context(), "dev", "config", "box")
+		err := o.GitSession(t.Context(), readiness.Target{Config: "config", Host: "box", Release: "dev"})
 		if err != nil || out.Len() != 0 || strings.Contains(diagnostic.String(), "private") || strings.Contains(diagnostic.String(), "Warning:") != test.warn {
 			t.Fatal(err, out.String(), diagnostic.String())
 		}

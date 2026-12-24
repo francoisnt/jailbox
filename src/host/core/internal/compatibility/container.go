@@ -3,7 +3,6 @@ package compatibility
 import (
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -182,79 +181,64 @@ func authMounts(c *podman.Container, generation, runtime, url string) string {
 	return ""
 }
 
-func sshContainerResult(out io.Writer, state snapshot, args []string) error {
-	if len(args) != 5 {
-		return errors.New("invalid SSH container inspection arguments")
-	}
-	name, id, generation, runtime, url := args[0], args[1], args[2], args[3], args[4]
-	c, err := podman.Decode[podman.Container](state.Containers[name])
-	var problem string
+type SSH struct{ Name, ID, Generation, Proxy string }
+
+func (state snapshot) CheckSSH(w SSH) error {
+	c, err := podman.Decode[podman.Container](state.Containers[w.Name])
 	switch {
 	case err != nil || c == nil || !digest.MatchString(c.ID):
-		problem = "container identity inspection failed"
-	case c.ID != id:
-		problem = "belongs to a different container"
-	default:
-		problem = authMounts(c, generation, runtime, url)
+		return errors.New("SSH generation container identity inspection failed.")
+	case c.ID != w.ID:
+		return errors.New("SSH generation belongs to a different container.")
 	}
-	_, err = fmt.Fprint(out, problem)
-	return err
+	if reason := authMounts(c, w.Generation, w.Generation+"/server", w.Proxy); reason != "" {
+		return fmt.Errorf("SSH generation %s.", reason)
+	}
+	return nil
 }
 
-func containerPolicy(state snapshot, args []string) error {
-	if len(args) < 5 {
-		return errors.New("invalid container policy arguments")
-	}
-	name, network, external, proxyIP, part := args[0], args[1], args[2], args[3], args[4]
-	args = args[5:]
+func (state snapshot) container(name string) (*podman.Container, error) {
 	c, err := podman.Decode[podman.Container](state.Containers[name])
 	if c == nil || err != nil {
-		return fmt.Errorf("could not inspect container properties on '%s'", name)
+		return nil, fmt.Errorf("could not inspect container properties on '%s'", name)
 	}
-	switch part {
-	case "structure":
-		if len(args) != 0 {
-			break
-		}
-		if err := hardening(c); err != nil {
-			return err
-		}
-		networks := []string{network}
-		if external != "" {
-			networks = append(networks, external)
-		}
-		return attachments(c, state, networks, proxyIP)
-	case "proxy":
-		if len(args) != 2 {
-			break
-		}
-		if err := checkMount(c, "/etc/tinyproxy/filter", "bind", args[0], false, ""); err != nil {
-			return err
-		}
-		if err := checkMount(c, "/etc/tinyproxy/tinyproxy.conf", "bind", args[1], false, ""); err != nil {
-			return err
-		}
-		for _, m := range c.Mounts {
-			if m.Destination != "/etc/tinyproxy/filter" && m.Destination != "/etc/tinyproxy/tinyproxy.conf" {
-				return containerProperty(name, "proxy mount inventory", false)
-			}
-		}
-		return containerProperty(name, "proxy user/port policy", c.Config != nil && c.Config.User == "tinyproxy" &&
-			c.HostConfig != nil && empty(c.HostConfig.PortBindings, len(c.HostConfig.PortBindings.Value)))
-	case "development":
-		if len(args) >= 10 {
-			if network != "" {
-				if err := hardening(c); err != nil {
-					return err
-				}
-				if err := attachments(c, state, []string{network}, ""); err != nil {
-					return err
-				}
-			}
-			return development(c, args)
+	return c, nil
+}
+
+type ProxyNetwork struct{ Name, Internal, External, IP string }
+
+func (state snapshot) CheckProxyNetwork(w ProxyNetwork) error {
+	c, err := state.container(w.Name)
+	if err != nil {
+		return err
+	}
+	if err := hardening(c); err != nil {
+		return err
+	}
+	return attachments(c, state, []string{w.Internal, w.External}, w.IP)
+}
+
+type ProxyFiles struct{ Name, Filter, Conf string }
+
+func (state snapshot) CheckProxy(w ProxyFiles) error {
+	name := w.Name
+	c, err := state.container(name)
+	if err != nil {
+		return err
+	}
+	if err := checkMount(c, "/etc/tinyproxy/filter", "bind", w.Filter, false, ""); err != nil {
+		return err
+	}
+	if err := checkMount(c, "/etc/tinyproxy/tinyproxy.conf", "bind", w.Conf, false, ""); err != nil {
+		return err
+	}
+	for _, m := range c.Mounts {
+		if m.Destination != "/etc/tinyproxy/filter" && m.Destination != "/etc/tinyproxy/tinyproxy.conf" {
+			return containerProperty(name, "proxy mount inventory", false)
 		}
 	}
-	return errors.New("invalid container policy arguments")
+	return containerProperty(name, "proxy user/port policy", c.Config != nil && c.Config.User == "tinyproxy" &&
+		c.HostConfig != nil && empty(c.HostConfig.PortBindings, len(c.HostConfig.PortBindings.Value)))
 }
 
 func developmentIdentity(c *podman.Container) error {
@@ -284,35 +268,51 @@ func developmentIdentity(c *podman.Container) error {
 	return nil
 }
 
-func development(c *podman.Container, args []string) error {
-	source, remote, home, volume, rw, generation, runtime, url, mask := args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]
-	readonly, err := strconv.Atoi(args[9])
-	paths := args[10:]
-	if err != nil || readonly < 0 || readonly > len(paths) || (rw != "true" && rw != "false") {
-		return errors.New("invalid development mount policy")
+type Development struct {
+	Name, Network, Source, Remote, Home, Volume, Generation, Proxy, Mask string
+	Writable                                                             bool
+	ReadOnly, Write                                                      []string
+}
+
+func (state snapshot) CheckDevelopment(w Development) error {
+	c, err := state.container(w.Name)
+	if err != nil {
+		return err
 	}
+	if err := hardening(c); err != nil {
+		return err
+	}
+	if err := attachments(c, state, []string{w.Network}, ""); err != nil {
+		return err
+	}
+	source, remote, home, volume, generation, mask := w.Source, w.Remote, w.Home, w.Volume, w.Generation, w.Mask
 	if err := developmentIdentity(c); err != nil {
 		return err
 	}
-	if err := checkMount(c, remote, "bind", source, rw == "true", "rprivate"); err != nil {
+	if err := checkMount(c, remote, "bind", source, w.Writable, "rprivate"); err != nil {
 		return err
 	}
 	if err := checkMount(c, home, "volume", volume, true, ""); err != nil {
 		return err
 	}
-	if reason := authMounts(c, generation, runtime, url); reason != "" {
+	if reason := authMounts(c, generation, generation+"/server", w.Proxy); reason != "" {
 		return sshRefusal(reason)
 	}
 	if err := checkMount(c, pathpolicy.RuntimeDirectory, "bind", generation+"/path-policy", false, ""); err != nil {
 		return err
 	}
 	allowed := map[string]bool{pathpolicy.RuntimeDirectory: true, remote: true, home: true, "/run/jailbox-sshd": true}
-	for index, path := range paths {
-		dst := remote + "/" + path
-		if err := checkMount(c, dst, "bind", source+"/"+path, index >= readonly, "rprivate"); err != nil {
-			return err
+	for _, group := range []struct {
+		paths    []string
+		writable bool
+	}{{w.ReadOnly, false}, {w.Write, true}} {
+		for _, path := range group.paths {
+			dst := remote + "/" + path
+			if err := checkMount(c, dst, "bind", source+"/"+path, group.writable, "rprivate"); err != nil {
+				return err
+			}
+			allowed[dst] = true
 		}
-		allowed[dst] = true
 	}
 	// Podman exposes native masks in neither Mounts nor SecurityOpt. The
 	// creation argv records intent; the live session checks the actual masks.

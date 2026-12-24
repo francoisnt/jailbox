@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/podmantest"
 )
 
@@ -111,15 +112,15 @@ func TestProxyPolicy(t *testing.T) {
 }
 
 func TestProxyReadiness(t *testing.T) {
-	if probeResult("route-ok\ndenied\n", nil) != "ok" {
+	if probeResult("route-ok\ndenied\n", nil) != nil {
 		t.Fatal("rejected complete reply")
 	}
 	for _, data := range []string{"", "denied\n", "route-ok\n", "route-ok\nallowlist-failed\n", "route-ok\ndenied\nextra"} {
-		if probeResult(data, nil) == "ok" {
+		if probeResult(data, nil) == nil {
 			t.Errorf("accepted %q", data)
 		}
 	}
-	if probeResult("route-ok\ndenied\n", io.ErrUnexpectedEOF) == "ok" {
+	if probeResult("route-ok\ndenied\n", io.ErrUnexpectedEOF) == nil {
 		t.Fatal("accepted failed command")
 	}
 }
@@ -127,24 +128,24 @@ func TestProxyReadiness(t *testing.T) {
 func TestProxyInstallationFailure(t *testing.T) {
 	dir := t.TempDir()
 	p := ProxyFiles{dir + "/template", dir + "/filter", dir + "/conf", "10.240.57.0/24", []string{"example.com"}}
-	check := func(want string) {
+	check := func(want error) {
 		t.Helper()
-		reply, err := p.Check(t.Context())
-		if err != nil || !strings.HasPrefix(reply, want) {
-			t.Fatal(want, reply, err)
+		got := p.Check(t.Context())
+		if got != want {
+			t.Fatalf("got %T %v want %T %v", got, got, want, want)
 		}
 	}
-	check("local ")
+	check(LocalProblem(errProxyTemplate.Error()))
 	writeFixture(t, p.Template, "", 0600)
-	check("local ")
+	check(LocalProblem(errProxyTemplate.Error()))
 	writeFixture(t, p.Template, "FilterDefaultDeny Yes\n", 0600)
-	check("refuse unsafe proxy configuration files")
+	check(compatibility.Refusal("unsafe proxy configuration files"))
 	if err := p.Write(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	check("ok")
+	check(nil)
 	p.Hosts[0] = "other.example.com"
-	check("refuse proxy configuration differs")
+	check(compatibility.Refusal("proxy configuration differs from requested policy"))
 }
 
 func TestProxyArguments(t *testing.T) {

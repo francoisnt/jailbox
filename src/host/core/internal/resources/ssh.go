@@ -13,6 +13,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/fault"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	batch "github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/sshport"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
@@ -24,7 +25,8 @@ func quote(path string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`
 }
 
-func (o operations) Instructions(ctx context.Context, path, host string) error {
+func (o operations) Instructions(ctx context.Context, target batch.Target) error {
+	path, host := target.Config, target.Host
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -244,18 +246,11 @@ func (o operations) Resume(ctx context.Context, state compatibility.Snapshot, s 
 	if c.ID != id {
 		return errors.New("SSH generation belongs to a different container.")
 	}
-	var problem strings.Builder
-	err = state.SSH(&problem, s.Host, id, s.root(), s.root()+"/server", s.Proxy)
-	if err != nil {
-		return err
-	}
-	if problem.Len() > 0 {
-		return fmt.Errorf("SSH generation %s.", problem.String())
-	}
-	return nil
+	return state.CheckSSH(compatibility.SSH{Name: s.Host, ID: id, Generation: s.root(), Proxy: s.Proxy})
 }
 
-func (o operations) WaitSSH(ctx context.Context, config, host string) error {
+func (o operations) WaitSSH(ctx context.Context, target batch.Target) error {
+	config, host := target.Config, target.Host
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os/exec"
 	"regexp"
@@ -19,83 +18,86 @@ import (
 
 var version = regexp.MustCompile(`^(dev|[0-9]+\.[0-9]+\.[0-9]+)$`)
 
-type batch struct {
-	checks   []readiness.Check
-	expected string
-	label    string
+type Target struct{ Config, Host, Release string }
+type Proof struct{ Challenge, Expected string }
+type Mask struct{ Kind, Path string }
+
+type Session struct {
+	Mode, Remote, Proxy       string
+	Writable                  bool
+	Write, Required, Optional []string
+	Hidden                    []Mask
+}
+type Batch struct {
+	checks          []readiness.Check
+	expected, label string
 }
 
-func request(args []string) (batch, error) {
-	var b batch
-	for len(args) >= 2 && len(b.checks) < readiness.MaxChecks {
-		kind := args[0]
-		count, err := strconv.Atoi(args[1])
-		args = args[2:]
-		if err != nil || count < 0 || count > len(args) {
-			break
-		}
-		values := args[:count]
-		args = args[count:]
-		c := readiness.Check{Kind: kind}
-		switch kind {
-		case "proof":
-			if count != 2 {
-				return b, errors.New("invalid forwarding readiness arguments")
-			}
-			b.expected = values[1]
-			b.label = "forwarding"
-			values = values[:1]
-		case "session":
-			if count < 8 || (values[0] != "reuse" && values[0] != "full" && values[0] != "mounts" && values[0] != "launch") {
-				return b, errors.New("invalid session readiness arguments")
-			}
-			b.label = values[0]
-			// Reuse reports image warnings on up, but uses exactly the same
-			// read-only checks as attachment, including the existing wire format.
-			if b.label == "reuse" {
-				values = append([]string{"full"}, values[1:]...)
-			}
-			if b.label == "launch" && len(b.checks) != 0 {
-				return b, errors.New("launch write probes must be the first readiness check")
-			}
-
-		case "upstream":
-			if len(args) != 0 {
-				return b, errors.New("upstream availability must be the final readiness check")
-			}
-		case "denial", "downloader":
-		default:
-			return b, errors.New("unknown readiness check")
-		}
-		for _, value := range values {
-			c.Args = append(c.Args, []byte(value))
-		}
-		b.checks = append(b.checks, c)
+func (b *Batch) add(kind string, values ...string) {
+	c := readiness.Check{Kind: kind}
+	for _, value := range values {
+		c.Args = append(c.Args, []byte(value))
 	}
-	if len(args) != 0 || len(b.checks) == 0 {
-		return b, errors.New("invalid readiness batch arguments")
-	}
-	if b.label == "" {
-		b.label = b.checks[0].Kind
-	}
-	return b, nil
+	b.checks = append(b.checks, c)
 }
 
-type failure struct {
-	kind  string
-	error string
+func (b *Batch) Proof(p Proof) {
+	b.expected = p.Expected
+	b.label = "forwarding"
+	b.add("proof", p.Challenge)
 }
 
-func transcriptFailure(kind string, status int) failure {
+func (b *Batch) Session(s Session) error {
+	b.label = s.Mode
+	switch s.Mode {
+	case "full", "mounts":
+	case "reuse":
+		// Reuse reports image warnings on up with attachment's read-only wire checks.
+		s.Mode = "full"
+	case "launch":
+		if len(b.checks) != 0 {
+			return errors.New("launch write probes must be the first readiness check")
+		}
+	default:
+		return errors.New("invalid session readiness arguments")
+	}
+	values := []string{s.Mode, s.Remote, s.Proxy, strconv.FormatBool(s.Writable), strconv.Itoa(len(s.Write)), strconv.Itoa(2 * len(s.Hidden)), strconv.Itoa(len(s.Required))}
+	values = append(values, s.Write...)
+	for _, m := range s.Hidden {
+		values = append(values, m.Kind, m.Path)
+	}
+	values = append(values, s.Required...)
+	b.add("session", append(values, s.Optional...)...)
+	return nil
+}
+
+func (b *Batch) Downloader(url string) {
+	if url == "" {
+		b.add("downloader", "check-disable")
+	} else {
+		b.add("downloader", "check-enable", url)
+	}
+}
+
+func (b *Batch) Denial(url, host, timeout string) { b.add("denial", url, host, timeout) }
+func (b *Batch) Upstream(url, host string)        { b.add("upstream", url, host) }
+
+type Failure struct {
+	Kind, Reason string
+	Status       int
+	Token        string
+}
+
+func transcriptFailure(kind string, status int) Failure {
 	if status != 0 {
-		return failure{kind, "transport " + strconv.Itoa(status)}
+		return Failure{Kind: kind, Reason: "transport", Status: status}
 	}
-	return failure{kind, "invalid"}
+	return Failure{Kind: kind, Reason: "invalid"}
 }
 
 // Check in order. Except for advisory upstream availability, a failed check
 // can end the transcript early only if it has a clean end and SSH succeeds.
-func evaluate(b batch, transcript []byte, overflow bool, status int) failure {
+func evaluate(b Batch, transcript []byte, overflow bool, status int) Failure {
 	var last string
 	for _, check := range b.checks {
 		kind := check.Kind
@@ -106,15 +108,15 @@ func evaluate(b batch, transcript []byte, overflow bool, status int) failure {
 		if kind == "upstream" {
 			switch {
 			case overflow:
-				return failure{kind, "invalid"}
+				return Failure{Kind: kind, Reason: "invalid"}
 			case !valid && len(transcript) == 0 && status != 0:
-				return failure{kind, "unavailable"}
+				return Failure{Kind: kind, Reason: "unavailable"}
 			case !valid || len(remaining) != 0:
-				return failure{kind, "invalid"}
+				return Failure{Kind: kind, Reason: "invalid"}
 			case status != 0 || !readiness.Passed(record):
-				return failure{kind, "unavailable"}
+				return Failure{Kind: kind, Reason: "unavailable"}
 			default:
-				return failure{}
+				return Failure{}
 			}
 		}
 		if !valid {
@@ -122,31 +124,31 @@ func evaluate(b batch, transcript []byte, overflow bool, status int) failure {
 		}
 		transcript = remaining
 		if kind == "proof" && record.Exit == 0 && string(record.Output) != b.expected+"\n" {
-			return failure{kind, "invalid"}
+			return Failure{Kind: kind, Reason: "invalid"}
 		}
 		if !readiness.Passed(record) {
 			if len(transcript) != 0 || overflow || status != 0 {
 				return transcriptFailure(kind, status)
 			}
 			if record.Exit != 0 {
-				return failure{kind, "exit " + strconv.Itoa(record.Exit)}
+				return Failure{Kind: kind, Reason: "exit", Status: record.Exit}
 			}
 			if kind == "session" {
 				if token, ok := strings.CutSuffix(string(record.Output), "\n"); ok && validSessionToken(token) {
-					return failure{kind, "check " + token}
+					return Failure{Kind: kind, Reason: "check", Token: token}
 				}
-				return failure{kind, "invalid"}
+				return Failure{Kind: kind, Reason: "invalid"}
 			}
 			if kind == "denial" {
-				return failure{kind, "policy"}
+				return Failure{Kind: kind, Reason: "policy"}
 			}
-			return failure{kind, "invalid"}
+			return Failure{Kind: kind, Reason: "invalid"}
 		}
 	}
 	if len(transcript) != 0 || overflow || status != 0 {
 		return transcriptFailure(last, status)
 	}
-	return failure{}
+	return Failure{}
 }
 
 func validSessionToken(token string) bool {
@@ -163,25 +165,29 @@ func validSessionToken(token string) bool {
 	return err == nil && n >= 0 && strconv.Itoa(n) == index
 }
 
-func Run(ctx context.Context, release string, args []string, output, stderr io.Writer, execute func(*exec.Cmd) error) error {
-	if len(args) < 4 || !version.MatchString(release) {
-		return errors.New("invalid readiness invocation")
+func (b Batch) Run(ctx context.Context, target Target, stderr io.Writer, execute func(*exec.Cmd) error) (Failure, error) {
+	if len(b.checks) == 0 || len(b.checks) > readiness.MaxChecks || !version.MatchString(target.Release) {
+		return Failure{}, errors.New("invalid readiness invocation")
 	}
-	b, err := request(args[2:])
-	if err != nil {
-		return err
+	for _, c := range b.checks[:len(b.checks)-1] {
+		if c.Kind == "upstream" {
+			return Failure{}, errors.New("upstream availability must be the final readiness check")
+		}
+	}
+	if b.label == "" {
+		b.label = b.checks[0].Kind
 	}
 	input, err := json.Marshal(b.checks)
 	if err != nil || len(input) > readiness.ArgumentLimit {
-		return errors.New("could not encode readiness request")
+		return Failure{}, errors.New("could not encode readiness request")
 	}
 	interval := "3"
 	if b.checks[0].Kind == "proof" {
 		interval = "2"
 	}
-	cmd := exec.CommandContext(ctx, "ssh", "-F", args[0], "-T", "-o", "ConnectTimeout=3",
-		"-o", "ServerAliveInterval="+interval, "-o", "ServerAliveCountMax=2", args[1],
-		"/usr/local/lib/jailbox/jailbox-container "+release+" readiness "+b.label)
+	cmd := exec.CommandContext(ctx, "ssh", "-F", target.Config, "-T", "-o", "ConnectTimeout=3",
+		"-o", "ServerAliveInterval="+interval, "-o", "ServerAliveCountMax=2", target.Host,
+		"/usr/local/lib/jailbox/jailbox-container "+target.Release+" readiness "+b.label)
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.Stderr = stderr
 	transcript := readiness.Buffer{Limit: readiness.MaxChecks * (2*readiness.OutputLimit + 256)}
@@ -192,7 +198,7 @@ func Run(ctx context.Context, release string, args []string, output, stderr io.W
 		err = execute(cmd)
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return Failure{}, ctx.Err()
 	}
 	status := 0
 	if err != nil {
@@ -202,11 +208,5 @@ func Run(ctx context.Context, release string, args []string, output, stderr io.W
 			status = exit.ExitCode()
 		}
 	}
-	failure := evaluate(b, transcript.Bytes(), transcript.Extra, status)
-	if failure.kind == "" {
-		_, err = fmt.Fprintln(output, "ok")
-	} else {
-		_, err = fmt.Fprintln(output, failure.kind, failure.error)
-	}
-	return err
+	return evaluate(b, transcript.Bytes(), transcript.Extra, status), nil
 }
