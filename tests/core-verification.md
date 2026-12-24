@@ -208,7 +208,17 @@ These native-mask fixtures use the relay-off policy. The relay gate uses ignored
 host-only names, tests initial clone separation and ordinary filesystem access
 with both relay modes, and checks publication refusals.
 
+The runtime gate compares noninteractive SSH startup with `exec`, checks
+binary input and exit status, and breaks the session proxy settings to
+verify that attachment refuses. Wrapper tests inject a conflicting key tool,
+shell startup file and loader setting before server startup.
+
 ## Git relay coverage
+
+`lib/relay_checks.py` covers post-setup Git warnings, configured hook
+collisions, fresh launch, reuse, resume and login profile recovery.
+The Go relay configuration tests distinguish local ownership conflicts
+from effective destinations selected by rewrites and includes.
 
 The Linux relay gate replaces the headless runtime relay cases. It uses public
 jailbox commands, an isolated checkout installation, and disposable SSH and

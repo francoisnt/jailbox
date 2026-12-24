@@ -48,8 +48,9 @@ Git relay: %s
 	}
 	if relay {
 		if _, err := fmt.Fprintf(out, `
-Agents: Before handing off work, run git push %s HEAD.
-A pass covers committed history only. The check publishes nothing.
+Agents: Before handing off work, verify the destination and run git push %s HEAD.
+A pass covers committed history only. The relay's check endpoint publishes nothing.
+A manual push redirected elsewhere can publish.
 
 The relay enforces publication. Local file permissions are advisory: tools
 and file owners can override them, and owners can remove the Git hooks.

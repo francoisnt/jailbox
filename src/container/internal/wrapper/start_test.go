@@ -65,7 +65,7 @@ func TestDaemon(t *testing.T) {
 		cmd.Env = env
 		return cmd.Run()
 	}
-	if daemon(path, replace) == nil {
+	if err := Start(); err == nil || !strings.Contains(err.Error(), "invalid jailbox SSH proxy") {
 		t.Fatal("bad proxy accepted")
 	}
 	if _, err := os.Stat(dir + "/trace"); !os.IsNotExist(err) {
@@ -79,7 +79,11 @@ func TestDaemon(t *testing.T) {
 		if err := os.WriteFile(dir+"/trace", nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		err := daemon(path, replace)
+		env, err := sessionEnvironment()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = daemon(path, env, replace)
 		want := "-t\n" + options
 		code := 42
 		if status == "0" {

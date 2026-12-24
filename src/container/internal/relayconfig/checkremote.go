@@ -2,7 +2,6 @@ package relayconfig
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -53,32 +52,4 @@ func matchesCheckRemote(entries []string, url string) bool {
 		}
 	}
 	return true
-}
-
-func effectiveCheckSettings(run func(...string) ([]byte, error)) ([]string, error) {
-	settings, err := run("config", "--includes", "--null", "--get-regexp", "^"+regexp.QuoteMeta(checkRemotePrefix))
-	if err != nil {
-		return nil, fmt.Errorf("could not read effective sandbox Git check remote: %w", err)
-	}
-	return strings.Split(strings.TrimSuffix(string(settings), "\x00"), "\x00"), nil
-}
-
-func verifyCheckRemote(run func(...string) ([]byte, error)) error {
-	settings, err := effectiveCheckSettings(run)
-	if err != nil {
-		return err
-	}
-	url := relayURL(forwardproto.CheckRemote)
-	if !matchesCheckRemote(settings, url) {
-		return ErrCheckRemoteCollision
-	}
-	pushURL, err := run("remote", "get-url", "--push", "--all", forwardproto.CheckRemote)
-	if err != nil {
-		return fmt.Errorf("could not resolve sandbox Git check push URL: %w", err)
-	}
-	if string(pushURL) != url+"\n" {
-		return errors.New("sandbox Git remote " + forwardproto.CheckRemote +
-			" does not push to the check endpoint; remove its URL rewrite and retry")
-	}
-	return nil
 }

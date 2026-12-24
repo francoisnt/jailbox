@@ -211,6 +211,19 @@ def main():
             for f in os.listdir():
                 if f == path or f.startswith(path + "."):
                     remove(f)
+        case "exec", "--env":
+            if "git-config" in args:
+                log("git-config")
+                status = setting("GIT_CONFIG_STATUS")
+                if status == "3":
+                    print("Error: a sandbox Git remote already uses jailbox-check", file=sys.stderr)
+                return int(status or 0)
+            if "downloader" in args:
+                log("sync")
+                return 0
+            if "reconcile-permissions" in args:
+                return 0
+            raise ValueError(args)
         case "exec", _:
             if setting("PROXY_FAILURE") == "true":
                 return 125

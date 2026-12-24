@@ -317,8 +317,9 @@ Core reconnects a stopped container to the Git relay after retiring the
 previous service and draining its transfers.
 
 The Go container program installs packages and creates the managed account as
-root during the image build. At startup a POSIX shell launcher passes the image
-version to the same program as the managed user. It checks the authentication
+root during the image build. At startup the static Go executable selects a system search path,
+the managed home, image time zone, wrapper version and proxy input before starting the POSIX
+launcher. The launcher passes the version back to Go as the managed user. It checks the authentication
 and policy mounts, key pair and writable daemon storage, reconciles advisory
 permissions, then replaces itself with the foreground SSH daemon. It does not repair keys or invent replacement identities at startup.
 
@@ -326,7 +327,23 @@ Core verifies the inspected SSH publication before connecting. It then waits
 for pinned SSH authentication, validates the resulting structure and live
 development/proxy services, synchronizes jailbox-managed downloader settings,
 and performs final readiness checks. For relay launches, it synchronizes
-managed Git remotes on new containers before starting the relay. Allowed upstream website availability is
+managed Git remotes on new containers before starting the relay. The same
+edit removes jailbox's previous hooks so an outdated helper version cannot
+block commits if the later SSH check fails.
+Podman runs the installed helper directly for these updates and permission
+repairs. The helper clears unrelated settings before looking up tools.
+The image supplies Git and OpenSSH. The same account owns the home and
+clone, so shared files and image tools can still affect both environments.
+
+On every relay launch, including reuse and resume, one bounded SSH command
+checks the developer's Git after setup. Git evaluates conditional includes
+against the installed remotes. The helper then clears the session environment
+and uses the image Git to update advisory hooks in the intended clone.
+Review serves that clone through the installed helper over SSH. SSH still
+runs the account shell first. Session and proxy checks observe the developer's
+settings, and attachment performs no repairs.
+
+Allowed upstream website availability is
 advisory; required local isolation and proxy checks must succeed. A website being
 unreachable is never proof that isolation is working.
 

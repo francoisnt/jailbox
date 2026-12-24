@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
@@ -222,7 +223,7 @@ func sandboxReviewURL(m LaunchManifest) (string, error) {
 		return "", errors.New("invalid sandbox SSH host name")
 	}
 	return "ext::ssh -F " + extArgument(string(m.SSHConfig)) + " -T -o BatchMode=yes -o ConnectTimeout=5 " +
-		m.Container + " git-upload-pack " + forwardproto.Project, nil
+		m.Container + " " + forwardproto.ContainerHelper + " " + buildversion.Version + " review-upload", nil
 }
 
 // refreshIncoming copies the sandbox clone's branches over jailbox SSH into

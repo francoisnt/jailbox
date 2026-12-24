@@ -18,4 +18,5 @@ USER jailbox
 EXPOSE 2222
 # Clear the base image's entrypoint so Podman runs the wrapper's default command.
 ENTRYPOINT []
-CMD ["/usr/local/bin/jailbox-start"]
+# Enter the static helper before any image shell or dynamic loader.
+CMD ["/usr/local/lib/jailbox/jailbox-container", "bootstrap"]

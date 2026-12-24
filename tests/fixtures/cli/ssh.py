@@ -20,7 +20,11 @@ def execute(*args):
 
 
 log("SSH_CALLS", command)
-if "REVIEW_FIXTURE_CLONE" in env and sys.argv[-2:] == ["git-upload-pack", "/home/jailbox/project"]:
+if "REVIEW_FIXTURE_CLONE" in env and sys.argv[-3:] == [
+    "/usr/local/lib/jailbox/jailbox-container",
+    "dev",
+    "review-upload",
+]:
     execute(env["REVIEW_FIXTURE_GIT"], "upload-pack", env["REVIEW_FIXTURE_CLONE"])
 if command.startswith("/usr/local/lib/jailbox/jailbox-container dev readiness "):
     sys.path.insert(0, env["CONVERGENCE_TOOLS"])
@@ -65,12 +69,5 @@ if env.get("CONVERGENCE_DRAIN_STDIN") == "true":
 log("SSH_LOG", command)
 if env.get("CONVERGENCE_SSH_FAILURE") == "true":
     sys.exit(255)
-if command.endswith("jailbox-container dev git-config") and (
-    status := env.get("CONVERGENCE_GIT_CONFIG_STATUS")
-):
-    log("LOG", "git-config")
-    if status == "3":
-        print("Error: a sandbox Git remote already uses jailbox-check", file=sys.stderr)
-    sys.exit(int(status))
-if "jailbox-container dev downloader " in command:
-    log("LOG", "sync")
+if command.endswith("jailbox-container dev git-session"):
+    print("ok")

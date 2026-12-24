@@ -51,6 +51,7 @@ assert_bad_runtime_dir_fails() {
         --name "$bad_ctr" \
         --replace \
         --userns=keep-id \
+        --env LD_PRELOAD=/missing-jailbox-startup-marker.so \
         --env JAILBOX_SSH_PROXY_URL= \
         --user "${bad_uid}:${bad_uid}" \
         --read-only \
@@ -72,7 +73,7 @@ assert_bad_runtime_dir_fails() {
     podman rm -f "$bad_ctr" >/dev/null 2>&1 || true
     rm -rf "$bad_home" "$bad_runtime"
 
-    if [ "$rc" -ne 0 ] && grep -Fq "sshd runtime directory" <<< "$logs"; then
+    if [ "$rc" -ne 0 ] && [[ "$logs" != *missing-jailbox-startup-marker* ]] && grep -Fq "sshd runtime directory" <<< "$logs"; then
         pass "$desc"
     else
         fail "$desc"

@@ -347,7 +347,12 @@ git push jailbox-check HEAD
 The check uses the same publication rules as a host review fetch. It
 reports changes that still need host approval separately from prohibited
 read-only or hidden changes. A pass covers only the commits you push.
-It publishes nothing. A real push or later fetch can still refuse the work.
+The relay's check endpoint publishes nothing. A manual push redirected
+elsewhere can publish. If jailbox warns about the checkout or a destination,
+inspect `git rev-parse --show-toplevel --absolute-git-dir` and
+`git remote get-url --push --all jailbox-check` in the shell you will use.
+Look for extra push URLs or URL rewrites before pushing. These commands
+can display private addresses. A real push or later fetch can still refuse the work.
 A plain check push looks for shared history using local and remote-tracking
 branches. Add `-c push.negotiate=true` before `push` to negotiate the exact
 commits, including tags or specific object IDs.
@@ -358,14 +363,20 @@ Keep `jailbox-check` free in both the host checkout and the sandbox's Git
 configuration. Rename a conflicting host remote before launching. If launch
 reports a sandbox-side collision, it prints the path to the clone's Git
 configuration file. Use a text editor on the host to rename or remove the
-`[remote "jailbox-check"]` section in that file or the included file that defines
-it. Then repeat the original launch, including any `--config` selection.
+`[remote "jailbox-check"]` section in that file. Then repeat the original launch, including any `--config` selection.
 
 `git fetch --all` skips the check remote, and an explicit
 `git fetch jailbox-check` succeeds with no refs. A plain check push leaves no
 remote-tracking branch. `git push -u jailbox-check` or choosing it in an
-editor's Publish Branch picker records it as the upstream and still publishes
-nothing.
+editor's Publish Branch picker can record it as the upstream.
+
+If an interactive login profile exits before you get a prompt, use
+`jailbox exec -- mv /home/jailbox/.bash_profile /home/jailbox/.bash_profile.disabled`
+for a broken Bash profile. Choose an unused backup name. Open a new shell
+and repair the saved file. This keeps your home and unpublished work.
+If even noninteractive SSH is broken, use `podman exec` on the running
+development container with an absolute program path such as `/bin/mv`
+to move the offending file aside. Avoid `reset` and `--clean` during recovery.
 
 #### Relay disk use
 

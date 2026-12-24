@@ -137,6 +137,13 @@ runtime-level attacker. It provides much better defaults than running agents
 directly on the host or in privileged containers, but it is **not** a full
 sandbox.
 
+Startup, downloader updates and Git administration use the same unprivileged
+account as your commands with a separate environment. They still depend on
+the image's tools and share files with your programs. This prevents accidental
+interference. Code running as that user can change those files or interfere
+with checks. SSH runs the account shell before a remote command, including
+jailbox's session checks.
+
 ## Home setup and host input
 
 `HOME_SETUP_SCRIPT` runs inside the sandbox. The optional
@@ -289,11 +296,22 @@ copy.
   carries a random ID. Only the active session can match it to the address,
   so a fresh launch requires a new fetch before trusting that remote again.
   Unchecked uploads and review refs never establish trusted history.
-- The check remote publishes nothing. It uses a private upload store, separate
+- On launch, reuse and resume, jailbox checks the developer's Git once over
+  noninteractive SSH after any home setup. It compares the checkout and
+  each managed remote's first fetch URL and all push URLs with the expected
+  destinations without contacting them. A mismatch, failure or timeout warns
+  and allows launch. When creating a container, jailbox refuses to replace
+  someone else's `jailbox-check` definition in the clone's own `.git/config`.
+  Reuse and resume leave the definition intact and warn if it redirects Git.
+  Setup runs before the warning. Interactive login files, branch changes
+  and later settings can redirect a manual push without a warning. Even in
+  `hold`, the sandbox can publish to destinations it can reach independently
+  with its own credentials. The relay controls only requests it receives.
+- The relay's check endpoint publishes nothing. It uses a private upload store, separate
   from the repository serving checked review branches. It can acknowledge
   a commit from a relay copy or an object previously uploaded for a check or review, by
   ID. It does not list refs, confirm host-only objects, or offer downloads.
-  Git 2.54 or newer runs this check before a commit. It sees the staged
+  On Git 2.54 or newer, jailbox normally installs a pre-commit hook pinned to this endpoint. If your settings already use its name, jailbox warns and skips that hook. It sees the staged
   content as it exists when the hook runs. The hook permits an approval-only
   refusal and blocks prohibited changes and inspection failures. Later
   project hooks can change the staged content, and `--no-verify` bypasses

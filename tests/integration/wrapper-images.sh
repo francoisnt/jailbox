@@ -252,12 +252,19 @@ run_case() {
     pass 'isolated image probes, managed SSH keys and immutable rules'
     assert_bad_runtime_dir_fails "$wrapper_image" "$ssh_dir" "$ctr" "bad sshd runtime directory fails clearly before sshd"
 
+    local -a startup_env=()
+    if [[ "$stage" = debian ]]; then
+        printf '#!/bin/sh\ntouch /home/jailbox/unexpected-tool\nexit 19\n' > "$home_dir/ssh-keygen" || return 1
+        chmod 700 "$home_dir/ssh-keygen" || return 1
+        startup_env=(--env TZ=UTC+7 --env PATH=/home/jailbox:/usr/sbin:/usr/bin:/sbin:/bin --env BASH_ENV=/home/jailbox/ssh-keygen)
+    fi
     # Mirror production: immutable authentication and separate writable daemon state.
     if ! podman run -d \
         --name "$ctr" \
         --replace \
         --userns="keep-id:uid=$managed_id,gid=$managed_id" \
         --user "$managed_id:$managed_id" \
+        "${startup_env[@]}" \
         --env JAILBOX_SSH_PROXY_URL= \
         --read-only \
         --tmpfs /tmp:rw,size=64m \
@@ -284,9 +291,16 @@ run_case() {
         return 1
     fi
 
+    if [[ -e "$home_dir/unexpected-tool" ]]; then
+        fail "startup used the developer's shell settings or key tool"
+        return 1
+    fi
     pass "SSH ready"
     assert_generation_restart "$ctr" "$ssh_dir/ssh_config" "$ssh_dir" "$sshd_runtime_dir" || return 1
 
+    if [[ "$stage" = debian ]]; then
+        assert_eq "SSH preserves the image time zone" "UTC+7" "$(ssh_run "$ssh_dir/ssh_config" printenv TZ)"
+    fi
     assert_eq "whoami is jailbox"      "jailbox" "$(ssh_run "$ssh_dir/ssh_config" whoami 2>/dev/null || true)"
     assert_eq "UID matches managed image account" "$managed_id"  "$(ssh_run "$ssh_dir/ssh_config" id -u 2>/dev/null || true)"
     if [[ "$stage" = uid-owned-by-other-user ]]; then

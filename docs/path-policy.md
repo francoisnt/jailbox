@@ -149,7 +149,8 @@ branches, pull, merge, rebase, and resolve conflicts in the same sandbox.
 Install Git 2.54 or newer in the image to have jailbox reapply permissions
 after checkouts, switches, merges, rewrites, and commits. Jailbox adds
 these hooks and a pre-commit check to the clone's local Git configuration
-alongside existing hooks. The next launch reapplies the rules after other operations, such
+alongside existing hooks. If your Git settings already use one of those
+hook names, jailbox warns and skips that hook. The next launch reapplies the rules after other operations, such
 as reset, restore, or stash, and when older Git replaces protected files.
 
 Configured paths can be absent from the host, the clone, or both.
@@ -203,8 +204,9 @@ ancestors. Read-only and hidden changes remain prohibited. See the
 
 `git push jailbox-check HEAD` reports separately when a commit needs host
 approval. The pre-commit hook allows an approval-only refusal so review work
-can be committed. An explicit pass covers committed history only and
-publishes nothing. Review and check operations trust the host checkout's
+can be committed. An explicit pass covers committed history only.
+The relay's check endpoint publishes nothing. A manual push redirected
+elsewhere can publish. Review and check operations trust the host checkout's
 history and completed copies of host remotes. A `direct` push to a real remote
 trusts only that destination's history. The other relay push rules and
 upstream permissions still apply.

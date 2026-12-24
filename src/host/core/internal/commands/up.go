@@ -417,7 +417,7 @@ func (l *launch) converge() error {
 			return err
 		}
 	}
-	if err = l.do("downloader", l.ssh, l.dev, l.url); err != nil {
+	if err = l.do("downloader", l.dev, l.url); err != nil {
 		return preserve(err)
 	}
 	if l.egress() {
@@ -443,6 +443,9 @@ func (l *launch) converge() error {
 		if l.forwarding && l.forwardHealth(false) != nil {
 			return l.refuse("host forwarding is unavailable after home setup")
 		}
+	}
+	if l.git != "" {
+		return l.do("relay-session", l.ssh, l.dev, "git-session")
 	}
 	return nil
 }

@@ -126,12 +126,12 @@ func TestSSHFailure(t *testing.T) {
 			want = "/usr/local/lib/jailbox/jailbox-container dev downloader enable " + url
 		}
 		o.execute = func(cmd *exec.Cmd) error {
-			if cmd.Args[0] != "ssh" || cmd.Args[len(cmd.Args)-1] != want || cmd.Stdout != &stdout || cmd.Stderr != &diagnostics {
+			if strings.Join(cmd.Args, " ") != "podman exec --env HOME=/home/jailbox box "+want || cmd.Stdout != &stdout || cmd.Stderr != &diagnostics {
 				t.Fatal(cmd.Args)
 			}
 			return failure
 		}
-		if err := o.downloader(t.Context(), "dev", "config", "box", url); !errors.Is(err, failure) {
+		if err := o.downloader(t.Context(), "dev", "box", url); !errors.Is(err, failure) {
 			t.Fatal(err)
 		}
 	}
@@ -139,7 +139,7 @@ func TestSSHFailure(t *testing.T) {
 
 func TestRelayStreaming(t *testing.T) {
 	dir := t.TempDir()
-	writeFixture(t, dir+"/ssh", "#!/bin/sh\nprintf output\nprintf diagnostic >&2\nexit 3\n", 0700)
+	writeFixture(t, dir+"/podman", "#!/bin/sh\nprintf output\nprintf diagnostic >&2\nexit 3\n", 0700)
 	t.Setenv("PATH", dir)
 	var out, diagnostic strings.Builder
 	o := operations{out: &out, diagnostic: &diagnostic, execute: (*exec.Cmd).Run}
@@ -168,5 +168,31 @@ func TestSSHReadyOnRetry(t *testing.T) {
 	}
 	if err := o.wait(t.Context(), "config", "box"); err != nil || attempts != 3 || pauses != 2 || !strings.Contains(out.String(), "attempt 3") {
 		t.Fatal(err, attempts, pauses, out.String())
+	}
+}
+
+func TestGitSessionWarning(t *testing.T) {
+	for _, test := range []struct {
+		response string
+		err      error
+		warn     bool
+	}{
+		{"ok\n", nil, false},
+		{"", nil, true},
+		{"ok\nprivate", nil, true},
+		{"ok\n", context.DeadlineExceeded, true},
+	} {
+		var out, diagnostic strings.Builder
+		o := operations{out: &out, diagnostic: &diagnostic, execute: func(cmd *exec.Cmd) error {
+			if cmd.Args[0] != "ssh" || !slices.Contains(cmd.Args, "-T") || cmd.Stdin != nil || !strings.HasSuffix(cmd.Args[len(cmd.Args)-1], " dev git-session") {
+				t.Fatal(cmd.Args)
+			}
+			io.WriteString(cmd.Stdout, test.response)
+			return test.err
+		}}
+		err := o.relaySession(t.Context(), "dev", "config", "box", "git-session")
+		if err != nil || out.Len() != 0 || strings.Contains(diagnostic.String(), "private") || strings.Contains(diagnostic.String(), "Warning:") != test.warn {
+			t.Fatal(err, out.String(), diagnostic.String())
+		}
 	}
 }

@@ -341,6 +341,12 @@ EOF
     else
         fail 'public shell terminal and login behavior'
     fi
+    if [[ "$stage" = debian || "$stage" = egress ]]; then
+        python3 "$JAILBOX_DIR/tests/lib/session_environment.py" "$project_dir" "$ssh_cfg" "$ctr" "$stage" || {
+            fail "noninteractive SSH environment and exec streams"
+            return 1
+        }
+    fi
     assert_local_forwarding "$ssh_cfg" "$ctr" "$forward_port" "SSH local forwarding works"
     assert_remote_tcp_forwarding_refused "$ssh_cfg" "$ctr" "$forward_port" \
         "SSH refuses remote TCP listeners in the container"

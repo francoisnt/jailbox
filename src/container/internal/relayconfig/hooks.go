@@ -1,11 +1,8 @@
 package relayconfig
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -45,47 +42,44 @@ func (hook configuredHook) commandLine() string {
 	return forwardproto.ContainerHelper + " " + buildversion.Version + " " + hook.command
 }
 
-func (hook configuredHook) hasForeignCommand(commands []byte) bool {
+func (hook configuredHook) hasForeignCommand(commands []string) bool {
 	if len(commands) == 0 {
 		return false
 	}
 	managed := regexp.MustCompile(`^` + regexp.QuoteMeta(forwardproto.ContainerHelper) +
 		` (?:dev|[0-9]+\.[0-9]+\.[0-9]+) ` + regexp.QuoteMeta(hook.command) + `$`)
-	for command := range bytes.SplitSeq(bytes.TrimSuffix(commands, []byte{0}), []byte{0}) {
-		if !managed.Match(command) {
+	for _, command := range commands {
+		if !managed.MatchString(command) {
 			return true
 		}
 	}
 	return false
 }
 
-func effectiveHookCommands(git, project, key string, remotes []string) ([]byte, error) {
-	cmd := imagegit.Command(git, "config", "--includes", "--null", "--get-all", key)
-	cmd.Dir = project
-	// Consider includes that become active when the pending relay URLs are
-	// published, as well as includes already active in the live config.
-	cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(remotes)))
-	for i, name := range remotes {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("GIT_CONFIG_KEY_%d=remote.%s.url", i, name),
-			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, relayURL(name)))
+// UpdateHooks runs only after observing the developer's effective settings.
+func UpdateHooks(conflicts map[string]bool, diagnostics io.Writer) error {
+	git, err := imagegit.Path()
+	if err != nil {
+		return err
 	}
-	commands, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(exit.Stderr) == 0 && len(commands) == 0 {
-		return nil, nil
-	}
-	return commands, err
+	return syncHooks(git, forwardproto.Project, conflicts, diagnostics)
 }
 
-func syncHooks(git, project string, remotes, localKeys []string, run func(...string) ([]byte, error), edit func(...string) error, diagnostics io.Writer) error {
+func syncHooks(git, project string, conflicts map[string]bool, diagnostics io.Writer) error {
 	version, err := imagegit.Command(git, "--version").Output()
 	if err != nil {
 		return fmt.Errorf("could not check sandbox Git version: %w", err)
 	}
 
 	supported := supportsConfiguredHooks(version)
+	return updateConfig(git, project, func(file configFile) error {
+		return file.syncHooks(supported, conflicts, diagnostics)
+	})
+}
+
+func (file configFile) syncHooks(install bool, conflicts map[string]bool, diagnostics io.Writer) error {
 	for _, hook := range configuredHooks {
-		if err := hook.sync(git, project, remotes, localKeys, run, edit, diagnostics, supported); err != nil {
+		if err := hook.sync(file, diagnostics, install, conflicts[hook.section]); err != nil {
 			return err
 		}
 	}
@@ -94,22 +88,31 @@ func syncHooks(git, project string, remotes, localKeys []string, run func(...str
 
 // An existing project command takes precedence, so a collision can only
 // cost advisory feedback.
-func (hook configuredHook) sync(git, project string, remotes, localKeys []string, run func(...string) ([]byte, error), edit func(...string) error, diagnostics io.Writer, supported bool) error {
+func (hook configuredHook) sync(file configFile, diagnostics io.Writer, supported, conflict bool) error {
+	edit := file.edit
 	key := hook.section + ".command"
-	foreign := false
-	if slices.ContainsFunc(localKeys, func(local string) bool {
+	var commands, events []string
+	present := false
+	for _, entry := range file.entries {
+		local, value, _ := strings.Cut(entry, "\n")
 		end := strings.LastIndexByte(local, '.')
-		return end >= 0 && local[:end] == hook.section
-	}) {
-		var command []byte
-		if slices.Contains(localKeys, key) {
-			var err error
-			command, err = run("--null", "--get-all", key)
-			if err != nil {
-				return fmt.Errorf("could not read the sandbox Git hook command: %w", err)
-			}
+		if end < 0 || local[:end] != hook.section {
+			continue
 		}
-		foreign = len(command) == 0 || hook.hasForeignCommand(command)
+		present = true
+		switch local {
+		case key:
+			commands = append(commands, value)
+		case hook.section + ".event":
+			events = append(events, value)
+		}
+	}
+	foreign := false
+	if present {
+		if supported && !conflict && slices.Equal(commands, []string{hook.commandLine()}) && slices.Equal(events, hook.events) {
+			return nil
+		}
+		foreign = len(commands) == 0 || hook.hasForeignCommand(commands)
 		if !foreign {
 			if err := edit("--remove-section", hook.section); err != nil {
 				return err
@@ -119,14 +122,7 @@ func (hook configuredHook) sync(git, project string, remotes, localKeys []string
 	if !supported {
 		return nil
 	}
-	if !foreign {
-		commands, err := effectiveHookCommands(git, project, key, remotes)
-		if err != nil {
-			return fmt.Errorf("could not read effective sandbox Git hook configuration: %w", err)
-		}
-		foreign = hook.hasForeignCommand(commands)
-	}
-	if foreign {
+	if foreign || conflict {
 		fmt.Fprintf(diagnostics, "Warning: jailbox advisory Git hooks were skipped for %s because Git configuration already uses that name.\n", hook.section)
 		return nil
 	}

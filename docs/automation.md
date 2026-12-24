@@ -204,7 +204,7 @@ No login shell is added: request one explicitly with
 the generated uppercase and lowercase HTTP/HTTPS/NO_PROXY environment policy.
 
 SSH starts a noninteractive shell that may read `~/.bashrc` in the sandbox.
-If a startup file reads stdin, it can consume data meant for your command.
+The exec helper does not source it again. If a startup file reads stdin, it can consume data meant for your command.
 Anything it prints to stdout can corrupt the command's output. Run prompts
 and banners only in interactive shells. If you run a script, its interpreter
 can also load startup files.

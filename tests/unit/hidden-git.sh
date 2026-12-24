@@ -77,7 +77,7 @@ git -C "$project" remote remove jailbox-check
     CONVERGENCE_GIT_CONFIG_STATUS=3 expect_failure 'a sandbox Git remote already uses jailbox-check'
     grep -Fxq "On the host, open '$XDG_STATE_HOME/jailbox/projects/$HASH/git-relay/clone/.git/config' in a text editor." "$FIXTURE/output"
     grep -Fq 'Rename or remove the [remote "jailbox-check"] section' "$FIXTURE/output"
-    grep -Fq 'included Git config file that defines it' "$FIXTURE/output"
+    grep -Fq 'section in that file.' "$FIXTURE/output"
     grep -q "Repeat your original launch.*--config.*matching machine environment" "$FIXTURE/output"
     if grep -Fq "Run 'jailbox stop'" "$FIXTURE/output"; then exit 1; fi
     if ! grep -Fxq 'git-config' "$CONVERGENCE_LOG" ||

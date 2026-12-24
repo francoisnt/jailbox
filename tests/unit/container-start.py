@@ -8,12 +8,12 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 helper = ROOT / "src/libexec/native/jailbox-container"
 launcher = (ROOT / "src/container/runtime/bin/jailbox-start").read_text()
-# Redirect only the installed executable. An empty PATH prevents starting a
-# host daemon even when the host has sshd installed.
+# Redirect only the installed executable. The helper must ignore the caller PATH.
+# Omit the proxy input so validation stops before touching keys or starting sshd.
 launcher = launcher.replace("/usr/local/lib/jailbox/jailbox-container", '"$HELPER"')
 for shell in ("/bin/sh", "/bin/bash"):
     for version, expected in (
-        ("dev", "sshd not found"),
+        ("dev", "missing jailbox SSH proxy configuration"),
         ("wrong version", "version mismatch (expected wrong version, found dev)"),
         (None, "JAILBOX_RUNTIME_VERSION"),
     ):

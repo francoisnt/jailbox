@@ -61,7 +61,7 @@ func (l *launch) restoreTags() bool {
 			fmt.Fprintf(os.Stderr, "Error: rollback could not restore project image tag '%s'.\n", tag)
 		}
 	}
-	fmt.Fprintf(os.Stderr, "On the host, open '%s/clone/.git/config' in a text editor.\nRename or remove the [remote \"jailbox-check\"] section there, or in the included Git config file that defines it.\n%s\n", l.relay, relaunch)
+	fmt.Fprintf(os.Stderr, "On the host, open '%s/clone/.git/config' in a text editor.\nRename or remove the [remote \"jailbox-check\"] section in that file.\n%s\n", l.relay, relaunch)
 	return failed
 }
 

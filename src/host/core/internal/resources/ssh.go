@@ -265,19 +265,15 @@ func (o operations) wait(ctx context.Context, config, host string) error {
 	}
 	return errors.New("SSH readiness timed out")
 }
-func (o operations) downloader(ctx context.Context, release, config, host, url string) error {
-	command := "disable"
+func (o operations) downloader(ctx context.Context, release, host, url string) error {
+	command := []string{"disable"}
 	if url != "" {
 		if !validURL(url) {
 			return invalid
 		}
-		command = "enable " + url
+		command = []string{"enable", url}
 	}
 	return fault.Do("proxy-session-configuration", func() error {
-		return o.sessionCommand(ctx, config, host, "/usr/local/lib/jailbox/jailbox-container "+release+" downloader "+command)
+		return o.management(ctx, release, host, append([]string{"downloader"}, command...)...)
 	})
-}
-
-func (o operations) sessionCommand(ctx context.Context, config, host, command string) error {
-	return o.command(ctx, o.out, o.diagnostic, "ssh", "-F", config, "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2", host, command)
 }

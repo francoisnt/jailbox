@@ -128,11 +128,7 @@ func sessionEnvironment() (string, error) {
 	return fmt.Sprintf("SetEnv HTTP_PROXY=%s HTTPS_PROXY=%s http_proxy=%s https_proxy=%s NO_PROXY=%s no_proxy=%s", proxy, proxy, proxy, proxy, bypass, bypass), nil
 }
 
-func daemon(sshd string, replace func(string, []string, []string) error) error {
-	env, err := sessionEnvironment()
-	if err != nil {
-		return err
-	}
+func daemon(sshd, env string, replace func(string, []string, []string) error) error {
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"} {
 		if err := os.Unsetenv(name); err != nil {
 			return err
@@ -146,6 +142,10 @@ func daemon(sshd string, replace func(string, []string, []string) error) error {
 }
 
 func Start() error {
+	env, err := sessionEnvironment()
+	if err != nil {
+		return err
+	}
 	sshd, err := exec.LookPath("sshd")
 	if err != nil {
 		return errors.New("sshd not found")
@@ -156,5 +156,5 @@ func Start() error {
 	if err := projectpermissions.Run(os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not reconcile sandbox project file permissions:", err)
 	}
-	return daemon(sshd, syscall.Exec)
+	return daemon(sshd, env, syscall.Exec)
 }
