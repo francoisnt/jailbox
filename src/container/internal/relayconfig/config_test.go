@@ -58,6 +58,29 @@ func TestCheckRemoteCollisionPreservesConfig(t *testing.T) {
 	assertCheckRemoteCollisionPreservesConfig(t, git, project, config)
 }
 
+func TestMalformedGlobalConfigDoesNotBlockLocalManagement(t *testing.T) {
+	git, project, config := fixture(t)
+	global := filepath.Join(os.Getenv("HOME"), ".gitconfig")
+	const broken = "[private-destination\n"
+	writeGitFixture(t, global, broken)
+	if err := syncConfig(git, project, []string{"origin"}); err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics bytes.Buffer
+	if _, err := observe(t.Context(), project, []string{"origin"}, &diagnostics); err == nil || strings.Contains(diagnostics.String(), "private-destination") {
+		t.Fatalf("expected a failed session check without private settings: %v, %q", err, diagnostics.String())
+	}
+	if data, err := os.ReadFile(global); err != nil || string(data) != broken {
+		t.Fatal("changed the developer's Git configuration", err)
+	}
+	t.Run("managed endpoint", func(t *testing.T) {
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		assertCheckRemotePushURL(t, git, project, relayURL(forwardproto.CheckRemote))
+	})
+	writeGitFixture(t, config, "[remote \"jailbox-check\"]\n\turl = personal\n")
+	assertCheckRemoteCollisionPreservesConfig(t, git, project, config)
+}
+
 func TestLocalAndIncludedCheckRemoteChanges(t *testing.T) {
 	for _, scenario := range []struct {
 		name               string

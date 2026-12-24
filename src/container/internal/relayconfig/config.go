@@ -97,6 +97,9 @@ func updateConfig(git, project string, update func(configFile) error) (err error
 	}
 	run := func(args ...string) ([]byte, error) {
 		cmd := imagegit.Command(git, append([]string{"config", "--file", staged, "--no-includes"}, args...)...)
+		// Git can read the home configuration during startup even with
+		// --file. Only the SSH observation needs the developer's settings.
+		cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL="+os.DevNull)
 		return cmd.Output()
 	}
 	edit := func(args ...string) error {
