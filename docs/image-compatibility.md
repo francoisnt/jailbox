@@ -46,7 +46,7 @@ Pin tool versions and use project lockfiles so a clean build is reproducible. Ke
 
 ### Toolchain workflows
 
-Linux runtime checks confirmed the Rust workflow. The Go classifications await confirmation. Confirm a cold dependency download, build and run before relying on a new image. The checks use unrestricted networking and the official Debian trixie images.
+Linux runtime checks verified these workflows over SSH with empty dependency caches, unrestricted networking and the official Debian trixie images. When changing images, check that you can download a dependency, build the project and run it.
 
 | Workflow | Classification | What to do |
 |---|---|---|

@@ -285,11 +285,6 @@ run_gate() {
             ;;
         *) die "no implementation for test gate: $1" ;;
     esac
-    # Temporary cold comparison on the runtime runner with its prepared images.
-    if [[ ${GITHUB_ACTIONS:-false} == true && $1 == runtime ]]; then
-        run_suite downloader-comparison bash "$SCRIPT_DIR/ci/capture-step.sh" "$1" downloader-comparison \
-            python3 "$SCRIPT_DIR/ci/compare-downloaders.py" "$1"
-    fi
 }
 
 usage() {

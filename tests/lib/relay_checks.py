@@ -140,7 +140,14 @@ git config --global remote.jailbox-check.pushurl private-destination
 
 def exercise_image_settings(fixture):
     case = seed_case(fixture, "image-settings")
-    case.env = fixture.project_config(DEV_IMAGE="", GIT_RELAY="hold")
+    case.env = fixture.project_config(DEV_IMAGE="", GIT_RELAY="hold", EPHEMERAL_HOME="false")
+
+    def container_and_image():
+        result = fixture.podman(
+            "container", "inspect", case.container, "--format", "{{.Id}} {{.Image}}"
+        )
+        return result.stdout.split()
+
     write_file(
         case.project / "Containerfile",
         """FROM localhost/jailbox-test-fedora
@@ -149,10 +156,15 @@ ENV GIT_CONFIG_GLOBAL=/etc/image-git GIT_DIR=/wrong GIT_COMMON_DIR=/wrong GIT_WO
 """,
         0o644,
     )
-    settings = case.project / "git-settings"
     write_file(
-        settings,
-        '[remote "origin"]\n pushurl = private-destination\n[hook "jailbox-path-permissions"]\n command = personal-hook\n',
+        case.project / "git-settings",
+        """[remote "origin"]
+ pushurl = private-destination
+[hook "jailbox-path-permissions"]
+ command = personal-hook
+[include]
+ path = /home/jailbox/image-settings
+""",
         0o644,
     )
     launch_session(
@@ -176,9 +188,15 @@ ENV GIT_CONFIG_GLOBAL=/etc/image-git GIT_DIR=/wrong GIT_COMMON_DIR=/wrong GIT_WO
         "unexpected publication",
     )
     same_host(host, case.host_state())
+    container, image = container_and_image()
+    # Change Git's input in the retained home. Changing the image would
+    # invalidate the cached Fedora package installation on the next launch.
+    case.shell('umask 077; echo "[private-destination" > "$HOME/image-settings"')
     case.cli("stop")
-    write_file(settings, "[private-destination\n", 0o644)
     launch_session(case, "could not verify the sandbox Git")
+    next_container, next_image = container_and_image()
+    require(next_container != container, "malformed settings need a fresh container")
+    require(next_image == image, "changing home settings rebuilt the wrapper image")
     case.cli("--clean")
 
 
