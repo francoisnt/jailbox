@@ -380,20 +380,30 @@ def go_workflow(case, guide):
     else:
         case.env["JAILBOX_CONFIG_DEV_IMAGE"] = "docker.io/library/golang:1.27-trixie"
     case.up()
+    # tidy checks the module cache before contacting the checksum service.
+    # download can fail earlier while saving checksum state under GOPATH.
     initial = (
         """test "$GOPATH" = "$HOME/go"
 """
         if guide
         else """test "$GOPATH" = /go
-if go mod download 2>go-error; then exit 1; fi
-grep -Ei 'read-only file system|permission denied' go-error
+test "$(go env GOMODCACHE)" = /go/pkg/mod
+if go mod tidy >go-error 2>&1; then
+    echo "Unexpected success with read-only Go module cache" >&2
+    exit 1
+fi
+cat go-error >&2
+grep -Ei '/go/pkg.*(read-only file system|permission denied)' go-error
 export GOPATH="$HOME/go"
+go mod download
 """
     )
     case.script(
         """cd /home/jailbox/project
+set -x
 test ! -e "$HOME/go/pkg/mod"
 go version
+go env GOPATH GOMODCACHE
 echo 'module fixture' > go.mod
 echo 'go 1.27' >> go.mod
 echo 'require rsc.io/quote v1.5.2' >> go.mod
@@ -401,9 +411,12 @@ echo 'package main; import ("fmt"; "rsc.io/quote"); func main(){fmt.Println(quot
 gofmt -w main.go
 """
         + initial
-        + """go mod tidy
+        + """test "$(go env GOMODCACHE)" = "$HOME/go/pkg/mod"
+go mod tidy
 go build -o example .
-./example | grep 'communicate'
+./example > result
+cat result
+grep 'communicate' result
 """
     )
 
@@ -422,7 +435,11 @@ cargo new --vcs none demo
 cd demo
 echo 'itoa = "=1.0.15"' >> Cargo.toml
 echo 'fn main(){println!("{}",itoa::Buffer::new().format(42));}' > src/main.rs
-if cargo fetch 2>cargo-error; then exit 1; fi
+if cargo fetch 2>cargo-error; then
+    echo "Unexpected success with read-only Cargo registry" >&2
+    exit 1
+fi
+cat cargo-error >&2
 grep -Ei 'read-only file system|permission denied' cargo-error
 export CARGO_HOME="$HOME/.cargo"
 cargo fetch

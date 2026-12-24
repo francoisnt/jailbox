@@ -1,6 +1,5 @@
-"""Run at the end of runtime or editor on a disposable Linux CI runner with prepared images."""
+"""Run at the end of runtime on a disposable Linux CI runner with prepared images."""
 
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -36,33 +35,6 @@ def copy_checkout(dest):
         "return nil",
     )
     subprocess.run(["bash", "scripts/build-programs.sh", "--local"], cwd=dest, check=True)
-
-
-def editor(dest):
-    # Capture evidence before reopen/switch or cleanup destroys the backend.
-    replace(
-        dest / "tests/e2e/editor-smoke.sh",
-        'capture_editor_server_cache "$project_dir" "$stage" "$ctr"',
-        r"""capture_editor_server_cache "$project_dir" "$stage" "$ctr"
-            echo "Backend download evidence for $stage"
-            grep -riE 'download|wget|curl|fallback|local server' "$(jailbox_editor_user_data "$project_dir")/logs" "$JAILBOX_TEST_EDITOR_LOG_DIR" | tail -80 || true
-            if [[ $stage == egress ]]; then podman logs "$ctr-proxy" 2>&1 | tail -150; fi
-            # The normal gate already exercised reopen and editor workflows.
-            test_phase_begin cleanup || return 1
-            cleanup_successful_stage "$project_dir" "$ctr" || return 1
-            project_dir=""
-            return 0""",
-    )
-    env = dict(os.environ, JAILBOX_EDITOR_COLD_BOOTSTRAP="1")
-    for name in list(env):
-        if name.startswith(("JAILBOX_TEST_RUN_", "JAILBOX_TEST_LOG_")):
-            del env[name]
-    try:
-        subprocess.run(["bash", "tests/e2e/editor-smoke.sh"], env=env, cwd=dest, check=True)
-    finally:
-        logs = dest / "testlog"
-        if logs.exists():
-            shutil.copytree(logs, ROOT / "testlog/downloader-comparison/editor", dirs_exist_ok=True)
 
 
 def headless(root):
@@ -163,14 +135,18 @@ echo 'user_agent = personal' > .wgetrc""")
                     )
             if filtered:
                 logs = run("podman", "logs", case.name + "-proxy")
-                print((logs.stdout + logs.stderr).decode()[-2500:])
+                print((logs.stdout + logs.stderr).decode(), flush=True)
                 # Model a retained home from an older release in the no-block run too.
                 remote("""cd "$HOME"
 for file in .curlrc .wgetrc; do
  if ! grep -q '>>> jailbox' "$file"; then
   echo '# >>> jailbox managed proxy >>>' >> "$file"
   if test "$file" = .curlrc; then echo 'proxy = "http://127.0.0.1:1"' >> "$file"
-  else echo 'https_proxy = http://127.0.0.1:1' >> "$file"; fi
+  else
+   echo 'use_proxy = on' >> "$file"
+   echo 'http_proxy = http://127.0.0.1:1' >> "$file"
+   echo 'https_proxy = http://127.0.0.1:1' >> "$file"
+  fi
   echo '# <<< jailbox managed proxy <<<' >> "$file"
  fi
 done""")
@@ -180,15 +156,12 @@ done""")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["runtime"], ["editor"]):
-        raise SystemExit("choose the completed CI job (runtime or editor)")
+    if sys.argv[1:] != ["runtime"]:
+        raise SystemExit("expected runtime")
     with TemporaryDirectory() as directory:
         checkout = Path(directory)
         copy_checkout(checkout)
-        if sys.argv[1] == "runtime":
-            print("Managed files", flush=True)
-            headless(ROOT)
-            print("Session variables alone", flush=True)
-            headless(checkout)
-        else:
-            editor(checkout)
+        print("Managed files", flush=True)
+        headless(ROOT)
+        print("Session variables alone", flush=True)
+        headless(checkout)
