@@ -225,14 +225,20 @@ def command_release_target(args):
 
 
 def command_release_editors(args):
-    newest = updates.read_env(args.newest)
-    editors = {key: newest[key] for key in EDITOR_KEYS}
-    if not release_check_done(read_rows(args.history), args.tag, editors):
-        print(
-            updates.format_update(
-                updates.parse_update(updates.format_update(editors), partial=True)
-            )
-        )
+    from dependency_sources import codium_commit, editor_versions
+
+    editors = editor_versions()
+    if release_check_done(read_rows(args.history), args.tag, editors):
+        return
+    pinned, commit = updates.codium_pin(updates.read_env(args.pins))
+    version = editors["CODIUM_VERSION"]
+    # A missing build commit makes the check retryable. Reuse a matching checkout pin.
+    try:
+        editors["CODIUM_COMMIT"] = commit if version == pinned else codium_commit(version)
+    except ValueError as error:
+        print(f"Error: {error}", file=sys.stderr)
+    print(f"release_editors={updates.format_update(editors)}")
+    print("release_editors_complete=" + ("true" if "CODIUM_COMMIT" in editors else "false"))
 
 
 def main(argv=None):
@@ -244,7 +250,7 @@ def main(argv=None):
     editors = commands.add_parser("release-editors")
     editors.add_argument("history")
     editors.add_argument("tag")
-    editors.add_argument("newest")
+    editors.add_argument("pins")
     editors.set_defaults(handler=command_release_editors)
     check = commands.add_parser("check-row")
     for name in ("tag", "commit", "pins"):

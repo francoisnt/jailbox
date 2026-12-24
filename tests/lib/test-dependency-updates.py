@@ -69,12 +69,12 @@ class SelectionTests(unittest.TestCase):
         )
         self.assertEqual(
             rules.pending_updates(newest, PINS),
-            ["CODE_VERSION=1.1.0", "BASE_IMAGE_DEBIAN=debian:13", "GO_SERIES=1.28"],
+            {"CODE_VERSION": "1.1.0", "BASE_IMAGE_DEBIAN": "debian:13", "GO_SERIES": "1.28"},
         )
         # A version with leading zeros compares by number.
         self.assertEqual(
             rules.pending_updates(self.newest(CODIUM_VERSION="1.0.010"), PINS),
-            ["CODIUM_VERSION=1.0.010"],
+            {"CODIUM_VERSION": "1.0.010"},
         )
         with self.assertRaises(ValueError):
             rules.pending_updates(self.newest(CODE_VERSION="latest"), PINS)

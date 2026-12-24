@@ -510,8 +510,8 @@ new test scripts cannot silently escape ShellCheck.
   Automation writes only tags, GitHub Releases, and the data-only
   `compatibility` branch, which holds the compatibility history.
 - Prepare dependency pin updates (editors, extensions, base images, and the
-  Go series) on a developer checkout with `scripts/plan-updates.sh` and
-  `scripts/apply-updates.sh`. Submit them like other changes so normal CI
+  Go series) on a developer checkout with `scripts/plan-updates.py` and
+  `scripts/apply-updates.py`. Submit them like other changes so normal CI
   tests the commit. Releases use committed pins and stop if a tracked pin is
   outdated or its latest version cannot be verified.
 - Every push to `dev` and every pull request runs lint, portable, runtime,

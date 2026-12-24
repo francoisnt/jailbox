@@ -77,7 +77,7 @@ jobs:
 
       # Compare both revisions with the same toolchain used for gates and publication.
       - name: Require current dependency pins
-        run: bash scripts/plan-updates.sh --check
+        run: python3 scripts/plan-updates.py --check
       - name: Resolve the Go release
         id: resolve
         run: |

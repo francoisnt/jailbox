@@ -1,21 +1,30 @@
+import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from tool_case import Tools, ROOT
+
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from dependency_sources import editor_versions
 
 
 class Versions(Tools):
     def test_services(self):
         self.install("curl", "dependency-updates.py")
         self.env.update(PATH=self.path, VERIFY_RETRIES="1")
-        script = ROOT / "scripts/resolve-updates.sh"
-        lines = self.command("bash", script, "--editors").stdout.splitlines()
-        self.assertEqual(len(lines), 4)
-        self.assertIn(b"CODIUM_VERSION=1.0.2", lines)
-        self.assertIn(b"OPEN_REMOTE_SSH_VERSION=0.2.0", lines)
-        self.command("bash", script, "--images", status=None)
+        with patch.dict(os.environ, self.env):
+            self.assertEqual(
+                editor_versions(),
+                {
+                    "REMOTE_SSH_VERSION": "0.1.0",
+                    "CODIUM_VERSION": "1.0.2",
+                    "OPEN_REMOTE_SSH_VERSION": "0.2.0",
+                    "CODE_VERSION": "1.1.0",
+                },
+            )
         for service, label in [
             ("github", "VSCodium GitHub releases"),
             ("code", "VS Code update API"),
@@ -26,7 +35,9 @@ class Versions(Tools):
                 ("FAIL_SERVICE", f"could not fetch {label} version"),
                 ("BAD_SERVICE", f"{label} returned a response without a valid version"),
             ]:
-                result = self.command("bash", script, "--editors", status=None, env={key: service})
+                result = self.command(
+                    sys.executable, ROOT / "scripts/plan-updates.py", status=1, env={key: service}
+                )
                 self.assertFalse(result.stdout)
                 self.assertIn(message.encode(), result.stderr)
                 if key == "FAIL_SERVICE":

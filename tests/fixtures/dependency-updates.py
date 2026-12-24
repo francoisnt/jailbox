@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Local upstream releases, manifests and issue recorder."""
 
+import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import sys
 from urllib.parse import urlsplit
 
@@ -62,10 +64,18 @@ def curl():
         "update.code.visualstudio.com": ("code", '{"productVersion":"1.1.0"}'),
         "marketplace.visualstudio.com": (
             "marketplace",
-            '{"results":[{"extensions":[{"versions":[{"version":"0.1.0"}]}]}]}',
+            '{"results":[{"extensions":[{"versions":['
+            '{"version":"0.2.0","properties":[{"key":"Microsoft.VisualStudio.Code.PreRelease","value":"true"}]},'
+            '{"version":"0.1.0"},{"version":"0.0.9"}]}]}]}',
         ),
         "open-vsx.org": ("openvsx", '{"version":"0.2.0"}'),
     }[host]
+    if service == "marketplace":
+        query = json.loads(args[args.index("-d") + 1])
+        assert query["flags"] == 17
+        assert query["filters"][0]["criteria"][0]["value"] == "ms-vscode-remote.remote-ssh"
+    if service == "code" and "CODE_RESPONSE" in env:
+        return env["CODE_RESPONSE"]
     if env.get("VERIFY_RETRIES"):
         assert "--retry-all-errors" in args and args[args.index("--retry-max-time") + 1] == "45"
         if env.get("FAIL_SERVICE") == service:
@@ -78,5 +88,14 @@ def curl():
 
 if Path(sys.argv[0]).name == "gh":
     github()
+elif Path(sys.argv[0]).name == "git":
+    if args[0] == "checkout" and env.get("INTERRUPT_CHECKOUT"):
+        # The updater leads a private process group, as in a foreground terminal job.
+        group = os.getpgrp()
+        if group != os.getppid():
+            sys.exit("expected a private updater process group")
+        print("interrupting checkout", file=sys.stderr, flush=True)
+        os.killpg(group, signal.SIGINT)
+    os.execv(env["REAL_GIT"], [env["REAL_GIT"], *args])
 elif (reply := curl()) is not None:
     print(reply)

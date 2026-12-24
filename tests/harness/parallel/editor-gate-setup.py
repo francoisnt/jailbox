@@ -14,7 +14,9 @@ with TemporaryDirectory() as directory:
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, path)
     (root / "scripts").mkdir()
-    (root / "scripts/apply-updates.sh").write_text('echo "Update: $*"\nexit "$UPDATE_STATUS"\n')
+    (root / "scripts/apply-updates.py").write_text(
+        'import os, sys\nprint("Update:", *sys.argv[1:])\nsys.exit(int(os.environ["UPDATE_STATUS"]))\n'
+    )
     (root / "tests/ci/setup-linux.sh").write_text(
         'echo "Setup: $*"\necho "Setup diagnostic" >&2\nexit "$SETUP_STATUS"\n'
     )

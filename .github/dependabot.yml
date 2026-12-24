@@ -1,7 +1,7 @@
 # Opens PRs for GitHub Actions, Go dependencies, and the Node test image tag.
 # Only Actions updates are eligible for auto-merge.
 # The versions.env pins (editors, extensions, REH, base images) and the Go
-# series are updated locally with scripts/plan-updates.sh and scripts/apply-updates.sh.
+# series are updated locally with scripts/plan-updates.py and scripts/apply-updates.py.
 version: 2
 updates:
   - package-ecosystem: "github-actions"

@@ -113,15 +113,18 @@ verified patch and minor updates can qualify for the existing auto-merge policy.
 Dependabot opens PRs for GitHub Actions, Go modules, and the Node test image
 tag. Prepare editor, extension, base-image, and Go series updates locally with
 `just update` from a clean checkout. It looks up and applies every available
-update in one operation. The scripts require Bash 4.4 or newer, curl, jq, and
-Python 3.
+update in one operation. The scripts require Git, Bash 4.4 or newer, curl, and
+Python 3. A failed lookup stops the update before any files change.
+The updater checks for staged and unstaged edits to the pins and generated
+files. If regeneration or verification fails, it restores those files from
+the Git index.
 
 To apply a single update, list the available versions and pass one line to
-`scripts/apply-updates.sh`:
+`scripts/apply-updates.py`:
 
 ```bash
-bash scripts/plan-updates.sh
-bash scripts/apply-updates.sh BASE_IMAGE_DEBIAN=debian:13
+python3 scripts/plan-updates.py
+python3 scripts/apply-updates.py BASE_IMAGE_DEBIAN=debian:13
 git diff
 ```
 
@@ -138,7 +141,7 @@ must accept pushes from GitHub Actions. The check opens an issue for a
 repeated test failure or an unsupported Go series. Releases build and test with their committed pins. A release stops if a
 tracked dependency has a newer version or its latest version cannot be
 verified. It also checks the VSCodium build commit against the published
-package. Run `bash scripts/plan-updates.sh --check` locally before requesting
+package. Run `python3 scripts/plan-updates.py --check` locally before requesting
 a release.
 
 ### Local checks

@@ -192,6 +192,6 @@ Each floor is defined once, in the code that enforces it — the Bash guard in
 them; the code is the source of truth.
 
 None of them belong in `versions.env`. The local update script rewrites that
-file when applying a new pin. `scripts/plan-updates.sh` reports versions behind
+file when applying a new pin. `scripts/plan-updates.py` reports versions behind
 upstream, and `scripts/gen-tested-matrix.sh` renders the tested configurations.
 These behaviors apply to pins.

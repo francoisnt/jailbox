@@ -1,6 +1,7 @@
 """Dependency pin repository and matching offline release services."""
 
 import json
+import sys
 import tarfile
 from tool_case import Tools
 
@@ -28,21 +29,25 @@ class Updates(Tools):
         )
         self.env.update(
             PATH=self.path,
+            PYTHONDONTWRITEBYTECODE="1",
             GO_RELEASE_LISTING=str(self.listing),
             CODIUM_ARCHIVE=str(self.root / "codium.tar.gz"),
         )
         self.archive(COMMIT)
         self.copy(
-            *(
-                f"scripts/{name}.sh"
-                for name in "apply-updates gen-tested-matrix go-series go-version plan-updates plan-release-check record-compatibility report-release-check resolve-codium-commit resolve-updates".split()
-            )
-        )
-        self.copy(
-            *(
-                f"scripts/lib/{name}"
-                for name in "dependency_updates.py compatibility_history.py base-images.sh compatibility-history.sh".split()
-            )
+            "scripts/apply-updates.py",
+            "scripts/plan-updates.py",
+            "scripts/gen-tested-matrix.sh",
+            "scripts/go-series.sh",
+            "scripts/go-version.sh",
+            "scripts/plan-release-check.sh",
+            "scripts/record-compatibility.sh",
+            "scripts/report-release-check.sh",
+            "scripts/lib/apply_updates.py",
+            "scripts/lib/dependency_updates.py",
+            "scripts/lib/dependency_sources.py",
+            "scripts/lib/compatibility_history.py",
+            "scripts/lib/compatibility-history.sh",
         )
         self.pins = self.put("versions.env", PINS)
         self.mod = self.put("src/go.mod", "module example\n\ngo 1.27\n")
@@ -63,6 +68,12 @@ class Updates(Tools):
         self.git("init", "-q", "-b", "master")
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
+
+    def script(self, name, *args, status=0, **env):
+        script = self.project / "scripts" / (name + ".py")
+        if script.exists():
+            return self.command(sys.executable, script, *args, status=status, env=env)
+        return super().script(name, *args, status=status, **env)
 
     def archive(self, commit):
         product = self.root / "product.json"

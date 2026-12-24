@@ -171,7 +171,7 @@ def toolchains(release, gates):
         select,
         "      go_version: ${{ steps.resolve.outputs.version }}",
         "          go-version: ${{ steps.resolve.outputs.version }}",
-        "        run: bash scripts/plan-updates.sh --check",
+        "        run: python3 scripts/plan-updates.py --check",
     )
     for consumer, step in [
         (select, "run: bash scripts/select-release-request.sh"),

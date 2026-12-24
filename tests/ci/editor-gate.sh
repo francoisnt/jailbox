@@ -3,7 +3,7 @@
 # failing editor test.
 #
 # Usage: tests/ci/editor-gate.sh setup [UPDATE...]
-#          Apply editor updates (KEY=VALUE pairs, see scripts/apply-updates.sh)
+#          Apply editor updates (KEY=VALUE pairs, see scripts/apply-updates.py)
 #          to this checkout, then install the editors and their extensions.
 #        tests/ci/editor-gate.sh test
 #          Run tests/run editor for $JAILBOX_EDITOR.
@@ -15,7 +15,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 setup_editors() {
     if (($#)); then
-        bash "$ROOT_DIR/scripts/apply-updates.sh" "$@" || return $?
+        python3 "$ROOT_DIR/scripts/apply-updates.py" "$@" || return $?
     fi
     bash "$ROOT_DIR/tests/ci/setup-linux.sh" --with-editors
 }
