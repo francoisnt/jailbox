@@ -21,6 +21,35 @@ func ValidMountPath(path string) bool {
 		strings.IndexFunc(path, func(r rune) bool { return r < 32 || r == 127 }) == -1
 }
 
+// Add keeps explicit paths in declaration order for missing-path warnings.
+func (policy *Declarations) Add(kind, path string) error {
+	// Keep the record limit enforced by the reader of the published rules.
+	if len(kind)+1+len(path) >= bufio.MaxScanTokenSize {
+		return errors.New("incomplete path policy")
+	}
+	if !ValidPath(path) {
+		return errors.New("invalid path policy path")
+	}
+	switch kind {
+	case "ro":
+		policy.ReadOnly = append(policy.ReadOnly, path)
+	case "rw":
+		policy.Writable = append(policy.Writable, path)
+	case "review":
+		policy.Review = append(policy.Review, path)
+	case "anchor", "automatic-anchor":
+		policy.Anchors = append(policy.Anchors, path)
+	case "hidden":
+		policy.Hidden = append(policy.Hidden, path)
+	default:
+		return errors.New("invalid path policy record")
+	}
+	if kind != "automatic-anchor" {
+		policy.ExplicitPaths = append(policy.ExplicitPaths, path)
+	}
+	return nil
+}
+
 // ReadPolicy reads root, ro/rw, review, anchor and hidden records defining
 // the project policy.
 func ReadPolicy(input io.Reader) (Declarations, error) {
@@ -34,23 +63,10 @@ func ReadPolicy(input io.Reader) (Declarations, error) {
 			return policy, errors.New("invalid path policy record")
 		case kind == "root" && (path == "true" || path == "false") && !root:
 			policy.RootWritable, root = path == "true", true
-		case kind != "root" && !ValidPath(path):
-			return policy, errors.New("invalid path policy path")
-		case kind == "ro":
-			policy.ReadOnly = append(policy.ReadOnly, path)
-		case kind == "rw":
-			policy.Writable = append(policy.Writable, path)
-		case kind == "review":
-			policy.Review = append(policy.Review, path)
-		case kind == "anchor" || kind == "automatic-anchor":
-			policy.Anchors = append(policy.Anchors, path)
-		case kind == "hidden":
-			policy.Hidden = append(policy.Hidden, path)
 		default:
-			return policy, errors.New("invalid path policy record")
-		}
-		if kind != "root" && kind != "automatic-anchor" {
-			policy.ExplicitPaths = append(policy.ExplicitPaths, path)
+			if err := policy.Add(kind, path); err != nil {
+				return policy, err
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil || !root {

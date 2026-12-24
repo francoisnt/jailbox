@@ -10,6 +10,8 @@ Machine tests call `src/jailcore` directly. The frontend suites separately cover
 
 [Lifecycle tests](../src/host/core/internal/commands/lifecycle_test.go) check that a failed survivor inspection keeps credentials and dependencies (TestRollbackUnknownSurvivor). TestEgressFailureOrder covers external network creation, proxy policy writes, partial proxy launch and failed restart. TestFailedDrain blocks forwarding publication and preserves the clone on rollback. TestRelayProofInSession checks the challenge in the SSH request and refuses a wrong response.
 
+`TestLaunchPortSelection` reserves every candidate through the test Podman engine and checks that launch reports exhaustion. `TestLaunchRechecksProtectedPath` substitutes a symlink after the initial check and verifies that launch stops before publishing rules or creating the container. `TestValidationAdvice` checks recovery advice for each kind of failure. `TestAttachmentChecksAreReadOnly` checks the SSH request and the result for stale downloader settings.
+
 ## Resource checks
 
 | Former fixture checks | Where failures are caught |

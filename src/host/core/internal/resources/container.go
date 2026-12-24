@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/francoisnt/jailbox/host/core/internal/sshport"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 // Config receives the parent-first overlays from the resolved mount policy.
@@ -15,14 +16,24 @@ type Config struct {
 	Name, Generation, Label, UID, Network, Proxy, Volume, User, Port string
 	Source, Remote, Memory, CPU, PIDs                                string
 	Writable                                                         bool
-	Overlays, Hidden                                                 []string
+	Overlays                                                         []pathpolicy.Rule
+	Hidden                                                           []string
 }
 
 func (c Config) mounts() ([]string, string, error) {
 	var mounts []string
-	for _, record := range c.Overlays {
-		mode, path, ok := strings.Cut(record, "\t")
-		if !ok || (mode != "ro" && mode != "rw") || path == "" {
+	for _, rule := range c.Overlays {
+		path := rule.Path
+		if path == "" {
+			return nil, "", invalid
+		}
+		var mode string
+		switch rule.Class {
+		case pathpolicy.ReadOnly:
+			mode = "ro"
+		case pathpolicy.Writable:
+			mode = "rw"
+		default:
 			return nil, "", invalid
 		}
 		mounts = append(mounts, "-v", c.Source+"/"+path+":"+c.Remote+"/"+path+":Z,"+mode+",rprivate")

@@ -83,57 +83,59 @@ func (policy PathPolicy) AdvisoryReadOnly() func(string) bool {
 	}
 }
 
-func (policy PathPolicy) publicationClassifier(relay bool) Classifier {
-	// Preserve the relay's existing publication classification for .git.
-	if relay && !policy.RootWritable {
-		policy.Writable = append(slices.Clone(policy.Writable), ".git")
-	}
-	return policy.literalClassifier()
+// Resolved describes a single inspection of the project. With the relay,
+// local rules describe advisory permissions and only the clone root is bound.
+type Resolved struct {
+	Publication             PathPolicy
+	ExplicitPaths           []string
+	Writable                bool
+	Overlays                []Rule
+	ReadOnly, Write, Hidden []string
+	local                   []Rule
+	relay                   bool
 }
 
-func (policy PathPolicy) hostMounts() []Rule {
-	return policy.literalClassifier().effectiveRules(func(class PathClass) PathClass {
-		return pathOutcomes[class].hostMount
-	})
-}
-
-// WriteResolvedPolicy provides publication declarations and effective bind
-// mounts to the host. The relay needs only the writable clone bind.
-func WriteResolvedPolicy(input io.Reader, output io.Writer, relay bool) error {
-	declarations, err := ReadPolicy(input)
-	if err != nil {
-		return err
-	}
+func (d Declarations) Resolve(relay bool) (Resolved, error) {
 	for class := PathClass(0); class < pathClassCount; class++ {
 		if _, ok := pathOutcomes[class]; !ok || ruleNames[class] == "" {
-			return fmt.Errorf("missing path-policy outcome for class %d", class)
+			return Resolved{}, fmt.Errorf("missing path-policy outcome for class %d", class)
 		}
 	}
-	policy := declarations.PathPolicy
-	if _, err := fmt.Fprintf(output, "root\t%t\nmount-root\t%t\n", policy.RootWritable, relay || policy.RootWritable); err != nil {
-		return err
-	}
-	if err := writeRules(output, policy.publicationClassifier(relay), ""); err != nil {
-		return err
-	}
-	if !relay {
-		for _, rule := range policy.hostMounts() {
-			if _, err := fmt.Fprintf(output, "mount-%s\t%s\n", ruleNames[rule.Class], rule.Path); err != nil {
-				return err
-			}
+	p := Resolved{Publication: d.PathPolicy, ExplicitPaths: d.ExplicitPaths, Writable: relay || d.RootWritable, relay: relay}
+	if relay {
+		// The metadata lane affects publication only, never local file permissions.
+		if !d.RootWritable {
+			p.Publication.Writable = append(slices.Clone(d.Writable), ".git")
 		}
+		p.local = d.cloneClassifier().effectiveRules(func(class PathClass) PathClass { return pathOutcomes[class].advisory })
+		return p, nil
 	}
-	return nil
+	p.local = d.literalClassifier().effectiveRules(func(class PathClass) PathClass { return pathOutcomes[class].hostMount })
+	for _, rule := range p.local {
+		switch rule.Class {
+		case Hidden:
+			p.Hidden = append(p.Hidden, rule.Path)
+			continue
+		case ReadOnly:
+			p.ReadOnly = append(p.ReadOnly, rule.Path)
+		case Writable:
+			p.Write = append(p.Write, rule.Path)
+		default:
+			return Resolved{}, fmt.Errorf("invalid resolved path policy")
+		}
+		p.Overlays = append(p.Overlays, rule)
+	}
+	return p, nil
 }
 
-func writeRules(output io.Writer, classifier Classifier, prefix string) error {
+func writeRules(output io.Writer, classifier Classifier) error {
 	for _, rule := range classifier.rules {
-		if _, err := fmt.Fprintf(output, "%s%s\t%s\n", prefix, ruleNames[rule.Class], rule.Path); err != nil {
+		if _, err := fmt.Fprintf(output, "%s\t%s\n", ruleNames[rule.Class], rule.Path); err != nil {
 			return err
 		}
 	}
 	for _, anchor := range classifier.anchors {
-		if _, err := fmt.Fprintf(output, "%sanchor\t%s\n", prefix, anchor); err != nil {
+		if _, err := fmt.Fprintf(output, "anchor\t%s\n", anchor); err != nil {
 			return err
 		}
 	}

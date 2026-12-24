@@ -37,7 +37,7 @@ func TestLaunchRules(t *testing.T) {
 	var warnings strings.Builder
 	digest, commit := strings.Repeat("1", 64), strings.Repeat("2", 40)
 	publish := func() error {
-		return PublishFile(strings.NewReader(p.Declarations), &warnings, dir, "hold", digest, commit, host, clone)
+		return PublishFile(p, &warnings, Launch{Directory: dir, Mode: "hold", Digest: digest, Commit: commit, Project: host, Source: clone})
 	}
 	if err := publish(); err != nil {
 		t.Fatal(err)

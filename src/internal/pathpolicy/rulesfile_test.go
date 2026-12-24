@@ -18,7 +18,11 @@ func TestLaunchRules(t *testing.T) {
 			if mode == "off" {
 				commit = ""
 			}
-			if err := WriteRulesFile(&out, policy, mode, digest, commit); err != nil {
+			p, err := (Declarations{PathPolicy: policy}).Resolve(mode != "off")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.WriteRulesFile(&out, mode, digest, commit); err != nil {
 				t.Fatal(err)
 			}
 			body := out.String()

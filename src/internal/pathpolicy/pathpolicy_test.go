@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -47,27 +48,11 @@ func TestPublicationOutcomes(t *testing.T) {
 	}
 }
 
-// Read the same serialized publication records that the relay consumes.
-// Check declared names, their ancestors and ordinary descendants, including
-// the implicit clone metadata lane when the root is restricted.
-func assertPublicationRoundTrip(t *testing.T, input, output string, relay bool) {
+// Check declared names, ancestors and descendants, including clone metadata.
+func assertPublication(t *testing.T, original, resolved PathPolicy, relay bool) {
 	t.Helper()
-	original, err := ReadPolicy(strings.NewReader(input))
-	if err != nil {
-		t.Fatal(err)
-	}
 	if relay && !original.RootWritable {
-		original.Writable = append(original.Writable, ".git")
-	}
-	var records strings.Builder
-	for _, line := range strings.Split(output, "\n") {
-		if line != "" && !strings.HasPrefix(line, "mount-") {
-			fmt.Fprintln(&records, line)
-		}
-	}
-	resolved, err := ReadPolicy(strings.NewReader(records.String()))
-	if err != nil {
-		t.Fatal(err)
+		original.Writable = append(slices.Clone(original.Writable), ".git")
 	}
 	want, got := original.Classifier(), resolved.Classifier()
 	names := map[string]bool{"unrelated": true, ".git/config": true}
@@ -80,12 +65,12 @@ func assertPublicationRoundTrip(t *testing.T, input, output string, relay bool) 
 	for name := range names {
 		for _, candidate := range []string{name, name + "/file", name + "-other"} {
 			if got.Classify(candidate) != want.Classify(candidate) {
-				t.Fatalf("publication round trip for %q: %v != %v (input %q, records %q)", candidate, got.Classify(candidate), want.Classify(candidate), input, records.String())
+				t.Fatalf("publication for %q: %v != %v (input %+v, resolved %+v)", candidate, got.Classify(candidate), want.Classify(candidate), original, resolved)
 			}
 		}
 		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
 			if got.Classify(parent) != want.Classify(parent) {
-				t.Fatalf("publication round trip for ancestor %q: %v != %v (input %q, records %q)", parent, got.Classify(parent), want.Classify(parent), input, records.String())
+				t.Fatalf("publication for ancestor %q: %v != %v (input %+v, resolved %+v)", parent, got.Classify(parent), want.Classify(parent), original, resolved)
 			}
 		}
 	}
@@ -95,40 +80,39 @@ func assertPublicationRoundTrip(t *testing.T, input, output string, relay bool) 
 // outcomes from the same grid of independently expected classes.
 func assertGridMounts(t *testing.T, input string, root bool, effective, ordinary []Rule) {
 	t.Helper()
-	access := map[PathClass]string{Writable: "rw", Review: "ro", ReadOnly: "ro", Hidden: "hidden"}
+	policy, err := ReadPolicy(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := map[PathClass]PathClass{Writable: Writable, Review: ReadOnly, ReadOnly: ReadOnly, Hidden: Hidden}
 	for _, relay := range []bool{false, true} {
-		want := []string{fmt.Sprintf("mount-root\t%t", root || relay)}
-		inherited := access[ReadOnly]
+		var overlays []Rule
+		var hidden []string
+		inherited := ReadOnly
 		if root {
-			inherited = access[Writable]
+			inherited = Writable
 		}
 		if !relay {
 			for _, rule := range effective {
 				outcome := access[rule.Class]
 				if outcome != inherited {
-					want = append(want, "mount-"+outcome+"\t"+rule.Path)
+					if outcome == Hidden {
+						hidden = append(hidden, rule.Path)
+					} else {
+						overlays = append(overlays, Rule{outcome, rule.Path})
+					}
 				}
 				inherited = outcome
 			}
 		}
-		var out strings.Builder
-		if err := WriteResolvedPolicy(strings.NewReader(input), &out, relay); err != nil {
+		p, err := policy.Resolve(relay)
+		if err != nil {
 			t.Fatal(err)
 		}
-		assertPublicationRoundTrip(t, input, out.String(), relay)
-		var got []string
-		for _, line := range strings.Split(out.String(), "\n") {
-			if strings.HasPrefix(line, "mount-") {
-				got = append(got, line)
-			}
+		assertPublication(t, policy.PathPolicy, p.Publication, relay)
+		if p.Writable != (root || relay) || !slices.Equal(p.Overlays, overlays) || !slices.Equal(p.Hidden, hidden) {
+			t.Fatalf("policy %q relay=%t: got %+v, want overlays %v and masks %v", input, relay, p, overlays, hidden)
 		}
-		if strings.Join(got, "\n") != strings.Join(want, "\n") {
-			t.Fatalf("policy %q relay=%t: got mounts %q, want %q", input, relay, got, want)
-		}
-	}
-	policy, err := ReadPolicy(strings.NewReader(input))
-	if err != nil {
-		t.Fatal(err)
 	}
 	readOnly := policy.AdvisoryReadOnly()
 	if readOnly(".git/config") || readOnly("unrelated") == root {
@@ -350,23 +334,14 @@ func TestUnverifiableCanonicalPublication(t *testing.T) {
 	}
 }
 
-func TestNormalizedPublicationRecordsKeepLiteralDeclarations(t *testing.T) {
-	input := "root\tfalse\nrw\tdir\nro\tDIR/private\n"
-	var out strings.Builder
-	if err := WriteResolvedPolicy(strings.NewReader(input), &out, true); err != nil {
-		t.Fatal(err)
-	}
-	assertPublicationRoundTrip(t, input, out.String(), true)
-	var publication strings.Builder
-	for _, line := range strings.Split(out.String(), "\n") {
-		if line != "" && !strings.HasPrefix(line, "mount-") {
-			fmt.Fprintln(&publication, line)
-		}
-	}
-	resolved, err := ReadPolicy(strings.NewReader(publication.String()))
+func TestNormalizedPublicationKeepsLiteralDeclarations(t *testing.T) {
+	d := Declarations{PathPolicy: PathPolicy{Writable: []string{"dir"}, ReadOnly: []string{"DIR/private"}}}
+	p, err := d.Resolve(true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	resolved := p.Publication
+	assertPublication(t, d.PathPolicy, resolved, true)
 	if got := resolved.Classifier().Classify("dir/private/file"); got != ReadOnly {
 		t.Fatalf("publication lost normalized restriction: %v", got)
 	}

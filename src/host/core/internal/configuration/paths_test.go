@@ -3,6 +3,7 @@ package configuration
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -93,17 +94,17 @@ func TestProjectPaths(t *testing.T) {
 		for _, relay := range []bool{false, true} {
 			for _, path := range []string{"file", "dir", "missing", "dir/missing", "file/missing", "fifo", "link", "link/missing", "escape/root", "broken"} {
 				c := load(t, key+"_0="+path)
-				result, err := c.policy(base+"/alias", "initialize", "", relay)
+				result, err := c.Resolve(base+"/alias", "initialize", "", relay)
 				want := path == "file" || path == "dir" || relay && (path == "missing" || path == "dir/missing")
-				if (err == nil) != want || err != nil && result != "" {
-					t.Errorf("%s %s relay=%t: %q %v", key, path, relay, result, err)
+				if (err == nil) != want || err != nil && !reflect.DeepEqual(result, Policy{}) {
+					t.Errorf("%s %s relay=%t: %+v %v", key, path, relay, result, err)
 				}
 			}
 		}
 		c := load(t, key+"_0=file", key+"_1=file")
 		before := digest(t, c)
-		result, err := c.policy(project, "initialize", "", false)
-		if err != nil || strings.Count(result, "mount-ro\tfile")+strings.Count(result, "mount-rw\tfile")+strings.Count(result, "mount-hidden\tfile") != 1 || digest(t, c) != before {
+		result, err := c.Resolve(project, "initialize", "", false)
+		if err != nil || len(result.Overlays)+len(result.Hidden) != 1 || digest(t, c) != before {
 			t.Error(key, result, err)
 		}
 	}
@@ -112,10 +113,10 @@ func TestProjectPaths(t *testing.T) {
 func TestSetup(t *testing.T) {
 	project := physicalTemp(t)
 	c := load(t, "HOME_SETUP_SCRIPT=setup", "SETUP_INPUT_SCRIPT=provider")
-	if _, err := c.policy(project, "mounted", "", true); err != nil {
+	if _, err := c.Resolve(project, "mounted", "", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.policy(project, "bind", "", true); err == nil {
+	if _, err := c.Resolve(project, "bind", "", true); err == nil {
 		t.Fatal("missing host setup")
 	}
 	for _, name := range []string{"setup", "provider"} {
@@ -125,20 +126,20 @@ func TestSetup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := c.policy(project, "bind", "", false); err != nil {
+	if _, err := c.Resolve(project, "bind", "", false); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"setup", "provider"} {
-		if _, err := c.policy(project, "initialize", "", true); err == nil || !strings.Contains(err.Error(), "interpreter") {
+		if _, err := c.Resolve(project, "initialize", "", true); err == nil || !strings.Contains(err.Error(), "interpreter") {
 			t.Fatal(name, err)
 		}
 		writeFile(t, project+"/"+name, "#!/bin/sh\n")
 	}
-	if _, err := c.policy(project, "initialize", "", true); err != nil {
+	if _, err := c.Resolve(project, "initialize", "", true); err != nil {
 		t.Fatal(err)
 	}
 	c.Arrays["HIDDEN_PATHS"] = []string{"provider"}
-	if _, err := c.policy(project, "initialize", "", false); err == nil || !strings.Contains(err.Error(), "conflicts with HIDDEN_PATHS") {
+	if _, err := c.Resolve(project, "initialize", "", false); err == nil || !strings.Contains(err.Error(), "conflicts with HIDDEN_PATHS") {
 		t.Fatal(err)
 	}
 }
@@ -158,14 +159,12 @@ func TestReviewAndAnchors(t *testing.T) {
 		{load(t, "PROTECTION_ANCHORS_0=locked", "WRITABLE_PATHS_0=locked/lane"), pathpolicy.Review},
 		{load(t, "REVIEW_REQUIRED_PATHS_0=locked", "WRITABLE_PATHS_0=locked/lane"), pathpolicy.Writable},
 	} {
-		records, err := row.config.policy(project, "initialize", "", true)
+		records, err := row.config.Resolve(project, "initialize", "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		declarations, _, _ := strings.Cut(records, "resolved\n")
-		p, err := pathpolicy.ReadPolicy(strings.NewReader(declarations))
-		if err != nil || p.Classifier().Classify("locked/lane/file") != row.want {
-			t.Fatal(records, err)
+		if records.Publication.Classifier().Classify("locked/lane/file") != row.want {
+			t.Fatal(records)
 		}
 	}
 }
@@ -206,19 +205,18 @@ a - ab a - ab`
 				settings = append(settings, key+"_0="+row[i])
 			}
 		}
-		result, err := load(t, settings...).policy(project, "initialize", "", false)
+		result, err := load(t, settings...).Resolve(project, "initialize", "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := map[string]string{"mount-ro": "-", "mount-rw": "-", "mount-hidden": "-"}
-		for record := range strings.SplitSeq(result, "\n") {
-			kind, path, _ := strings.Cut(record, "\t")
-			if _, ok := got[kind]; ok {
-				got[kind] = path
+		for i, paths := range [][]string{result.ReadOnly, result.Write, result.Hidden} {
+			want := row[i+3]
+			if want == "-" {
+				want = ""
 			}
-		}
-		if got["mount-ro"] != row[3] || got["mount-rw"] != row[4] || got["mount-hidden"] != row[5] {
-			t.Error(line, result)
+			if strings.Join(paths, ",") != want {
+				t.Error(line, result)
+			}
 		}
 	}
 }
@@ -245,7 +243,7 @@ func TestMountRecheck(t *testing.T) {
 		if err := os.Symlink("original", project+"/policy"); err != nil {
 			t.Fatal(err)
 		}
-		if p, err := c.Resolve(project, "initialize", "", false); err == nil || p.Declarations != "" {
+		if p, err := c.Resolve(project, "initialize", "", false); err == nil || !reflect.DeepEqual(p, Policy{}) {
 			t.Fatal(key, p, err)
 		}
 		if err := os.Remove(project + "/policy"); err != nil {
@@ -270,7 +268,7 @@ func TestMountOrderAndMasks(t *testing.T) {
 	input := project + "/lane/hidden/Containerfile"
 	c := load(t, "READONLY_PATHS_0=a/b/c/d", "READONLY_PATHS_1=a/b", "READONLY_PATHS_2=a/b", "WRITABLE_PATHS_0=a/b/c", "WRITABLE_PATHS_1=a", "HIDDEN_PATHS_0=lane/hidden", "HIDDEN_PATHS_1=dir,comma", "HIDDEN_PATHS_2=-option/*[literal]")
 	p, err := c.Resolve(project, "initialize", input, false)
-	if err != nil || p.Writable || strings.Join(p.Overlays, ",") != "rw\ta,ro\ta/b,rw\ta/b/c,ro\ta/b/c/d" || strings.Join(p.Hidden, ":") != "-option/*[literal]:dir,comma:lane/hidden" {
+	if err != nil || p.Writable || !slices.Equal(p.Overlays, []pathpolicy.Rule{{Class: pathpolicy.Writable, Path: "a"}, {Class: pathpolicy.ReadOnly, Path: "a/b"}, {Class: pathpolicy.Writable, Path: "a/b/c"}, {Class: pathpolicy.ReadOnly, Path: "a/b/c/d"}}) || strings.Join(p.Hidden, ":") != "-option/*[literal]:dir,comma:lane/hidden" {
 		t.Fatal(p, err)
 	}
 	c = load(t, "HIDDEN_PATHS_0=lane", "WRITABLE_PATHS_0=lane/hidden", "READONLY_PATHS_0=lane/hidden/Containerfile")
@@ -280,7 +278,7 @@ func TestMountOrderAndMasks(t *testing.T) {
 	}
 	for _, key := range []string{"READONLY_PATHS", "WRITABLE_PATHS"} {
 		c := load(t, "HIDDEN_PATHS_0=lane", key+"_0=lane/missing")
-		if p, err := c.Resolve(project, "initialize", input, false); err == nil || p.Declarations != "" {
+		if p, err := c.Resolve(project, "initialize", input, false); err == nil || !reflect.DeepEqual(p, Policy{}) {
 			t.Fatal(p, err)
 		}
 	}
@@ -296,7 +294,7 @@ func TestAutomaticFileInWritableLane(t *testing.T) {
 	c := load(t, "READONLY_PATHS_0=a/b/c", "READONLY_PATHS_1=a", "WRITABLE_PATHS_0=a/b/c/d", "WRITABLE_PATHS_1=a/b", "WRITABLE_PATHS_2=a/b/Containerfile")
 	for range 2 {
 		p, err := c.Resolve(project, "initialize", input, false)
-		if err != nil || p.Writable || strings.Join(p.Overlays, ",") != "rw\ta/b,ro\ta/b/Containerfile,ro\ta/b/c,rw\ta/b/c/d" {
+		if err != nil || p.Writable || !slices.Equal(p.Overlays, []pathpolicy.Rule{{Class: pathpolicy.Writable, Path: "a/b"}, {Class: pathpolicy.ReadOnly, Path: "a/b/Containerfile"}, {Class: pathpolicy.ReadOnly, Path: "a/b/c"}, {Class: pathpolicy.Writable, Path: "a/b/c/d"}}) {
 			t.Fatal(p, err)
 		}
 		slices.Reverse(c.Arrays["READONLY_PATHS"])
@@ -312,17 +310,14 @@ func TestAutomaticFileInWritableLane(t *testing.T) {
 func TestSelectedAnchors(t *testing.T) {
 	project := physicalTemp(t)
 	c := load(t, "WRITABLE_PATHS_0=open", "PROTECTION_ANCHORS_0=jailbox.conf", "PROTECTION_ANCHORS_1=selected.conf")
-	want := []string{"root\tfalse", "rw\t.git", "rw\topen", "anchor\tjailbox.conf", "anchor\tselected.conf"}
+	want := pathpolicy.PathPolicy{Writable: []string{"open", ".git"}, Anchors: []string{"jailbox.conf", "selected.conf"}}
 	for _, review := range []bool{false, true} {
 		if review {
 			c.Arrays["REVIEW_REQUIRED_PATHS"] = []string{"jailbox.conf", "selected.conf"}
-			want = append(want, "review\tjailbox.conf", "review\tselected.conf")
+			want.Review = []string{"jailbox.conf", "selected.conf"}
 		}
 		p, err := c.Resolve(project, "initialize", "", true)
-		got := strings.Split(strings.TrimSpace(p.Publication), "\n")
-		slices.Sort(got)
-		slices.Sort(want)
-		if err != nil || !p.Writable || len(p.Overlays) != 0 || !slices.Equal(got, want) {
+		if err != nil || !p.Writable || len(p.Overlays) != 0 || !reflect.DeepEqual(p.Publication, want) {
 			t.Fatal(p, err)
 		}
 	}

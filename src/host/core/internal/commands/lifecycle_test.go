@@ -480,3 +480,34 @@ func TestLaunchPortSelection(t *testing.T) {
 		t.Fatal(e.ports, err)
 	}
 }
+
+// The final bind check must inspect the host again after image preparation.
+func TestLaunchRechecksProtectedPath(t *testing.T) {
+	e := &engine{present: map[string]bool{}}
+	l := fixtureLaunch(t, e)
+	l.generation = l.dir + "/ssh-generation"
+	l.relay = l.dir + "/git-relay"
+	l.port = "50222"
+	l.devState = "absent"
+	l.digest = strings.Repeat("a", 64)
+	l.snapshot.Networks = map[string]podman.Observation{"net": {Data: []byte("{}")}}
+	l.ops = resources.New(e, (*exec.Cmd).Run, io.Discard)
+	l.Arrays = map[string][]string{"READONLY_PATHS": {"protected"}}
+	path := l.project + "/protected"
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.resolve("mounted"); err != nil || !slices.Equal(l.policy.ReadOnly, []string{"protected"}) {
+		t.Fatal(l.policy, err)
+	}
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("protected.saved", path); err != nil {
+		t.Fatal(err)
+	}
+	err := l.converge()
+	if err == nil || !strings.Contains(err.Error(), "READONLY_PATHS path contains a symlink") || len(e.mutations) != 0 || !missing(l.generation+"/path-policy") {
+		t.Fatalf("launch after substitution: %v, mutations %v", err, e.mutations)
+	}
+}

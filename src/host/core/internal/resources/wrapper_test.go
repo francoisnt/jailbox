@@ -82,7 +82,11 @@ func TestWrapperSecurity(t *testing.T) {
 	if err := o.CreateSSH(t.Context(), s); err != nil {
 		t.Fatal(err)
 	}
-	if err := pathpolicy.PublishFile(strings.NewReader("root\ttrue\n"), os.Stderr, s.root()+"/rules", "off", strings.Repeat("0", 64), "", project, project); err != nil {
+	p, err := (configuration.Config{}).Resolve(project, "bind", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pathpolicy.PublishFile(p, os.Stderr, pathpolicy.Launch{Directory: s.root() + "/rules", Mode: "off", Digest: strings.Repeat("0", 64), Project: project, Source: project}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -327,7 +327,10 @@ func (l *launch) create() error {
 		return err
 	}
 	if err := fault.Do("path-policy-file", func() error {
-		return pathpolicy.PublishFile(strings.NewReader(l.policy.Declarations), os.Stderr, l.generation+"/path-policy", l.mode(), l.digest, l.commit, l.project, l.source())
+		return pathpolicy.PublishFile(l.policy, os.Stderr, pathpolicy.Launch{
+			Directory: l.generation + "/path-policy", Mode: l.mode(), Digest: l.digest, Commit: l.commit,
+			Project: l.project, Source: l.source(),
+		})
 	}); err != nil {
 		return err
 	}

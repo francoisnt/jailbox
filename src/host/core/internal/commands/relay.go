@@ -14,7 +14,6 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
-	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 // Transport control changes the process working directory to use short Unix
@@ -162,16 +161,12 @@ func (l *launch) prepareRelay() error {
 	if !fresh && missing(receipt) {
 		l.paths = append(l.paths, receipt)
 	}
-	declarations, err := pathpolicy.ReadPolicy(strings.NewReader(l.policy.Publication))
-	if err != nil {
-		return err
-	}
 	allow, err := hostinputs.ParseAllow(l.Arrays["GIT_RELAY_ALLOW"])
 	if err != nil {
 		return err
 	}
 	core := l.root + "/libexec/jailbox-core"
-	settings := gitrelay.LaunchSettings{ExpectedScope: l.scope, Mode: gitrelay.Mode(l.mode()), ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true", Allow: allow, ProjectID: l.id, Container: l.dev, SSHConfig: l.ssh, ServerDir: l.generation + "/server", Core: core, Policy: declarations.PathPolicy}
+	settings := gitrelay.LaunchSettings{ExpectedScope: l.scope, Mode: gitrelay.Mode(l.mode()), ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true", Allow: allow, ProjectID: l.id, Container: l.dev, SSHConfig: l.ssh, ServerDir: l.generation + "/server", Core: core, Policy: l.policy.Publication}
 	if err = fault.Do("git-prepare", func() error {
 		var e error
 		l.commit, e = gitrelay.PrepareLaunch(l.ctx, l.relay, l.git, l.project, settings, os.Stderr)

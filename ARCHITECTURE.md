@@ -252,8 +252,10 @@ registry freshness or reproducible bytes.
 
 The digest treats egress hosts and Git relay permissions as sets. It preserves
 the order and repetitions of all configured path lists, including protection
-anchors and review-required paths. Core resolves nested path precedence
-separately. Proxy rendering
+anchors and review-required paths. Each time core checks project paths, it
+derives the ordered mounts, relay publication policy and sandbox rules file
+from the same declarations. Before creating a container, core checks the
+paths again because they can change during image preparation. Proxy rendering
 and reuse comparison sort and deduplicate hosts in bytewise order, matching the
 digest's set semantics. The frontend adds editor bootstrap hosts to the explicit
 policy supplied to both the digest and filter.

@@ -11,24 +11,22 @@ import (
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
-func PublishFile(input io.Reader, diagnostics io.Writer, directory, mode, digest, commit, project, source string) error {
-	policy, err := pathpolicy.ReadPolicy(input)
-	if err != nil {
-		return err
-	}
+type Launch struct{ Directory, Mode, Digest, Commit, Project, Source string }
+
+func PublishFile(policy pathpolicy.Resolved, diagnostics io.Writer, l Launch) error {
 	var out strings.Builder
-	if err := pathpolicy.WriteRulesFile(&out, policy.PathPolicy, mode, digest, commit); err != nil {
+	if err := policy.WriteRulesFile(&out, l.Mode, l.Digest, l.Commit); err != nil {
 		return err
 	}
-	if mode != "off" {
-		warnMissingPaths(diagnostics, project, source, policy.ExplicitPaths)
+	if l.Mode != "off" {
+		warnMissingPaths(diagnostics, l.Project, l.Source, policy.ExplicitPaths)
 	}
 	// The SSH generation owns cleanup. It is mounted only after a complete
 	// file has been written successfully.
-	if err := os.Mkdir(directory, 0755); err != nil {
+	if err := os.Mkdir(l.Directory, 0755); err != nil {
 		return err
 	}
-	name := filepath.Join(directory, pathpolicy.RulesFileName)
+	name := filepath.Join(l.Directory, pathpolicy.RulesFileName)
 	if err := os.WriteFile(name, []byte(out.String()), 0444); err != nil {
 		return err
 	}

@@ -98,20 +98,20 @@ func (c Config) checkReadonly(project string, relay bool) error {
 	return nil
 }
 
-// The runtime rules file uses declarations, including the distinction
-// between explicit paths and automatic anchors. Resolve that same input for
-// mounts and relay publication from the same declarations.
-func (c Config) policy(project, mode, containerfile string, relay bool) (string, error) {
+// Each resolution binds mount and publication decisions to the same declarations.
+type Policy = pathpolicy.Resolved
+
+func (c Config) Resolve(project, mode, containerfile string, relay bool) (Policy, error) {
 	if mode != "mounted" && mode != "initialize" && mode != "bind" {
-		return "", errors.New("invalid setup validation mode")
+		return Policy{}, errors.New("invalid setup validation mode")
 	}
 	root, err := os.OpenRoot(project)
 	if err != nil {
-		return "", err
+		return Policy{}, err
 	}
 	defer root.Close()
-	var declarations, output strings.Builder
-	fmt.Fprintf(&declarations, "root\t%t\n", len(c.Arrays["WRITABLE_PATHS"]) == 0)
+	var declarations pathpolicy.Declarations
+	declarations.RootWritable = len(c.Arrays["WRITABLE_PATHS"]) == 0
 	for _, key := range configapi.ArrayKeys {
 		kind := arrayKinds[key]
 		if kind == "set" {
@@ -119,84 +119,46 @@ func (c Config) policy(project, mode, containerfile string, relay bool) (string,
 		}
 		for _, path := range c.Arrays[key] {
 			if _, err := checkPath(root, key, path, relay); err != nil {
-				return "", err
+				return Policy{}, err
 			}
-			fmt.Fprintf(&declarations, "%s\t%s\n", kind, path)
+			if err := declarations.Add(kind, path); err != nil {
+				return Policy{}, err
+			}
 		}
 	}
 	for _, key := range scripts {
 		if path := c.Scalars[key]; path != "" {
 			if err := c.setup(root, key, mode); err != nil {
-				return "", err
+				return Policy{}, err
 			}
-			fmt.Fprintf(&declarations, "automatic-anchor\t%s\n", path)
+			if err := declarations.Add("automatic-anchor", path); err != nil {
+				return Policy{}, err
+			}
 		}
 	}
 	if containerfile != "" {
 		canonical, err := trusted(containerfile, "launch input", false)
 		if err != nil {
-			return "", err
+			return Policy{}, err
 		}
 		rel, err := filepath.Rel(project, canonical)
 		if err != nil {
-			return "", err
+			return Policy{}, err
 		}
 		if filepath.IsLocal(rel) {
 			if !pathpolicy.ValidPath(rel) {
-				return "", fmt.Errorf("invalid launch input path %q", rel)
+				return Policy{}, fmt.Errorf("invalid launch input path %q", rel)
 			}
-			fmt.Fprintf(&declarations, "automatic-anchor\t%s\n", rel)
+			if err := declarations.Add("automatic-anchor", rel); err != nil {
+				return Policy{}, err
+			}
 		}
 	}
-	output.WriteString(declarations.String())
-	output.WriteString("resolved\n")
-	if err := pathpolicy.WriteResolvedPolicy(strings.NewReader(declarations.String()), &output, relay); err != nil {
-		return "", err
-	}
-	return output.String(), nil
+	return declarations.Resolve(relay)
 }
 
 func (c Config) CheckReadonly(project string, relay bool) error {
 	return c.checkReadonly(project, relay)
-}
-
-type Policy struct {
-	Declarations, Publication         string
-	Writable                          bool
-	ReadOnly, Write, Hidden, Overlays []string
-}
-
-func (c Config) Resolve(project, mode, containerfile string, relay bool) (Policy, error) {
-	records, err := c.policy(project, mode, containerfile, relay)
-	if err != nil {
-		return Policy{}, err
-	}
-	declarations, resolved, _ := strings.Cut(records, "\nresolved\n")
-	declarations += "\n"
-	p := Policy{Declarations: declarations}
-	var publication strings.Builder
-	for line := range strings.SplitSeq(strings.TrimSuffix(resolved, "\n"), "\n") {
-		kind, path, _ := strings.Cut(line, "\t")
-		switch kind {
-		case "mount-root":
-			p.Writable = path == "true"
-		case "mount-ro", "mount-rw":
-			p.Overlays = append(p.Overlays, strings.TrimPrefix(line, "mount-"))
-			if kind == "mount-ro" {
-				p.ReadOnly = append(p.ReadOnly, path)
-			} else {
-				p.Write = append(p.Write, path)
-			}
-		case "mount-hidden":
-			p.Hidden = append(p.Hidden, path)
-		case "root", "ro", "rw", "review", "anchor", "hidden":
-			publication.WriteString(line + "\n")
-		default:
-			return Policy{}, errors.New("invalid resolved path policy")
-		}
-	}
-	p.Publication = publication.String()
-	return p, nil
 }
 
 func (c Config) Stage(project, key string, dest *os.File) error {

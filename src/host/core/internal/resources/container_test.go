@@ -11,6 +11,7 @@ import (
 
 	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/podmantest"
+	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 func TestContainerArguments(t *testing.T) {
@@ -26,7 +27,7 @@ func TestContainerArguments(t *testing.T) {
 		t.Fatalf("arguments %q, %v", got, err)
 	}
 	for _, change := range []func(*Config){
-		func(c *Config) { c.Network = "" }, func(c *Config) { c.Generation = "" }, func(c *Config) { c.Port = "0" }, func(c *Config) { c.UID = "0" }, func(c *Config) { c.Label = "invalid" }, func(c *Config) { c.Overlays = []string{"bad"} }, func(c *Config) { c.Proxy = "http://example.org:8888" },
+		func(c *Config) { c.Network = "" }, func(c *Config) { c.Generation = "" }, func(c *Config) { c.Port = "0" }, func(c *Config) { c.UID = "0" }, func(c *Config) { c.Label = "invalid" }, func(c *Config) { c.Overlays = []pathpolicy.Rule{{Class: pathpolicy.Review, Path: "bad"}} }, func(c *Config) { c.Proxy = "http://example.org:8888" },
 	} {
 		bad := c
 		change(&bad)
@@ -35,7 +36,7 @@ func TestContainerArguments(t *testing.T) {
 		}
 	}
 	c.Writable = false
-	c.Overlays = []string{"rw\tapp", "ro\tapp/bin", "rw\tapp/bin/out"}
+	c.Overlays = []pathpolicy.Rule{{Class: pathpolicy.Writable, Path: "app"}, {Class: pathpolicy.ReadOnly, Path: "app/bin"}, {Class: pathpolicy.Writable, Path: "app/bin/out"}}
 	c.Hidden = []string{"-option/*[literal]", "dir,comma", "app/private"}
 	c.Proxy = "http://10.240.32.2:8888"
 	c.Memory, c.CPU, c.PIDs = "1.5g", "0.5", "1024"

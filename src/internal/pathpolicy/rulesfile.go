@@ -21,9 +21,10 @@ const (
 var hexID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // WriteRulesFile renders the launch policy shown to sandbox users.
-func WriteRulesFile(out io.Writer, policy PathPolicy, mode, digest, commit string) error {
+func (p Resolved) WriteRulesFile(out io.Writer, mode, digest, commit string) error {
+	policy := p.Publication
 	relay := mode != "off"
-	if (mode != "off" && mode != "hold" && mode != "direct") ||
+	if relay != p.relay || (mode != "off" && mode != "hold" && mode != "direct") ||
 		!hexID.MatchString(digest) || len(digest) != 64 ||
 		(relay && !hexID.MatchString(commit)) || (!relay && commit != "") {
 		return errors.New("invalid launch metadata for path-policy rules")
@@ -73,12 +74,6 @@ Effective local mounts (ro = read-only, rw = read-write, hidden = masked)
 `); err != nil {
 		return err
 	}
-	boundaries := policy.hostMounts()
-	if relay {
-		boundaries = policy.cloneClassifier().effectiveRules(func(class PathClass) PathClass {
-			return pathOutcomes[class].advisory
-		})
-	}
 	root := "ro"
 	if policy.RootWritable {
 		root = "rw"
@@ -86,7 +81,7 @@ Effective local mounts (ro = read-only, rw = read-write, hidden = masked)
 	if _, err := fmt.Fprintf(out, "%s\t.\n", root); err != nil {
 		return err
 	}
-	for _, rule := range boundaries {
+	for _, rule := range p.local {
 		if _, err := fmt.Fprintf(out, "%s\t%s\n", ruleNames[rule.Class], rule.Path); err != nil {
 			return err
 		}
@@ -117,7 +112,7 @@ writable paths without granting access.
 `+"root\t%t\n", policyHeading, policy.RootWritable); err != nil {
 		return err
 	}
-	return writeRules(out, policy.publicationClassifier(relay), "")
+	return writeRules(out, policy.literalClassifier())
 }
 
 // ReadRulesFile reads the declarations from the same immutable file shown to
