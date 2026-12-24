@@ -2,16 +2,13 @@
 """Prepare a GitHub draft and publish it by ID once its assets are complete."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 
 from compatibility_history import SHA, TAG
-
-PLATFORMS = ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")
+from release_assets import release_assets
 
 
 def gh_api(endpoint, *args, payload=None):
@@ -30,30 +27,6 @@ def gh_api(endpoint, *args, payload=None):
 
 def list_entries(endpoint):
     return (entry for page in gh_api(endpoint, "--paginate", "--slurp") for entry in page)
-
-
-def release_assets(version, directory):
-    names = {
-        f"jailbox-{label}-{platform}.tar.gz"
-        for platform in PLATFORMS
-        for label in (version, "latest")
-    } | {"install.sh"}
-    checksums = directory / "SHA256SUMS"
-    entries = checksums.read_text(encoding="ascii").splitlines()
-    if len(entries) != len(names):
-        raise ValueError("unexpected number of release checksums")
-    assets = [checksums]
-    for line in entries:
-        match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
-        if not match or match[2] not in names:
-            raise ValueError("unexpected release checksum entry")
-        digest, name = match.groups()
-        names.remove(name)
-        asset = directory / name
-        if hashlib.sha256(asset.read_bytes()).hexdigest() != digest:
-            raise ValueError(f"checksum mismatch for {name}")
-        assets.append(asset)
-    return sorted(assets)
 
 
 def require_absent_tag(repo, version):

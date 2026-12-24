@@ -61,12 +61,69 @@ class Versions(Project):
         invalid()
         build(self.source, "v1.2.4", self.env, reject=True)
 
+    def test_failed_packaging_preserves_dist(self):
+        dist = self.source / "dist"
+        dist.mkdir()
+        previous = {"install.sh": b"old installer", "SHA256SUMS": b"old sums"}
+        for name, data in previous.items():
+            (dist / name).write_bytes(data)
+
+        def unchanged():
+            self.assertEqual({p.name: p.read_bytes() for p in dist.iterdir()}, previous)
+
+        for version in ("1.2.3", "v01.2.3", "v1.2.3-rc1"):
+            self.assertIn(b"invalid version", build(self.source, version, self.env, reject=True))
+        unchanged()
+
+        # Use small fake binaries for failures before program inspection.
+        go = self.root / "bin/go"
+        shutil.copy(ROOT / "tests/fixtures/go-build-command.py", go)
+        go.chmod(0o755)
+        env = dict(
+            self.env,
+            GO_BUILD_SERIES=subprocess.check_output(
+                ["bash", self.source / "scripts/go-series.sh"], text=True
+            ).strip(),
+            GO_BUILD_TRACE=str(self.root / "trace"),
+            GO_BUILD_MARKER="test",
+        )
+        for path in ("src/host/future.go", "docs/tool.py", "src/container/runtime/tool.pyc"):
+            with self.subTest(path=path):
+                unexpected = self.source / path
+                unexpected.touch()
+                error = build(self.source, "v1.2.3", env, reject=True)
+                self.assertIn(
+                    f"unexpected release payload: {path.removeprefix('src/')}".encode(), error
+                )
+                unexpected.unlink()
+                unchanged()
+
+        with (self.source / "src/install.sh").open("a") as script:
+            script.write('\nRELEASE_VERSION="v1.2.4"\n')
+        error = build(self.source, "v1.2.3", env, reject=True)
+        self.assertIn(b"release installer pin differs", error)
+        unchanged()
+
+    def test_termination_cleans_stage(self):
+        # A compiler child can still create output after the packager gets SIGTERM.
+        (self.source / "scripts/build-programs.sh").write_text(
+            '(sleep 0.1; mkdir -p "$2") &\nkill -TERM "$PPID"\nwait\n'
+        )
+        self.command(sys.executable, self.source / "scripts/build-tarball.py", "v1.2.3", status=143)
+        self.assertEqual(list((self.source / "dist").iterdir()), [])
+
     def test_artifacts(self):
         future = self.source / "src/host/future.sh"
         future.write_text("#!/bin/bash\ntrue\n")
         build(self.source, "v1.2.3", self.env)
         self.assertFalse(self.stamp.exists())
         dist = self.source / "dist"
+        expected = {
+            f"jailbox-{tag}-{platform}.tar.gz"
+            for tag in ("v1.2.3", "latest")
+            for platform in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")
+        }
+        self.assertEqual({p.name for p in dist.iterdir()}, expected | {"SHA256SUMS", "install.sh"})
         archive = dist / "jailbox-v1.2.3-linux-amd64.tar.gz"
         latest = dist / "jailbox-latest-linux-amd64.tar.gz"
         checksums = dist / "SHA256SUMS"
@@ -76,20 +133,24 @@ class Versions(Project):
         for name in ("src", "scripts", "tests", "public-api.sh"):
             self.assertFalse((tree / name).exists())
 
+        def update_checksums():
+            with checksums.open("w") as output:
+                for path in [*sorted(dist.glob("*.tar.gz")), dist / "install.sh"]:
+                    print(
+                        hashlib.sha256(path.read_bytes()).hexdigest(),
+                        path.name,
+                        sep="  ",
+                        file=output,
+                    )
+
         def validate(*, valid=False, repack=True):
             if repack:
                 subprocess.run(["tar", "-czf", archive, tree.name], cwd=self.root, check=True)
                 shutil.copyfile(archive, latest)
-                with checksums.open("w") as output:
-                    for path in [*sorted(dist.glob("*.tar.gz")), dist / "install.sh"]:
-                        digest = hashlib.sha256()
-                        with path.open("rb") as stream:
-                            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                                digest.update(chunk)
-                        print(digest.hexdigest(), path.name, sep="  ", file=output)
+                update_checksums()
             result = self.command(
-                "bash",
-                ROOT / "scripts/validate-release.sh",
+                sys.executable,
+                ROOT / "scripts/validate-release.py",
                 "v1.2.3",
                 dist,
                 status=0 if valid else None,
@@ -97,6 +158,18 @@ class Versions(Project):
             if not valid and repack:
                 self.assertTrue(result.stderr)
             return result.stderr
+
+        wrapper = tree / "container/Containerfile.wrapper"
+        wrapper.rename(self.root / "wrapper")
+        self.assertIn(
+            b"missing from jailbox-v1.2.3-linux-amd64.tar.gz: container/Containerfile.wrapper",
+            validate(),
+        )
+        (self.root / "wrapper").rename(wrapper)
+        obsolete = tree / "container/setup.sh"
+        obsolete.touch()
+        self.assertIn(b"unexpected release payload: container/setup.sh", validate())
+        obsolete.unlink()
 
         stamp = tree / "VERSION"
         stamp.unlink()
@@ -139,6 +212,8 @@ class Versions(Project):
         validate(valid=True)
         helper = tree / "libexec/linux-arm64/jailbox-container"
         original = helper.read_bytes()
+        shutil.copyfile(tree / "libexec/linux-amd64/jailbox-container", helper)
+        self.assertIn(b"invalid build settings for linux-arm64", validate())
         helper.write_bytes(original + b"LIFECYCLE_FAULT_AT")
         self.assertIn(b"includes lifecycle test hooks", validate())
         stale = original.replace(b"jailbox-build-version:1.2.3:", b"jailbox-build-version:1.2.4:")
@@ -148,11 +223,26 @@ class Versions(Project):
         helper.write_bytes(original)
         validate(valid=True)
         checksums.write_text("bad\n")
-        validate(repack=False)
-        validate(valid=True)
+        self.assertIn(b"unexpected number of release checksums", validate(repack=False))
+        update_checksums()
+        validate(valid=True, repack=False)
         with latest.open("ab") as stream:
             stream.write(b"different")
-        validate(repack=False)
+        self.assertIn(b"checksum mismatch", validate(repack=False))
+        # Both archives have correct checksums but the alias points to different bytes.
+        update_checksums()
+        self.assertIn(b"latest archive differs", validate(repack=False))
+
+        # Damage only the gzip CRC after the tar end marker. Keep both aliases and
+        # the outer SHA256SUMS consistent so only gzip integrity can reject it.
+        with archive.open("r+b") as stream:
+            stream.seek(-8, os.SEEK_END)
+            first_byte = stream.read(1)[0]
+            stream.seek(-8, os.SEEK_END)
+            stream.write(bytes([first_byte ^ 1]))
+        shutil.copyfile(archive, latest)
+        update_checksums()
+        self.assertIn(b"CRC check failed", validate(repack=False))
 
 
 if __name__ == "__main__":

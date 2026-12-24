@@ -182,7 +182,7 @@ servers. Matrix keeps relay lifecycle and interruption checks, editor keeps
 relay behavior inside both editors, and portable keeps the Go relay transport
 and policy tests.
 
-The installed Go programs run without Bash. The installer supports Bash 3.2, including the macOS system shell. Checkout builds use Bash and Podman or the development image's Go toolchain. The Bash tooling and shell fixtures require Bash 4.4 or newer (`brew install bash` on macOS).
+The installed Go programs run without Bash. The installer supports Bash 3.2, including the macOS system shell. The checkout build scripts (`scripts/build-programs.sh` and `scripts/go-series.sh`) also support Bash 3.2. Checkout installation needs neither Go nor Python on the host. Other Bash tooling and shell fixtures require Bash 4.4 or newer (`brew install bash` on macOS).
 
 The macOS portable gate also needs GNU coreutils and findutils. Run
 `bash tests/ci/setup-portable.sh` to install the test dependencies; for local
@@ -568,6 +568,11 @@ Local requests use annotated tags named `release-request-<object-id>`,
 `release-request-first-major-<object-id>`, or
 `release-request-bump-<level>-<object-id>`. CI uses the annotation's highlights
 when its previous release and tested commit match CI's selection.
+
+To build and validate a release locally with Python 3 and the checkout's Go series, run
+`python3 scripts/build-tarball.py v1.2.3` with the desired tag. To check the files
+again, run `python3 scripts/validate-release.py v1.2.3 dist` with that same tag.
+
 CI builds and validates all four platform archives and tests installation on
 each native platform. It uploads the archives, their platform-specific
 `latest` aliases, `install.sh`, and checksums to the draft. A failed upload

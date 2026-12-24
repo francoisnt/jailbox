@@ -43,13 +43,13 @@ architecture. Both image builds check the helper version. If a version check
 fails, rebuild the checkout programs or reinstall the release. Your project
 image needs no Go compiler to run jailbox.
 
-Building or installing from a checkout requires Bash and a host `sort` that
+Building or installing from a checkout requires Bash 3.2 or newer and a host `sort` that
 supports `-z` to check whether the programs need rebuilding. If your `sort`
 lacks this option, put a compatible version on `PATH` or install a release.
 To install a source checkout, run `bash src/install.sh`. It builds missing or
 outdated programs automatically, using Podman on the host (with a running
-Podman machine on macOS) or the development image's Go inside jailbox. No host
-Go installation is needed. The build uses the Go series named in `src/go.mod`,
+Podman machine on macOS) or the development image's Go inside jailbox. The host needs
+neither Go nor Python for this build. The build uses the Go series named in `src/go.mod`,
 such as 1.27.x for `go 1.27`. To build without installing, run
 `bash scripts/build-programs.sh`; existing binaries are replaced only after
 compilation succeeds. Release installations use prebuilt programs.

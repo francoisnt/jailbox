@@ -79,17 +79,13 @@ def publication(release, pr, gates):
         r'git tag|git push origin "\$VERSION"|uses: softprops/action-gh-release', release
     )
     ordered = (
-        "bash scripts/build-tarball.sh",
+        "python3 scripts/build-tarball.py",
         "scripts/lib/release_notes.py render --verified",
         "scripts/lib/publish_release.py",
     )
     assert all(release.count(step) == 1 for step in ordered)
     positions = [release.index(step) for step in ordered]
     assert positions == sorted(positions)
-    assert (
-        'bash "$ROOT_DIR/scripts/validate-release.sh" "$version" "$stage"'
-        in (ROOT / "scripts/build-tarball.sh").read_text()
-    )
     record = job(release, "record-compatibility")
     lines(
         record,

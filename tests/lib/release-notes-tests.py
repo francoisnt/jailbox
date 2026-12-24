@@ -695,7 +695,7 @@ class ReleaseNotesTests(unittest.TestCase):
         dist.mkdir()
         filenames = [
             f"jailbox-{tag}-{target}.tar.gz"
-            for target in publication.PLATFORMS
+            for target in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")
             for tag in (version, "latest")
         ]
         filenames.append("install.sh")

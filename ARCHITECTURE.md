@@ -644,7 +644,7 @@ run relevant cases under both `0022` and `0002` umasks.
 
 ## 9. Installation, versioning, and release
 
-Each archive ships the core program for one host platform and both Linux
+Each archive ships the frontend and core programs for one host platform and both Linux
 container programs. Packaging copies the runtime files into the bundle root
 with the documentation and version stamp. The installer verifies the host
 program's version before copying the bundle. The wrapper build stages the
@@ -656,7 +656,7 @@ or copying stops installation. Packaging and installation regressions verify
 that new runtime files survive both steps. README ships with the runtime; the
 architecture and contributor guides remain repository-only. See the
 [bundle regressions](tests/unit/bundle-install.py).
-The installer supports Bash 3.2. Installed host commands run natively. Bash tooling and shell fixtures require Bash 4.4. The startup launcher runs under POSIX `sh`.
+The installer and checkout build scripts support Bash 3.2. Installed host commands run natively. Other Bash tooling and shell fixtures require Bash 4.4. The startup launcher runs under POSIX `sh`.
 
 The release version governs machine-interface compatibility. External consumers
 select a compatible version range and still validate response records. There is

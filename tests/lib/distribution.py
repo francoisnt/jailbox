@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -30,7 +31,7 @@ def source_tree(target):
 
 def build(source, version, env=None, *, reject=False):
     result = subprocess.run(
-        ["bash", source / "scripts/build-tarball.sh", version],
+        [sys.executable, source / "scripts/build-tarball.py", version],
         cwd=source,
         env=env,
         capture_output=True,

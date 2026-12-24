@@ -12,12 +12,17 @@ class Discovery(Lint):
     def setUp(self):
         super().setUp()
         self.copy(
-            "scripts/build-tarball.sh",
+            "scripts/build-tarball.py",
             "tests/run",
             *(
                 "scripts/lib/" + file
                 for file in (
                     "container-shells.sh",
+                    "shell_syntax.py",
+                    "release_assets.py",
+                    "release_bundle.py",
+                    "compatibility_history.py",
+                    "dependency_updates.py",
                     "process-pool.sh",
                     "worker-resources.sh",
                     "lint-cache-key.py",
@@ -110,7 +115,7 @@ printf 'sh %s\n' "${container_sh[@]}"
             return result.stdout + result.stderr
 
         def packaging():
-            result = self.script("build-tarball", "v9.9.9", status=None)
+            result = self.command(sys.executable, "scripts/build-tarball.py", "v9.9.9", status=None)
             self.assertFalse((self.project / "dist").exists())
             return result.stdout + result.stderr
 

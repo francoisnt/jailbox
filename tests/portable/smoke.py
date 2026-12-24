@@ -19,7 +19,7 @@ INSTALL = ROOT / "src/install.sh"
 
 def build():
     platform = native_platform()
-    subprocess.run(["bash", "scripts/build-tarball.sh", VERSION], cwd=ROOT, check=True)
+    subprocess.run(["python3", "scripts/build-tarball.py", VERSION], cwd=ROOT, check=True)
     archive = ROOT / f"dist/jailbox-{VERSION}-{platform}.tar.gz"
     latest = ROOT / f"dist/jailbox-latest-{platform}.tar.gz"
     assert filecmp.cmp(archive, latest, shallow=False)

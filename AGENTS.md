@@ -213,8 +213,10 @@ remain relative to the executable. Keep both layouts covered by tests.
 - When replacing Bash, identify the behavior callers rely on, including
   failure handling and cleanup. Use the simplest design in the target
   language that preserves those outcomes. Drop obsolete shell workarounds.
-- Bash test suites require Bash 4.4 or newer. Keep `src/install.sh` compatible
-  with Bash 3.2. Installed Go programs must run without Bash.
+- Bash test suites require Bash 4.4 or newer. Keep the installer
+  `src/install.sh` and checkout build scripts `scripts/build-programs.sh`
+  and `scripts/go-series.sh` compatible with Bash 3.2. Installed Go
+  programs must run without Bash.
 - In Bash 4.4-or-newer code, expand possibly empty arrays normally with
   `"${array[@]}"`. Keep the Bash 3.2-safe `${array[@]+"${array[@]}"}` form in
   `src/install.sh` and any code explicitly required to support Bash 3.2. For an

@@ -122,7 +122,7 @@ jobs:
       - name: Build and validate release archives
         env:
           VERSION: ${{ needs.select-version.outputs.version }}
-        run: bash scripts/build-tarball.sh "$VERSION"
+        run: python3 scripts/build-tarball.py "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets

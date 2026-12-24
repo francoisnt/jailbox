@@ -71,8 +71,8 @@ set `JAILBOX_BIN_DIR`, for example `curl … | JAILBOX_BIN_DIR="$HOME/bin" bash`
 
 To try a source checkout instead of a release, run `bash src/install.sh` in
 the checkout. The installer uses `sort -z` on the host to check for changes
-and Podman to build missing or outdated programs. No host Go installation is
-needed. Inside jailbox it uses the development image's Go.
+and Podman to build missing or outdated programs. The host needs neither Go
+nor Python for this build. Inside jailbox it uses the development image's Go.
 
 ### 3. Launch your project
 
