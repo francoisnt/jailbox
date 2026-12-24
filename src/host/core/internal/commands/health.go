@@ -11,7 +11,7 @@ import (
 )
 
 func (s *sandbox) setProxy(subnet string) error {
-	ip, err := s.query("proxy-ip", subnet)
+	ip, err := resources.ProxyIP(s.ctx, subnet)
 	if err != nil {
 		return err
 	}
@@ -20,12 +20,8 @@ func (s *sandbox) setProxy(subnet string) error {
 	return nil
 }
 
-func (s *sandbox) proxyFiles(operation, subnet string) error {
-	args := append([]string{s.root + "/container/tinyproxy/tinyproxy.conf", s.dir + "/tinyproxy-filter", s.dir + "/tinyproxy.conf", subnet}, s.Arrays["EGRESS_ALLOW"]...)
-	if operation == "proxy-check" {
-		return s.validation(s.query(operation, args...))
-	}
-	return s.do(operation, args...)
+func (s *sandbox) proxyFiles(subnet string) resources.ProxyFiles {
+	return resources.ProxyFiles{Template: s.root + "/container/tinyproxy/tinyproxy.conf", Filter: s.dir + "/tinyproxy-filter", Conf: s.dir + "/tinyproxy.conf", Subnet: subnet, Hosts: s.Arrays["EGRESS_ALLOW"]}
 }
 
 func (s *sandbox) structure() error {
@@ -53,7 +49,7 @@ func (s *sandbox) structure() error {
 			if err != nil || n == nil || len(n.Subnets) != 1 {
 				return errors.New("could not inspect proxy subnet")
 			}
-			if err = s.proxyFiles("proxy-check", n.Subnets[0].Subnet); err != nil {
+			if err = s.validation(s.proxyFiles(n.Subnets[0].Subnet).Check(s.ctx)); err != nil {
 				return err
 			}
 			if err = s.snapshot.Check(name, "", "", "", "proxy", s.dir+"/tinyproxy-filter", s.dir+"/tinyproxy.conf"); err != nil {
@@ -96,16 +92,16 @@ func (s *sandbox) session(mode string, steps ...string) error {
 		args = append(args, strconv.Itoa(len(paths)))
 		args = append(args, paths...)
 	}
-	return s.validation(s.query("session", append(args, steps...)...))
+	return s.validation(s.ops.Session(s.ctx, version, append(args, steps...)))
 }
 
 func (s *sandbox) proxyReady() error {
 	gateway := s.snapshot.Gateway(s.proxy, s.network+"-external")
-	return s.validation(s.query("proxy-ready", append([]string{gateway, s.proxy, s.url}, s.Arrays["EGRESS_ALLOW"]...)...))
+	return s.validation(s.ops.ProxyReady(s.ctx, version, append([]string{gateway, s.proxy, s.url}, s.Arrays["EGRESS_ALLOW"]...)))
 }
 
 func (s *sandbox) checkEgress(phase string) error {
-	return s.validation(s.query("egress", append([]string{s.ssh, s.dev, phase, s.proxyState, s.url}, s.Arrays["EGRESS_ALLOW"]...)...))
+	return s.validation(s.ops.Egress(s.ctx, version, append([]string{s.ssh, s.dev, phase, s.proxyState, s.url}, s.Arrays["EGRESS_ALLOW"]...)))
 }
 
 func (s *sandbox) batch(steps ...string) error {
@@ -154,7 +150,7 @@ func (m *machine) attach() (*sandbox, error) {
 	if s.snapshot.Containers[s.dev].Data == nil {
 		return nil, errors.New("development sandbox is absent. " + relaunch)
 	}
-	if err = s.do("state-path", s.dir); err != nil {
+	if err = resources.CheckPath(s.ctx, s.dir); err != nil {
 		return nil, err
 	}
 	if err = s.detect(false); err != nil {

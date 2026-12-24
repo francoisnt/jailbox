@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,13 +17,18 @@ import (
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
-type credentials struct{ dir, host, port, user, proxy string }
+type Credentials struct{ Dir, Host, Port, User, Proxy string }
 
-func (s credentials) root() string { return s.dir + "/ssh-generation" }
+func (s Credentials) root() string { return s.Dir + "/ssh-generation" }
 func quote(path string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`
 }
-func instructions(w io.Writer, path, host string) error {
+
+func (o operations) Instructions(ctx context.Context, path, host string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w := o.out
 	exists := "no"
 	if _, err := os.Lstat(path); err == nil {
 		exists = "yes"
@@ -36,11 +40,12 @@ func instructions(w io.Writer, path, host string) error {
 	_, err := fmt.Fprintf(w, "SSH config path: %s\nHost alias: %s\nConfig path exists: %s\nPath existence does not establish safe attachment; use connection-info for validated metadata.\n%s\n", path, host, exists, include)
 	return err
 }
-func (s credentials) config() (string, error) {
-	if _, err := sshport.Parse(s.port); err != nil {
+
+func (s Credentials) config() (string, error) {
+	if _, err := sshport.Parse(s.Port); err != nil {
 		return "", err
 	}
-	if control.MatchString(s.host+s.user) || s.host == "" || s.user == "" {
+	if control.MatchString(s.Host+s.User) || s.Host == "" || s.User == "" {
 		return "", invalid
 	}
 	block := fmt.Sprintf(`Host %s
@@ -58,8 +63,8 @@ func (s credentials) config() (string, error) {
     BatchMode yes
     ForwardAgent no
     ForwardX11 no
-`, s.host, s.port, s.user, quote(s.root()+"/key"), quote(s.root()+"/known_hosts"))
-	if s.proxy != "" && !validURL(s.proxy) {
+`, s.Host, s.Port, s.User, quote(s.root()+"/key"), quote(s.root()+"/known_hosts"))
+	if s.Proxy != "" && !validURL(s.Proxy) {
 		return "", errors.New("could not determine an internal proxy IPv4 URL")
 	}
 	return block, nil
@@ -67,11 +72,11 @@ func (s credentials) config() (string, error) {
 
 const serverKey = "/server/ssh_host_ed25519_key"
 
-func (o operations) create(ctx context.Context, s credentials) (result error) {
-	if err := stateOperation("ssh-absent", s.dir); err != nil {
+func (o operations) CreateSSH(ctx context.Context, s Credentials) (result error) {
+	if err := RequireNoSSH(ctx, s.Dir); err != nil {
 		return err
 	}
-	if err := runtimeDir(s.dir, true); err != nil {
+	if err := runtimeDir(s.Dir, true); err != nil {
 		return err
 	}
 	block, err := s.config()
@@ -89,7 +94,7 @@ func (o operations) create(ctx context.Context, s credentials) (result error) {
 	}()
 	if err := fault.Do("ssh-allocation", func() error {
 		var err error
-		stage, err = os.MkdirTemp(s.dir, ".ssh-generation.")
+		stage, err = os.MkdirTemp(s.Dir, ".ssh-generation.")
 		return err
 	}); err != nil {
 		return err
@@ -134,7 +139,7 @@ func (o operations) create(ctx context.Context, s credentials) (result error) {
 	}); err != nil {
 		return err
 	}
-	if err := os.WriteFile(stage+"/known_hosts", []byte("[localhost]:"+s.port+" "+string(public)), 0600); err != nil {
+	if err := os.WriteFile(stage+"/known_hosts", []byte("[localhost]:"+s.Port+" "+string(public)), 0600); err != nil {
 		return err
 	}
 	if err := os.WriteFile(stage+"/ssh_config", []byte(block), 0600); err != nil {
@@ -159,15 +164,17 @@ func (o operations) pair(ctx context.Context, key string) (string, bool) {
 	displayed, actual := bytes.Fields(public), bytes.Fields(derived.Bytes())
 	return string(public), err == nil && !derived.Extra && len(displayed) >= 2 && len(actual) >= 2 && bytes.Equal(displayed[0], actual[0]) && bytes.Equal(displayed[1], actual[1])
 }
+
 func matches(path, want string) bool {
 	got, err := os.ReadFile(path)
 	return err == nil && string(got) == want
 }
-func (o operations) validate(ctx context.Context, s credentials, root string) error {
-	if err := statePath(s.dir); err != nil {
+
+func (o operations) validate(ctx context.Context, s Credentials, root string) error {
+	if err := statePath(s.Dir); err != nil {
 		return err
 	}
-	for _, dir := range []string{s.dir, root, root + "/server"} {
+	for _, dir := range []string{s.Dir, root, root + "/server"} {
 		if !safeFile(dir, 0700, true) {
 			return errors.New("SSH generation has unsafe directory metadata.")
 		}
@@ -187,13 +194,20 @@ func (o operations) validate(ctx context.Context, s credentials, root string) er
 	}
 	client, ok := o.pair(ctx, root+"/key")
 	public, valid := o.pair(ctx, root+serverKey)
-	if !ok || !valid || !matches(root+"/server/authorized_keys", client) || !matches(root+"/known_hosts", "[localhost]:"+s.port+" "+public) || !matches(root+"/ssh_config", config) {
+	if !ok || !valid || !matches(root+"/server/authorized_keys", client) || !matches(root+"/known_hosts", "[localhost]:"+s.Port+" "+public) || !matches(root+"/ssh_config", config) {
 		return errors.New("SSH generation has inconsistent keys, pin, or SSH configuration.")
 	}
 	return nil
 }
 
 var containerID = regexp.MustCompile("^[a-f0-9]{64}$")
+
+func Receipt(ctx context.Context, root string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return receipt(root)
+}
 
 func receipt(root string) (string, error) {
 	if err := statePath(root); err != nil {
@@ -212,8 +226,8 @@ func receipt(root string) (string, error) {
 	}
 	return id, nil
 }
-func (o operations) Resume(ctx context.Context, state compatibility.Snapshot, dir, host, port, proxy string) error {
-	s := credentials{dir, host, port, "jailbox", proxy}
+
+func (o operations) Resume(ctx context.Context, state compatibility.Snapshot, s Credentials) error {
 	if err := o.validate(ctx, s, s.root()); err != nil {
 		return err
 	}
@@ -223,7 +237,7 @@ func (o operations) Resume(ctx context.Context, state compatibility.Snapshot, di
 	}
 	// Check the live instance after reading its receipt. A concurrent replacement
 	// can reuse the name, config path and port but cannot reuse this ID.
-	c, err := podman.Decode[podman.Container](podman.Inspect(ctx, o.engine, o.diagnostic, "container", s.host)[s.host])
+	c, err := podman.Decode[podman.Container](podman.Inspect(ctx, o.engine, o.diagnostic, "container", s.Host)[s.Host])
 	if err != nil || c == nil || !containerID.MatchString(c.ID) {
 		return errors.New("SSH generation container identity inspection failed.")
 	}
@@ -231,7 +245,7 @@ func (o operations) Resume(ctx context.Context, state compatibility.Snapshot, di
 		return errors.New("SSH generation belongs to a different container.")
 	}
 	var problem strings.Builder
-	err = state.SSH(&problem, s.host, id, s.root(), s.root()+"/server", s.proxy)
+	err = state.SSH(&problem, s.Host, id, s.root(), s.root()+"/server", s.Proxy)
 	if err != nil {
 		return err
 	}
@@ -241,7 +255,10 @@ func (o operations) Resume(ctx context.Context, state compatibility.Snapshot, di
 	return nil
 }
 
-func (o operations) wait(ctx context.Context, config, host string) error {
+func (o operations) WaitSSH(ctx context.Context, config, host string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := fault.SSHReady(); err != nil {
 		return err
 	}
@@ -261,7 +278,11 @@ func (o operations) wait(ctx context.Context, config, host string) error {
 	}
 	return errors.New("SSH readiness timed out")
 }
-func (o operations) downloader(ctx context.Context, release, host, url string) error {
+
+func (o operations) Downloader(ctx context.Context, release, host, url string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	command := []string{"disable"}
 	if url != "" {
 		if !validURL(url) {

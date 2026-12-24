@@ -115,7 +115,7 @@ func handlers() map[string]handler {
 		"stop":            func(m *machine, _ []string) error { return m.teardown("stop") },
 		"reset":           func(m *machine, _ []string) error { return m.teardown("reset") },
 		"--clean":         func(m *machine, _ []string) error { return m.teardown("--clean") },
-		"ssh-config":      func(m *machine, _ []string) error { return m.do("ssh-instructions", m.ssh, m.dev) },
+		"ssh-config":      func(m *machine, _ []string) error { return m.ops.Instructions(m.ctx, m.ssh, m.dev) },
 		"review-prepare":  reviewPrepare,
 		"review-apply":    reviewApply,
 		"exec":            execute,
@@ -239,12 +239,6 @@ func reviewApply(m *machine, args []string) error {
 		return failure{2, errors.New("Usage: jailcore review-apply BRANCH CANDIDATE TOKEN")}
 	}
 	return gitrelay.ApplyReview(m.ctx, m.relay, m.project, args[0], args[1], args[2])
-}
-
-func (m *machine) do(op string, args ...string) error { return m.ops.Do(m.ctx, version, op, args...) }
-
-func (m *machine) query(op string, args ...string) (string, error) {
-	return m.ops.Query(m.ctx, version, op, args...)
 }
 
 func (m *machine) inventory() inventory.Inventory { return inventory.New(m.ctx, m.engine) }

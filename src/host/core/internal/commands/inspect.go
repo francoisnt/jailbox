@@ -11,6 +11,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/configuration"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/internal/configapi"
 )
 
@@ -162,7 +163,7 @@ func (s *sandbox) checkHome(attach bool) error {
 	if s.snapshot.Containers[s.dev].Data != nil {
 		container = "present"
 	}
-	result, err := s.query("home-check", s.dir, policy, generation, container, s.Scalars["EPHEMERAL_HOME"])
+	result, err := resources.CheckHome(s.ctx, resources.Home{Dir: s.dir, Policy: policy, Generation: generation, Container: container, Requested: s.Scalars["EPHEMERAL_HOME"]})
 	if err != nil {
 		return err
 	}
@@ -299,18 +300,18 @@ func (s *sandbox) inspect(mode string) error {
 			}
 		}
 	}
-	if err = s.do("state-check", s.dir); err != nil {
+	if err = resources.CheckState(s.ctx, s.dir); err != nil {
 		return err
 	}
 	if s.devState == "absent" {
-		err = s.do("ssh-absent", s.dir)
+		err = resources.RequireNoSSH(s.ctx, s.dir)
 	} else {
 		port, e := s.snapshot.Port(s.dev)
 		if e != nil {
 			return s.problem(e)
 		}
 		s.port = strconv.Itoa(port)
-		err = s.ops.Resume(s.ctx, s.snapshot, s.dir, s.dev, s.port, s.url)
+		err = s.ops.Resume(s.ctx, s.snapshot, s.credentials())
 	}
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, s.stopAdvice())
@@ -326,4 +327,8 @@ func (s *sandbox) inspect(mode string) error {
 		return err
 	}
 	return s.structure()
+}
+
+func (s *sandbox) credentials() resources.Credentials {
+	return resources.Credentials{Dir: s.dir, Host: s.dev, Port: s.port, User: "jailbox", Proxy: s.url}
 }

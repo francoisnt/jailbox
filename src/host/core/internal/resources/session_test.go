@@ -39,7 +39,7 @@ func TestSessionTransport(t *testing.T) {
 	query := func(mode, want string, ro ...string) {
 		t.Helper()
 		args := []string{"config", "box", mode, remote, "", "true", "", dir, "setup", "input", "0", "0", fmt.Sprint(len(ro))}
-		got, err := o.Query(t.Context(), "dev", "session", append(args, ro...)...)
+		got, err := o.Session(t.Context(), "dev", append(args, ro...))
 		if err != nil || !strings.Contains(got, want) {
 			t.Fatalf("response %q status %d: %q %v, want %q", response, status, got, err, want)
 		}
@@ -86,7 +86,7 @@ func TestSidecarCommand(t *testing.T) {
 			fmt.Fprint(cmd.Stdout, "route-ok\ndenied\n")
 			return transport
 		}, io.Discard)
-		got, err := o.proxyReady(t.Context(), "1.2.3", []string{"10.89.0.1", "fixture-proxy", "http://10.0.0.2:8888", "example.com"})
+		got, err := o.ProxyReady(t.Context(), "1.2.3", []string{"10.89.0.1", "fixture-proxy", "http://10.0.0.2:8888", "example.com"})
 		if err != nil || (got == "ok") != (transport == nil) {
 			t.Fatal(got, err)
 		}

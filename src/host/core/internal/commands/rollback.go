@@ -20,7 +20,7 @@ func (l *launch) removeAttempt(target inventory.Target) error {
 	if err != nil || !present {
 		return err
 	}
-	return l.do("rollback-remove", kind, name)
+	return l.ops.RollbackRemove(l.ctx, target)
 }
 
 func (l *launch) survivor(name string) bool {
@@ -42,7 +42,7 @@ func (l *launch) survivor(name string) bool {
 func (l *launch) restoreTags() bool {
 	failed := false
 	for tag, previous := range l.tags {
-		current, err := l.query("image-tag", tag)
+		current, err := l.ops.ImageTag(l.ctx, tag)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: rollback could not inspect project image tag '%s'.\n", tag)
 			failed = true
@@ -52,9 +52,9 @@ func (l *launch) restoreTags() bool {
 			continue
 		}
 		if previous != "" {
-			err = l.do("restore-tag", previous, tag)
+			err = l.ops.RestoreTag(l.ctx, resources.Tag{ID: previous, Name: tag})
 		} else {
-			err = l.do("remove-tag", current, tag)
+			err = l.ops.RemoveTag(l.ctx, resources.Tag{ID: current, Name: tag})
 		}
 		if err != nil {
 			failed = true

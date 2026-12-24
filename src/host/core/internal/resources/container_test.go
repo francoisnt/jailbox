@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/podmantest"
 )
 
@@ -81,19 +83,28 @@ func TestLaunchFailure(t *testing.T) {
 
 func TestResourceChanges(t *testing.T) {
 	failure := errors.New("mutation failed")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
 	for _, tc := range []struct {
-		operation   string
-		input, want []string
+		operation string
+		run       func(context.Context, operations) error
+		want      []string
 	}{
-		{"create-plain-network", []string{"net", "digest"}, []string{"network", "create", "--label", "digest", "net"}},
-		{"create-external-network", []string{"external", "digest"}, []string{"network", "create", "--label", "digest", "external"}},
-		{"start-proxy", []string{"proxy"}, []string{"start", "proxy"}},
-		{"start-development", []string{"dev"}, []string{"start", "dev"}},
-		{"restore-tag", []string{"previous", "tag"}, []string{"image", "tag", "previous", "tag"}},
-		{"remove-tag", []string{"current", "tag"}, []string{"image", "untag", "current", "tag"}},
-		{"rollback-remove", []string{"container", "dev"}, []string{"rm", "-f", "dev"}},
-		{"rollback-remove", []string{"volume", "home"}, []string{"volume", "rm", "home"}},
-		{"rollback-remove", []string{"network", "net"}, []string{"network", "rm", "net"}},
+		{"create-plain-network", func(ctx context.Context, o operations) error {
+			return o.CreatePlainNetwork(ctx, Network{"net", "digest"})
+		}, []string{"network", "create", "--label", "digest", "net"}},
+		{"create-external-network", func(ctx context.Context, o operations) error {
+			return o.CreateExternalNetwork(ctx, Network{"external", "digest"})
+		}, []string{"network", "create", "--label", "digest", "external"}},
+		{"start-proxy", func(ctx context.Context, o operations) error { return o.StartProxy(ctx, "proxy") }, []string{"start", "proxy"}},
+		{"start-development", func(ctx context.Context, o operations) error { return o.StartDevelopment(ctx, "dev") }, []string{"start", "dev"}},
+		{"restore-tag", func(ctx context.Context, o operations) error { return o.RestoreTag(ctx, Tag{"previous", "tag"}) }, []string{"image", "tag", "previous", "tag"}},
+		{"remove-tag", func(ctx context.Context, o operations) error { return o.RemoveTag(ctx, Tag{"current", "tag"}) }, []string{"image", "untag", "current", "tag"}},
+		{"rollback-remove", func(ctx context.Context, o operations) error {
+			return o.RollbackRemove(ctx, inventory.Container("dev"))
+		}, []string{"rm", "-f", "dev"}},
+		{"rollback-remove", func(ctx context.Context, o operations) error { return o.RollbackRemove(ctx, inventory.Volume("home")) }, []string{"volume", "rm", "home"}},
+		{"rollback-remove", func(ctx context.Context, o operations) error { return o.RollbackRemove(ctx, inventory.Network("net")) }, []string{"network", "rm", "net"}},
 	} {
 		var out strings.Builder
 		calls := 0
@@ -104,11 +115,11 @@ func TestResourceChanges(t *testing.T) {
 			}
 			return []byte("partial"), failure
 		}}}
-		if err := o.change(t.Context(), tc.operation, tc.input); !errors.Is(err, failure) || calls != 1 || out.String() != "partial" {
-			t.Fatalf("%s: calls %d, output %q, error %v", tc.operation, calls, out.String(), err)
+		if err := tc.run(canceled, o); !errors.Is(err, context.Canceled) || calls != 0 {
+			t.Fatal(tc.operation, err, calls)
 		}
-		if err := o.change(t.Context(), tc.operation, append(tc.input, "extra")); err == nil || calls != 1 {
-			t.Fatal("extra argument accepted")
+		if err := tc.run(t.Context(), o); !errors.Is(err, failure) || calls != 1 || out.String() != "partial" {
+			t.Fatalf("%s: calls %d, output %q, error %v", tc.operation, calls, out.String(), err)
 		}
 	}
 }

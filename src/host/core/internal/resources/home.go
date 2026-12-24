@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"context"
 	"errors"
 	"os"
 
@@ -9,7 +10,13 @@ import (
 
 // A generation without its exact private receipt is never a reusable home.
 // Inspect it before deciding whether a requested change of retention is safe.
-func homeEligibility(dir, policy, generation, container, requested string) (string, error) {
+type Home struct{ Dir, Policy, Generation, Container, Requested string }
+
+func CheckHome(ctx context.Context, h Home) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	dir, policy, generation, container, requested := h.Dir, h.Policy, h.Generation, h.Container, h.Requested
 	if policy == "corrupt" {
 		return "corrupt", nil
 	}
@@ -42,7 +49,10 @@ func homeEligibility(dir, policy, generation, container, requested string) (stri
 	return "ok", nil
 }
 
-func removeHomeRecord(dir string) error {
+func RemoveHomeRecord(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := statePath(dir); err != nil {
 		return err
 	}

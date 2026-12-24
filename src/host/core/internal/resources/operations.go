@@ -5,13 +5,12 @@ package resources
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 
+	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 )
 
@@ -45,27 +44,61 @@ func (o operations) mutate(ctx context.Context, role string, args ...string) err
 
 // Launch and rollback choose *whether* to change resources. Keep each
 // Podman command and its matrix fault point together here.
-func (o operations) change(ctx context.Context, op string, a []string) error {
-	switch {
-	case op == "create-plain-network" && len(a) == 2:
-		return o.mutate(ctx, "plain-network", "network", "create", "--label", a[1], a[0])
-	case op == "create-external-network" && len(a) == 2:
-		return o.mutate(ctx, "external-network", "network", "create", "--label", a[1], a[0])
-	case op == "start-proxy" && len(a) == 1:
-		return o.mutate(ctx, "proxy-start", "start", a[0])
-	case op == "start-development" && len(a) == 1:
-		return o.mutate(ctx, "development-start", "start", a[0])
-	case op == "restore-tag" && len(a) == 2:
-		return o.mutate(ctx, "rollback", "image", "tag", a[0], a[1])
-	case op == "remove-tag" && len(a) == 2:
-		return o.mutate(ctx, "rollback", "image", "untag", a[0], a[1])
-	case op == "rollback-remove" && len(a) == 2:
-		switch a[0] {
-		case "container":
-			return o.mutate(ctx, "rollback", "rm", "-f", a[1])
-		case "network", "volume":
-			return o.mutate(ctx, "rollback", a[0], "rm", a[1])
-		}
+
+type Network struct{ Name, Label string }
+type Tag struct{ ID, Name string }
+
+func (o operations) CreatePlainNetwork(ctx context.Context, n Network) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return o.mutate(ctx, "plain-network", "network", "create", "--label", n.Label, n.Name)
+}
+
+func (o operations) CreateExternalNetwork(ctx context.Context, n Network) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return o.mutate(ctx, "external-network", "network", "create", "--label", n.Label, n.Name)
+}
+
+func (o operations) StartProxy(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return o.mutate(ctx, "proxy-start", "start", name)
+}
+
+func (o operations) StartDevelopment(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return o.mutate(ctx, "development-start", "start", name)
+}
+
+func (o operations) RestoreTag(ctx context.Context, tag Tag) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return o.mutate(ctx, "rollback", "image", "tag", tag.ID, tag.Name)
+}
+
+func (o operations) RemoveTag(ctx context.Context, tag Tag) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return o.mutate(ctx, "rollback", "image", "untag", tag.ID, tag.Name)
+}
+
+func (o operations) RollbackRemove(ctx context.Context, t inventory.Target) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	switch t.Kind {
+	case "container":
+		return o.mutate(ctx, "rollback", "rm", "-f", t.Name)
+	case "network", "volume":
+		return o.mutate(ctx, "rollback", t.Kind, "rm", t.Name)
 	}
 	return invalid
 }
@@ -74,84 +107,6 @@ type Operations = operations
 
 func New(engine podman.Mutable, execute func(*exec.Cmd) error, out io.Writer) Operations {
 	return operations{engine, execute, out, os.Stderr, pause}
-}
-
-func (o operations) Query(ctx context.Context, release, op string, a ...string) (string, error) {
-	var out strings.Builder
-	o.out = &out
-	err := o.Do(ctx, release, op, a...)
-	return strings.TrimSuffix(out.String(), "\n"), err
-}
-func (o operations) Do(ctx context.Context, release, op string, a ...string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	switch op {
-	case "forwarding-state":
-		if len(a) == 3 {
-			result, err := forwardingState(a[0], a[1], a[2] == "true")
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(o.out, result)
-			return err
-		}
-	case "home-check":
-		if len(a) == 5 {
-			result, err := homeEligibility(a[0], a[1], a[2], a[3], a[4])
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(o.out, result)
-			return err
-		}
-	case "home-remove":
-		if len(a) == 1 {
-			return removeHomeRecord(a[0])
-		}
-	case "relay-session":
-		if len(a) == 3 {
-			return o.relaySession(ctx, release, a[0], a[1], a[2])
-		}
-	case "create-plain-network", "create-external-network", "start-proxy", "start-development", "restore-tag", "remove-tag", "rollback-remove":
-		return o.change(ctx, op, a)
-	case "state-path", "state-check", "state-create", "ssh-remove", "ssh-absent":
-		if len(a) == 1 {
-			return stateOperation(op, a[0])
-		}
-	case "ssh-create":
-		if len(a) == 5 {
-			return o.create(ctx, credentials{a[0], a[1], a[2], a[3], a[4]})
-		}
-	case "ssh-receipt":
-		if len(a) == 1 {
-			id, err := receipt(a[0])
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(o.out, id)
-			return err
-		}
-	case "ssh-wait":
-		if len(a) == 2 {
-			return o.wait(ctx, a[0], a[1])
-		}
-	case "ssh-instructions":
-		if len(a) == 2 {
-			return instructions(o.out, a[0], a[1])
-		}
-	case "downloader":
-		if len(a) == 2 {
-			return o.downloader(ctx, release, a[0], a[1])
-		}
-	case "session":
-		return o.session(ctx, release, a)
-	case "image-tag", "image-build", "image-validate", "image-user", "image-prepare", "image-proxy":
-		return o.image(ctx, release, op, a)
-	case "internal-network", "subnet", "proxy-ip", "proxy-run", "proxy-files", "proxy-check", "proxy-ready", "egress":
-		return o.network(ctx, release, op, a)
-	}
-	return invalid
 }
 
 var invalid = errors.New("invalid resource operation arguments")

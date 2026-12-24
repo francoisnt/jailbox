@@ -27,7 +27,7 @@ func TestHomeEligibility(t *testing.T) {
 		{"true", "true", "absent", generation, "pending"},
 		{"false", "true", "absent", generation, "pending"},
 	} {
-		if got, err := homeEligibility(dir, tc.stored, tc.generation, tc.observed, tc.requested); err != nil || got != tc.want {
+		if got, err := CheckHome(t.Context(), Home{dir, tc.stored, tc.generation, tc.observed, tc.requested}); err != nil || got != tc.want {
 			t.Errorf("%+v got %s %v", tc, got, err)
 		}
 	}
@@ -45,7 +45,7 @@ func TestHomeEligibility(t *testing.T) {
 		if err := os.Chmod(record, tc.mode); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := homeEligibility(dir, "false", generation, "absent", "false"); err != nil || got != tc.want {
+		if got, err := CheckHome(t.Context(), Home{dir, "false", generation, "absent", "false"}); err != nil || got != tc.want {
 			t.Fatal(got, err)
 		}
 	}

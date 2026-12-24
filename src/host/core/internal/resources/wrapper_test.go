@@ -63,7 +63,7 @@ func TestWrapperSecurity(t *testing.T) {
 	o, a := wrapperInputs(t, 4)
 	image, dir, port, project := a[0], a[1], a[2], a[3]
 	if image == "jailbox-test-uid-owned-by-other-user" {
-		if _, err := o.validateImage(t.Context(), image, ""); err != nil {
+		if _, err := o.ValidateImage(t.Context(), image, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,8 +76,8 @@ func TestWrapperSecurity(t *testing.T) {
 			t.Fatalf("%s: %q %v", check.cmd, data, err)
 		}
 	}
-	s := credentials{dir, "jailbox-test", port, "jailbox", ""}
-	if err := o.create(t.Context(), s); err != nil {
+	s := Credentials{dir, "jailbox-test", port, "jailbox", ""}
+	if err := o.CreateSSH(t.Context(), s); err != nil {
 		t.Fatal(err)
 	}
 	if err := pathpolicy.PublishFile(strings.NewReader("root\ttrue\n"), os.Stderr, s.root()+"/rules", "off", strings.Repeat("0", 64), "", project, project); err != nil {
@@ -92,7 +92,7 @@ func checkMountSession(t *testing.T, o operations, config, project, remote strin
 		args = append(args, strconv.Itoa(len(paths)))
 		args = append(args, paths...)
 	}
-	reply, err := o.Query(t.Context(), "dev", "session", args...)
+	reply, err := o.Session(t.Context(), "dev", args)
 	if err != nil || reply != want {
 		t.Fatalf("mount validation: %q %v, want %q", reply, err, want)
 	}
@@ -166,7 +166,7 @@ func TestWrapperLanes(t *testing.T) {
 	}
 	image := name + "-dev"
 	if parent == "writable" {
-		if err = o.Do(t.Context(), "dev", "image-build", project, image, b.Path, "", b.Context); err != nil {
+		if err = o.BuildImage(t.Context(), Build{Project: project, Tag: image, Path: b.Path, Context: b.Context}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -200,7 +200,7 @@ func TestWrapperLanes(t *testing.T) {
 
 func TestWrapperProxy(t *testing.T) {
 	o, args := wrapperInputs(t, 1)
-	if err := o.proxyImage(t.Context(), "dev", "jailbox-wrapper-proxy", args[0]); err != nil {
+	if err := o.ProxyImage(t.Context(), ProxyBuild{Release: "dev", Tag: "jailbox-wrapper-proxy", Root: args[0]}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -247,7 +247,7 @@ func TestWrapperPrograms(t *testing.T) {
 		if err := o.wrapper(t.Context(), imageInfo{ID: "base", Architecture: pair[0]}, version, root, "wrapper", "1000", cache, root+"/container"); err != nil {
 			t.Fatal(err)
 		}
-		if err := o.proxyImage(t.Context(), version, "proxy", root); err != nil {
+		if err := o.ProxyImage(t.Context(), ProxyBuild{Release: version, Tag: "proxy", Root: root}); err != nil {
 			t.Fatal(err)
 		}
 		if builds != 2 {

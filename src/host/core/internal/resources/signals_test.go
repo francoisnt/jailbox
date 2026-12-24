@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 )
 
@@ -28,14 +29,14 @@ func TestPodmanSignals(t *testing.T) {
 		switch op {
 		case "rollback-remove":
 			signal.Ignore(signals...)
-			err = o.Do(ctx, "dev", op, "container", "dev")
+			err = o.RollbackRemove(ctx, inventory.Container("dev"))
 		case "image-proxy":
 			for _, path := range []string{"container/tinyproxy/Containerfile", "container/tinyproxy/tinyproxy.conf", "libexec/linux-amd64/jailbox-container"} {
 				writeFixture(t, "context/"+path, "fixture", 0700)
 			}
-			err = o.Do(ctx, "dev", op, "proxy", "context")
+			err = o.ProxyImage(ctx, ProxyBuild{Release: "dev", Tag: "proxy", Root: "context"})
 		case "start-development":
-			err = o.Do(ctx, "dev", op, "dev")
+			err = o.StartDevelopment(ctx, "dev")
 		case "probe":
 			var data []byte
 			data, err = o.probe(ctx, "dev")

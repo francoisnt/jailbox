@@ -11,6 +11,7 @@ import (
 
 	"github.com/francoisnt/jailbox/host/core/internal/fault"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
@@ -51,11 +52,11 @@ func (m *machine) quiesce() error {
 }
 
 func (m *machine) retire() error {
-	state, err := m.query("forwarding-state", m.dir, "retire", "false")
+	present, err := resources.ForwardingExists(m.ctx, m.dir)
 	if err != nil {
 		return err
 	}
-	if state == "retire" {
+	if present {
 		if _, err = m.transport("", "retire", m.forward); err != nil {
 			return err
 		}
@@ -68,7 +69,7 @@ func validProof(value string) bool {
 }
 
 func (s *sandbox) forwardHealth(deferProof bool) error {
-	id, err := s.query("ssh-receipt", s.generation)
+	id, err := resources.Receipt(s.ctx, s.generation)
 	if err != nil {
 		return err
 	}
@@ -89,21 +90,22 @@ func (s *sandbox) forwardHealth(deferProof bool) error {
 }
 
 func (s *sandbox) checkForwarding() error {
-	state, err := s.query("forwarding-state", s.dir, s.devState, fmt.Sprint(s.git != ""))
+	present, err := resources.ForwardingExists(s.ctx, s.dir)
 	if err != nil {
 		return err
 	}
-	switch state {
-	case "absent":
+	needed := s.git != "" && s.devState != "absent"
+	switch {
+	case !present && !needed:
 		return nil
-	case "orphaned":
+	case present && !needed:
 		return s.refuse("orphaned host forwarding state")
-	case "check":
+	case present && s.devState == "running":
 		if err = s.forwardHealth(!s.egress() || s.proxyState == "running"); err != nil {
 			return s.refuse(forwardingFailure)
 		}
 		return nil
-	case "recover":
+	case present && (s.devState == "stopped" || s.devState == "exited"):
 		if _, err = s.transport("", "recovery-plan", s.forward, s.git, s.project); err == nil {
 			s.recovery = true
 			return nil
@@ -184,7 +186,7 @@ func (l *launch) prepareRelay() error {
 
 func (l *launch) startForwarding() error {
 	if !l.recovery {
-		if err := l.do("relay-session", l.ssh, l.dev, "git-config"); err != nil {
+		if err := l.ops.ConfigureGit(l.ctx, version, l.dev); err != nil {
 			var exit *exec.ExitError
 			if errors.As(err, &exit) && exit.ExitCode() == 3 {
 				l.collision = true
@@ -193,7 +195,7 @@ func (l *launch) startForwarding() error {
 			return errors.New("could not synchronize sandbox Git remotes; check the clone .git/config")
 		}
 	}
-	id, err := l.query("ssh-receipt", l.generation)
+	id, err := resources.Receipt(l.ctx, l.generation)
 	if err != nil {
 		return err
 	}
@@ -211,7 +213,7 @@ func (l *launch) startForwarding() error {
 }
 
 func (l *launch) reconcile() {
-	if l.git != "" && l.do("relay-session", l.ssh, l.dev, "reconcile-permissions") != nil {
+	if l.git != "" && l.ops.ReconcilePermissions(l.ctx, version, l.dev) != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not reconcile sandbox project file permissions.")
 	}
 }

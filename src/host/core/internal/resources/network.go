@@ -21,7 +21,11 @@ import (
 
 var hashPattern = regexp.MustCompile("^[0-9a-f]{12}$")
 
-func (o operations) internal(ctx context.Context, name, hash, label string) error {
+func (o operations) InternalNetwork(ctx context.Context, n Network, hash string) error {
+	name, label := n.Name, n.Label
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !hashPattern.MatchString(hash) {
 		return errors.New("port offset requires a 12-character project hash")
 	}
@@ -46,7 +50,11 @@ func (o operations) internal(ctx context.Context, name, hash, label string) erro
 		return fmt.Errorf("could not create internal network %s (tried 20 subnet candidates in 10.240.0.0/16): %w", name, err)
 	})
 }
-func (o operations) subnet(ctx context.Context, name string) (string, error) {
+
+func (o operations) Subnet(ctx context.Context, name string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	n, err := podman.Decode[podman.Network](podman.Inspect(ctx, o.engine, o.diagnostic, "network", name)[name])
 	if err != nil || n == nil || len(n.Subnets) != 1 || !compatibility.ValidInternalSubnet(n.Subnets[0].Subnet) {
 		return "", fmt.Errorf("could not determine subnet of internal network %s", name)
@@ -58,11 +66,13 @@ func validURL(url string) bool {
 	address, err := netip.ParseAddrPort(strings.TrimPrefix(url, "http://"))
 	return err == nil && address.Addr().Is4() && address.Port() == 8888 && url == "http://"+address.String()
 }
+
 func allowlist(hosts []string) []string {
 	hosts = slices.Clone(hosts)
 	slices.Sort(hosts)
 	return slices.Compact(hosts)
 }
+
 func deniedHost(hosts []string) string {
 	for i := 0; ; i++ {
 		candidate := fmt.Sprintf("jailbox-egress-denied-%d.invalid", i)
@@ -74,7 +84,8 @@ func deniedHost(hosts []string) string {
 
 var errProxyTemplate = errors.New("could not read or render expected proxy configuration; repair the jailbox installation before retrying")
 
-func proxyFiles(write bool, template, filter, conf, subnet string, hosts []string) error {
+func (p ProxyFiles) apply(write bool) error {
+	template, filter, conf, subnet, hosts := p.Template, p.Filter, p.Conf, p.Subnet, p.Hosts
 	if !compatibility.ValidInternalSubnet(subnet) || len(hosts) == 0 {
 		return invalid
 	}
@@ -115,7 +126,8 @@ func proxyFiles(write bool, template, filter, conf, subnet string, hosts []strin
 	return nil
 }
 
-func proxyArguments(name, label, external, internal, ip, filter, conf, image string) []string {
+func (p Proxy) arguments() []string {
+	name, label, external, internal, ip, filter, conf, image := p.Name, p.Label, p.External, p.Internal, p.IP, p.Filter, p.Conf, p.Image
 	return []string{"--name", name, "--label", label, "--network", external, "--network", internal + ":ip=" + ip,
 		"--user", "tinyproxy", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev", "--tmpfs", "/run:rw,noexec,nosuid,nodev",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
@@ -130,7 +142,10 @@ func localPayload(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func (o operations) proxyReady(ctx context.Context, release string, a []string) (string, error) {
+func (o operations) ProxyReady(ctx context.Context, release string, a []string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	gateway, proxy, url := a[0], a[1], a[2]
 	if ip, err := netip.ParseAddr(gateway); err != nil || !ip.Is4() {
 		return "refuse proxy external gateway is missing or invalid", nil
@@ -149,6 +164,7 @@ func (o operations) proxyReady(ctx context.Context, release string, a []string) 
 	}
 	return probeResult(string(reply.Bytes()), err), nil
 }
+
 func probeResult(data string, err error) string {
 	if !strings.HasPrefix(data, "route-ok\n") {
 		return "refuse proxy external default route is not ready"
@@ -164,43 +180,54 @@ func probeResult(data string, err error) string {
 	return "refuse proxy readiness probe failed"
 }
 
-func (o operations) network(ctx context.Context, release, op string, a []string) error {
-	var result string
-	var err error
-	switch {
-	case op == "internal-network" && len(a) == 3:
-		return o.internal(ctx, a[0], a[1], a[2])
-	case op == "subnet" && len(a) == 1:
-		result, err = o.subnet(ctx, a[0])
-	case op == "proxy-ip" && len(a) == 1 && compatibility.ValidInternalSubnet(a[0]):
-		result = strings.TrimSuffix(a[0], "0/24") + "2"
-	case op == "proxy-run" && len(a) > 8:
-		fmt.Fprintf(o.out, "🔒 Starting egress proxy (%d allowed hosts)...\n", len(allowlist(a[8:])))
-		args := proxyArguments(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7])
-		return o.mutate(ctx, "proxy-container", append([]string{"run", "-d"}, args...)...)
-	case (op == "proxy-files" || op == "proxy-check") && len(a) >= 5:
-		err = proxyFiles(op == "proxy-files", a[0], a[1], a[2], a[3], a[4:])
-		if op == "proxy-files" {
-			return err
-		}
-		result = "ok"
-		if errors.Is(err, errProxyTemplate) {
-			result = "local " + err.Error()
-			err = nil
-		} else if err != nil {
-			result = "refuse " + err.Error()
-			err = nil
-		}
-	case op == "proxy-ready" && len(a) >= 4:
-		result, err = o.proxyReady(ctx, release, a)
-	case op == "egress" && len(a) >= 6:
-		result, err = o.egress(ctx, release, a)
-	default:
-		return invalid
+func ProxyIP(ctx context.Context, subnet string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	if err != nil {
+	if !compatibility.ValidInternalSubnet(subnet) {
+		return "", invalid
+	}
+	return strings.TrimSuffix(subnet, "0/24") + "2", nil
+}
+
+type Proxy struct {
+	Name, Label, External, Internal, IP, Filter, Conf, Image string
+	Hosts                                                    []string
+}
+
+func (o operations) RunProxy(ctx context.Context, p Proxy) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(o.out, result)
-	return err
+	if len(p.Hosts) == 0 {
+		return invalid
+	}
+	fmt.Fprintf(o.out, "🔒 Starting egress proxy (%d allowed hosts)...\n", len(allowlist(p.Hosts)))
+	return o.mutate(ctx, "proxy-container", append([]string{"run", "-d"}, p.arguments()...)...)
+}
+
+type ProxyFiles struct {
+	Template, Filter, Conf, Subnet string
+	Hosts                          []string
+}
+
+func (p ProxyFiles) Write(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return p.apply(true)
+}
+
+func (p ProxyFiles) Check(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	err := p.apply(false)
+	if errors.Is(err, errProxyTemplate) {
+		return "local " + err.Error(), nil
+	}
+	if err != nil {
+		return "refuse " + err.Error(), nil
+	}
+	return "ok", nil
 }

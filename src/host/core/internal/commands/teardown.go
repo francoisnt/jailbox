@@ -84,7 +84,7 @@ func (m *machine) teardown(action string) error {
 		return nil
 	}
 	if !keep {
-		if err = m.do("home-remove", m.dir); err != nil {
+		if err = resources.RemoveHomeRecord(m.ctx, m.dir); err != nil {
 			return err
 		}
 	}
@@ -98,7 +98,7 @@ func (m *machine) teardown(action string) error {
 			return nil
 		}
 	}
-	if err = m.do("ssh-remove", m.dir); err != nil {
+	if err = resources.RemoveSSH(m.ctx, m.dir); err != nil {
 		return err
 	}
 	if len(present) == 0 {

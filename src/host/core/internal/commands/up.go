@@ -174,7 +174,7 @@ func (l *launch) prepare() error {
 		}
 	}
 	if l.egress() && l.proxyState == "absent" {
-		if err = l.do("image-proxy", l.proxy, l.root); err != nil {
+		if err = l.ops.ProxyImage(l.ctx, resources.ProxyBuild{Release: version, Tag: l.proxy, Root: l.root}); err != nil {
 			return err
 		}
 	}
@@ -204,7 +204,7 @@ func (l *launch) images() error {
 		l.tags = make(map[string]string)
 		for _, name := range names {
 			tag := "localhost/" + name + ":latest"
-			id, err := l.query("image-tag", tag)
+			id, err := l.ops.ImageTag(l.ctx, tag)
 			if err != nil {
 				return fmt.Errorf("could not inspect project image tag '%s' before launch", tag)
 			}
@@ -223,12 +223,12 @@ func (l *launch) images() error {
 			return errors.New("Containerfile selection changed during launch. Check the project build files and launch again.")
 		}
 		l.build = build
-		if err = l.do("image-build", l.project, image, build.Path, stage, build.Context); err != nil {
+		if err = l.ops.BuildImage(l.ctx, resources.Build{Project: l.project, Tag: image, Path: build.Path, Stage: stage, Context: build.Context}); err != nil {
 			return err
 		}
 	}
 	fmt.Println("🔍 Validating dev image...")
-	manager, err := l.query("image-validate", image, stage)
+	manager, err := l.ops.ValidateImage(l.ctx, image, stage)
 	if err != nil {
 		return err
 	}
@@ -236,10 +236,13 @@ func (l *launch) images() error {
 	if err = l.resolve("mounted"); err != nil {
 		return err
 	}
-	if err = l.do("image-prepare", l.root, image, wrapper, strconv.Itoa(os.Geteuid()), strconv.FormatBool(external), stage, manager); err != nil {
+	if err = l.ops.Prepare(l.ctx, version, resources.Wrapper{
+		Root: l.root, Image: image, Tag: wrapper, UID: strconv.Itoa(os.Geteuid()),
+		External: external, Stage: stage, Manager: manager,
+	}); err != nil {
 		return err
 	}
-	l.uid, err = l.query("image-user", wrapper)
+	l.uid, err = l.ops.ManagedID(l.ctx, wrapper)
 	return err
 }
 
@@ -247,16 +250,17 @@ func (l *launch) runtimeDir() error {
 	if missing(l.dir) {
 		l.paths = append(l.paths, l.dir)
 	}
-	return l.do("state-create", l.dir)
+	return resources.CreateState(l.ctx, l.dir)
 }
 
 func (l *launch) networkSetup() error {
 	if l.snapshot.Networks[l.networkName].Data == nil {
 		l.attempted = append(l.attempted, inventory.Network(l.networkName))
+		n := resources.Network{Name: l.networkName, Label: l.label()}
 		if !l.egress() {
-			return l.do("create-plain-network", l.networkName, l.label())
+			return l.ops.CreatePlainNetwork(l.ctx, n)
 		}
-		if err := l.do("internal-network", l.networkName, l.id, l.label()); err != nil {
+		if err := l.ops.InternalNetwork(l.ctx, n, l.id); err != nil {
 			return err
 		}
 	}
@@ -266,11 +270,11 @@ func (l *launch) networkSetup() error {
 	external := l.network + "-external"
 	if l.snapshot.Networks[external].Data == nil {
 		l.attempted = append(l.attempted, inventory.Network(external))
-		if err := l.do("create-external-network", external, l.label()); err != nil {
+		if err := l.ops.CreateExternalNetwork(l.ctx, resources.Network{Name: external, Label: l.label()}); err != nil {
 			return err
 		}
 	}
-	subnet, err := l.query("subnet", l.networkName)
+	subnet, err := l.ops.Subnet(l.ctx, l.networkName)
 	if err != nil {
 		return fmt.Errorf("could not determine subnet of internal network %s: %w", l.networkName, err)
 	}
@@ -284,19 +288,22 @@ func (l *launch) networkSetup() error {
 		if err = l.runtimeDir(); err != nil {
 			return err
 		}
-		filter, conf := l.dir+"/tinyproxy-filter", l.dir+"/tinyproxy.conf"
-		for _, path := range []string{filter, conf} {
+		files := l.proxyFiles(subnet)
+		for _, path := range []string{files.Filter, files.Conf} {
 			if missing(path) {
 				l.paths = append(l.paths, path)
 			}
 		}
-		if err = l.proxyFiles("proxy-files", subnet); err != nil {
+		if err = files.Write(l.ctx); err != nil {
 			return err
 		}
 		l.attempted = append(l.attempted, inventory.Container(l.proxy))
-		return l.do("proxy-run", append([]string{l.proxy, l.label(), external, l.networkName, l.ip, filter, conf, l.proxy}, l.Arrays["EGRESS_ALLOW"]...)...)
+		return l.ops.RunProxy(l.ctx, resources.Proxy{
+			Name: l.proxy, Label: l.label(), External: external, Internal: l.networkName, IP: l.ip,
+			Filter: files.Filter, Conf: files.Conf, Image: l.proxy, Hosts: files.Hosts,
+		})
 	default:
-		return l.do("start-proxy", l.proxy)
+		return l.ops.StartProxy(l.ctx, l.proxy)
 	}
 }
 
@@ -305,7 +312,7 @@ func (l *launch) create() error {
 		return err
 	}
 	l.paths = append(l.paths, l.generation)
-	if err := l.do("ssh-create", l.dir, l.dev, l.port, "jailbox", l.url); err != nil {
+	if err := l.ops.CreateSSH(l.ctx, l.credentials()); err != nil {
 		return err
 	}
 	if err := l.prepareRelay(); err != nil {
@@ -361,7 +368,7 @@ func (l *launch) start() error {
 		l.attempted = append(l.attempted, inventory.Container(l.dev))
 		return preserve(l.ops.Launch(l.ctx, c, l.dev+"-image"))
 	default:
-		if err := l.do("start-development", l.dev); err != nil {
+		if err := l.ops.StartDevelopment(l.ctx, l.dev); err != nil {
 			return l.refuse("could not start development container '" + l.dev + "'")
 		}
 		return nil
@@ -401,7 +408,7 @@ func (l *launch) converge() error {
 	if strconv.Itoa(port) != l.port {
 		return l.refuse(fmt.Sprintf("development container publishes SSH port %d; expected %s", port, l.port))
 	}
-	if err = l.do("ssh-wait", l.ssh, l.dev); err != nil {
+	if err = l.ops.WaitSSH(l.ctx, l.ssh, l.dev); err != nil {
 		return err
 	}
 	if err = l.structure(); err != nil {
@@ -419,7 +426,7 @@ func (l *launch) converge() error {
 			return err
 		}
 	}
-	if err = l.do("downloader", l.dev, l.url); err != nil {
+	if err = l.ops.Downloader(l.ctx, version, l.dev, l.url); err != nil {
 		return preserve(err)
 	}
 	if l.egress() {
@@ -447,7 +454,7 @@ func (l *launch) converge() error {
 		}
 	}
 	if l.git != "" {
-		return l.do("relay-session", l.ssh, l.dev, "git-session")
+		return l.ops.GitSession(l.ctx, version, l.ssh, l.dev)
 	}
 	return nil
 }

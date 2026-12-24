@@ -14,7 +14,7 @@ import (
 )
 
 func TestOpenSSHConfig(t *testing.T) {
-	s := credentials{`/tmp/jailbox "quoted"`, "jailbox-test", "50222", "jailbox", "http://10.240.57.2:8888"}
+	s := Credentials{`/tmp/jailbox "quoted"`, "jailbox-test", "50222", "jailbox", "http://10.240.57.2:8888"}
 	block, err := s.config()
 	if err != nil {
 		t.Fatal(err)
@@ -26,15 +26,15 @@ func TestOpenSSHConfig(t *testing.T) {
 	}
 	file := t.TempDir() + "/config"
 	writeFixture(t, file, block+"Host *\n ForwardAgent yes\n ForwardX11 yes\n", 0600)
-	data, err := exec.Command("ssh", "-G", "-F", file, s.host).Output()
+	data, err := exec.Command("ssh", "-G", "-F", file, s.Host).Output()
 	if err != nil || !strings.Contains(string(data), "forwardagent no") || !strings.Contains(string(data), "forwardx11 no") {
 		t.Fatalf("effective config %s %v", data, err)
 	}
-	s.proxy = ""
+	s.Proxy = ""
 	if plain, err := s.config(); err != nil || plain != block || strings.Contains(plain, "SetEnv") {
 		t.Fatal(plain, err)
 	}
-	s.proxy = "http://:8888"
+	s.Proxy = "http://:8888"
 	if _, err := s.config(); err == nil {
 		t.Fatal("accepted missing proxy host")
 	}
@@ -45,7 +45,7 @@ func TestSSHGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := credentials{dir + "/state", "box", "50222", "jailbox", ""}
+	s := Credentials{dir + "/state", "box", "50222", "jailbox", ""}
 	calls := 0
 	failure := errors.New("generation failed")
 	o := operations{execute: func(cmd *exec.Cmd) error {
@@ -55,17 +55,17 @@ func TestSSHGeneration(t *testing.T) {
 		}
 		return cmd.Run()
 	}}
-	if err := o.create(t.Context(), s); !errors.Is(err, failure) {
+	if err := o.CreateSSH(t.Context(), s); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
-	if entries, err := os.ReadDir(s.dir); err != nil || len(entries) > 0 {
+	if entries, err := os.ReadDir(s.Dir); err != nil || len(entries) > 0 {
 		t.Fatal(entries, err)
 	}
 	o.execute = (*exec.Cmd).Run
-	if err := o.create(t.Context(), s); err != nil {
+	if err := o.CreateSSH(t.Context(), s); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.create(t.Context(), s); err == nil {
+	if err := o.CreateSSH(t.Context(), s); err == nil {
 		t.Fatal("replaced credentials")
 	}
 	if err := o.validate(t.Context(), s, s.root()); err != nil {
@@ -84,10 +84,10 @@ func TestSSHGeneration(t *testing.T) {
 	if err := o.validate(t.Context(), s, s.root()); err == nil {
 		t.Fatal("accepted changed pin")
 	}
-	if err := stateOperation("ssh-remove", s.dir); err != nil {
+	if err := RemoveSSH(t.Context(), s.Dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := stateOperation("ssh-absent", s.dir); err != nil {
+	if err := RequireNoSSH(t.Context(), s.Dir); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -117,7 +117,7 @@ func TestSSHFailure(t *testing.T) {
 				return nil
 			}
 		}}
-	if err := o.wait(t.Context(), "config", "box"); err == nil || calls != 30 || !strings.Contains(diagnostics.String(), "podman logs box") || !strings.Contains(diagnostics.String(), "daemon diagnostic") || !strings.Contains(diagnostics.String(), "engine warning") || strings.Contains(stdout.String(), "logs") {
+	if err := o.WaitSSH(t.Context(), "config", "box"); err == nil || calls != 30 || !strings.Contains(diagnostics.String(), "podman logs box") || !strings.Contains(diagnostics.String(), "daemon diagnostic") || !strings.Contains(diagnostics.String(), "engine warning") || strings.Contains(stdout.String(), "logs") {
 		t.Fatalf("readiness %v %q", err, diagnostics.String())
 	}
 	for _, url := range []string{"", "http://10.240.57.2:8888"} {
@@ -131,7 +131,7 @@ func TestSSHFailure(t *testing.T) {
 			}
 			return failure
 		}
-		if err := o.downloader(t.Context(), "dev", "box", url); !errors.Is(err, failure) {
+		if err := o.Downloader(t.Context(), "dev", "box", url); !errors.Is(err, failure) {
 			t.Fatal(err)
 		}
 	}
@@ -143,7 +143,7 @@ func TestRelayStreaming(t *testing.T) {
 	t.Setenv("PATH", dir)
 	var out, diagnostic strings.Builder
 	o := operations{out: &out, diagnostic: &diagnostic, execute: (*exec.Cmd).Run}
-	err := o.relaySession(t.Context(), "dev", "config", "box", "git-config")
+	err := o.ConfigureGit(t.Context(), "dev", "box")
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 3 || out.String() != "output" || diagnostic.String() != "diagnostic" {
 		t.Fatalf("git-config returned %v, stdout %q stderr %q", err, out.String(), diagnostic.String())
@@ -166,7 +166,7 @@ func TestSSHReadyOnRetry(t *testing.T) {
 		},
 		pause: func(context.Context) error { pauses++; return nil },
 	}
-	if err := o.wait(t.Context(), "config", "box"); err != nil || attempts != 3 || pauses != 2 || !strings.Contains(out.String(), "attempt 3") {
+	if err := o.WaitSSH(t.Context(), "config", "box"); err != nil || attempts != 3 || pauses != 2 || !strings.Contains(out.String(), "attempt 3") {
 		t.Fatal(err, attempts, pauses, out.String())
 	}
 }
@@ -190,7 +190,7 @@ func TestGitSessionWarning(t *testing.T) {
 			io.WriteString(cmd.Stdout, test.response)
 			return test.err
 		}}
-		err := o.relaySession(t.Context(), "dev", "config", "box", "git-session")
+		err := o.GitSession(t.Context(), "dev", "config", "box")
 		if err != nil || out.Len() != 0 || strings.Contains(diagnostic.String(), "private") || strings.Contains(diagnostic.String(), "Warning:") != test.warn {
 			t.Fatal(err, out.String(), diagnostic.String())
 		}

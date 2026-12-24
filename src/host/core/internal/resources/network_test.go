@@ -22,7 +22,7 @@ func TestSubnetRetry(t *testing.T) {
 		}
 		return nil, nil
 	}}}
-	if err := o.internal(t.Context(), "private", "abcdef123456", "label"); err != nil || attempts != 4 || diagnostics.Len() != 0 {
+	if err := o.InternalNetwork(t.Context(), Network{Name: "private", Label: "label"}, "abcdef123456"); err != nil || attempts != 4 || diagnostics.Len() != 0 {
 		t.Fatal(err, attempts, diagnostics.String())
 	}
 }
@@ -40,7 +40,7 @@ func TestSubnets(t *testing.T) {
 		}
 		return nil, &exec.ExitError{Stderr: []byte("engine permission denied")}
 	}}}
-	err := o.internal(t.Context(), "private", "abcdef123456", "label")
+	err := o.InternalNetwork(t.Context(), Network{Name: "private", Label: "label"}, "abcdef123456")
 	if err == nil || !strings.Contains(err.Error(), "tried 20 subnet candidates") || len(seen) != 20 || diagnostics.String() != "engine permission denied" {
 		t.Fatalf("network creation: %v %q", err, diagnostics.String())
 	}
@@ -53,15 +53,13 @@ func TestSubnets(t *testing.T) {
 		{valid, nil, "10.240.57.0/24"}, {valid, errors.New("partial inspection"), ""}, {"", nil, ""}, {`[{"Name":"private"}]`, nil, ""}, {strings.Replace(valid, "240", "0", 1), nil, ""},
 	} {
 		o.engine = podmantest.Engine{Run: func(...string) ([]byte, error) { return []byte(tc.reply), tc.err }}
-		got, err := o.subnet(t.Context(), "private")
+		got, err := o.Subnet(t.Context(), "private")
 		if got != tc.want || (err == nil) != (tc.want != "") {
 			t.Errorf("subnet from %q: %q %v", tc.reply, got, err)
 		}
 	}
-	var out strings.Builder
-	o.out = &out
-	if err := o.network(t.Context(), "dev", "proxy-ip", []string{"10.240.57.0/24"}); err != nil || out.String() != "10.240.57.2\n" {
-		t.Fatal(out.String(), err)
+	if ip, err := ProxyIP(t.Context(), "10.240.57.0/24"); err != nil || ip != "10.240.57.2" {
+		t.Fatal(ip, err)
 	}
 }
 
@@ -70,7 +68,7 @@ func TestProxyPolicy(t *testing.T) {
 	filter, conf := dir+"/filter", dir+"/conf"
 	template := "../../../../container/tinyproxy/tinyproxy.conf"
 	render := func(write bool, hosts ...string) error {
-		return proxyFiles(write, template, filter, conf, "10.240.57.0/24", hosts)
+		return (ProxyFiles{template, filter, conf, "10.240.57.0/24", hosts}).apply(write)
 	}
 	if err := render(true, "stale"); err != nil {
 		t.Fatal(err)
@@ -104,7 +102,7 @@ func TestProxyPolicy(t *testing.T) {
 	if err := render(true, "host"); err == nil || !matches(conf, string(content)) {
 		t.Fatal("followed filter link")
 	}
-	if err := proxyFiles(true, dir+"/missing", filter, conf, "10.240.57.0/24", []string{"host"}); err == nil {
+	if err := (ProxyFiles{dir + "/missing", filter, conf, "10.240.57.0/24", []string{"host"}}).Write(t.Context()); err == nil {
 		t.Fatal("ignored unreadable proxy template")
 	}
 	if deniedHost([]string{"JAILBOX-EGRESS-DENIED-0.INVALID"}) != "jailbox-egress-denied-1.invalid" {
@@ -128,31 +126,29 @@ func TestProxyReadiness(t *testing.T) {
 
 func TestProxyInstallationFailure(t *testing.T) {
 	dir := t.TempDir()
-	args := []string{dir + "/template", dir + "/filter", dir + "/conf", "10.240.57.0/24", "example.com"}
-	var reply strings.Builder
-	o := operations{out: &reply}
+	p := ProxyFiles{dir + "/template", dir + "/filter", dir + "/conf", "10.240.57.0/24", []string{"example.com"}}
 	check := func(want string) {
 		t.Helper()
-		reply.Reset()
-		if err := o.network(t.Context(), "dev", "proxy-check", args); err != nil || !strings.HasPrefix(reply.String(), want) {
-			t.Fatalf("expected %s, got %s, %v", want, reply.String(), err)
+		reply, err := p.Check(t.Context())
+		if err != nil || !strings.HasPrefix(reply, want) {
+			t.Fatal(want, reply, err)
 		}
 	}
 	check("local ")
-	writeFixture(t, args[0], "", 0600)
+	writeFixture(t, p.Template, "", 0600)
 	check("local ")
-	writeFixture(t, args[0], "FilterDefaultDeny Yes\n", 0600)
+	writeFixture(t, p.Template, "FilterDefaultDeny Yes\n", 0600)
 	check("refuse unsafe proxy configuration files")
-	if err := o.network(t.Context(), "dev", "proxy-files", args); err != nil {
+	if err := p.Write(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	check("ok")
-	args[4] = "other.example.com"
+	p.Hosts[0] = "other.example.com"
 	check("refuse proxy configuration differs")
 }
 
 func TestProxyArguments(t *testing.T) {
-	got := proxyArguments("proxy", "digest", "outside", "inside", "10.240.1.2", "/filter", "/conf", "image")
+	got := Proxy{"proxy", "digest", "outside", "inside", "10.240.1.2", "/filter", "/conf", "image", nil}.arguments()
 	want := []string{
 		"--name", "proxy", "--label", "digest",
 		"--network", "outside", "--network", "inside:ip=10.240.1.2",

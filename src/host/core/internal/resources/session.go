@@ -19,9 +19,12 @@ func (o operations) Batch(ctx context.Context, release string, args []string) (s
 	return strings.TrimSuffix(result.String(), "\n"), nil
 }
 
-func (o operations) session(ctx context.Context, release string, a []string) error {
+func (o operations) Session(ctx context.Context, release string, a []string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if len(a) < 13 {
-		return invalid
+		return "", invalid
 	}
 	mode, remote, proxy, root, source, project, setup, provider := a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]
 	paths := []string{"/"}
@@ -32,11 +35,11 @@ func (o operations) session(ctx context.Context, release string, a []string) err
 	args := a[10:]
 	for i := 0; i < 3; i++ {
 		if len(args) == 0 {
-			return invalid
+			return "", invalid
 		}
 		n, err := strconv.Atoi(args[0])
 		if err != nil || n < 0 || n >= len(args) {
-			return invalid
+			return "", invalid
 		}
 		for _, path := range args[1 : 1+n] {
 			dst := remote + "/" + path
@@ -81,11 +84,11 @@ func (o operations) session(ctx context.Context, release string, a []string) err
 	steps = append(steps, args...)
 	result, err := o.Batch(ctx, release, steps)
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = fmt.Fprintln(o.out, sessionResult(result, paths))
-	return err
+	return sessionResult(result, paths), nil
 }
+
 func sessionResult(result string, paths []string) string {
 	switch result {
 	case "ok":
@@ -129,7 +132,10 @@ func sessionResult(result string, paths []string) string {
 	return "refuse invalid SSH validation response: expected one result; check shell startup files for unexpected output"
 }
 
-func (o operations) egress(ctx context.Context, release string, a []string) (string, error) {
+func (o operations) Egress(ctx context.Context, release string, a []string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	phase, state, url, allowed := a[2], a[3], a[4], a[5:]
 	if !validURL(url) {
 		return "", invalid

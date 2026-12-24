@@ -111,7 +111,7 @@ func TestPrivateStaging(t *testing.T) {
 				if role == "ssh-allocation" {
 					final, pattern, child = dir+"/ssh-generation", dir+"/.ssh-generation.*", "/server"
 					run = func() error {
-						return resources.New(nil, func(*exec.Cmd) error { panic("key generation before publication barrier") }, io.Discard).Do(t.Context(), "dev", "ssh-create", dir, "box", "50222", "jailbox", "")
+						return resources.New(nil, func(*exec.Cmd) error { panic("key generation before publication barrier") }, io.Discard).CreateSSH(t.Context(), resources.Credentials{Dir: dir, Host: "box", Port: "50222", User: "jailbox"})
 					}
 				}
 				if mode == "barrier" {

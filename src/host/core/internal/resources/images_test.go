@@ -44,7 +44,7 @@ func TestManagedUser(t *testing.T) {
 				}
 				return []byte(reply), status
 			}}}
-			id, err := o.managed(t.Context(), "wrapper")
+			id, err := o.ManagedID(t.Context(), "wrapper")
 			if (err == nil) != (reply == "1002\n1002\n" && status == nil) || err == nil && id != "1002" {
 				t.Errorf("managed user from %q (%v) returned %q, %v", reply, status, id, err)
 			}
@@ -115,7 +115,7 @@ exit 42
 		id := strings.Repeat("f", 64)
 		t.Setenv("IMAGE_INFO", fmt.Sprintf(`[{"Id":"%s","Architecture":"%s","Config":{"Env":["TOOL=parent","TOOL=child"]}}]`, id, arch))
 		o := operations{out: &out, diagnostic: io.Discard, engine: podman.CLI{}, execute: (*exec.Cmd).Run}
-		err := o.prepare(t.Context(), "dev", []string{dir, "base", "wrapper", "1000", "false", "dev", "apk"})
+		err := o.Prepare(t.Context(), "dev", Wrapper{Root: dir, Image: "base", Tag: "wrapper", UID: "1000", Stage: "dev", Manager: "apk"})
 		if err == nil || !strings.Contains(err.Error(), "Stage:           dev") || !strings.Contains(err.Error(), "Fix:") || strings.Contains(out.String(), "Fix:") {
 			t.Fatalf("diagnostic %v stdout %q", err, out.String())
 		}
@@ -165,7 +165,7 @@ func TestValidateImage(t *testing.T) {
 			calls++
 			return []byte("apk\n"), tc.probes[calls-1]
 		}}}
-		got, err := o.validateImage(t.Context(), "dev", "builder")
+		got, err := o.ValidateImage(t.Context(), "dev", "builder")
 		if got != tc.want || calls != len(tc.probes) || (err == nil) != (tc.problem == "") ||
 			err != nil && (!strings.Contains(err.Error(), tc.problem) || !strings.Contains(err.Error(), "Stage: builder")) {
 			t.Fatalf("probes %v returned %q, %v after %d calls", tc.probes, got, err, calls)
@@ -198,7 +198,7 @@ func TestProbeOutputLimit(t *testing.T) {
 	} {
 		var diagnostics strings.Builder
 		o := operations{engine: probe, diagnostic: &diagnostics}
-		if got, err := o.validateImage(t.Context(), "dev", ""); got != "" || err == nil || !strings.Contains(err.Error(), "exceeded") {
+		if got, err := o.ValidateImage(t.Context(), "dev", ""); got != "" || err == nil || !strings.Contains(err.Error(), "exceeded") {
 			t.Fatalf("oversized probe: %q, %v", got, err)
 		}
 		if probe.err != nil && (!strings.HasPrefix(diagnostics.String(), "cannot start shell") || diagnostics.Len() > 16<<10) {
@@ -213,13 +213,15 @@ func TestImageEngineFailure(t *testing.T) {
 	_, failure := exec.Command("sh", "-c", "echo registry unreachable >&2; exit 125").Output()
 	for _, tc := range []struct {
 		operation string
-		args      []string
+		run       func(operations) error
 		failAt    int
 	}{
-		{"image-validate", []string{"base", ""}, 1},
-		{"image-validate", []string{"base", ""}, 2},
-		{"image-user", []string{"base"}, 1},
-		{"image-prepare", []string{root, "base", "tag", "1000", "true", "", "apk"}, 1},
+		{"image-validate", func(o operations) error { _, err := o.ValidateImage(t.Context(), "base", ""); return err }, 1},
+		{"image-validate", func(o operations) error { _, err := o.ValidateImage(t.Context(), "base", ""); return err }, 2},
+		{"image-user", func(o operations) error { _, err := o.ManagedID(t.Context(), "base"); return err }, 1},
+		{"image-prepare", func(o operations) error {
+			return o.Prepare(t.Context(), "dev", Wrapper{Root: root, Image: "base", Tag: "tag", UID: "1000", External: true, Manager: "apk"})
+		}, 1},
 	} {
 		var diagnostics strings.Builder
 		calls := 0
@@ -230,7 +232,7 @@ func TestImageEngineFailure(t *testing.T) {
 			}
 			return []byte("apk\n"), failure
 		}}}
-		err := o.image(t.Context(), "dev", tc.operation, tc.args)
+		err := tc.run(o)
 		if !errors.Is(err, failure) || calls != tc.failAt || diagnostics.String() != "registry unreachable\n" || strings.Contains(err.Error(), "distroless") {
 			t.Fatalf("%s failed after %d calls: %v, %q", tc.operation, calls, err, diagnostics.String())
 		}
@@ -264,7 +266,7 @@ func TestProxyImage(t *testing.T) {
 			return nil, nil
 		}}
 		o := New(engine, (*exec.Cmd).Run, io.Discard)
-		err := o.proxyImage(t.Context(), "1.2.3", "proxy", root)
+		err := o.ProxyImage(t.Context(), ProxyBuild{Release: "1.2.3", Tag: "proxy", Root: root})
 		valid := arch == "amd64" || arch == "arm64"
 		if (err == nil) != valid || (built != "") != valid {
 			t.Fatal(arch, err)

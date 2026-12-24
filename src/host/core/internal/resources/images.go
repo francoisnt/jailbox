@@ -64,7 +64,10 @@ func probeExit(err error, codes ...int) bool {
 	return errors.As(err, &exit) && slices.Contains(codes, exit.ExitCode())
 }
 
-func (o operations) validateImage(ctx context.Context, image, stage string) (string, error) {
+func (o operations) ValidateImage(ctx context.Context, image, stage string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	problem := "no usable shell (tried /bin/sh and bash)"
 	for _, shell := range []string{"/bin/sh", "bash"} {
 		if _, err := o.probe(ctx, "--entrypoint", shell, image, "-c", "exit 0"); err != nil {
@@ -102,7 +105,10 @@ func managedID(id string) bool {
 	return err == nil && uid > 0 && uid <= 60000 && strconv.Itoa(uid) == id
 }
 
-func (o operations) managed(ctx context.Context, image string) (string, error) {
+func (o operations) ManagedID(ctx context.Context, image string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	data, err := o.probe(ctx, "--read-only", "--entrypoint", "/bin/sh", image, "-c", "set -e; id -u jailbox; id -g jailbox")
 	if err != nil {
 		podman.WriteDiagnostics(o.diagnostic, err)
@@ -167,7 +173,13 @@ func (o operations) wrapper(ctx context.Context, image imageInfo, release, root,
 	})
 }
 
-func (o operations) proxyImage(ctx context.Context, release, tag, root string) error {
+type ProxyBuild struct{ Root, Tag, Release string }
+
+func (o operations) ProxyImage(ctx context.Context, p ProxyBuild) error {
+	root, tag, release := p.Root, p.Tag, p.Release
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// The proxy uses the engine's native Alpine image, even when the
 	// development image runs under emulation or the engine is remote.
 	data, err := o.engine.Output(ctx, "info", "--format", "{{.Host.Arch}}")
@@ -208,8 +220,16 @@ func (o operations) buildHelperImage(ctx context.Context, root, arch, role strin
 	return build(stage)
 }
 
-func (o operations) prepare(ctx context.Context, release string, a []string) error {
-	root, name, tag, uid, external, stage, manager := a[0], a[1], a[2], a[3], a[4], a[5], a[6]
+type Wrapper struct {
+	Root, Image, Tag, UID, Stage, Manager string
+	External                              bool
+}
+
+func (o operations) Prepare(ctx context.Context, release string, w Wrapper) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, name, tag, uid, stage, manager := w.Root, w.Image, w.Tag, w.UID, w.Stage, w.Manager
 	cache, err := cacheKey(root + "/container")
 	if err != nil {
 		return err
@@ -220,7 +240,7 @@ func (o operations) prepare(ctx context.Context, release string, a []string) err
 		return fmt.Errorf("could not inspect development image '%s': %w", name, err)
 	}
 	if !exists {
-		if external != "true" {
+		if !w.External {
 			return fmt.Errorf("just-built development image '%s' is missing", name)
 		}
 		if err := o.engine.Stream(ctx, o.out, o.diagnostic, "pull", name); err != nil {
@@ -242,49 +262,36 @@ func (o operations) prepare(ctx context.Context, release string, a []string) err
 	return nil
 }
 
-func (o operations) image(ctx context.Context, release, op string, a []string) error {
-	var result string
-	var err error
-	switch {
-	case op == "image-tag" && len(a) == 1:
-		found, err := podman.Exists(ctx, o.engine, "image", a[0])
-		if err != nil {
-			podman.WriteDiagnostics(o.diagnostic, err)
-			return err
-		}
-		if !found {
-			return nil
-		}
-		info, err := o.inspectImage(ctx, a[0])
-		if err != nil {
-			return err
-		}
-		result = info.ID
-	case op == "image-build" && len(a) == 5:
-		display, err := filepath.Rel(a[0], a[2])
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(o.out, "🏗️  Building dev image from %s...\n", display)
-		args := []string{"build", "-t", a[1], "-f", a[2]}
-		if a[3] != "" {
-			args = append(args, "--target", a[3])
-		}
-		return o.engine.Stream(ctx, o.out, o.diagnostic, append(args, a[4])...)
-	case op == "image-proxy" && len(a) == 2:
-		return o.proxyImage(ctx, release, a[0], a[1])
-	case op == "image-validate" && len(a) == 2:
-		result, err = o.validateImage(ctx, a[0], a[1])
-	case op == "image-user" && len(a) == 1:
-		result, err = o.managed(ctx, a[0])
-	case op == "image-prepare" && len(a) == 7:
-		return o.prepare(ctx, release, a)
-	default:
-		return invalid
+func (o operations) ImageTag(ctx context.Context, name string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
+	found, err := podman.Exists(ctx, o.engine, "image", name)
+	if err != nil {
+		podman.WriteDiagnostics(o.diagnostic, err)
+		return "", err
+	}
+	if !found {
+		return "", nil
+	}
+	info, err := o.inspectImage(ctx, name)
+	return info.ID, err
+}
+
+type Build struct{ Project, Tag, Path, Stage, Context string }
+
+func (o operations) BuildImage(ctx context.Context, b Build) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	display, err := filepath.Rel(b.Project, b.Path)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(o.out, result)
-	return err
+	fmt.Fprintf(o.out, "🏗️  Building dev image from %s...\n", display)
+	args := []string{"build", "-t", b.Tag, "-f", b.Path}
+	if b.Stage != "" {
+		args = append(args, "--target", b.Stage)
+	}
+	return o.engine.Stream(ctx, o.out, o.diagnostic, append(args, b.Context)...)
 }

@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -52,6 +53,7 @@ func safeFile(path string, mode os.FileMode, dir bool) bool {
 	info, err := os.Lstat(path)
 	return err == nil && safeMetadata(info, mode, dir)
 }
+
 func safeMetadata(info os.FileInfo, mode os.FileMode, dir bool) bool {
 	if info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return false
@@ -61,6 +63,7 @@ func safeMetadata(info os.FileInfo, mode os.FileMode, dir bool) bool {
 	}
 	return info.Mode() == mode && info.Size() > 0
 }
+
 func runtimeDir(path string, create bool) error {
 	if err := statePath(path); err != nil {
 		return err
@@ -112,32 +115,54 @@ func generations(dir string) ([]string, error) {
 	}
 	return names, nil
 }
-func stateOperation(op, dir string) error {
-	switch op {
-	case "state-path":
-		return statePath(dir)
-	case "state-check", "state-create":
-		return runtimeDir(dir, op == "state-create")
+
+func CheckPath(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return statePath(dir)
+}
+
+func CheckState(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return runtimeDir(dir, false)
+}
+
+func CreateState(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return runtimeDir(dir, true)
+}
+
+func RequireNoSSH(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	exists, err := SSHExists(dir)
+	if exists {
+		return errors.New("SSH generation is orphaned; refusing to overwrite existing material.")
+	}
+	return err
+}
+
+func RemoveSSH(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	paths, err := generations(dir)
 	if err != nil {
 		return err
 	}
-	switch op {
-	case "ssh-absent":
-		if len(paths) > 0 {
-			return errors.New("SSH generation is orphaned; refusing to overwrite existing material.")
+	return fault.Do("ssh-removal", func() error {
+		var result error
+		for _, path := range paths {
+			result = errors.Join(result, os.RemoveAll(path))
 		}
-	case "ssh-remove":
-		return fault.Do("ssh-removal", func() error {
-			var result error
-			for _, path := range paths {
-				result = errors.Join(result, os.RemoveAll(path))
-			}
-			return result
-		})
-	}
-	return err
+		return result
+	})
 }
 
 func SSHExists(dir string) (bool, error) { paths, err := generations(dir); return len(paths) > 0, err }

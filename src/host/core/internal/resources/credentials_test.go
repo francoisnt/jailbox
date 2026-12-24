@@ -47,7 +47,7 @@ func TestCredentialDamage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := credentials{dir + "/state", "box", "50222", "jailbox", ""}
+	s := Credentials{dir + "/state", "box", "50222", "jailbox", ""}
 	o := New(nil, (*exec.Cmd).Run, io.Discard)
 	root := s.root()
 	check := func(t *testing.T, err error) {
@@ -56,10 +56,10 @@ func TestCredentialDamage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check(t, o.create(t.Context(), s))
+	check(t, o.CreateSSH(t.Context(), s))
 	pristine := credentialSnapshot(t, root)
 	check(t, o.validate(t.Context(), s, root))
-	if o.create(t.Context(), s) == nil || !reflect.DeepEqual(pristine, credentialSnapshot(t, root)) {
+	if o.CreateSSH(t.Context(), s) == nil || !reflect.DeepEqual(pristine, credentialSnapshot(t, root)) {
 		t.Fatal("existing credentials modified")
 	}
 	check(t, os.Rename(root, dir+"/original"))
@@ -117,33 +117,33 @@ func TestCredentialDamage(t *testing.T) {
 			if !reflect.DeepEqual(before, credentialSnapshot(t, root)) {
 				t.Error("refusal changed credentials")
 			}
-			check(t, stateOperation("ssh-remove", s.dir))
+			check(t, RemoveSSH(t.Context(), s.Dir))
 		})
 	}
-	writeFixture(t, s.dir+"/gitconfig", "keep", 0600)
-	check(t, o.create(t.Context(), s))
+	writeFixture(t, s.Dir+"/gitconfig", "keep", 0600)
+	check(t, o.CreateSSH(t.Context(), s))
 	if reflect.DeepEqual(pristine, credentialSnapshot(t, root)) {
 		t.Fatal("reused old keys")
 	}
-	check(t, os.Mkdir(s.dir+"/.ssh-generation.interrupted", 0700))
-	check(t, os.Rename(s.dir, dir+"/saved"))
-	check(t, os.Symlink(dir+"/saved", s.dir))
-	for _, path := range []string{s.dir, s.dir + "/../other"} {
-		if err := stateOperation("ssh-remove", path); err == nil || !strings.Contains(err.Error(), "SSH state path '"+s.dir+"' is a symlink") || strings.Contains(err.Error(), "jailbox stop") {
+	check(t, os.Mkdir(s.Dir+"/.ssh-generation.interrupted", 0700))
+	check(t, os.Rename(s.Dir, dir+"/saved"))
+	check(t, os.Symlink(dir+"/saved", s.Dir))
+	for _, path := range []string{s.Dir, s.Dir + "/../other"} {
+		if err := RemoveSSH(t.Context(), path); err == nil || !strings.Contains(err.Error(), "SSH state path '"+s.Dir+"' is a symlink") || strings.Contains(err.Error(), "jailbox stop") {
 			t.Fatal(err)
 		}
 	}
-	check(t, os.Remove(s.dir))
-	check(t, os.Rename(dir+"/saved", s.dir))
+	check(t, os.Remove(s.Dir))
+	check(t, os.Rename(dir+"/saved", s.Dir))
 	check(t, o.validate(t.Context(), s, root))
 	check(t, os.RemoveAll(root))
-	if stateOperation("ssh-absent", s.dir) == nil {
+	if RequireNoSSH(t.Context(), s.Dir) == nil {
 		t.Fatal("ignored interrupted staging")
 	}
-	check(t, stateOperation("ssh-remove", s.dir))
-	check(t, stateOperation("ssh-remove", s.dir))
-	check(t, stateOperation("ssh-absent", s.dir))
-	if !matches(s.dir+"/gitconfig", "keep") {
+	check(t, RemoveSSH(t.Context(), s.Dir))
+	check(t, RemoveSSH(t.Context(), s.Dir))
+	check(t, RequireNoSSH(t.Context(), s.Dir))
+	if !matches(s.Dir+"/gitconfig", "keep") {
 		t.Fatal("lost unrelated content")
 	}
 }
@@ -153,7 +153,7 @@ func TestResumeReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := credentials{dir + "/state", "box", "50222", "jailbox", ""}
+	s := Credentials{dir + "/state", "box", "50222", "jailbox", ""}
 	id, other := strings.Repeat("1", 64), strings.Repeat("2", 64)
 	live := id
 	o := New(podmantest.Engine{Run: func(args ...string) ([]byte, error) {
@@ -162,7 +162,7 @@ func TestResumeReceipt(t *testing.T) {
 		}
 		return []byte(fmt.Sprintf(`[{"Name":"box","Id":%q}]`, live)), nil
 	}}, (*exec.Cmd).Run, io.Discard)
-	if err = o.create(t.Context(), s); err != nil {
+	if err = o.CreateSSH(t.Context(), s); err != nil {
 		t.Fatal(err)
 	}
 	mount := fmt.Sprintf(`[{"Destination":"/run/jailbox-sshd","Type":"bind","Source":%q,"RW":false}]`, s.root()+"/server")
@@ -185,7 +185,7 @@ func TestResumeReceipt(t *testing.T) {
 		}
 		state := compatibility.Snapshot{Containers: map[string]podman.Observation{"box": entry}}
 		before := credentialSnapshot(t, s.root())
-		err = o.Resume(t.Context(), state, s.dir, s.host, s.port, "")
+		err = o.Resume(t.Context(), state, s)
 		if (err == nil) != tc.ok || live != id && !strings.Contains(err.Error(), "belongs to a different container") || !reflect.DeepEqual(before, credentialSnapshot(t, s.root())) {
 			t.Fatal(tc, err)
 		}
