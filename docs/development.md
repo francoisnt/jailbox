@@ -52,6 +52,10 @@ The installer does not install system packages or edit shell startup files.
 Release archives include the host program and the Linux programs for amd64 and
 arm64 development images. Jailbox selects the program for the development
 image's architecture, including when the host emulates that architecture.
+For filtered networking, the separate proxy image uses the Podman engine's
+architecture. Both image builds check the helper version. If a version check
+fails, rebuild the checkout programs or reinstall the release. Your project
+image needs no Go compiler to run jailbox.
 Checkout builds use Bash. The repository’s Bash test suites require Bash 4.4 or newer.
 To install a source checkout, run `bash src/install.sh`. It builds missing or
 outdated programs automatically, using Podman on the host (with a running

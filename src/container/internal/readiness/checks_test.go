@@ -15,22 +15,21 @@ import (
 
 func TestDownloaderDiagnosticsStayOffResultStream(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	tool := filepath.Join(dir, "jailbox-manage-proxy")
-	diagnostic := `{"Kind":"session","Exit":0,"Output":"b2sK"}` + "\n" + strings.Repeat("x", readiness.OutputLimit+1)
+	t.Setenv("HOME", dir)
 	checks := []readiness.Check{
 		{Kind: "downloader", Args: [][]byte{[]byte("check-disable")}},
-		{Kind: "session", Input: []byte("printf 'ok\\n'")},
+		{Kind: "downloader", Args: [][]byte{[]byte("check-disable")}},
 	}
 	request, err := json.Marshal(checks)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, status := range []int{0, 42} {
+	for _, status := range []int{0, 1} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			fake := fmt.Sprintf("#!/bin/sh\nprintf '%%s' '%s'\nexit %d\n", diagnostic, status)
-			if err := os.WriteFile(tool, []byte(fake), 0o700); err != nil {
-				t.Fatal(err)
+			if status != 0 {
+				if err := os.Symlink("missing", dir+"/.wgetrc"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var transcript, diagnostics bytes.Buffer
 			if err := Serve(bytes.NewReader(request), &transcript, &diagnostics); err != nil {
@@ -39,13 +38,13 @@ func TestDownloaderDiagnosticsStayOffResultStream(t *testing.T) {
 			var want bytes.Buffer
 			_ = readiness.WriteRecord(&want, readiness.Result{Kind: "downloader", Exit: status})
 			if status == 0 {
-				_ = readiness.WriteRecord(&want, readiness.Result{Kind: "session", Output: []byte("ok\n")})
+				_ = readiness.WriteRecord(&want, readiness.Result{Kind: "downloader"})
 			}
 			if !bytes.Equal(transcript.Bytes(), want.Bytes()) {
 				t.Fatalf("unexpected result stream of %d bytes, want %q", transcript.Len(), want.String())
 			}
-			if diagnostics.String() != diagnostic {
-				t.Fatalf("got %d diagnostic bytes, want %d unmodified bytes", diagnostics.Len(), len(diagnostic))
+			if (diagnostics.Len() != 0) != (status != 0) {
+				t.Fatal(diagnostics.String())
 			}
 		})
 	}

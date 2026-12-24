@@ -245,6 +245,8 @@ run_case() {
     mkdir -p "$project_dir/.git/hooks" "$project_dir/.github/workflows"
     printf 'FROM scratch\n' > "$project_dir/Containerfile"
     printf 'FROM scratch\n' > "$project_dir/Dockerfile"
+    chmod 755 "$project_dir/.github/workflows"
+    chmod 644 "$project_dir/Dockerfile"
 
     wrapper_test Security "$test_image" "$ssh_root" "$port" "$project_dir" || return 1
     pass 'isolated image probes, managed SSH keys and immutable rules'
@@ -309,7 +311,7 @@ run_case() {
         keys=$(git -C /home/jailbox/project config --local --name-only --list) &&
         ! printf "%s\n" "$keys" | grep -q "^hook[.]jailbox-path-permissions"'
     assert_ssh "$ssh_dir/ssh_config" "home dir exists"  "test -d /home/jailbox"
-    assert_rootfs_read_only "$ssh_dir/ssh_config" "rootfs is read-only"
+    assert_rootfs_read_only "$ssh_dir/ssh_config" "rootfs is read-only" "$wrapper_image"
     assert_host_container_sockets_absent "$ssh_dir/ssh_config"
     assert_zero_effective_capabilities "$ssh_dir/ssh_config"
     if assert_ssh_forwarding_disabled "$ssh_dir/ssh_config" "$ctr"; then
@@ -317,7 +319,7 @@ run_case() {
     else
         fail 'SSH forwarding policy'
     fi
-    wrapper_test Decoys "$JAILBOX_DIR/src" "$ssh_dir/ssh_config" "$project_dir" || return 1
+    wrapper_test Decoys "$ssh_dir/ssh_config" "$project_dir" || return 1
     pass 'live validation detects writable file and directory decoys without changing them'
 
     # Keep the normal-input wrapper tagged through project cleanup. Debian's

@@ -158,7 +158,7 @@ echo 'PASS: unsafe directory metadata names a manual correction that preserves t
         assert_no_mutation
         echo "PASS: $property refusal preserves sandbox"
     done
-    # validation-batches.sh owns token parsing; these cases additionally prove
+    # Go readiness tests own token parsing; these cases additionally prove
     # the launch health boundary preserves real fixture state on every refusal.
     for result in authorized-keys sockets mount:0 hardening proxy-env direct-route malformed; do
         : > "$CONVERGENCE_LOG"

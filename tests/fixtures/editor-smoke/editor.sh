@@ -9,8 +9,14 @@ if [[ ${JAILBOX_TEST_REQUIRE_HOME_SETUP:-0} = 1 ]]; then
     "$JAILBOX_TEST_CLI" exec -- test -f /home/jailbox/.jailbox-test-home-setup
 fi
 if [[ ${JAILBOX_TEST_SEED_SETTINGS:-1} == 1 ]]; then
-printf '{"security.workspace.trust.enabled":false,"task.allowAutomaticTasks":"on"}\n' |
-    "$JAILBOX_TEST_CLI" exec /usr/local/bin/jailbox-write-editor-settings || exit $?
+    "$JAILBOX_TEST_CLI" exec -- bash -s <<'SETTINGS' || exit $?
+set -euo pipefail
+for server in .vscode-server .vscodium-server; do
+    dir="$HOME/$server/data/Machine"
+    mkdir -p "$dir"
+    printf '%s\n' '{"security.workspace.trust.enabled":false,"task.allowAutomaticTasks":"on"}' > "$dir/settings.json"
+done
+SETTINGS
 fi
 if [[ -n ${JAILBOX_TEST_EDITOR_LOG_DIR:-} ]]; then
     mkdir -p -- "$JAILBOX_TEST_EDITOR_LOG_DIR" || exit $?

@@ -100,8 +100,8 @@ func (o operations) managed(ctx context.Context, image string) (string, error) {
 	return uid, nil
 }
 
-// WalkDir provides deterministic order. Streamed checks and Go sources do
-// not enter either image. Follow the runtime root symlink used by fixtures.
+// WalkDir provides deterministic order. The helper itself is a separate COPY
+// layer, so Podman also invalidates setup when its compiled bytes change.
 func cacheKey(root string) (string, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -113,7 +113,7 @@ func cacheKey(root string) (string, error) {
 			return err
 		}
 		switch name {
-		case "checks", "cmd", "internal":
+		case "cmd", "internal":
 			return fs.SkipDir
 		}
 		if d.Type().IsRegular() {
@@ -131,29 +131,57 @@ func cacheKey(root string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-func (o operations) wrapper(ctx context.Context, image imageInfo, release, root, tag, uid, cache, sources string) (result error) {
+func (o operations) wrapper(ctx context.Context, image imageInfo, release, root, tag, uid, cache, sources string) error {
 	arch := image.Architecture
 	if arch != "amd64" && arch != "arm64" {
 		return fmt.Errorf("unsupported development image architecture: %s (expected amd64 or arm64).", arch)
 	}
+	return o.buildHelperImage(ctx, root, arch, "wrapper", []string{sources + "/Containerfile.wrapper", sources + "/runtime"}, func(stage string) error {
+		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile.wrapper", "--pull=never", "--arch", arch,
+			"--build-arg", "DEV_IMAGE="+image.ID, "--build-arg", "USER_ID="+uid,
+			"--build-arg", "JAILBOX_INSTALL_CACHE_BUST="+cache, "--build-arg", "JAILBOX_VERSION="+release, stage)
+	})
+}
+
+func (o operations) proxyImage(ctx context.Context, release, tag, root string) error {
+	// The proxy uses the engine's native Alpine image, even when the
+	// development image runs under emulation or the engine is remote.
+	data, err := o.engine.Output(ctx, "info", "--format", "{{.Host.Arch}}")
+	if err != nil {
+		podman.WriteDiagnostics(o.diagnostic, err)
+		return fmt.Errorf("could not determine proxy image architecture: %w", err)
+	}
+	arch := strings.TrimSpace(string(data))
+	if arch != "amd64" && arch != "arm64" {
+		return fmt.Errorf("unsupported proxy image architecture: %s (expected amd64 or arm64).", arch)
+	}
+	dir := root + "/container/tinyproxy"
+	return o.buildHelperImage(ctx, root, arch, "tinyproxy", []string{dir + "/Containerfile", dir + "/tinyproxy.conf"}, func(stage string) error {
+		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile", "--build-arg", "JAILBOX_VERSION="+release, stage)
+	})
+}
+
+func (o operations) buildHelperImage(ctx context.Context, root, arch, role string, files []string, build func(string) error) (result error) {
 	program := root + "/libexec/linux-" + arch + "/jailbox-container"
 	if info, err := os.Stat(program); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
 		return fmt.Errorf("jailbox helper is missing or not executable: %s. Build checkout programs with scripts/build-programs.sh or reinstall jailbox.", program)
 	}
-	stage, err := os.MkdirTemp("", "jailbox-wrapper.")
+	stage, err := os.MkdirTemp("", "jailbox-"+role+".")
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, os.RemoveAll(stage)) }()
-	if err := o.command(ctx, o.out, o.diagnostic, "cp", "-Rp", "--", sources+"/Containerfile.wrapper", sources+"/setup.sh", sources+"/select-user-id.awk", sources+"/runtime", stage+"/"); err != nil {
+	args := append([]string{"-Rp", "--"}, files...)
+	if err := o.command(ctx, o.out, o.diagnostic, "cp", append(args, stage+"/")...); err != nil {
 		return err
 	}
 	if err := o.command(ctx, o.out, o.diagnostic, "cp", "--", program, stage+"/jailbox-container"); err != nil {
 		return err
 	}
-	return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile.wrapper", "--pull=never", "--arch", arch,
-		"--build-arg", "DEV_IMAGE="+image.ID, "--build-arg", "USER_ID="+uid,
-		"--build-arg", "JAILBOX_INSTALL_CACHE_BUST="+cache, "--build-arg", "JAILBOX_VERSION="+release, stage)
+	if err := os.Chmod(stage+"/jailbox-container", 0755); err != nil {
+		return err
+	}
+	return build(stage)
 }
 
 func (o operations) prepare(ctx context.Context, release string, a []string) error {
@@ -220,7 +248,7 @@ func (o operations) image(ctx context.Context, release, op string, a []string) e
 		}
 		return o.engine.Stream(ctx, o.out, o.diagnostic, append(args, a[4])...)
 	case op == "image-proxy" && len(a) == 2:
-		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", a[0], "-f", a[1]+"/Containerfile", a[1])
+		return o.proxyImage(ctx, release, a[0], a[1])
 	case op == "image-validate" && len(a) == 2:
 		result, err = o.validateImage(ctx, a[0], a[1])
 	case op == "image-user" && len(a) == 1:

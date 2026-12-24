@@ -130,26 +130,20 @@ func localPayload(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func (o operations) proxyReady(ctx context.Context, a []string) (string, error) {
-	checks, gateway, proxy, url := a[0], a[1], a[2], a[3]
+func (o operations) proxyReady(ctx context.Context, release string, a []string) (string, error) {
+	gateway, proxy, url := a[0], a[1], a[2]
 	if ip, err := netip.ParseAddr(gateway); err != nil || !ip.Is4() {
 		return "refuse proxy external gateway is missing or invalid", nil
 	}
 	if !validURL(url) {
 		return "", invalid
 	}
-	script, err := localPayload(checks + "/proxy-readiness.sh")
-	route, routeErr := localPayload(checks + "/proxy-route.awk")
-	if err != nil || routeErr != nil || len(script) == 0 || len(route) == 0 {
-		return "local could not read local proxy validation payload; repair the jailbox installation before retrying", nil
-	}
 	ip := strings.TrimSuffix(strings.TrimPrefix(url, "http://"), ":8888")
-	cmd := exec.CommandContext(ctx, "podman", "exec", "-i", "-e", "EXPECTED_GATEWAY="+gateway, proxy, "sh", "-c", strings.TrimRight(string(script), "\n"), "sh", ip, deniedHost(a[4:]))
-	cmd.Stdin = bytes.NewReader(route)
+	cmd := exec.CommandContext(ctx, "podman", "exec", proxy, "/usr/local/lib/jailbox/jailbox-container", release, "proxy-ready", gateway, ip, deniedHost(a[3:]))
 	cmd.Stderr = os.Stderr
 	reply := readiness.Buffer{Limit: readiness.OutputLimit}
 	cmd.Stdout = &reply
-	err = o.execute(cmd)
+	err := o.execute(cmd)
 	if reply.Extra {
 		return "refuse proxy readiness probe failed", nil
 	}
@@ -197,8 +191,8 @@ func (o operations) network(ctx context.Context, release, op string, a []string)
 			result = "refuse " + err.Error()
 			err = nil
 		}
-	case op == "proxy-ready" && len(a) >= 5:
-		result, err = o.proxyReady(ctx, a)
+	case op == "proxy-ready" && len(a) >= 4:
+		result, err = o.proxyReady(ctx, release, a)
 	case op == "egress" && len(a) >= 6:
 		result, err = o.egress(ctx, release, a)
 	default:

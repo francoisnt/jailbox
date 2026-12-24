@@ -1,4 +1,4 @@
-// Package readiness runs consecutive checks in the same sandbox SSH session.
+// Package readiness checks the live sandbox SSH session and the proxy sidecar.
 package readiness
 
 import (
@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
+	"github.com/francoisnt/jailbox/container/internal/downloader"
 	"github.com/francoisnt/jailbox/container/internal/forwardclient"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
@@ -56,7 +58,12 @@ func run(check readiness.Check, diagnostics io.Writer) readiness.Result {
 		result.Exit, result.Output = 0, response.Bytes()
 		return result
 	case "session":
-		command = append([]string{"bash", "-s", "--"}, args...)
+		s, ok := parseSession(args)
+		if ok {
+			result.Exit = 0
+			result.Output = []byte(s.check(os.DirFS("/"), currentCredentials, os.Remove) + "\n")
+		}
+		return result
 	case "denial":
 		if len(args) != 3 || (args[2] != "3" && args[2] != "8") {
 			return result
@@ -67,7 +74,15 @@ func run(check readiness.Check, diagnostics io.Writer) readiness.Result {
 		if !(len(args) == 1 && args[0] == "check-disable" || len(args) == 2 && args[0] == "check-enable") {
 			return result
 		}
-		command = append([]string{"jailbox-manage-proxy"}, args...)
+		args[0] = strings.TrimPrefix(args[0], "check-")
+		result.Exit = 0
+		if err := downloader.Sync(args, true); err != nil {
+			result.Exit = 1
+			if !errors.Is(err, downloader.ErrStale) {
+				fmt.Fprintln(diagnostics, err)
+			}
+		}
+		return result
 	case "upstream":
 		if len(args) != 2 {
 			return result
@@ -80,16 +95,8 @@ func run(check readiness.Check, diagnostics io.Writer) readiness.Result {
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Stderr = diagnostics
 	captured := readiness.Buffer{Limit: readiness.OutputLimit}
-	switch check.Kind {
-	case "session", "denial":
+	if check.Kind == "denial" {
 		cmd.Stdout = &captured
-	case "upstream":
-		cmd.Stdout = io.Discard
-	default:
-		cmd.Stdout = diagnostics
-	}
-	if check.Kind == "session" {
-		cmd.Stdin = bytes.NewReader(check.Input)
 	}
 	err := cmd.Run()
 	result.Exit = 0

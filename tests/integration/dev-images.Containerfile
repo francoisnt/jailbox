@@ -9,8 +9,8 @@ ARG BASE_IMAGE_ALPINE
 ARG BASE_IMAGE_FEDORA
 
 # ── OS matrix ────────────────────────────────────────────────────────────────
-# These three stages verify that container/setup.sh works across all supported
-# package managers (apt-get, apk, dnf). No user is pre-created; setup.sh creates
+# These three stages verify that wrapper setup works across all supported
+# package managers (apt-get, apk, dnf). No user is pre-created; the wrapper creates
 # one.
 
 FROM ${BASE_IMAGE_DEBIAN} AS debian
@@ -20,7 +20,7 @@ FROM ${BASE_IMAGE_ALPINE} AS alpine
 FROM ${BASE_IMAGE_FEDORA} AS fedora
 
 # ── Arbitrary existing user conflict ──────────────────────────────────────────
-# The host UID already belongs to a non-managed image user. container/setup.sh
+# The host UID already belongs to a non-managed image user. Wrapper setup
 # must allocate another ID without renaming, reusing, or chowning that user's files.
 FROM node:26-bookworm AS uid-owned-by-other-user
 ARG HOST_UID=1000
@@ -30,7 +30,7 @@ USER node
 ENTRYPOINT ["/bin/sh", "-c", "exit 24"]
 
 # ── Managed user conflict ────────────────────────────────────────────────────
-# jailbox pre-exists. container/setup.sh must fail clearly instead of reusing
+# jailbox pre-exists. Wrapper setup must fail clearly instead of reusing
 # or mutating that user.
 FROM ${BASE_IMAGE_DEBIAN} AS user-conflict
 RUN useradd -m -u 1234 -s /bin/sh jailbox

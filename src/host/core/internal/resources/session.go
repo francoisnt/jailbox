@@ -23,13 +23,13 @@ func (o operations) session(ctx context.Context, release string, a []string) err
 	if len(a) < 13 {
 		return invalid
 	}
-	payload, mode, remote, proxy, root, source, project, setup, provider := a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10]
+	mode, remote, proxy, root, source, project, setup, provider := a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]
 	paths := []string{"/"}
 	if root == "false" {
 		paths = append(paths, remote)
 	}
 	var write, hidden, missing []string
-	args := a[11:]
+	args := a[10:]
 	for i := 0; i < 3; i++ {
 		if len(args) == 0 {
 			return invalid
@@ -74,7 +74,7 @@ func (o operations) session(ctx context.Context, release string, a []string) err
 	}
 	required := strconv.Itoa(len(paths))
 	paths = append(paths, missing...)
-	steps = append(steps, "session", strconv.Itoa(8+len(write)+len(hidden)+len(paths)), payload, mode, remote, proxy, root, strconv.Itoa(len(write)), strconv.Itoa(len(hidden)), required)
+	steps = append(steps, "session", strconv.Itoa(7+len(write)+len(hidden)+len(paths)), mode, remote, proxy, root, strconv.Itoa(len(write)), strconv.Itoa(len(hidden)), required)
 	steps = append(steps, write...)
 	steps = append(steps, hidden...)
 	steps = append(steps, paths...)
@@ -90,8 +90,6 @@ func sessionResult(result string, paths []string) string {
 	switch result {
 	case "ok":
 		return "ok"
-	case "session local":
-		return "local could not read local validation payload; repair the jailbox installation before retrying"
 	case "session check identity":
 		return "refuse live SSH user differs from managed identity"
 	case "session check authorized-keys":

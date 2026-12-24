@@ -6,11 +6,12 @@ ARG USER_ID=1000
 ARG JAILBOX_INSTALL_CACHE_BUST=""
 ARG JAILBOX_VERSION
 
-COPY select-user-id.awk /tmp/jailbox-container/
-COPY setup.sh /tmp/jailbox-container/
 COPY runtime/ /tmp/jailbox-container/runtime/
-COPY jailbox-container /tmp/jailbox-container/program/jailbox-container
-RUN : "$JAILBOX_INSTALL_CACHE_BUST" && sh /tmp/jailbox-container/setup.sh "$JAILBOX_VERSION" && rm -rf /tmp/jailbox-container
+COPY jailbox-container /tmp/jailbox-container/runtime/lib/jailbox/jailbox-container
+RUN : "$JAILBOX_INSTALL_CACHE_BUST" && \
+    /tmp/jailbox-container/runtime/lib/jailbox/jailbox-container "$JAILBOX_VERSION" setup "$USER_ID" && \
+    /usr/local/lib/jailbox/jailbox-container "$JAILBOX_VERSION" version && \
+    rm -rf /tmp/jailbox-container
 
 ENV JAILBOX_RUNTIME_VERSION=$JAILBOX_VERSION
 USER jailbox

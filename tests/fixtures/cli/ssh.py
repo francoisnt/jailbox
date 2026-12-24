@@ -72,5 +72,5 @@ if command.endswith("jailbox-container dev git-config") and (
     if status == "3":
         print("Error: a sandbox Git remote already uses jailbox-check", file=sys.stderr)
     sys.exit(int(status))
-if "jailbox-manage-proxy " in command:
+if "jailbox-container dev downloader " in command:
     log("LOG", "sync")

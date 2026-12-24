@@ -5,5 +5,8 @@
 FROM alpine:3.25
 RUN apk add --no-cache tinyproxy
 COPY tinyproxy.conf /etc/tinyproxy/tinyproxy.conf
+ARG JAILBOX_VERSION
+COPY jailbox-container /usr/local/lib/jailbox/jailbox-container
+RUN /usr/local/lib/jailbox/jailbox-container "$JAILBOX_VERSION" version
 EXPOSE 8888
 CMD ["tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf"]

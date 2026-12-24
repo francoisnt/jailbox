@@ -180,13 +180,6 @@ expect_success
 observe allow
 CONVERGENCE_SESSION_RESULT=project-write observe refuse 'correct host project ownership and permissions'
 if grep -q 'jailbox stop\|jailbox --clean' "$FIXTURE/diagnostic"; then fail 'host permission failure recommends destructive recovery'; fi
-# Missing local payloads require installation repair, not sandbox replacement.
-mkdir "$FIXTURE/missing-installation"
-cp "$ROOT/src/jailcore" "$FIXTURE/missing-installation/jailcore"
-if CONVERGENCE_CLI="$FIXTURE/missing-installation/jailcore" launch connection-info > "$FIXTURE/records" 2> "$FIXTURE/diagnostic"; then fail 'missing payload accepted'; fi
-[[ ! -s "$FIXTURE/records" ]] || fail 'missing payload published success'
-grep -q 'repair the jailbox installation' "$FIXTURE/diagnostic" || fail 'missing installation repair guidance'
-if grep -q 'jailbox stop\|jailbox --clean' "$FIXTURE/diagnostic"; then fail 'missing payload recommends destructive recovery'; fi
 printf 'PASS: attachment prerequisites, path syntax, and home-aware recovery precedence\n'
 
 # Neither a truncated receipt nor a missing proxy template permits attachment.
@@ -198,6 +191,8 @@ launch stop >/dev/null
 export JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com
 proxy=http://10.240.57.2:8888
 expect_success
+mkdir "$FIXTURE/missing-installation"
+cp "$ROOT/src/jailcore" "$FIXTURE/missing-installation/jailcore"
 CONVERGENCE_CLI="$FIXTURE/missing-installation/jailcore" observe refuse 'could not read or render.*repair the jailbox installation'
 [[ ! -s "$CONVERGENCE_SSH_LOG" ]] || fail 'transport preceded proxy template validation'
 if grep -Eq 'jailbox (stop|reset|--clean)' "$FIXTURE/diagnostic"; then

@@ -31,14 +31,20 @@ bash "$wrapper" --list-extensions
 [[ ! -e "$SMOKE_SETTINGS" ]]
 : > "$SMOKE_TRACE"
 bash "$wrapper" --folder-uri test-target
-[[ "$(cat "$SMOKE_TRACE")" = $'cli exec /usr/local/bin/jailbox-write-editor-settings\neditor --disable-workspace-trust --folder-uri test-target' ]]
-[[ "$(cat "$SMOKE_SETTINGS")" = '{"security.workspace.trust.enabled":false,"task.allowAutomaticTasks":"on"}' ]]
+[[ "$(cat "$SMOKE_TRACE")" = $'cli exec -- bash -s\neditor --disable-workspace-trust --folder-uri test-target' ]]
+HOME="$tmp/home" bash -s < "$SMOKE_SETTINGS"
+for server in .vscodium-server .vscode-server; do
+    [[ $(cat "$tmp/home/$server/data/Machine/settings.json") == '{"security.workspace.trust.enabled":false,"task.allowAutomaticTasks":"on"}' ]]
+done
+mkdir "$tmp/blocked"
+touch "$tmp/blocked/.vscodium-server"
+if HOME="$tmp/blocked" bash -s < "$SMOKE_SETTINGS" 2>/dev/null; then exit 1; fi
 : > "$SMOKE_TRACE"
 export SMOKE_EXEC_STATUS=23
 status=0
 bash "$wrapper" --folder-uri test-target || status=$?
 [[ "$status" = 23 ]]
-[[ "$(cat "$SMOKE_TRACE")" = 'cli exec /usr/local/bin/jailbox-write-editor-settings' ]]
+[[ "$(cat "$SMOKE_TRACE")" = 'cli exec -- bash -s' ]]
 
 # Config must leave bootstrap hosts to frontend.
 stage_test_image() { printf 'test-image\n'; }

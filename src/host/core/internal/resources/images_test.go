@@ -67,7 +67,7 @@ func writeFixture(t *testing.T, file, data string, mode os.FileMode) {
 func TestWrapperCache(t *testing.T) {
 	dir := t.TempDir()
 	root := dir + "/image-[inputs]"
-	writeFixture(t, root+"/setup.sh", "setup", 0600)
+	writeFixture(t, root+"/Containerfile.wrapper", "setup", 0600)
 	link := dir + "/container"
 	if err := os.Symlink(root, link); err != nil {
 		t.Fatal(err)
@@ -76,10 +76,10 @@ func TestWrapperCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"checks/validate-session.sh", "checks/future/check.sh", "cmd/program.go", "internal/pkg/package.go", "setup.sh", "runtime/bin/tool", "runtime/lib/jailbox/readonly-mount.awk", "tinyproxy/Containerfile"} {
+	for _, name := range []string{"cmd/program.go", "internal/pkg/package.go", "Containerfile.wrapper", "runtime/bin/tool", "runtime/lib/jailbox/data", "tinyproxy/Containerfile"} {
 		writeFixture(t, root+"/"+name, "changed", 0600)
 		after, err := cacheKey(link)
-		excluded := strings.HasPrefix(name, "checks/") || strings.HasSuffix(name, ".go")
+		excluded := strings.HasSuffix(name, ".go")
 		if err != nil || (after == before) != excluded {
 			t.Fatalf("cache for %s: %v", name, err)
 		}
@@ -103,7 +103,7 @@ cat "$last/jailbox-container"
 printf '%s\n' "$@"
 exit 42
 `, 0700)
-	for _, name := range []string{"setup.sh", "Containerfile.wrapper", "runtime/bin/tool", "select-user-id.awk"} {
+	for _, name := range []string{"Containerfile.wrapper", "runtime/bin/tool"} {
 		writeFixture(t, dir+"/container/"+name, "source", 0600)
 	}
 	for _, arch := range []string{"amd64", "arm64", "386"} {
@@ -172,7 +172,7 @@ func TestValidateImage(t *testing.T) {
 
 func TestImageEngineFailure(t *testing.T) {
 	root := t.TempDir()
-	writeFixture(t, root+"/container/setup.sh", "source", 0600)
+	writeFixture(t, root+"/container/Containerfile.wrapper", "source", 0600)
 	_, failure := exec.Command("sh", "-c", "echo registry unreachable >&2; exit 125").Output()
 	for _, tc := range []struct {
 		operation string
@@ -196,6 +196,44 @@ func TestImageEngineFailure(t *testing.T) {
 		err := o.image(t.Context(), "dev", tc.operation, tc.args)
 		if !errors.Is(err, failure) || calls != tc.failAt || diagnostics.String() != "registry unreachable\n" || strings.Contains(err.Error(), "distroless") {
 			t.Fatalf("%s failed after %d calls: %v, %q", tc.operation, calls, err, diagnostics.String())
+		}
+	}
+}
+
+func TestProxyImage(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"Containerfile", "tinyproxy.conf"} {
+		writeFixture(t, root+"/container/tinyproxy/"+name, name, 0600)
+	}
+	for _, arch := range []string{"amd64", "arm64", "386", ""} {
+		if arch != "" {
+			writeFixture(t, root+"/libexec/linux-"+arch+"/jailbox-container", arch, 0700)
+		}
+		built := ""
+		engine := podmantest.Engine{Run: func(args ...string) ([]byte, error) {
+			if slices.Equal(args, []string{"info", "--format", "{{.Host.Arch}}"}) {
+				return []byte(arch + "\n"), nil
+			}
+			built = args[len(args)-1]
+			if !slices.Equal(args, []string{"build", "-t", "proxy", "-f", built + "/Containerfile", "--build-arg", "JAILBOX_VERSION=1.2.3", built}) {
+				t.Fatal(args)
+			}
+			for path, want := range map[string]string{"Containerfile": "Containerfile", "tinyproxy.conf": "tinyproxy.conf", "jailbox-container": arch} {
+				data, err := os.ReadFile(built + "/" + path)
+				if err != nil || string(data) != want {
+					t.Fatal(path, err)
+				}
+			}
+			return nil, nil
+		}}
+		o := New(engine, (*exec.Cmd).Run, io.Discard)
+		err := o.proxyImage(t.Context(), "1.2.3", "proxy", root)
+		valid := arch == "amd64" || arch == "arm64"
+		if (err == nil) != valid || (built != "") != valid {
+			t.Fatal(arch, err)
+		}
+		if _, err := os.Stat(built); !os.IsNotExist(err) {
+			t.Fatal("leaked context", built)
 		}
 	}
 }

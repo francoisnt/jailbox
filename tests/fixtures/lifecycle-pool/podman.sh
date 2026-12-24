@@ -1,8 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 [[ "$*" != 'image exists jailbox-test-debian' ]] || exit 0
-if [[ "$#" = 6 && "$1 $2 $3 $4" = 'build -t jailbox-wrapper-proxy -f' &&
-    "$5" = "$6/Containerfile" && "$6" = */src/container/tinyproxy ]]; then
+if [[ "$*" = 'info --format {{.Host.Arch}}' ]]; then printf 'amd64\n'; exit 0; fi
+if [[ "$#" = 8 && "$1 $2 $3 $4" = 'build -t jailbox-wrapper-proxy -f' &&
+    "$5" = "$8/Containerfile" && "$6 $7" = '--build-arg JAILBOX_VERSION=dev' &&
+    -x "$8/jailbox-container" && -f "$8/tinyproxy.conf" ]]; then
     exit "${POOL_TEST_PROXY_BUILD_STATUS:-0}"
 fi
 [[ ${2:-} != exists ]] || exit 1

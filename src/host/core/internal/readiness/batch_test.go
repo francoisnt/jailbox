@@ -3,8 +3,6 @@ package readiness
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -81,12 +79,8 @@ func TestStrictBatchResult(t *testing.T) {
 }
 
 func TestRelayOnlyAttachmentBatch(t *testing.T) {
-	payload := filepath.Join(t.TempDir(), "session.sh")
-	if err := os.WriteFile(payload, []byte("echo ok\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	proof := strings.Repeat("b", 64)
-	args := []string{"proof", "2", "challenge", proof, "session", "9", payload, "full", "/project", "", "true", "0", "0", "1", "/", "downloader", "1", "check-disable"}
+	args := []string{"proof", "2", "challenge", proof, "session", "8", "full", "/project", "", "true", "0", "0", "1", "/", "downloader", "1", "check-disable"}
 	b, err := request(args)
 	if err != nil || len(b.checks) != 3 {
 		t.Fatalf("batch: %+v, %v", b, err)
@@ -100,7 +94,7 @@ func TestRelayOnlyAttachmentBatch(t *testing.T) {
 	if got := evaluate(b, []byte(encoded(pr, session, downloader)), false, 255); got != (failure{"downloader", "transport 255"}) {
 		t.Fatalf("final transport failure attributed to %+v", got)
 	}
-	args[7] = "launch"
+	args[6] = "launch"
 	if _, err := request(args); err == nil {
 		t.Fatal("launch write probes accepted behind a host-verified proof")
 	}

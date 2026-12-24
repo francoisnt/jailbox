@@ -103,7 +103,7 @@ orchestrator is planned, so the machine interface has a concrete consumer.
 | Frontend | Parse files; select and check the editor; compose policy; obtain connection records; create isolated editor settings; launch the editor; create initial config | `src/host/frontend/` |
 | Core | Validate environment policy; identify resources; build/select images; enforce lifecycle, mounts, network, SSH, Git relay and attachment rules | `src/host/core/` |
 | Shared public declarations | Configuration keys, defaults, command membership, help, machine outputs and review results | `src/internal/configapi/` |
-| Container programs | Install wrapper dependencies, start SSH, perform streamed checks, support remote execution | `src/container/` |
+| Container programs | Install wrapper dependencies, start SSH, check live sessions and proxy routes, support remote execution | `src/container/` |
 | Maintenance and tests | Package releases, check declarations, construct fixtures, verify behavior | `scripts/` and `tests/` |
 
 Under `src/host/core/internal/`, `commands` owns dispatch, sequencing and rollback. Each launch records attempted creations before mutation. Refreshing observations never clears that list. On failure the same launch checks which resources survived before removing dependencies.
@@ -316,9 +316,11 @@ generation instead.
 Core reconnects a stopped container to the Git relay after retiring the
 previous service and draining its transfers.
 
-The wrapper's startup program validates its immutable authentication files and
-mounts, checks writable daemon runtime storage, and starts an unprivileged SSH
-daemon. It does not repair keys or invent replacement identities at startup.
+The Go container program installs packages and creates the managed account as
+root during the image build. At startup a POSIX shell launcher passes the image
+version to the same program as the managed user. It checks the authentication
+and policy mounts, key pair and writable daemon storage, reconciles advisory
+permissions, then replaces itself with the foreground SSH daemon. It does not repair keys or invent replacement identities at startup.
 
 Core verifies the inspected SSH publication before connecting. It then waits
 for pinned SSH authentication, validates the resulting structure and live
@@ -625,13 +627,15 @@ Each archive ships the core program for one host platform and both Linux
 container programs. Packaging copies the runtime files into the bundle root
 with the documentation and version stamp. The installer verifies the host
 program's version before copying the bundle. The wrapper build stages the
-Linux program for the development image's architecture. Downloaded archives are checksum-verified; failed extraction
+Linux program for the development image's architecture. The proxy build
+selects the architecture reported by the Podman engine and stages its own
+copy. Both images check the version during the build. Podman's COPY layers
+include the selected executable so changing its bytes invalidates the cache. Downloaded archives are checksum-verified; failed extraction
 or copying stops installation. Packaging and installation regressions verify
 that new runtime files survive both steps. README ships with the runtime; the
 architecture and contributor guides remain repository-only. See the
 [bundle regressions](tests/unit/bundle-install.sh).
-The installer supports Bash 3.2. Installed host commands run natively. Bash test suites require Bash 4.4. Container startup/setup scripts retain POSIX `sh`
-compatibility where declared.
+The installer supports Bash 3.2. Installed host commands run natively. Bash test suites require Bash 4.4. The startup launcher runs under POSIX `sh`.
 
 The release version governs machine-interface compatibility. External consumers
 select a compatible version range and still validate response records. There is

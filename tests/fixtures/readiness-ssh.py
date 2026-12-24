@@ -12,7 +12,7 @@ session = request[0]
 args = [os.fsdecode(base64.b64decode(value)) for value in session["Args"]]
 with Path(os.environ["READINESS_CALLS"]).open("a") as stream:
     print(repr(args), file=stream)
-Path(os.environ["READINESS_PAYLOAD"]).write_bytes(base64.b64decode(session["Input"]))
+assert "Input" not in session
 reply = os.environ["READINESS_REPLY"]
 if os.environ.get("READINESS_RUNTIME") == "true":
     if any(value.endswith("/Dockerfile") for value in args):

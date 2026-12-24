@@ -529,7 +529,11 @@ TEST_CASE='the coordinator consolidates complete coverage and cleans every worke
 tree="$TEST_ROOT/coordinator"
 mkdir -p "$tree/tests/lib" "$tree/tests/integration" "$tree/src/host" "$tree/bin"
 mkdir -p "$tree/scripts/lib"
-printf 'exit 0\n' > "$tree/scripts/build-programs.sh"
+cat > "$tree/scripts/build-programs.sh" <<'BUILD'
+if [[ $1 = --wrapper-tests ]]; then ln -s "$WRAPPER_TESTS" "$2"; fi
+BUILD
+ln -s "$ROOT/src/container" "$tree/src/container"
+ln -s "$ROOT/src/libexec" "$tree/src/libexec"
 cp "$ROOT/scripts/lib/"{process-pool,worker-resources}.sh "$tree/scripts/lib/"
 cp "$ROOT/tests/integration/lifecycle-state.sh" "$tree/tests/integration/"
 cp "$ROOT/tests/lib/"{logging,resource-ledger,lifecycle-matrix,lifecycle-jobs,lifecycle-contracts,lifecycle-assertions}.sh "$tree/tests/lib/"

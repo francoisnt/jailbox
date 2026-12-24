@@ -110,6 +110,9 @@ def main():
         with open(setting("REPLACE_SETUP"), "a") as stream:
             print("# replaced during launch", file=stream)
     match kind, action:
+        case "info", "--format":
+            assert args[2] == "{{.Host.Arch}}"
+            print("amd64")
         case (("network" | "volume"), "ls"):
             import json
 
@@ -211,11 +214,7 @@ def main():
         case "exec", _:
             if setting("PROXY_FAILURE") == "true":
                 return 125
-            print(
-                "route-ok\ndenied"
-                if "route-ok" in " ".join(args)
-                else "HTTP/1.0 403 Forbidden\r\n\r"
-            )
+            print("route-ok\ndenied" if "proxy-ready" in args else "HTTP/1.0 403 Forbidden\r\n\r")
         case _:
             raise ValueError(args)
     return 0

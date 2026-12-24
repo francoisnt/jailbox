@@ -91,7 +91,7 @@ func (s *sandbox) validation(result string, err error) error {
 }
 
 func (s *sandbox) session(mode string, steps ...string) error {
-	args := []string{s.ssh, s.dev, s.root + "/container/checks/validate-session.sh", mode, remote, s.url, strconv.FormatBool(s.policy.Writable), s.source(), s.project, s.Scalars["HOME_SETUP_SCRIPT"], s.Scalars["SETUP_INPUT_SCRIPT"]}
+	args := []string{s.ssh, s.dev, mode, remote, s.url, strconv.FormatBool(s.policy.Writable), s.source(), s.project, s.Scalars["HOME_SETUP_SCRIPT"], s.Scalars["SETUP_INPUT_SCRIPT"]}
 	for _, paths := range [][]string{s.policy.Write, s.policy.Hidden, s.policy.ReadOnly} {
 		args = append(args, strconv.Itoa(len(paths)))
 		args = append(args, paths...)
@@ -101,7 +101,7 @@ func (s *sandbox) session(mode string, steps ...string) error {
 
 func (s *sandbox) proxyReady() error {
 	gateway := s.snapshot.Gateway(s.proxy, s.network+"-external")
-	return s.validation(s.query("proxy-ready", append([]string{s.root + "/container/checks", gateway, s.proxy, s.url}, s.Arrays["EGRESS_ALLOW"]...)...))
+	return s.validation(s.query("proxy-ready", append([]string{gateway, s.proxy, s.url}, s.Arrays["EGRESS_ALLOW"]...)...))
 }
 
 func (s *sandbox) checkEgress(phase string) error {

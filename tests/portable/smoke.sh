@@ -83,13 +83,11 @@ smoke_install_update_uninstall() {
     test -x "$tmp/share/jailbox/libexec/linux-amd64/jailbox-container"
     test -x "$tmp/share/jailbox/libexec/linux-arm64/jailbox-container"
     test ! -e "$tmp/share/jailbox/go.mod"
-    test -r "$tmp/share/jailbox/container/runtime/lib/jailbox/readonly-mount.awk"
-    test -r "$tmp/share/jailbox/container/runtime/lib/jailbox/authentication-mount.awk"
-    test -r "$tmp/share/jailbox/container/runtime/lib/jailbox/process-hardening.awk"
-    test -r "$tmp/share/jailbox/container/runtime/bin/jailbox-write-editor-settings"
-    test -r "$tmp/share/jailbox/container/checks/proxy-route.awk"
-    test -r "$tmp/share/jailbox/container/checks/proxy-readiness.sh"
-    test -r "$tmp/share/jailbox/container/checks/validate-session.sh"
+    test -r "$tmp/share/jailbox/container/runtime/bin/jailbox-start"
+    test -r "$tmp/share/jailbox/container/tinyproxy/Containerfile"
+    for obsolete in setup.sh select-user-id.awk checks runtime/bin/jailbox-write-editor-settings runtime/bin/jailbox-manage-proxy runtime/lib/jailbox/readonly-mount.awk runtime/lib/jailbox/authentication-mount.awk runtime/lib/jailbox/process-hardening.awk; do
+        test ! -e "$tmp/share/jailbox/container/$obsolete"
+    done
     [[ $("$tmp/bin/jailbox" --version) == 'jailbox dev' ]]
 
     tar -xzf "$JAILBOX_DIR/dist/$archive" -C "$tmp"

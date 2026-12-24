@@ -16,9 +16,8 @@ const (
 )
 
 type Check struct {
-	Kind  string
-	Args  [][]byte
-	Input []byte `json:",omitempty"`
+	Kind string
+	Args [][]byte
 }
 
 type Result struct {

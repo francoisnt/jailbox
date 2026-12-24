@@ -236,7 +236,7 @@ install_from_release() {
 }
 
 copy_bundle() {
-    local tmp_dir script document
+    local tmp_dir document
 
     tmp_dir="$1"
     cp -R "$SOURCE_DIR/." "$tmp_dir/" || die "could not copy installer bundle"
@@ -261,10 +261,6 @@ copy_bundle() {
         ln -s libexec/jailbox "$tmp_dir/jailbox" || die "could not prepare native jailbox command"
     fi
     chmod 755 "$tmp_dir/jailcore" "$tmp_dir/libexec/jailbox"
-    for script in "$tmp_dir"/container/*.sh; do
-        [ -f "$script" ] || continue
-        chmod 755 "$script"
-    done
     [ -f "$tmp_dir/install.sh" ] && chmod 755 "$tmp_dir/install.sh"
     printf '%s\n' "$APP_NAME" > "$tmp_dir/$MARKER_FILE"
 }

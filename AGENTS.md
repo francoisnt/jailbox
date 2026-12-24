@@ -91,7 +91,7 @@ run to finish.
 - `src/jailcore`: link to the native machine CLI.
 - `src/install.sh`: installer shipped with the runtime bundle.
 - `src/host/`: Go frontend and machine implementation.
-- `src/container/`: wrapper/proxy image files and container-side scripts.
+- `src/container/`: wrapper and proxy image files, Go container program and startup launcher.
 - `scripts/`: repository, release, and generated-file tooling.
 - `tests/`: unit, distribution, runtime, editor, and relay tests.
 - `.github/workflows/test-gates.yml`: reusable definition of the six CI gates.
@@ -216,8 +216,10 @@ remain relative to the executable. Keep both layouts covered by tests.
   `src/install.sh` and any code explicitly required to support Bash 3.2. For an
   array whose valid elements cannot be empty, test it with `${array[*]-}`
   instead of `${#array[@]}`.
-- `src/container/setup.sh` and `src/container/runtime/bin/jailbox-start` are POSIX `sh`; do not add
-  Bash syntax to them. `src/container/runtime/bin/jailbox-manage-proxy` is Bash.
+- Keep `src/container/runtime/bin/jailbox-start` a thin POSIX `sh` launcher.
+  The Go container program owns image setup, SSH startup, downloader settings
+  and live checks. Run session checks over SSH and proxy checks inside the
+  sidecar. Keep editor test settings in the editor fixtures.
 - Quote expansions, use explicit error handling, and avoid evaluating project
   configuration as shell code.
 - Validate configuration-derived and other untrusted associative-array
@@ -228,8 +230,7 @@ remain relative to the executable. Keep both layouts covered by tests.
   programs in `src/container/`, test machinery in `tests/lib/`, simulated behavior
   in `tests/fixtures/`, and Python helpers in `.py` files. Group related test
   helpers by subsystem and related fixtures by scenario; keep single-file
-  fixtures flat. Host-streamed container checks belong in `src/container/checks/`;
-  installed container dependencies belong in `src/container/runtime/`, mirroring
+  fixtures flat. Installed container dependencies belong in `src/container/runtime/`, mirroring
   their paths beneath `/usr/local` (`bin/` programs and `lib/` data). Setup
   installs that tree with directory-based permissions. Pass inputs as arguments,
   environment variables, or stdin instead of interpolating data into code.

@@ -142,7 +142,7 @@ func (o operations) Do(ctx context.Context, release, op string, a ...string) err
 		}
 	case "downloader":
 		if len(a) == 3 {
-			return o.downloader(ctx, a[0], a[1], a[2])
+			return o.downloader(ctx, release, a[0], a[1], a[2])
 		}
 	case "session":
 		return o.session(ctx, release, a)

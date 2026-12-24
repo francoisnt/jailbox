@@ -7,10 +7,12 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/francoisnt/jailbox/container/internal/downloader"
 	"github.com/francoisnt/jailbox/container/internal/forwardclient"
 	"github.com/francoisnt/jailbox/container/internal/projectpermissions"
 	"github.com/francoisnt/jailbox/container/internal/readiness"
 	"github.com/francoisnt/jailbox/container/internal/relayconfig"
+	"github.com/francoisnt/jailbox/container/internal/wrapper"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
@@ -28,7 +30,22 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
+	var err error
 	switch args[1] {
+	case "setup":
+		if len(args) != 3 {
+			os.Exit(2)
+		}
+		err = wrapper.Setup(args[2])
+	case "start":
+		err = wrapper.Start()
+	case "downloader":
+		err = downloader.Sync(args[2:], false)
+	case "proxy-ready":
+		if len(args) != 5 {
+			os.Exit(2)
+		}
+		err = readiness.Proxy(args[2], args[3], args[4], os.Stdout)
 	case "readiness":
 		if err := readiness.Run(); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
@@ -92,5 +109,9 @@ exec -- "$@"`
 		}
 	default:
 		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
 	}
 }

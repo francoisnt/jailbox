@@ -30,6 +30,9 @@ func TestPodmanSignals(t *testing.T) {
 			signal.Ignore(signals...)
 			err = o.Do(ctx, "dev", op, "container", "dev")
 		case "image-proxy":
+			for _, path := range []string{"container/tinyproxy/Containerfile", "container/tinyproxy/tinyproxy.conf", "libexec/linux-amd64/jailbox-container"} {
+				writeFixture(t, "context/"+path, "fixture", 0700)
+			}
 			err = o.Do(ctx, "dev", op, "proxy", "context")
 		case "start-development":
 			err = o.Do(ctx, "dev", op, "dev")

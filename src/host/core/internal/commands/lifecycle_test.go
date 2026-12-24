@@ -234,12 +234,6 @@ func TestReadinessStopsAtFailedSSH(t *testing.T) {
 	l.devState = "running"
 	l.proxyState = "running"
 	l.Arrays = map[string][]string{"EGRESS_ALLOW": {"example.com"}}
-	if err := os.MkdirAll(l.root+"/container/checks", 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(l.root+"/container/checks/validate-session.sh", []byte("exit 0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	calls := 0
 	l.ops = resources.New(nil, func(cmd *exec.Cmd) error {
 		calls++
@@ -396,12 +390,6 @@ func TestRelayProofInSession(t *testing.T) {
 	l.devState = "running"
 	l.git = "git"
 	l.proof = []string{"proof", "2", strings.Repeat("a", 64), strings.Repeat("b", 64)}
-	if err := os.MkdirAll(l.root+"/container/checks", 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(l.root+"/container/checks/validate-session.sh", []byte("exit 0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	calls := 0
 	l.ops = resources.New(nil, func(cmd *exec.Cmd) error {
 		calls++

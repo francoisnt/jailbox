@@ -91,10 +91,17 @@ assert_host_container_sockets_absent() {
 assert_rootfs_read_only() {
     local config="$1" desc="$2"
 
-    if ssh_run "$config" "touch /etc/.integration-test" 2>/dev/null; then
-        fail "$desc (expected failure, got success)"
-    else
+    local flags
+    # Require a successful observation. A refused write can just be a
+    # permission error. The same reader must see rw on the control.
+    local reader="awk '\$5 == \"/\" { count++; split(\$6, options, \",\"); print options[1] } END { exit count != 1 }' /proc/self/mountinfo"
+
+    if flags=$(ssh_run "$config" "$reader") && [[ $flags == ro ]] &&
+        flags=$(podman run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges \
+            --entrypoint /bin/sh "$3" -c "$reader") && [[ $flags == rw ]]; then
         pass "$desc"
+    else
+        fail "$desc"
     fi
 }
 
@@ -251,24 +258,6 @@ assert_writable_lanes() (
     git -C "$project" init -q || return 1
     chmod 755 "$project" "$project/lane" "$project/lane/protected" "$project/.git/hooks" || return 1
     chmod 644 "$project/single" "$project/lane/policy" "$project/.git/config" || return 1
-    if podman run --name "$probe_container" --rm -i --network none --read-only \
-        --userns="keep-id:uid=$managed_id,gid=$managed_id" --user "$managed_id:$managed_id" \
-        --cap-drop=ALL --security-opt=no-new-privileges --entrypoint bash \
-        -v "$project:/project:Z,ro,rprivate" \
-        -v "$project/lane:/project/lane:Z,rw,rprivate" \
-        -v "$project/single:/project/single:Z,rw,rprivate" \
-        -v "$project/.git:/project/.git:Z,rw,rprivate" \
-        -v "$project/lane/protected:/project/lane/protected:Z,ro,rprivate" \
-        -v "$project/lane/policy:/project/lane/policy:Z,ro,rprivate" \
-        -v "$project/.git/config:/project/.git/config:Z,ro,rprivate" \
-        -v "$project/.git/hooks:/project/.git/hooks:Z,ro,rprivate" \
-        "$image" -s < "$JAILBOX_DIR/tests/lib/sandbox/check-writable-paths.sh"; then
-        pass 'writable lanes, regular-file semantics, nested protection and Git commits'
-    else
-        fail 'writable lane kernel enforcement'
-        return 1
-    fi
-
     # Use the actual host selector, build and mount planner. Expected denial
     # and host preservation are independently asserted by the fixture payload.
     local shape parent_policy hidden expected actual mount_destinations DEV_CONTAINERFILE
@@ -309,7 +298,11 @@ SSH
     ln -s cycle "$project/lane/protected/cycle" || return 1
     ln -s ../.. "$project/lane/protected/project-root" || return 1
     grace=(--time 0)
-    wrapper_test Lanes "$JAILBOX_DIR/src" "$project" "$probe_container" "$managed_id" alternating writable || return 1
+    wrapper_test Lanes "$project" "$probe_container" "$managed_id" alternating writable || return 1
+    podman exec -i "$probe_container" bash -s < "$JAILBOX_DIR/tests/lib/sandbox/check-writable-paths.sh" || {
+        fail 'writable lane kernel enforcement'; return 1;
+    }
+    pass 'writable lanes, regular-file semantics, nested protection and Git commits'
     podman exec -i "$probe_container" bash -s < "$JAILBOX_DIR/tests/lib/sandbox/check-path-policy.sh" || {
         fail 'alternating project path policy'; return 1;
     }
@@ -325,7 +318,7 @@ SSH
         cp "$project/$DEV_CONTAINERFILE" "$project/copy" || return 1
         expected=$(runtime_file_digest "$project/$DEV_CONTAINERFILE") || return 1
         for parent_policy in writable readonly; do
-            wrapper_test Lanes "$JAILBOX_DIR/src" "$project" "$probe_container" "$managed_id" "$shape" "$parent_policy" || return 1
+            wrapper_test Lanes "$project" "$probe_container" "$managed_id" "$shape" "$parent_policy" || return 1
             # No ordinary mount may expose the masked destination or descendants.
             mount_destinations=$(podman container inspect "$probe_container" --format '{{range .Mounts}}{{println .Destination}}{{end}}') || return 1
             if grep -Eq "^/project/$hidden(/|$)" <<< "$mount_destinations"; then

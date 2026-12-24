@@ -172,7 +172,7 @@ func (l *launch) prepare() error {
 		}
 	}
 	if l.egress() && l.proxyState == "absent" {
-		if err = l.do("image-proxy", l.proxy, l.root+"/container/tinyproxy"); err != nil {
+		if err = l.do("image-proxy", l.proxy, l.root); err != nil {
 			return err
 		}
 	}

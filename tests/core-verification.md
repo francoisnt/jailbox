@@ -16,7 +16,9 @@ Machine tests call `src/jailcore` directly. The frontend suites separately cover
 | --- | --- |
 | Configuration, selected build input and mount order | [Configuration tests](../src/host/core/internal/configuration/) cover invalid inputs, symlink substitution, suppressed lanes and automatic file protection. `review-paths.sh` checks frontend composition and public validation. `attachment.sh` checks labels after relocation. |
 | Publication and launch rules | [Launch rules](../src/host/core/internal/pathpolicy/launch_test.go) check absent paths, warnings, launch metadata, permissions and refusal to overwrite. `TestSelectedAnchors` checks the exact publication rules with and without review. |
-| SSH and proxy payloads | [Session tests](../src/host/core/internal/resources/session_test.go) check framing, refusal, transport failures and missing files. `validation-batches.sh` runs the real session script and the runtime decoy checks with simulated SSH. |
+| SSH and proxy observations | [Session tests](../src/host/core/internal/resources/session_test.go) check framing, refusal and transport failures. [Container tests](../src/container/internal/readiness/) cover account, mount, marker cleanup, process, proxy and route checks. `validation-batches.sh` runs the runtime decoy assertions with simulated SSH. |
+| Wrapper setup and startup | [Wrapper tests](../src/container/internal/wrapper/) cover account collisions and exhaustion, package failures, installation modes, keys and daemon launch. `container-start.py` runs the launcher with sh and Bash. Runtime exercises each positive image and rejects a conflicting account. |
+| Downloader settings | [Downloader tests](../src/container/internal/downloader/) cover unsafe links, malformed blocks, file modes, preservation of unrelated bytes, failed replacement and retry after interruption between updates. |
 | Permission inputs and relay setup | `host-permissions.py` replays the frontend request through `up` and stops at the first image probe. `host-review.py` prepares and stops a real relay session with simulated Podman and SSH. `TestScopeRequiresActiveSession` rejects a missing session. |
 
 [Go resource tests](../src/host/core/internal/resources/) supply independent
@@ -35,7 +37,7 @@ The tagged core records private clone creation, review remote registration and h
 [Compatibility tests](../src/host/core/internal/compatibility/) check recorded
 mounts, network membership, published ports and labels. The attachment and
 convergence suites still run through the command boundary. They check failed
-inspections, invalid receipts and missing payloads, refusal before a session
+inspections, invalid receipts and missing proxy templates, refusal before a session
 or connection record, and preservation of existing resources on failure.
 A missing template exercises a direct file read where a failed `cat` used to
 supply plausible output. The SSH and Podman doubles exercise the separate
@@ -74,7 +76,7 @@ proof for equivalent contracts. The cases themselves are not removed.
 | A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime-restart.sh` with simulated Podman, real mount checks in runtime |
 | Developer-owned Git settings | `lifecycle-git.sh` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects the old mount. |
 | Runtime files, safe publication, cleanup ownership and failure propagation | `TestContainerArguments`, `test-cleanup.sh`, existing fault-role requirements and interrupted cleanup assertions |
-| Effective filter equivalence, configuration file safety and live SSH proxy delivery | Go network tests, `TestResumeReceipt`, `ssh-session.sh`, runtime egress, editor task inheritance |
+| Effective filter equivalence, configuration file safety and live SSH proxy delivery | Go network tests, `TestResumeReceipt`, `TestSessionEnvironment`, runtime egress, editor task inheritance |
 | Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `TestBuildSelectionChanged`, `convergence.sh`, runtime mounts and lifecycle cleanup |
 | Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.sh`, `attachment.sh` |
 | Exec and shell delegate to the same attachment boundary and refuse before execution | `exec.sh`, `shell.sh`; all constructed-state and targeted-failure matrix exec/shell observations |
@@ -166,6 +168,23 @@ of a directory lane; its SSH launch probe is a
 required fault boundary. Snapshot selection stays bounded: the two new health
 variants add four comparisons, increasing the fixed total from 36 to 40. Selected
 snapshots include the small project fixture to catch attachment mutations.
+The alternating mount fixture runs the existing `check-writable-paths.sh`
+against overlays selected by the real planner on every positive image. It
+requires in-place writes to a single file, denies sibling creation and file
+replacement, and checks read-only files and directories inside a writable
+directory. A commit must succeed while Git config and hooks resist writes.
+Separate writable file and directory decoys must each fail validation with
+their identity, modes, modification times and contents intact. SSH reads
+the live root mount flags using the same command as a writable-root control.
+
+The [shutdown comparison](../plans/research/test-efficiency.md) recorded
+wrapper stage times of 27s on Alpine, 39s on Debian, 51s on Fedora and 41s
+on Node in run 51277245921 (`1bbbf08`). The respective ranges in runs
+51252239878 (`1a5ea35`), 51253950050 (`977dbe4`) and 51256944138 (`c8e6a91`)
+were 75–83s, 102–112s, 99–113s and 99–117s. All 20 shutdown waits disappeared.
+One later run, different processors and a changed Fedora image limit that
+comparison. These measurements predate the Go container migration.
+
 Portable `review-paths`, `validation-batches`, `attachment`, and schema-consumer
 checks cover rejection and read-only observation; runtime wrapper checks prove
 kernel enforcement, regular-file writes and protected Git commits. Effective

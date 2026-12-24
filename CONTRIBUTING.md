@@ -34,9 +34,16 @@ platform binaries with `README.md`, `LICENSE`, and `docs/`.
 The `src/host/` tree runs on the developer machine. The `src/container/` tree is
 copied into images or executed inside containers. Repository scripts stay under `scripts/`, Go maintenance commands under
 `src/internal/cmd/` or the package they print, and test suites under `tests/`.
-Add installed wrapper helpers to `src/container/runtime/bin/` and library data to
+Implement image setup, startup, downloader settings and session or proxy checks
+in `src/container/internal/`. Both images use `cmd/jailbox-container` built by
+`scripts/build-programs.sh`. The wrapper follows the development image's
+architecture and the proxy follows the Podman engine. Keep test-only editor
+preferences in `tests/fixtures/editor-smoke/`.
+
+Add thin shell launchers to `src/container/runtime/bin/` and library data to
 `src/container/runtime/lib/jailbox/`. Setup discovers files recursively, installing
-programs as 0755 and library files as 0644; no Containerfile entry is needed.
+programs as 0755 and library files as 0644. The compiled container program
+under `/usr/local/lib/jailbox/` is executable.
 
 Both host programs import `src/internal/configapi/`. Declare keys and defaults,
 commands and flags for each executable, machine output fields, reader rules and

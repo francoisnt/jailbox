@@ -121,9 +121,9 @@ func TestSSHFailure(t *testing.T) {
 		t.Fatalf("readiness %v %q", err, diagnostics.String())
 	}
 	for _, url := range []string{"", "http://10.240.57.2:8888"} {
-		want := "jailbox-manage-proxy disable"
+		want := "/usr/local/lib/jailbox/jailbox-container dev downloader disable"
 		if url != "" {
-			want = "jailbox-manage-proxy enable " + url
+			want = "/usr/local/lib/jailbox/jailbox-container dev downloader enable " + url
 		}
 		o.execute = func(cmd *exec.Cmd) error {
 			if cmd.Args[0] != "ssh" || cmd.Args[len(cmd.Args)-1] != want || cmd.Stdout != &stdout || cmd.Stderr != &diagnostics {
@@ -131,7 +131,7 @@ func TestSSHFailure(t *testing.T) {
 			}
 			return failure
 		}
-		if err := o.downloader(t.Context(), "config", "box", url); !errors.Is(err, failure) {
+		if err := o.downloader(t.Context(), "dev", "config", "box", url); !errors.Is(err, failure) {
 			t.Fatal(err)
 		}
 	}

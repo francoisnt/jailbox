@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/configuration"
 	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/host/core/internal/podmantest"
 )
 
 // testing normally exits successfully if a renamed check no longer matches.
@@ -83,9 +85,9 @@ func TestWrapperSecurity(t *testing.T) {
 	}
 }
 
-func checkMountSession(t *testing.T, o operations, root, config, project, remote string, p configuration.Policy, want string) {
+func checkMountSession(t *testing.T, o operations, config, project, remote string, p configuration.Policy, want string) {
 	t.Helper()
-	args := []string{config, "jailbox-test", root + "/container/checks/validate-session.sh", "mounts", remote, "", strconv.FormatBool(p.Writable), project, project, "", ""}
+	args := []string{config, "jailbox-test", "mounts", remote, "", strconv.FormatBool(p.Writable), project, project, "", ""}
 	for _, paths := range [][]string{p.Write, p.Hidden, p.ReadOnly} {
 		args = append(args, strconv.Itoa(len(paths)))
 		args = append(args, paths...)
@@ -97,9 +99,14 @@ func checkMountSession(t *testing.T, o operations, root, config, project, remote
 }
 
 func TestWrapperDecoys(t *testing.T) {
-	o, a := wrapperInputs(t, 3)
-	root, config, project := a[0], a[1], a[2]
+	o, a := wrapperInputs(t, 2)
+	config, project := a[0], a[1]
 	const remote = "/home/jailbox/project"
+	directory := project + "/.github/workflows"
+	original, err := os.Lstat(directory)
+	if err != nil || !original.IsDir() {
+		t.Fatal("missing directory decoy")
+	}
 	file := project + "/Dockerfile"
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() {
@@ -110,29 +117,34 @@ func TestWrapperDecoys(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := configuration.Policy{Writable: true, ReadOnly: []string{"Containerfile", ".git/hooks"}}
-	checkMountSession(t, o, root, config, project, remote, p, "ok")
+	checkMountSession(t, o, config, project, remote, p, "ok")
 	p.ReadOnly = append(p.ReadOnly, "Dockerfile", ".github/workflows")
-	checkMountSession(t, o, root, config, project, remote, p, "refuse read-only mount '"+remote+"/Dockerfile' could not be established")
+	checkMountSession(t, o, config, project, remote, p, "refuse read-only mount '"+remote+"/Dockerfile' could not be established")
+	p.ReadOnly = []string{".github/workflows"}
+	checkMountSession(t, o, config, project, remote, p, "refuse read-only mount '"+remote+"/.github/workflows' could not be established")
+	entries, err := os.ReadDir(directory)
+	dir, statErr := os.Lstat(directory)
+	if err != nil || statErr != nil || len(entries) != 0 || !os.SameFile(original, dir) || original.Mode() != dir.Mode() || original.ModTime() != dir.ModTime() {
+		t.Fatal("validation changed directory decoy")
+	}
 	after, err := os.ReadFile(file)
 	current, statErr := os.Lstat(file)
 	if err != nil || statErr != nil || !os.SameFile(info, current) || current.Mode() != info.Mode() || current.ModTime() != info.ModTime() || !bytes.Equal(before, after) {
 		t.Fatal("validation changed the decoy")
 	}
-	p.ReadOnly = []string{".github/workflows"}
-	checkMountSession(t, o, root, config, project, remote, p, "refuse read-only mount '"+remote+"/.github/workflows' could not be established")
 }
 
 func TestWrapperLanes(t *testing.T) {
-	o, a := wrapperInputs(t, 6)
-	root, project, name, uid, shape, parent := a[0], a[1], a[2], a[3], a[4], a[5]
+	o, a := wrapperInputs(t, 5)
+	project, name, uid, shape, parent := a[0], a[1], a[2], a[3], a[4]
 	file, hidden := "lane/Containerfile", "lane/Containerfile"
 	ro, rw := []string{"lane/hidden/child"}, []string{"lane"}
 	switch shape {
 	case "alternating":
 		file = "lane/protected/generated/Containerfile"
 		hidden = "lane/protected/generated/restricted/output/hidden"
-		ro = []string{"lane/protected/generated/restricted", "lane/protected", "lane/protected"}
-		rw = []string{"lane/protected/generated/restricted/output", "lane/protected/generated", "lane", file, hidden}
+		ro = []string{"lane/protected/generated/restricted", "lane/protected", "lane/protected", "lane/policy", ".git/config", ".git/hooks"}
+		rw = []string{"lane/protected/generated/restricted/output", "lane/protected/generated", "lane", file, hidden, "single", ".git"}
 	case "ancestor":
 		file, hidden = "lane/hidden/Containerfile", "lane/hidden"
 	case "exact":
@@ -183,5 +195,63 @@ func TestWrapperLanes(t *testing.T) {
 	if err = o.engine.Stream(t.Context(), os.Stdout, os.Stderr, args...); err != nil {
 		t.Fatal(err)
 	}
-	checkMountSession(t, o, root, "", project, "/project", p, "ok")
+	checkMountSession(t, o, "", project, "/project", p, "ok")
+}
+
+func TestWrapperProxy(t *testing.T) {
+	o, args := wrapperInputs(t, 1)
+	if err := o.proxyImage(t.Context(), "dev", "jailbox-wrapper-proxy", args[0]); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Exercise both layouts with the actual installed binaries. Cross the two
+// architectures to catch accidentally selecting the wrapper for the sidecar.
+func TestWrapperPrograms(t *testing.T) {
+	o, args := wrapperInputs(t, 2)
+	root, version := args[0], args[1]
+	for _, pair := range [][2]string{{"amd64", "arm64"}, {"arm64", "amd64"}} {
+		builds := 0
+		o.engine = podmantest.Engine{Run: func(command ...string) ([]byte, error) {
+			if command[0] == "info" {
+				return []byte(pair[1] + "\n"), nil
+			}
+			if command[0] != "build" || builds >= 2 {
+				t.Fatal(command)
+			}
+			arch := pair[builds]
+			builds++
+			context := command[len(command)-1]
+			want, err := os.ReadFile(root + "/libexec/linux-" + arch + "/jailbox-container")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(context + "/jailbox-container")
+			if err != nil || !bytes.Equal(got, want) || !slices.Contains(command, "JAILBOX_VERSION="+version) {
+				t.Fatal(command, err)
+			}
+			i := slices.Index(command, "--arch")
+			if builds == 1 {
+				if i < 0 || i+1 >= len(command) || command[i+1] != arch {
+					t.Fatal("wrong wrapper architecture", command)
+				}
+			} else if i >= 0 {
+				t.Fatal("proxy build overrides native architecture", command)
+			}
+			return nil, nil
+		}}
+		cache, err := cacheKey(root + "/container")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := o.wrapper(t.Context(), imageInfo{"base", pair[0]}, version, root, "wrapper", "1000", cache, root+"/container"); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.proxyImage(t.Context(), version, "proxy", root); err != nil {
+			t.Fatal(err)
+		}
+		if builds != 2 {
+			t.Fatal(builds)
+		}
+	}
 }

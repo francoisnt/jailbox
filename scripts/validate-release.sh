@@ -62,6 +62,10 @@ for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
     cmp -s "$tree/VERSION" <(printf '%s\n' "${version#v}") || die 'release stamp differs from selected version'
     [[ -x "$tree/jailcore" && -L "$tree/jailcore" && $(readlink "$tree/jailcore") = libexec/jailbox-core && -L "$tree/jailbox" && $(readlink "$tree/jailbox") = libexec/jailbox ]] ||
         die 'missing or invalid public command'
+    [[ -f "$tree/container/Containerfile.wrapper" && -f "$tree/container/runtime/bin/jailbox-start" && -f "$tree/container/tinyproxy/Containerfile" && -f "$tree/container/tinyproxy/tinyproxy.conf" ]] || die "missing container build input"
+    for obsolete in cmd internal setup.sh select-user-id.awk checks runtime/bin/jailbox-write-editor-settings runtime/bin/jailbox-manage-proxy; do
+        [[ ! -e "$tree/container/$obsolete" ]] || die "unexpected container payload: $obsolete"
+    done
     verify_program "$tree/libexec/jailbox-core" "$platform" host/core/cmd/jailbox-core
     verify_program "$tree/libexec/jailbox" "$platform" host/frontend/cmd/jailbox
     for arch in amd64 arm64; do

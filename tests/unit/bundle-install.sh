@@ -13,12 +13,14 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/source"
 cp -R "$ROOT/src" "$ROOT/scripts" "$ROOT/docs" "$tmp/source/"
 cp "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/Containerfile" "$tmp/source/"
+mkdir -p "$tmp/source/src/container/runtime/lib/jailbox"
 printf 'future runtime dependency\n' > "$tmp/source/src/container/runtime/lib/jailbox/future.data"
 bash "$tmp/source/scripts/build-tarball.sh" v9.8.7 > "$tmp/build.log" 2>&1
 tar -xzf "$tmp/source/dist/jailbox-v9.8.7-$platform.tar.gz" -C "$tmp"
 bundle=$tmp/jailbox-v9.8.7
 cmp "$ROOT/LICENSE" "$bundle/LICENSE"
 diff -r "$ROOT/docs" "$bundle/docs"
+"$WRAPPER_TESTS" -test.run '^TestWrapperPrograms$' -- "$ROOT/src" dev
 cmp "$tmp/source/src/container/runtime/lib/jailbox/future.data" "$bundle/container/runtime/lib/jailbox/future.data"
 [[ ! -e "$bundle/ARCHITECTURE.md" && ! -e "$bundle/CONTRIBUTING.md" ]]
 if grep -Eq 'ARCHITECTURE\.md|CONTRIBUTING\.md' "$bundle/README.md"; then exit 1; fi
@@ -50,6 +52,7 @@ for mask in 0022 0002; do
     (cd "$tmp/project-$mask"; umask "$mask"; "$JAILBOX_BIN_DIR/jailbox" init)
     cmp "$ROOT/src/host/frontend/jailbox.conf.template" "$tmp/project-$mask/jailbox.conf"
 done
+"$WRAPPER_TESTS" -test.run '^TestWrapperPrograms$' -- "$JAILBOX_INSTALL_DIR" 9.8.7
 # Checkout installation builds missing programs; a failed build must leave
 # the previous release intact. Portable tests model Podman with local Go,
 # and the real container build is exercised separately in runtime.

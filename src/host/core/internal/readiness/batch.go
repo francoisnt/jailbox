@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -47,21 +46,14 @@ func request(args []string) (batch, error) {
 			b.label = "forwarding"
 			values = values[:1]
 		case "session":
-			if count < 8 || (values[1] != "full" && values[1] != "mounts" && values[1] != "launch") {
+			if count < 8 || (values[0] != "full" && values[0] != "mounts" && values[0] != "launch") {
 				return b, errors.New("invalid session readiness arguments")
 			}
-			info, err := os.Stat(values[0])
-			if err == nil && info.Mode().IsRegular() {
-				c.Input, err = os.ReadFile(values[0])
-			}
-			if err != nil || len(c.Input) == 0 {
-				return b, errors.New("local-session-payload")
-			}
-			b.label = values[1]
+			b.label = values[0]
 			if b.label == "launch" && len(b.checks) != 0 {
 				return b, errors.New("launch write probes must be the first readiness check")
 			}
-			values = values[1:]
+
 		case "upstream":
 			if len(args) != 0 {
 				return b, errors.New("upstream availability must be the final readiness check")
@@ -171,12 +163,7 @@ func Run(ctx context.Context, release string, args []string, output, stderr io.W
 		return errors.New("invalid readiness invocation")
 	}
 	b, err := request(args[2:])
-	localPayloadFailed := err != nil && err.Error() == "local-session-payload"
-	if err != nil && !localPayloadFailed {
-		return err
-	}
-	if localPayloadFailed && len(b.checks) == 0 {
-		_, err = fmt.Fprintln(output, "session local")
+	if err != nil {
 		return err
 	}
 	input, err := json.Marshal(b.checks)
@@ -211,9 +198,7 @@ func Run(ctx context.Context, release string, args []string, output, stderr io.W
 		}
 	}
 	failure := evaluate(b, transcript.Bytes(), transcript.Extra, status)
-	if failure.kind == "" && localPayloadFailed {
-		_, err = fmt.Fprintln(output, "session local")
-	} else if failure.kind == "" {
+	if failure.kind == "" {
 		_, err = fmt.Fprintln(output, "ok")
 	} else {
 		_, err = fmt.Fprintln(output, failure.kind, failure.error)

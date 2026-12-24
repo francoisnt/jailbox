@@ -28,7 +28,7 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 | Init suggestions, stable ordering, one live assignment, applying multiple suggestions, no-overwrite and safe publication | `policy_test.go`; no runtime prerequisites in `init-config.sh`; running/stopped/network/home inventories preserved in `frontend-cli.sh` |
 | Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.sh`, `src/internal/configapi/api_test.go`, `validate-command.sh`, `exec.sh`, `shell.sh` |
 | Private functions/globals/state paths and engine access forbidden across the boundary | `frontend-boundary.sh`, `scripts/check-frontend-boundary.py` |
-| Migrated runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.sh`, `runtime-install.sh`, `embedded-programs.sh`, `lint-discovery.sh`, `portable/smoke.sh` |
+| Migrated runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.sh`, `TestInstallTree`, `container-start.py`, `embedded-programs.sh`, `lint-discovery.sh`, `portable/smoke.sh` |
 | Test editor shutdown allows two seconds before forced termination and ten more to verify exit. A failed close blocks proof installation or fails final cleanup. | `editor-session.sh` |
 | Reopen/resume requires fresh task proof; frontend failure prevents readiness/task checks; switch launches do not seed using stale machine policy | `editor-smoke-setup.sh`, `editor-session.sh` |
 | Human SSH instructions quote the identity-derived path even under symlinked temporary roots | `ssh-instructions.sh`; fixture uses physical paths like the CLI |
@@ -39,7 +39,7 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 resource reuse and cleanup. A copy of the generated SSH configuration with
 client `SetEnv` removed checks server delivery of all six proxy variables;
 `TestResumeReceipt` checks refusal of missing or inconsistent container
-proxy input, and `ssh-session.sh` checks startup validation and failure
+proxy input, and the Go wrapper tests check startup validation and failure
 propagation. The real editor task remains the proof that
 these variables reach editor-launched tools.
 

@@ -69,7 +69,7 @@ sed "s/^RELEASE_VERSION=\"\"$/RELEASE_VERSION=\"$version\"/" \
     "$ROOT_DIR/src/install.sh" > "$stage_dir/install.sh"
 rm "$stage_dir/jailbox"
 ln -s libexec/jailbox "$stage_dir/jailbox"
-chmod 755 "$stage_dir/install.sh" "$stage_dir"/container/*.sh
+chmod 755 "$stage_dir/install.sh"
 cp "$stage_dir/install.sh" "$stage/install.sh"
 
 # Build every program once, then give each archive its own core program.

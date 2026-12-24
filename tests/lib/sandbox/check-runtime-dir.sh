@@ -12,14 +12,13 @@ refute_append() { if true 2>/dev/null >> "$1"; then exit 1; fi; }
 
 test -d /run/jailbox-sshd
 test -x /usr/local/lib/jailbox/jailbox-container
-test -x /usr/local/bin/jailbox-write-editor-settings
-test -r /usr/local/lib/jailbox/authentication-mount.awk
-test -r /usr/local/lib/jailbox/readonly-mount.awk
-test -r /usr/local/lib/jailbox/process-hardening.awk
 test "$(stat -c %a /usr/local/lib/jailbox)" = 755
-for helper in /usr/local/lib/jailbox/*.awk; do
-    test "$(stat -c %a "$helper")" = 644
+test "$(stat -c %a /usr/local/lib/jailbox/jailbox-container)" = 755
+test "$(stat -c %a /usr/local/lib/jailbox/image-git-path)" = 644
+for obsolete in bin/jailbox-write-editor-settings bin/jailbox-manage-proxy lib/jailbox/authentication-mount.awk lib/jailbox/readonly-mount.awk lib/jailbox/process-hardening.awk; do
+    refute test -e "/usr/local/$obsolete"
 done
+refute /usr/local/lib/jailbox/jailbox-container wrong version
 for helper in /usr/local/bin/jailbox-*; do
     test -x "$helper"
     test "$(stat -c %a "$helper")" = 755

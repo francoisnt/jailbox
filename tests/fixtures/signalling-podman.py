@@ -10,6 +10,9 @@ SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def podman():
+    if sys.argv[1] == "info":
+        print("amd64")
+        return
     if not os.getppid() == os.getpgrp() == os.getsid(0):
         raise RuntimeError("expected a private session led by the core")
     if sys.argv[1] == "run":
