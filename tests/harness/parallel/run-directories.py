@@ -80,19 +80,19 @@ with tempfile.TemporaryDirectory() as tmp:
     tools.mkdir()
     for tool in ("python3", "go", "shellcheck"):
         (tools / tool).symlink_to(sys.executable)
-    for tool in ("bash", "sleep"):
-        (tools / tool).symlink_to(shutil.which(tool))
+    (tools / "bash").symlink_to(shutil.which("bash"))
     env = {"PATH": str(tools), "GITHUB_ACTIONS": "true", "TMPDIR": tmp}
     result = subprocess.run([runner, "lint"], env=env, capture_output=True)
     assert result.returncode == 1
     (early,) = (root / "testlog").glob("*/lint/gate.log")
     assert "ruff is required for the lint gate" in early.read_text()
     (tools / "ruff").symlink_to(sys.executable)
+    # Bash defers its trap while waiting for a foreground command. Have that
+    # child announce readiness so it already belongs to the group receiving TERM.
     (root / "scripts/check-go.sh").write_text(
         """set -euo pipefail
 trap 'echo cleanup; exit 0' TERM
-echo ready
-sleep 15
+python3 -c 'import time; print("ready", flush=True); time.sleep(15)'
 """
     )
     with subprocess.Popen([runner, "lint"], env=env, stdout=subprocess.PIPE) as process:
