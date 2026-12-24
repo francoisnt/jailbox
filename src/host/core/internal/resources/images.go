@@ -1,7 +1,6 @@
 package resources
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -16,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
 type imageInfo struct {
@@ -38,10 +38,20 @@ func (o operations) inspectImage(ctx context.Context, name string) (imageInfo, e
 
 func (o operations) probe(ctx context.Context, args ...string) ([]byte, error) {
 	// Even a probe creates a container. Let Podman finish --rm on interrupt.
-	var out, diagnostic bytes.Buffer
+	out := readiness.Buffer{Limit: readiness.OutputLimit}
+	diagnostic := readiness.Buffer{Limit: readiness.OutputLimit}
 	options := append([]string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--http-proxy=false", "--env=BASH_ENV=", "--env=ENV="}, developmentOptions()...)
 	args = append(options, args...)
 	err := o.engine.Stream(ctx, &out, &diagnostic, args...)
+	if out.Extra || diagnostic.Extra {
+		// An oversized reply must not trigger the missing-shell fallback,
+		// even if the process also returned 126 or 127.
+		if err != nil {
+			_, _ = o.diagnostic.Write(diagnostic.Bytes())
+			return nil, fmt.Errorf("image probe output exceeded the limit (%v)", err)
+		}
+		return nil, errors.New("image probe output exceeded the limit")
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		exit.Stderr = diagnostic.Bytes()

@@ -151,7 +151,7 @@ func TestWatchLimit(t *testing.T) {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("WATCHER_ARGS", filepath.Join(dir, "args"))
 	c := connection{"ssh_config": "/host/config with spaces", "ssh_host": "jailbox-test"}
-	for _, limit := range []string{"65536", "065536", "524288", "1048576", "", "invalid", "65536 extra", "999999999999999999999999999999"} {
+	for _, limit := range []string{"65536", "065536", "524288", "1048576", "", "invalid", "65536 extra", "65536" + strings.Repeat("\n", 32<<10), "999999999999999999999999999999"} {
 		t.Setenv("WATCHER_LIMIT", limit)
 		var out bytes.Buffer
 		warnWatchLimit(t.Context(), c, &out)

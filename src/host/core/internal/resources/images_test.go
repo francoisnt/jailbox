@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -168,6 +169,40 @@ func TestValidateImage(t *testing.T) {
 		if got != tc.want || calls != len(tc.probes) || (err == nil) != (tc.problem == "") ||
 			err != nil && (!strings.Contains(err.Error(), tc.problem) || !strings.Contains(err.Error(), "Stage: builder")) {
 			t.Fatalf("probes %v returned %q, %v after %d calls", tc.probes, got, err, calls)
+		}
+	}
+}
+
+type noisyProbe struct {
+	podmantest.Engine
+	stdout, stderr string
+	err            error
+}
+
+func (p noisyProbe) Stream(_ context.Context, out, diagnostic io.Writer, _ ...string) error {
+	for writer, data := range map[io.Writer]string{out: p.stdout, diagnostic: p.stderr} {
+		if n, err := io.WriteString(writer, data); err != nil || n != len(data) {
+			return errors.New("short probe write")
+		}
+	}
+	return p.err
+}
+
+func TestProbeOutputLimit(t *testing.T) {
+	padding := strings.Repeat(" ", 1<<20)
+	failed := exec.Command("sh", "-c", "exit 126").Run()
+	for _, probe := range []noisyProbe{
+		{stdout: "apk" + padding},
+		{stdout: "apk", stderr: padding},
+		{stderr: "cannot start shell" + padding, err: failed},
+	} {
+		var diagnostics strings.Builder
+		o := operations{engine: probe, diagnostic: &diagnostics}
+		if got, err := o.validateImage(t.Context(), "dev", ""); got != "" || err == nil || !strings.Contains(err.Error(), "exceeded") {
+			t.Fatalf("oversized probe: %q, %v", got, err)
+		}
+		if probe.err != nil && (!strings.HasPrefix(diagnostics.String(), "cannot start shell") || diagnostics.Len() > 16<<10) {
+			t.Fatalf("lost or unbounded diagnostic (%d bytes)", diagnostics.Len())
 		}
 	}
 }

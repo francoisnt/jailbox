@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
 type editor struct {
@@ -75,11 +77,13 @@ func warnWatchLimit(ctx context.Context, c connection, out io.Writer) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ssh", "-n", "-F", c["ssh_config"], "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=1", c["ssh_host"], "cat /proc/sys/fs/inotify/max_user_watches")
 	cmd.WaitDelay = time.Second
-	data, err := cmd.Output()
-	if err != nil {
+	data := readiness.Buffer{Limit: readiness.OutputLimit}
+	diagnostic := readiness.Buffer{Limit: readiness.OutputLimit}
+	cmd.Stdout, cmd.Stderr = &data, &diagnostic
+	if err := cmd.Run(); err != nil || data.Extra || diagnostic.Extra {
 		return
 	}
-	limit := strings.TrimRight(string(data), "\n")
+	limit := strings.TrimRight(string(data.Bytes()), "\n")
 	n, err := strconv.ParseUint(limit, 10, 64)
 	if err != nil || len(limit) > 10 || n >= 524288 {
 		return
