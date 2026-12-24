@@ -485,7 +485,7 @@ resource limits, and image preparation the same for both versions. Run a warm-up
 sample, then two measured samples per version; compare the spread as well as the
 elapsed times. This measures this sample's speed, not the whole matrix's speed.
 
-Failure injection uses test-only PATH wrappers and FIFO barriers. Each lifecycle
+Failure injection uses the matrix build of jailcore and FIFO barriers. Each lifecycle
 CLI process is registered in the existing exact-resource ledger before it can
 mutate resources; the ledger lives outside the temporary fixture. Logs and
 snapshots are retained under `testlog/<date-time>/matrix/lifecycle`. Permission-sensitive changes

@@ -569,8 +569,9 @@ The lifecycle matrix derives commands from public declarations and requires
 complete contracts and fault scenarios before scheduling them. It constructs
 states, runs each command, checks non-mutation where required, observes
 attachment behavior, and executes recovery. The matrix builds a separate core with the
-`jailbox_matrix` tag. Named Go operations and wrappers for the remaining
-shell calls share a trace and a barrier for interrupting the command.
+`jailbox_matrix` tag. The core records named Go operations and can pause
+after a mutation so the worker can interrupt it before the next step.
+Git, SSH and Podman run directly during interruption sweeps.
 Release checks reject builds containing these hooks. They do not cover
 every instruction, internal filesystem write, or possible race.
 

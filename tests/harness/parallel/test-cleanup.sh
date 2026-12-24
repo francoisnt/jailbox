@@ -6,8 +6,6 @@ set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JAILBOX_DIR="$(cd "$TEST_DIR/../../.." && pwd)"
 
-# shellcheck source=tests/lib/core.sh
-source "$JAILBOX_DIR/tests/lib/core.sh" "$JAILBOX_DIR/src"
 # shellcheck disable=SC1091
 source "$JAILBOX_DIR/tests/lib/resource-ledger.sh"
 
@@ -95,11 +93,9 @@ recorded=$(ledger_entries "$LEDGER_FILE")
 missing=""
 # Check exact records so a proxy or internal network cannot mask a missing
 # development container or plain network with the same prefix.
-PROJECT_DIR="$project"
-initialize_project_names
-for target in "container $CONTAINER_NAME" "container $PROXY_NAME" \
-    "network $NETWORK_NAME" "network $NETWORK_NAME-internal" "network $NETWORK_NAME-external" \
-    "volume $VOLUME_NAME"; do
+for target in "container $prefix" "container $prefix-proxy" \
+    "network $prefix-net" "network $prefix-net-internal" "network $prefix-net-external" \
+    "volume $prefix-home"; do
     if ! grep -Fxq -- "$target" <<< "$recorded"; then
         missing="${missing:+$missing, }$target"
     fi

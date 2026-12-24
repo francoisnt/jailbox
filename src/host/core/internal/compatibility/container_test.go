@@ -199,3 +199,26 @@ func TestLifecycleState(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyAttachments(t *testing.T) {
+	const valid = `{"Name":"proxy","Created":"2026-01-02T00:00:00Z","State":{"Status":"running","Running":true},"NetworkSettings":{"Networks":{"inside":{"NetworkID":"inside","IPAddress":"10.0.0.2"},"outside":{"NetworkID":"outside"}}}}`
+	for _, change := range []struct{ from, to string }{
+		{"", ""}, {"10.0.0.2", "10.0.0.3"}, {`"inside":`, `"other":`}, {`"outside":`, `"extra":{},"outside":`}, {"2026-01-02T00:00:00Z", "invalid"}, {"failed inspection", ""},
+	} {
+		networks := []string{"inside", "outside"}
+		state := snapshot{Networks: map[string]podman.Observation{}}
+		for _, name := range networks {
+			state.Networks[name] = podman.Observation{Data: []byte(fmt.Sprintf(`{"Name":%q,"ID":%q,"Created":"2026-01-01T00:00:00Z"}`, name, strings.Repeat("3", 64)))}
+		}
+		if change.from == "failed inspection" {
+			state.Networks["inside"] = podman.Observation{Error: change.from}
+		}
+		c, err := podman.Decode[podman.Container](podman.Observation{Data: []byte(strings.Replace(valid, change.from, change.to, 1))})
+		if err == nil {
+			err = attachments(c, state, networks, "10.0.0.2")
+		}
+		if (err == nil) != (change.from == "") {
+			t.Error(change, err)
+		}
+	}
+}

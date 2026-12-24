@@ -204,10 +204,6 @@ lifecycle_fault_cases() {
         selected=$((selected + 1))
         ((selected >= first && selected <= last)) || continue
         for fault in before after barrier; do
-            # Allocation is covered before creation and by killing the
-            # caller after allocation, before it receives the path. Do
-            # not invent a failed mktemp that prints a success result.
-            [[ "$event" != mktemp\ * || "$fault" != after ]] || continue
             printf 'interrupt.%s.%s.%s.%s\n' "$command" "$policy" "$point" "$fault"
         done
     done < "$trace"

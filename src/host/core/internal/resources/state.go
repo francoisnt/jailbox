@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -62,14 +61,6 @@ func safeMetadata(info os.FileInfo, mode os.FileMode, dir bool) bool {
 	}
 	return info.Mode() == mode && info.Size() > 0
 }
-func checkFile(path, mode, kind string) error {
-	n, err := strconv.ParseUint(mode, 8, 9)
-	if err != nil || !safeFile(path, os.FileMode(n), kind == "directory") {
-		return fmt.Errorf("invalid metadata for %s", path)
-	}
-	return nil
-}
-
 func runtimeDir(path string, create bool) error {
 	if err := statePath(path); err != nil {
 		return err
@@ -137,8 +128,6 @@ func stateOperation(op, dir string) error {
 		if len(paths) > 0 {
 			return errors.New("SSH generation is orphaned; refusing to overwrite existing material.")
 		}
-	case "ssh-present":
-		_, err = fmt.Println(len(paths) > 0)
 	case "ssh-remove":
 		return fault.Do("ssh-removal", func() error {
 			var result error

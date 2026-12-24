@@ -60,8 +60,7 @@ fault_baseline() {
             else
                 construct absent plain none true
             fi
-            export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh LIFECYCLE_SETUP_FRAME
-            LIFECYCLE_SETUP_FRAME=$(printf '/run/jailbox-sshd/home-setup\0' | base64 | tr -d '\n')
+            export JAILBOX_CONFIG_HOME_SETUP_SCRIPT=setup-home.sh
             # shellcheck disable=SC2016 # The setup script uses its remote home.
             printf '%s\n' '#!/bin/sh' 'printf initialized > "$HOME/setup-marker"' > "$PROJECT/setup-home.sh"
             chmod 755 "$PROJECT/setup-home.sh"
@@ -162,7 +161,7 @@ interrupt_at_barrier() {
     fi
     [[ "$token" = ready ]] || matrix_die 'invalid barrier notification'
     # Kill the whole isolated command group, including preparation subshells
-    # and the paused wrapper. No orphan child can mutate after the snapshot.
+    # and the paused core. No orphan child can mutate after the snapshot.
     kill -KILL -- "-$ACTIVE_PID"
     wait "$ACTIVE_PID" 2>/dev/null || true
     ACTIVE_PID=""
@@ -302,7 +301,7 @@ run_mutation_faults() {
         if [[ "$contract" = launch && "$policy" = git-relay* ]]; then
             if [[ "$policy" = git-relay-new ]]; then
                 if [[ "$result" != 0 && "$fault" != barrier ]]; then assert_relay_absent; fi
-                if [[ "$fault" = barrier && $(sed -n "${point}p" "$trace") = git\ *\ clone\ * ]]; then
+                if [[ "$fault" = barrier && $(sed -n "${point}p" "$trace") = resource\ unpublished-clone ]]; then
                     # Git completed the private clone, but the core was
                     # interrupted before publication. No partial clone or
                     # registration may be visible at the final locations.
@@ -359,7 +358,7 @@ run_mutation_faults() {
         # the pre-published receipt. Verify that explicit clean can remove
         # the new registration without losing any ordinary remote.
         if [[ "$contract" = launch && "$policy" = git-relay-new && "$fault" = barrier &&
-            $(sed -n "${point}p" "$trace") = git\ remote\ add\ jailbox\ jailbox::* ]]; then
+            $(sed -n "${point}p" "$trace") = resource\ review-remote-creation ]]; then
             assert_relay_registration
             recovery=--clean
         fi
@@ -553,8 +552,7 @@ run_removal_failure() {
     export LIFECYCLE_EVENTS="$LOG/$CASE_KEY/events.live"
     : > "$LIFECYCLE_EVENTS"
     expect_success up
-    # Locate the development creation operation by its exact --name argument,
-    # independently of helper launches and proxy creation.
+    # Select development creation independently of helpers and proxy creation.
     point=$(awk '$0 == "resource development-container" { print NR }' "$LIFECYCLE_EVENTS")
     cp "$LIFECYCLE_EVENTS" "$LOG/$CASE_KEY/reference"
     unset LIFECYCLE_EVENTS

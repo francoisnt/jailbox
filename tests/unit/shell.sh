@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=tests/lib/convergence-fixture.sh
-source "$ROOT/tests/lib/convergence-fixture.sh"
+# shellcheck source=tests/lib/public-cli.sh
+source "$ROOT/tests/lib/public-cli.sh"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 terminal() {
     python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$FIXTURE/project" --output "$FIXTURE/shell" "$@"

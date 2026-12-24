@@ -130,7 +130,7 @@ func localPayload(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func proxyReady(ctx context.Context, a []string) (string, error) {
+func (o operations) proxyReady(ctx context.Context, a []string) (string, error) {
 	checks, gateway, proxy, url := a[0], a[1], a[2], a[3]
 	if ip, err := netip.ParseAddr(gateway); err != nil || !ip.Is4() {
 		return "refuse proxy external gateway is missing or invalid", nil
@@ -149,7 +149,7 @@ func proxyReady(ctx context.Context, a []string) (string, error) {
 	cmd.Stderr = os.Stderr
 	reply := readiness.Buffer{Limit: readiness.OutputLimit}
 	cmd.Stdout = &reply
-	err = cmd.Run()
+	err = o.execute(cmd)
 	if reply.Extra {
 		return "refuse proxy readiness probe failed", nil
 	}
@@ -198,7 +198,7 @@ func (o operations) network(ctx context.Context, release, op string, a []string)
 			err = nil
 		}
 	case op == "proxy-ready" && len(a) >= 5:
-		result, err = proxyReady(ctx, a)
+		result, err = o.proxyReady(ctx, a)
 	case op == "egress" && len(a) >= 6:
 		result, err = o.egress(ctx, release, a)
 	default:

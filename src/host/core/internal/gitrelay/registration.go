@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/francoisnt/jailbox/host/core/internal/fault"
 )
 
 var projectIDPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -190,7 +192,7 @@ func registerReviewRemote(ctx context.Context, git, root string, remote ReviewRe
 			return result, err
 		}
 	}
-	if err := registrationGit(ctx, git, root, "remote", "add", remote.Name, remote.Address).runWrite(); err != nil {
+	if err := fault.Do("review-remote-creation", registrationGit(ctx, git, root, "remote", "add", remote.Name, remote.Address).runWrite); err != nil {
 		return result, writeFailure("could not register host Git review remote", err)
 	}
 	result.Created = true

@@ -38,7 +38,7 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 `e2e/headless.sh` retains core assertions for SSH, mounts, proxy enforcement,
 resource reuse and cleanup. A copy of the generated SSH configuration with
 client `SetEnv` removed checks server delivery of all six proxy variables;
-`ssh-generation.sh` checks refusal of missing or inconsistent container
+`TestResumeReceipt` checks refusal of missing or inconsistent container
 proxy input, and `ssh-session.sh` checks startup validation and failure
 propagation. The real editor task remains the proof that
 these variables reach editor-launched tools.

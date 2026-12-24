@@ -4,3 +4,7 @@
 package fault
 
 func Do(_ string, operation func() error) error { return operation() }
+
+func Inspect(string, []string) error { return nil }
+func Stream([]string) error          { return nil }
+func SSHReady() error                { return nil }

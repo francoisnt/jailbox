@@ -3,8 +3,9 @@
 # keys exercise generation validation; runtime tests own actual engine evidence.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=tests/lib/convergence-fixture.sh
-source "$ROOT/tests/lib/convergence-fixture.sh"
+# shellcheck source=tests/lib/public-cli.sh
+source "$ROOT/tests/lib/public-cli.sh" "$CONVERGENCE_TEST_CORE"
+CONVERGENCE_RUNTIME="$FIXTURE/runtime"
 
 check_managed_settings_failure() {
     local before

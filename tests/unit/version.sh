@@ -114,10 +114,14 @@ cp "$tmp/original-installer" "$dist/install.sh"
 cp "$tmp/original-installer" "$tree/install.sh"
 repack
 bash "$ROOT/scripts/validate-release.sh" v1.2.3 "$dist"
-# A program stamped for another version is rejected even with the right
-# platform, including one the validator cannot run on this host.
+# Check hook markers and version stamps even for a foreign architecture.
+# Repack with valid checksums so each rejection tests the binary itself.
 helper="$tree/libexec/linux-arm64/jailbox-container"
 cp -p "$helper" "$tmp/helper"
+printf 'LIFECYCLE_FAULT_AT' >> "$helper"
+reject_artifact
+grep -Fq 'includes lifecycle test hooks' "$tmp/err"
+cp -p "$tmp/helper" "$helper"
 python3 -c 'import sys
 data = open(sys.argv[1], "rb").read()
 stale = data.replace(b"jailbox-build-version:1.2.3:", b"jailbox-build-version:1.2.4:")

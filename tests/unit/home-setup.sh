@@ -3,11 +3,12 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 export CONVERGENCE_REAL_SLEEP
 CONVERGENCE_REAL_SLEEP=$(command -v sleep)
-# shellcheck source=tests/lib/convergence-fixture.sh
-source "$ROOT/tests/lib/convergence-fixture.sh"
+# shellcheck source=tests/lib/public-cli.sh
+source "$ROOT/tests/lib/public-cli.sh" "$CONVERGENCE_TEST_CORE"
+CONVERGENCE_RUNTIME="$FIXTURE/runtime"
 
 export SETUP_TEST_PROJECT="$FIXTURE/project" SETUP_TEST_ROOT="$FIXTURE"
-write_convergence_exec_helper "$SETUP_TEST_PROJECT"
+export CONVERGENCE_EXEC_PROJECT="$SETUP_TEST_PROJECT"
 state=${GENERATION%/*}
 record=$state/home-setup-complete
 volume="$CONVERGENCE_ENGINE/volume.$PREFIX-home"
@@ -78,7 +79,7 @@ JAILBOX_CONFIG_HOME_SETUP_SCRIPT='' expect_exit 1 'SETUP_INPUT_SCRIPT requires H
 [[ ! -e "$CONVERGENCE_LOG" && ! -e "$FIXTURE/calls" ]]
 
 for path in setup provider; do
-    CONVERGENCE_REPLACE_SETUP="$path" expect_exit 1 'setup input or recipient changed' up
+    CONVERGENCE_REPLACE_SETUP="$SETUP_TEST_PROJECT/$path" expect_exit 1 'setup input or recipient changed' up
     [[ ! -e "$FIXTURE/calls" && ! -e "$volume" ]]
     assert_private_cleanup
     write_scripts

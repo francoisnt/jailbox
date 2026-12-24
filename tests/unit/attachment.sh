@@ -3,11 +3,10 @@
 # engine/transport fixture. Production decisions do not define expectations.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=tests/lib/convergence-fixture.sh
-source "$ROOT/tests/lib/convergence-fixture.sh"
+# shellcheck source=tests/lib/public-cli.sh
+source "$ROOT/tests/lib/public-cli.sh"
 export CONVERGENCE_SSH_LOG="$FIXTURE/ssh-calls"
 ATTACH_PYTHON=$(command -v python3)
-write_convergence_exec_helper
 printf 'attachment\0input\377\n' > "$FIXTURE/exec-input"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 observe() {
@@ -67,6 +66,12 @@ for attempt in first recreate; do
 done
 expect_success
 ATTACH_PUBLIC=true observe allow
+# A relocated unstamped runtime must recognize the checkout's labels.
+mkdir -p "$FIXTURE/installed/libexec"
+cp "$ROOT/src/libexec/jailbox-core" "$FIXTURE/installed/libexec/"
+ln -s libexec/jailbox-core "$FIXTURE/installed/jailcore"
+ln -s "$ROOT/src/container" "$FIXTURE/installed/container"
+CONVERGENCE_CLI="$FIXTURE/installed/jailcore" observe allow
 # Both an early compatibility failure and a late live-health failure must stop
 # all three public consumers, with diagnostics and no success bytes/session.
 ATTACH_PUBLIC=true CONVERGENCE_BAD_PROPERTY=ReadonlyRootfs observe refuse 'jailbox stop'

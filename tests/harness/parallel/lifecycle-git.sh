@@ -9,8 +9,6 @@ source "$ROOT/tests/lib/logging.sh"
 source "$ROOT/tests/lib/resource-ledger.sh"
 # shellcheck source=tests/lib/lifecycle-runtime.sh
 source "$ROOT/tests/lib/lifecycle-runtime.sh"
-# shellcheck source=tests/lib/core.sh
-source "$ROOT/tests/lib/core.sh" "$ROOT/src"
 mkdir "$test_root/bin"
 # Init checks for an existing container; no engine mutation is permitted.
 cat > "$test_root/bin/podman" <<'ENGINE'

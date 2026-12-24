@@ -60,71 +60,6 @@ func lifecycleState(state *podman.ContainerState) string {
 	}
 }
 
-// Only the metadata used to orchestrate checks is returned to Bash. Exact
-// engine strings, such as mount sources, are compared in Go.
-func facts(out io.Writer, state snapshot, external string) error {
-	for name, entry := range state.Containers {
-		ctr, err := podman.Decode[podman.Container](entry)
-		result := "absent"
-		if err != nil {
-			result = "failed"
-		} else if ctr != nil {
-			lifecycle := lifecycleState(ctr.State)
-			address := ""
-			if ctr.NetworkSettings != nil {
-				if endpoint := ctr.NetworkSettings.Networks[external]; endpoint != nil && gateway.MatchString(endpoint.Gateway) {
-					address = endpoint.Gateway
-				}
-			}
-			result = strings.Join([]string{"present", lifecycle, address}, "\t")
-		}
-		if _, err := fmt.Fprintf(out, "container:%s\t%s\n", name, result); err != nil {
-			return err
-		}
-	}
-	for name, entry := range state.Networks {
-		network, err := podman.Decode[podman.Network](entry)
-		result := "absent"
-		if err != nil {
-			result = "failed"
-		} else if network != nil {
-			subnet := ""
-			if len(network.Subnets) == 1 && internalSubnet.MatchString(network.Subnets[0].Subnet) {
-				subnet = network.Subnets[0].Subnet
-			}
-			result = strings.Join([]string{"present", subnet}, "\t")
-		}
-		if _, err := fmt.Fprintf(out, "network:%s\t%s\n", name, result); err != nil {
-			return err
-		}
-	}
-	for name, entry := range state.Volumes {
-		volume, err := podman.Decode[podman.Volume](entry)
-		result := "absent"
-		if err != nil {
-			result = "failed"
-		} else if volume != nil {
-			retention, generation := "unreadable", "invalid"
-			if volume.Labels.Set {
-				labels := volume.Labels.Value
-				retention = podman.Retention(labels)
-				value, set := labels["jailbox.home-generation"]
-				switch {
-				case !set || value == "plain":
-					generation = "plain"
-				case digest.MatchString(value):
-					generation = value
-				}
-			}
-			result = strings.Join([]string{"present", retention, generation}, "\t")
-		}
-		if _, err := fmt.Fprintf(out, "volume:%s\t%s\n", name, result); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Classify the full label. A label with
 // trailing newlines or separators cannot be reduced to a valid digest.
 func digestLabel(labels map[string]string) string {
@@ -148,20 +83,6 @@ func refused(format string, args ...any) error { return refusal(fmt.Sprintf(form
 type sshRefusal string
 
 func (r sshRefusal) Error() string { return string(r) }
-
-func writeResult(out io.Writer, err error) error {
-	var refuse refusal
-	var ssh sshRefusal
-	switch {
-	case errors.As(err, &ssh):
-		_, err = fmt.Fprintln(out, "ssh", ssh)
-	case errors.As(err, &refuse):
-		_, err = fmt.Fprintln(out, "refuse", refuse)
-	case err == nil:
-		_, err = fmt.Fprintln(out, "ok")
-	}
-	return err
-}
 
 // A partial launch can create missing dependencies only before their consumers.
 func dependencies(s snapshot, dev, proxy, network, home string, egress bool) error {
@@ -280,61 +201,6 @@ func networkMembers(ctx context.Context, engine podman.Engine, names []string) (
 		}
 	}
 	return members, nil
-}
-
-func Run(ctx context.Context, operation string, args []string, in io.Reader, out io.Writer) error {
-	if operation == "observe-project" {
-		if len(args) != 3 && len(args) != 4 {
-			return errors.New("invalid project observation arguments")
-		}
-		networks := []string{args[2], args[2] + "-internal", args[2] + "-external"}
-		state := observe(ctx, podman.CLI{}, os.Stderr, args[:2], networks, args[3:])
-		if err := json.NewEncoder(out).Encode(state); err != nil {
-			return err
-		}
-		return facts(out, state, networks[2])
-	}
-	var state snapshot
-	if err := json.NewDecoder(in).Decode(&state); err != nil {
-		return fmt.Errorf("could not read project observation: %w", err)
-	}
-	switch operation {
-	case "digest-policy":
-		if len(args) == 4 {
-			return writeResult(out, checkDigest(state, args[0], args[1], args[2], args[3]))
-		}
-	case "network-policy":
-		if len(args) == 5 {
-			subnet, err := networkPolicy(state, args[0], args[1], args[2])
-			if err == nil {
-				err = dependencies(state, args[0], args[1], args[2], args[3], args[4] != "")
-			}
-			if err == nil {
-				_, err = fmt.Fprintln(out, "ok", subnet)
-				return err
-			}
-			return writeResult(out, err)
-		}
-	case "container-policy":
-		return writeResult(out, containerPolicy(state, args))
-	case "ssh-container":
-		return sshContainerResult(out, state, args)
-	case "ssh-publication":
-		if len(args) == 1 {
-			name := args[0]
-			c, err := podman.Decode[podman.Container](state.Containers[name])
-			if err != nil || c == nil {
-				return fmt.Errorf("could not inspect SSH port publication on '%s'", name)
-			}
-			port, err := sshPublication(c)
-			if err != nil {
-				return writeResult(out, err)
-			}
-			_, err = fmt.Fprintln(out, "ok", port)
-			return err
-		}
-	}
-	return errors.New("invalid project observation operation or arguments")
 }
 
 // Check all network roles, including survivors of a different egress mode.

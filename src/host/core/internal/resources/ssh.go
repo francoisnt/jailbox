@@ -221,9 +221,6 @@ func (o operations) Resume(ctx context.Context, state compatibility.Snapshot, di
 	if err := o.validate(ctx, s, s.root()); err != nil {
 		return err
 	}
-	return o.resume(ctx, s, state)
-}
-func (o operations) resume(ctx context.Context, s credentials, snapshots ...compatibility.Snapshot) error {
 	id, err := receipt(s.root())
 	if err != nil {
 		return err
@@ -238,11 +235,7 @@ func (o operations) resume(ctx context.Context, s credentials, snapshots ...comp
 		return errors.New("SSH generation belongs to a different container.")
 	}
 	var problem strings.Builder
-	if len(snapshots) > 0 {
-		err = snapshots[0].SSH(&problem, s.host, id, s.root(), s.root()+"/server", s.proxy)
-	} else {
-		err = compatibility.Run(ctx, "ssh-container", []string{s.host, id, s.root(), s.root() + "/server", s.proxy}, os.Stdin, &problem)
-	}
+	err = state.SSH(&problem, s.host, id, s.root(), s.root()+"/server", s.proxy)
 	if err != nil {
 		return err
 	}
@@ -253,6 +246,9 @@ func (o operations) resume(ctx context.Context, s credentials, snapshots ...comp
 }
 
 func (o operations) wait(ctx context.Context, config, host string) error {
+	if err := fault.SSHReady(); err != nil {
+		return err
+	}
 	fmt.Fprintln(o.out, "⏳ Waiting for sshd...")
 	for i := 1; i <= 30; i++ {
 		if err := o.command(ctx, nil, nil, "ssh", "-F", config, "-o", "ConnectTimeout=1", host, "true"); err == nil {

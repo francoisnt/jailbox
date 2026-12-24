@@ -3,10 +3,7 @@ package resources
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/francoisnt/jailbox/host/core/internal/sshport"
@@ -83,44 +80,10 @@ func (c Config) Arguments() ([]string, error) {
 	return append(args, "--memory="+c.Memory, "--cpus="+c.CPU, "--pids-limit="+c.PIDs, "--cap-drop=ALL", "--security-opt=no-new-privileges"), nil
 }
 
-func mountInputs(a []string) (Config, error) {
-	if len(a) < 3 {
-		return Config{}, invalid
-	}
-	n, err := strconv.Atoi(a[2])
-	if err != nil || n < 0 || n > len(a)-3 {
-		return Config{}, invalid
-	}
-	return Config{Source: a[0], Remote: a[1], Overlays: a[3 : 3+n], Hidden: a[3+n:]}, nil
-}
-
-// The runtime gate also uses just the resolved mounts on its passive probes.
-func writeMounts(w io.Writer, a []string) error {
-	c, err := mountInputs(a)
-	if err != nil {
-		return err
-	}
-	mounts, mask, err := c.mounts()
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(w, strings.Join(append([]string{"mask\t" + mask}, mounts...), "\n"))
-	return err
-}
-func (o operations) launch(ctx context.Context, a []string) error {
-	c, err := mountInputs(a[14:])
-	if err != nil {
-		return err
-	}
-	c.Name, c.Generation, c.Label, c.UID, c.Network, c.Proxy, c.Volume, c.User, c.Port = a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]
-	c.Memory, c.CPU, c.PIDs = a[9], a[10], a[11]
-	if a[12] != "true" && a[12] != "false" || a[13] == "" {
+func (o operations) Launch(ctx context.Context, c Config, image string) error {
+	if image == "" {
 		return invalid
 	}
-	c.Writable = a[12] == "true"
-	return o.Launch(ctx, c, a[13])
-}
-func (o operations) Launch(ctx context.Context, c Config, image string) error {
 	args, err := c.Arguments()
 	if err != nil {
 		return err

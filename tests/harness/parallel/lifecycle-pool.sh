@@ -220,82 +220,76 @@ pass
 
 TEST_CASE='pieces of a split sweep must record the same operations in the same order'
 run="$TEST_ROOT/piece-traces"
-mkdir -p "$run/worker-1/trace.up.false.p1" "$run/worker-2/trace.up.false.p2" "$run/worker-2/trace.up.none"
-# Two workers' real traces differ only in fixture, hashes, subnet, port and staging names.
+mkdir -p "$run/worker-1/trace.stop.false.p1" "$run/worker-2/trace.stop.false.p2" "$run/worker-2/trace.up.none"
+# Stop traces contain the worker's project ID in their resource names.
 piece_trace() {
-    printf '%s\n' \
-        "podman network create --internal --subnet 10.240.$2.0/24 jailbox-project-$3-net-internal" \
-        "mkdir -p -- /tmp/jailbox-e2e-lifecycle.$1/state/jailbox/projects/$3" \
-        "chmod 644 /tmp/jailbox-e2e-lifecycle.$1/state/jailbox/projects/$3/tinyproxy-filter" \
-        "chmod 644 /tmp/jailbox-e2e-lifecycle.$1/state/jailbox/projects/$3/tinyproxy.conf" \
-        "mktemp -d /tmp/jailbox-e2e-lifecycle.$1/state/.ssh-generation.$4" \
-        "podman run -d --name jailbox-project-$3 -p 127.0.0.1:$5:2222 --label jailbox.config-digest=${3}${3}" \
-        "resource store-ssh-port"
+    sed "s/jailbox-project-abc/jailbox-project-$1/g" "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace"
 }
-piece_trace AAAA1111 21 0123456789ab Xy12 63213 > "$run/worker-1/trace.up.false.p1/events"
-piece_trace BBBB2222 99 ba9876543210 Qr34 61901 > "$run/worker-2/trace.up.false.p2/events"
+piece_trace 0123456789ab > "$run/worker-1/trace.stop.false.p1/events"
+piece_trace ba9876543210 > "$run/worker-2/trace.stop.false.p2/events"
 printf 'unrelated\n' > "$run/worker-2/trace.up.none/events"
 printf '%s\n' 'row.absent|row|absent|plain|none|false|success|absent|refuse|none|new|absent' \
-    'fault.up.false.p1|fault|up|false|1|2' 'fault.up.false.p2|fault|up|false|2|2' \
+    'fault.stop.false.p1|fault|stop|false|1|2' 'fault.stop.false.p2|fault|stop|false|2|2' \
     'fault.up.none|fault|up|none' > "$run/catalog"
 lifecycle_check_piece_traces "$run"
-# Replays in the same fixture can pick a new port after state is wiped.
-piece_trace AAAA1111 21 0123456789ab Yo44 64001 > "$TEST_ROOT/replay"
-for point in 6 7; do
-    lifecycle_same_fault_event "$run/worker-1/trace.up.false.p1/events" "$TEST_ROOT/replay" "$point"
-done
+# A replay within a worker must match even the project ID.
+piece_trace 0123456789ab > "$TEST_ROOT/replay"
+lifecycle_same_fault_event "$run/worker-1/trace.stop.false.p1/events" "$TEST_ROOT/replay" 1
+if lifecycle_same_fault_event "$run/worker-1/trace.stop.false.p1/events" "$run/worker-2/trace.stop.false.p2/events" 1; then
+    echo 'FAIL: replay accepted a different project' >&2; exit 1
+fi
 # Every piece in the catalog must have left exactly one trace.
-mv "$run/worker-2/trace.up.false.p2" "$run/missing-p2"
+mv "$run/worker-2/trace.stop.false.p2" "$run/missing-p2"
 if lifecycle_check_piece_traces "$run" 2> "$TEST_ROOT/piece-error"; then
     echo 'FAIL: a missing piece trace was accepted' >&2; exit 1
 fi
-grep -Fq 'Expected exactly one recorded trace for fault.up.false.p2' "$TEST_ROOT/piece-error"
-mkdir -p "$run/worker-3/trace.up.false.p2"
-cp "$run/missing-p2/events" "$run/worker-3/trace.up.false.p2/events"
-mv "$run/missing-p2" "$run/worker-2/trace.up.false.p2"
+grep -Fq 'Expected exactly one recorded trace for fault.stop.false.p2' "$TEST_ROOT/piece-error"
+mkdir -p "$run/worker-3/trace.stop.false.p2"
+cp "$run/missing-p2/events" "$run/worker-3/trace.stop.false.p2/events"
+mv "$run/missing-p2" "$run/worker-2/trace.stop.false.p2"
 if lifecycle_check_piece_traces "$run" 2> "$TEST_ROOT/piece-error"; then
     echo 'FAIL: a duplicated piece trace was accepted' >&2; exit 1
 fi
-grep -Fq 'Expected exactly one recorded trace for fault.up.false.p2' "$TEST_ROOT/piece-error"
+grep -Fq 'Expected exactly one recorded trace for fault.stop.false.p2' "$TEST_ROOT/piece-error"
 rm -r -- "$run/worker-3"
 lifecycle_check_piece_traces "$run"
 # Pieces on different shards are checked together: each shard's run lists only
 # its own pieces, and a piece's trace may be in any of the runs.
 other="$TEST_ROOT/piece-traces-other"
 mkdir -p "$other/worker-1"
-mv "$run/worker-2/trace.up.false.p2" "$other/worker-1/"
-grep -v '^fault.up.false.p2|' "$run/catalog" > "$TEST_ROOT/catalog-first"
+mv "$run/worker-2/trace.stop.false.p2" "$other/worker-1/"
+grep -v '^fault.stop.false.p2|' "$run/catalog" > "$TEST_ROOT/catalog-first"
 mv "$TEST_ROOT/catalog-first" "$run/catalog"
-printf '%s\n' 'fault.up.false.p2|fault|up|false|2|2' > "$other/catalog"
+printf '%s\n' 'fault.stop.false.p2|fault|stop|false|2|2' > "$other/catalog"
 lifecycle_check_piece_traces "$run"
 lifecycle_check_piece_traces "$other"
 lifecycle_check_piece_traces "$run" "$other"
-[[ -f "$run/piece-trace.up.false.p2" ]]
-cp "$other/worker-1/trace.up.false.p2/events" "$TEST_ROOT/p2-events"
-sed 's/tinyproxy.conf/other.conf/' "$TEST_ROOT/p2-events" > "$other/worker-1/trace.up.false.p2/events"
+[[ -f "$run/piece-trace.stop.false.p2" ]]
+cp "$other/worker-1/trace.stop.false.p2/events" "$TEST_ROOT/p2-events"
+sed 's/net-internal/net-other/' "$TEST_ROOT/p2-events" > "$other/worker-1/trace.stop.false.p2/events"
 if lifecycle_check_piece_traces "$run" "$other" 2> "$TEST_ROOT/piece-error"; then
     echo 'FAIL: mismatched pieces on different shards accepted' >&2; exit 1
 fi
-grep -Fq 'Pieces of the up.false sweep recorded different operations' "$TEST_ROOT/piece-error"
-mkdir -p "$run/worker-2/trace.up.false.p2"
-cp "$TEST_ROOT/p2-events" "$run/worker-2/trace.up.false.p2/events"
-cp "$TEST_ROOT/p2-events" "$other/worker-1/trace.up.false.p2/events"
+grep -Fq 'Pieces of the stop.false sweep recorded different operations' "$TEST_ROOT/piece-error"
+mkdir -p "$run/worker-2/trace.stop.false.p2"
+cp "$TEST_ROOT/p2-events" "$run/worker-2/trace.stop.false.p2/events"
+cp "$TEST_ROOT/p2-events" "$other/worker-1/trace.stop.false.p2/events"
 if lifecycle_check_piece_traces "$run" "$other" 2> "$TEST_ROOT/piece-error"; then
     echo 'FAIL: a piece traced on two shards was accepted' >&2; exit 1
 fi
-grep -Fq 'Expected exactly one recorded trace for fault.up.false.p2' "$TEST_ROOT/piece-error"
+grep -Fq 'Expected exactly one recorded trace for fault.stop.false.p2' "$TEST_ROOT/piece-error"
 rm -r -- "$other"
-printf '%s\n' 'fault.up.false.p2|fault|up|false|2|2' >> "$run/catalog"
+printf '%s\n' 'fault.stop.false.p2|fault|stop|false|2|2' >> "$run/catalog"
 lifecycle_check_piece_traces "$run"
 # A swap of two same-kind steps, a changed operand, a missing step, or a
 # different operation must each be rejected.
 # shellcheck disable=SC2016 # Literal sed expressions.
-for change in '3{h;d;};4{G;}' 's/tinyproxy.conf/other.conf/' '$d' '1s/network create/volume create/'; do
-    piece_trace BBBB2222 99 ba9876543210 Qr34 61901 | sed "$change" > "$run/worker-2/trace.up.false.p2/events"
+for change in '5{h;d;};6{G;}' 's/net-internal/net-other/' '$d' '1s/stop/start/'; do
+    piece_trace ba9876543210 | sed "$change" > "$run/worker-2/trace.stop.false.p2/events"
     if lifecycle_check_piece_traces "$run" 2> "$TEST_ROOT/piece-error"; then
         echo "FAIL: mismatched piece traces accepted ($change)" >&2; exit 1
     fi
-    grep -Fq 'Pieces of the up.false sweep recorded different operations' "$TEST_ROOT/piece-error"
+    grep -Fq 'Pieces of the stop.false sweep recorded different operations' "$TEST_ROOT/piece-error"
 done
 pass
 
@@ -335,9 +329,9 @@ expect_focused_failure() {
     grep -Fq "$1" "$TEST_ROOT/focused-error"
 }
 events="$run/worker-1/trace.up.new-ephemeral/events"
-awk '{ print } NR == 2 { print "chmod 600 /state/new-step" }' "$events" > "$events.new"
+awk '{ print } NR == 2 { print "resource new-step" }' "$events" > "$events.new"
 mv "$events.new" "$events"
-expect_focused_failure 'Sweep up.new-ephemeral skips a step that up.none does not perform in order: chmod 600 /state/new-step'
+expect_focused_failure 'Sweep up.new-ephemeral skips a step that up.none does not perform in order: resource new-step'
 record_focused_traces
 sed -i.bak '1{h;d;};2{G;}' "$run/worker-1/trace.stop.true/events"
 expect_focused_failure 'Sweep stop.true skips a step that stop.false does not perform in order'
@@ -367,23 +361,23 @@ for declaration in '[up:missing]=up:none' '[stop:true]=stop:missing' '[stop:true
 done
 pass
 
-TEST_CASE='discovered allocation faults preserve the intended exception'
-printf '%s\n' 'network create one' 'mktemp /state/.ssh-generation.XXXX' 'mkdir /state/server' > "$TEST_ROOT/trace"
+TEST_CASE='named allocation steps receive all three interruptions'
+printf '%s\n' 'resource internal-network' 'resource ssh-allocation' 'resource ssh-server-directory' > "$TEST_ROOT/trace"
 lifecycle_fault_cases "$TEST_ROOT/trace" up none > "$TEST_ROOT/faults"
-[[ $(wc -l < "$TEST_ROOT/faults") = 8 ]]
+[[ $(wc -l < "$TEST_ROOT/faults") = 9 ]]
 grep -Fxq interrupt.up.none.2.barrier "$TEST_ROOT/faults"
-if grep -Fxq interrupt.up.none.2.after "$TEST_ROOT/faults"; then exit 1; fi
+grep -Fxq interrupt.up.none.2.after "$TEST_ROOT/faults"
 pass
 
 TEST_CASE='focused fault scenarios retain original trace positions'
-printf '%s\n' 'mkdir /state' 'resource proxy-start' \
-    'ssh sandbox jailbox-manage-proxy enable url' 'resource development-start' > "$TEST_ROOT/trace"
+printf '%s\n' 'resource state-directories' 'resource proxy-start' \
+    'resource proxy-session-configuration' 'resource development-start' > "$TEST_ROOT/trace"
 lifecycle_fault_cases "$TEST_ROOT/trace" up resume > "$TEST_ROOT/faults"
 [[ $(wc -l < "$TEST_ROOT/faults") = 6 ]]
 grep -Fxq interrupt.up.resume.2.before "$TEST_ROOT/faults"
 grep -Fxq interrupt.up.resume.4.barrier "$TEST_ROOT/faults"
 printf '%s\n' 'resource plain-network' \
-    'podman network create --internal jailbox-project-abc-net-internal' 'mkdir /state' > "$TEST_ROOT/trace"
+    'resource internal-network' 'resource state-directories' > "$TEST_ROOT/trace"
 lifecycle_fault_cases "$TEST_ROOT/trace" up plain-network > "$TEST_ROOT/faults"
 [[ $(wc -l < "$TEST_ROOT/faults") = 3 ]]
 grep -Fxq interrupt.up.plain-network.1.after "$TEST_ROOT/faults"
@@ -393,7 +387,7 @@ TEST_CASE='home sweeps retain all three faults at the selected operations'
 printf '%s\n' 'resource proxy-container' \
     'resource home-creation-and-ownership' \
     'resource development-container' \
-    'ssh-keygen -t ed25519 -f /state/key' 'resource launch-write-probes' \
+    'resource ssh-client-key' 'resource launch-write-probes' \
     'resource proxy-session-configuration' > "$TEST_ROOT/launch-trace"
 printf '%s\n' 'resource remove container jailbox-project-abc' 'resource remove volume jailbox-project-abc-home' \
     'resource ssh-removal' 'resource state-removal' > "$TEST_ROOT/cleanup-trace"
@@ -562,7 +556,7 @@ printf 'Linux\n'
 PLATFORM
 chmod 755 "$tree/bin/setsid" "$tree/bin/uname"
 cp "$ROOT/tests/fixtures/lifecycle-pool/mock-worker.sh" "$tree/tests/lib/lifecycle-worker.sh"
-printf 'mkdir /fixture/state\n' > "$tree/mock-fault.trace"
+printf 'resource state-directories\n' > "$tree/mock-fault.trace"
 TEST_CASE='invalid mappings fail before coordinator resource preparation'
 cp "$tree/tests/lib/lifecycle-contracts.sh" "$tree/contracts-backup"
 for mapping in LIFECYCLE_COMMAND_CONTRACTS LIFECYCLE_FAULT_SCENARIOS; do

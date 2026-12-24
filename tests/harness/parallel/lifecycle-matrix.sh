@@ -1,6 +1,6 @@
 #!/bin/bash
-# Exercise the external fault mechanism with real filesystem mutations. A
-# broken injector must fail portable CI rather than silently weaken runtime.
+# Verify lifecycle membership, fault selection and required operation counts.
+# Tagged Go tests exercise the fault points with real filesystem mutations.
 set -Eeuo pipefail
 TEST_CASE=setup
 trap 'printf "FAIL [%s] line %s: %s\n" "$TEST_CASE" "$LINENO" "$BASH_COMMAND" >&2' ERR
@@ -9,94 +9,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 FIXTURE=$(mktemp -d)
 FIXTURE=$(cd "$FIXTURE" && pwd -P)
 trap 'rm -rf "$FIXTURE"' EXIT
-mkdir -p "$FIXTURE/bin" "$FIXTURE/real" "$FIXTURE/state"
-export XDG_STATE_HOME="$FIXTURE/state" LIFECYCLE_REAL_BIN="$FIXTURE/real"
-export LIFECYCLE_EVENTS="$FIXTURE/events" LIFECYCLE_FAULT_AT=1
-ln -s "$(command -v git)" "$FIXTURE/real/git"
-cp "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/git"
-chmod 755 "$FIXTURE/bin/git"
-export GIT_CONFIG_GLOBAL="$FIXTURE/gitconfig" GIT_CONFIG_NOSYSTEM=1
-git init -q -b main "$FIXTURE/clone-source"
-git -C "$FIXTURE/clone-source" -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -qm seed
-for mode in before after; do
-    TEST_CASE="clone failure $mode mutation"
-    export LIFECYCLE_FAULT_MODE="$mode"
-    : > "$LIFECYCLE_EVENTS"
-    result=0
-    "$FIXTURE/bin/git" clone --no-local "$FIXTURE/clone-source" "$XDG_STATE_HOME/space and ' quote" || result=$?
-    [[ "$result" = 125 ]]
-    if [[ "$mode" = before ]]; then
-        [[ ! -d "$XDG_STATE_HOME/space and ' quote" ]]
-    else
-        [[ -d "$XDG_STATE_HOME/space and ' quote" ]]
-    fi
-    [[ $(wc -l < "$LIFECYCLE_EVENTS") -eq 1 ]]
-    pass
-done
-# An unrelated path must never be intercepted, even with a selected fault.
-: > "$LIFECYCLE_EVENTS"
-TEST_CASE='unrelated paths pass through'
-"$FIXTURE/bin/git" clone --no-local "$FIXTURE/clone-source" "$FIXTURE/unrelated"
-[[ -d "$FIXTURE/unrelated" && ! -s "$LIFECYCLE_EVENTS" ]]
-pass
-
-export LIFECYCLE_READY="$FIXTURE/ready" LIFECYCLE_RELEASE="$FIXTURE/release"
-mkfifo "$LIFECYCLE_READY" "$LIFECYCLE_RELEASE"
-TEST_CASE='native staging allocation failure and interruption precede key generation'
-stage="$FIXTURE/stage"
-mkdir -m 700 "$stage"
-for mode in before barrier; do
-    : > "$LIFECYCLE_EVENTS"
-    export LIFECYCLE_FAULT_MODE="$mode"
-    "$CONVERGENCE_TEST_CORE" dev resource ssh-create "$stage" jailbox-test 50222 jailbox '' 2> "$FIXTURE/error" &
-    worker=$!
-    trap 'kill "$worker" 2>/dev/null || true; rm -rf "$FIXTURE"' EXIT
-    if [[ "$mode" = barrier ]]; then
-        exec {ready}<> "$LIFECYCLE_READY"
-        IFS= read -r -t 5 token <&"$ready"
-        allocated=("$stage"/.ssh-generation.*)
-        [[ "$token" = ready && -d "${allocated[0]}" && ! -e "${allocated[0]}/server" ]]
-        printf 'release\n' > "$LIFECYCLE_RELEASE"
-        exec {ready}>&-
-    fi
-    result=0
-    wait "$worker" || result=$?
-    trap 'rm -rf "$FIXTURE"' EXIT
-    [[ "$result" = 1 ]]
-    grep -Fq 'matrix interruption at ssh-allocation' "$FIXTURE/error"
-    if compgen -G "$stage/.ssh-generation.*" >/dev/null; then exit 1; fi
-done
-pass
-
-TEST_CASE='failed removal does not reach the engine'
-unset LIFECYCLE_FAULT_MODE LIFECYCLE_FAULT_AT
-export LIFECYCLE_BACKEND_LOG="$FIXTURE/backend"
-cp "$ROOT/tests/fixtures/lifecycle-matrix/podman.sh" "$FIXTURE/real/podman"
-chmod 755 "$FIXTURE/real/podman"
-ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/podman"
-: > "$LIFECYCLE_EVENTS"
-: > "$LIFECYCLE_BACKEND_LOG"
-export LIFECYCLE_FAIL_REMOVE=true
-result=0
-"$FIXTURE/bin/podman" rm -f fixture-dev || result=$?
-[[ "$result" = 125 && ! -s "$LIFECYCLE_BACKEND_LOG" ]]
-[[ ! -s "$LIFECYCLE_EVENTS" ]]
-unset LIFECYCLE_FAIL_REMOVE
-pass
-
-TEST_CASE='retention inspection failure leaves existence and other reads working'
-export LIFECYCLE_FAIL_HOME_INSPECT=fixture-home
-: > "$LIFECYCLE_EVENTS"
-result=0
-"$FIXTURE/bin/podman" volume inspect fixture-home --format 'jailbox.ephemeral-home' || result=$?
-[[ "$result" = 125 && ! -s "$LIFECYCLE_BACKEND_LOG" && ! -s "$LIFECYCLE_EVENTS" ]]
-"$FIXTURE/bin/podman" volume exists fixture-home
-"$FIXTURE/bin/podman" volume inspect fixture-home --format '{{.Mountpoint}}'
-"$FIXTURE/bin/podman" volume inspect different-home --format 'jailbox.ephemeral-home'
-[[ $(wc -l < "$LIFECYCLE_BACKEND_LOG") -eq 3 ]]
-unset LIFECYCLE_FAIL_HOME_INSPECT
-pass
-
+mkdir -p "$FIXTURE/state"
 # shellcheck source=tests/lib/lifecycle-assertions.sh
 source "$ROOT/tests/lib/lifecycle-assertions.sh"
 # shellcheck source=tests/lib/lifecycle-runtime-faults.sh
@@ -144,7 +57,7 @@ TEST_CASE='port record follows the launch result and the record write boundary'
     mkdir -p "$STATE" "$LOG/$CASE_KEY"
     published_ssh_port() { printf '61357\n'; }
     matrix_die() { printf '%s\n' "$*" >&2; exit 1; }
-    network_event='podman network create --internal --subnet 10.240.200.0/24 fixture-net-internal'
+    network_event='resource internal-network'
     write_event='resource store-ssh-port'
 
     assert_fault_ssh_port_record "$network_event" before 125 ''
@@ -228,7 +141,6 @@ pass
 
 TEST_CASE='independent fault coverage rejects each missing operation'
 # Deliberately authored fixtures, never generated from the coverage requirements.
-# Paths, hashes and allocation suffixes are irrelevant to operation membership.
 cp "$ROOT/tests/fixtures/lifecycle-matrix/up.trace" "$FIXTURE/up-trace"
 cp "$ROOT/tests/fixtures/lifecycle-matrix/cleanup.trace" "$FIXTURE/cleanup-trace"
 for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:home-setup \
@@ -241,12 +153,12 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
         fi
         printf '%s\n' 'resource git-clone' >> "$FIXTURE/coverage"
         if [[ "$policy" = git-relay-new ]]; then
-            printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-123' >> "$FIXTURE/coverage"
+            printf '%s\n' 'resource unpublished-clone' >> "$FIXTURE/coverage"
         fi
         printf '%s\n' 'resource git-prepare' \
             'resource path-policy-file' >> "$FIXTURE/coverage"
         if [[ "$policy" != git-relay-existing ]]; then
-            printf '%s\n' 'git remote add jailbox jailbox::0123456789ab' >> "$FIXTURE/coverage"
+            printf '%s\n' 'resource review-remote-creation' >> "$FIXTURE/coverage"
         fi
         printf '%s\n' 'resource development-container' >> "$FIXTURE/coverage"
         if [[ "$policy" = git-relay-new ]]; then
@@ -268,7 +180,7 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
     elif [[ "$policy" = plain-network ]]; then
         printf '%s\n' 'resource plain-network' > "$FIXTURE/coverage"
     elif [[ "$policy" = home-setup ]]; then
-        printf '%s\n' 'resource setup-recipient' 'ssh -F /ssh -T jailbox-project-abc /usr/local/lib/jailbox/jailbox-container\ dev\ exec\ /home/jailbox/project\ Zml4dHVyZQA=' \
+        printf '%s\n' 'resource setup-recipient' 'resource setup-execution' \
             'resource setup-record-publication' > "$FIXTURE/coverage"
     elif [[ "$policy" = new-ephemeral ]]; then
         grep -E -- '^resource (development-container|launch-write-probes|proxy-session-configuration)$' "$FIXTURE/up-trace" > "$FIXTURE/coverage"
@@ -300,7 +212,7 @@ for scenario in up:false up:none up:new-ephemeral up:resume up:plain-network up:
     for ((point=1; point<=$(wc -l < "$FIXTURE/coverage"); point++)); do
         sed "${point}d" "$FIXTURE/coverage" > "$FIXTURE/reduced"
         # Preserve the total with an unrelated mutation: counts alone cannot pass.
-        printf '%s\n' 'chmod 700 /unrelated' >> "$FIXTURE/reduced"
+        printf '%s\n' 'resource unrelated' >> "$FIXTURE/reduced"
         if lifecycle_require_fault_coverage "$FIXTURE/reduced" "$command" "$policy" > "$FIXTURE/coverage-error" 2>&1; then
             printf 'FAIL: accepted missing %s operation %s\n' "$scenario" "$point" >&2; exit 1
         fi
@@ -313,7 +225,7 @@ printf '%s\n' 'resource proxy-container' >> "$FIXTURE/reduced"
 if lifecycle_require_fault_coverage "$FIXTURE/reduced" up false 2>/dev/null; then exit 1; fi
 if lifecycle_require_fault_coverage "$FIXTURE/up-trace" up true 2>/dev/null; then exit 1; fi
 cp "$FIXTURE/up-trace" "$FIXTURE/extended"
-printf '%s\n' 'chmod 700 /additional-state' >> "$FIXTURE/extended"
+printf '%s\n' 'resource additional-state' >> "$FIXTURE/extended"
 lifecycle_require_fault_coverage "$FIXTURE/extended" up false
 pass
 
@@ -325,73 +237,13 @@ TEST_CASE='runtime rejects reduced traces before publishing expected cases'
     mkdir "$LOG"
     matrix_case_begin() { CASE_KEY="$1"; mkdir -p "$LOG/$CASE_KEY"; }
     fault_baseline() { :; }
-    expect_success() { printf '%s\n' 'mkdir /some-state' > "$LIFECYCLE_EVENTS"; }
+    expect_success() { printf '%s\n' 'resource state-directories' > "$LIFECYCLE_EVENTS"; }
     matrix_die() { exit 42; }
     matrix_case_pass() { touch "$LOG/passed"; }
     run_mutation_faults up false
 ) > "$FIXTURE/guard-error" 2>&1 && result=0 || result=$?
 [[ "$result" = 42 && ! -e "$FIXTURE/guard-log/passed" && ! -e "$FIXTURE/guard-log/expected-faults" ]]
 grep -q 'Missing fault coverage' "$FIXTURE/guard-error"
-pass
-
-TEST_CASE='fault identities tolerate allocation suffixes but reject operation drift'
-printf '%s\n' 'mkdir /state/.ssh-generation.ABC123/server' > "$FIXTURE/reference"
-printf '%s\n' 'mkdir /state/.ssh-generation.DEF456/server' > "$FIXTURE/actual"
-lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1
-printf '%s\n' 'rm /state/.ssh-generation.DEF456/server' > "$FIXTURE/actual"
-if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then echo "FAIL: $TEST_CASE" >&2; exit 1; fi
-printf '%s\n' 'mkdir /state/.ssh-generation.DEF456/other' > "$FIXTURE/actual"
-if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then echo "FAIL: $TEST_CASE" >&2; exit 1; fi
-printf '%s\n' 'mv -f -- /state/.home-setup-complete.ABC123 /state/home-setup-complete' > "$FIXTURE/reference"
-printf '%s\n' 'mv -f -- /state/.home-setup-complete.DEF456 /state/home-setup-complete' > "$FIXTURE/actual"
-lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1
-printf '%s\n' 'mv -f -- /state/.home-setup-complete.DEF456 /other/home-setup-complete' > "$FIXTURE/actual"
-if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then echo "FAIL: $TEST_CASE" >&2; exit 1; fi
-pass
-
-TEST_CASE='home creation identities tolerate only the fresh setup generation'
-generation_a=$(printf '%064d' 1)
-generation_b=$(printf '%064d' 2)
-printf 'podman volume create --label jailbox.ephemeral-home=true --label jailbox.home-generation=%s --opt o=uid=0\\,gid=0 fixture-home\n' "$generation_a" > "$FIXTURE/reference"
-sed "s/$generation_a/$generation_b/" "$FIXTURE/reference" > "$FIXTURE/actual"
-lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1
-for change in 's/ephemeral-home=true/ephemeral-home=false/' 's/fixture-home/other-home/' \
-    's/home-generation=/other-label=/' "s/$generation_a/plain/" "s/$generation_a/${generation_b}0/"; do
-    sed "$change" "$FIXTURE/reference" > "$FIXTURE/actual"
-    if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then exit 1; fi
-done
-pass
-
-TEST_CASE='clone staging identities normalize only the allocation suffix'
-printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-123' > "$FIXTURE/reference"
-printf '%s\n' 'git --no-replace-objects clone --no-local /project /state/git-relay/.gitrelay-789' > "$FIXTURE/actual"
-lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1
-printf '%s\n' 'git --no-replace-objects clone --no-local /other /state/git-relay/.gitrelay-789' > "$FIXTURE/actual"
-if lifecycle_same_fault_event "$FIXTURE/reference" "$FIXTURE/actual" 1; then exit 1; fi
-pass
-
-TEST_CASE='native clone barrier pauses before publishing the destination'
-clone_events="$FIXTURE/clone-events"
-clone_ready="$FIXTURE/clone-ready"
-clone_release="$FIXTURE/clone-release"
-mkfifo "$clone_ready" "$clone_release"
-: > "$clone_events"
-exec {ready}<> "$clone_ready"
-exec {release}<> "$clone_release"
-LIFECYCLE_EVENTS="$clone_events" LIFECYCLE_FAULT_AT=1 LIFECYCLE_FAULT_MODE=barrier \
-    LIFECYCLE_READY="$clone_ready" LIFECYCLE_RELEASE="$clone_release" \
-    "$FIXTURE/bin/git" --no-replace-objects clone --no-local "$FIXTURE/clone-source" "$XDG_STATE_HOME/.gitrelay-123" >/dev/null 2>&1 &
-worker=$!
-trap 'kill "$worker" 2>/dev/null || true; rm -rf "$FIXTURE"' EXIT
-IFS= read -r -t 5 token <&"$ready"
-[[ "$token" = ready && -d "$XDG_STATE_HOME/.gitrelay-123/.git" && ! -e "$XDG_STATE_HOME/clone" ]]
-printf 'release\n' >&"$release"
-result=0
-wait "$worker" || result=$?
-[[ "$result" = 125 ]]
-trap 'rm -rf "$FIXTURE"' EXIT
-exec {ready}>&-
-exec {release}>&-
 pass
 
 TEST_CASE='state diagnostics accept rewording and reject unrelated records'

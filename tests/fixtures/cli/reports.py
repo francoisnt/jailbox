@@ -2,13 +2,17 @@
 
 import json
 import os
-from pathlib import Path
 import sys
 
-ROOT = Path(os.environ["CONVERGENCE_ENGINE"])
+ROOT = os.environ["CONVERGENCE_ENGINE"]
 CONTAINER_TIME = "2026-01-02T03:04:05.123456789Z"
 NETWORK_TIME = "2026-01-01T03:04:05.123456789+00:00"
 DEFECT = os.environ.get("CONVERGENCE_BAD_PROPERTY", "")
+
+
+def read(path):
+    with open(path) as stream:
+        return stream.read().removesuffix("\n")
 
 
 def labels(arguments):
@@ -18,9 +22,10 @@ def labels(arguments):
 
 
 def container(name, path):
-    args = os.fsdecode(Path(f"{path}.argv").read_bytes()).split("\0")[:-1]
+    with open(path + ".argv", "rb") as stream:
+        args = os.fsdecode(stream.read()).split("\0")[:-1]
     # Names contain no dots, and each fake resource stores its argv alongside it.
-    status = Path(f"{path}.status").read_text().strip()
+    status = read(path + ".status")
     running = status == "running"
     proxy = name.endswith("-proxy")
     mount_records = []
@@ -33,7 +38,7 @@ def container(name, path):
             mount_records.append(
                 {
                     "Type": "bind" if source.startswith("/") else "volume",
-                    "Source": source if source.startswith("/") else str(ROOT / "home"),
+                    "Source": source if source.startswith("/") else ROOT + "/home",
                     "Name": "" if source.startswith("/") else source,
                     "Destination": destination,
                     "RW": "ro" not in options,
@@ -57,12 +62,12 @@ def container(name, path):
         if DEFECT == "Mounts":
             mount_records = []
         elif DEFECT == "legacy-identity":
-            generation = Path(os.environ["CONVERGENCE_GENERATION"])
+            generation = os.environ["CONVERGENCE_GENERATION"]
             mount_records.append(
                 {
                     "Type": "bind",
                     "Destination": "/home/jailbox/.gitconfig",
-                    "Source": str(generation.parent / "gitconfig"),
+                    "Source": os.path.dirname(generation) + "/gitconfig",
                     "RW": False,
                 }
             )
@@ -88,10 +93,10 @@ def container(name, path):
     if not proxy and DEFECT == "UsernsMode":
         ids["GidMap"] = ["0:0:65536"]
     current_labels = labels(args)
-    current_labels["jailbox.config-digest"] = path.read_text().removesuffix("\n")
+    current_labels["jailbox.config-digest"] = read(path)
     return {
         "Name": name,
-        "Id": Path(f"{path}.id").read_text().strip(),
+        "Id": read(path + ".id"),
         "Created": CONTAINER_TIME,
         "Pod": "",
         "State": {"Status": status, "Running": running},
@@ -124,14 +129,14 @@ def container(name, path):
 
 
 def volume(name, path):
-    metadata = {"jailbox.ephemeral-home": path.read_text().removesuffix("\n")}
-    generation = ROOT / f"home-generation.{name}"
-    if generation.exists():
-        metadata["jailbox.home-generation"] = generation.read_text().removesuffix("\n")
+    metadata = {"jailbox.ephemeral-home": read(path)}
+    generation = ROOT + f"/home-generation.{name}"
+    if os.path.exists(generation):
+        metadata["jailbox.home-generation"] = read(generation)
     if inspections := os.environ.get("CONVERGENCE_VOLUME_INSPECTIONS"):
-        with Path(inspections).open("a") as stream:
+        with open(inspections, "a") as stream:
             print(name, file=stream)
-    return {"Name": name, "Labels": metadata, "Mountpoint": str(ROOT / "home")}
+    return {"Name": name, "Labels": metadata, "Mountpoint": ROOT + "/home"}
 
 
 def network(name, path):
@@ -139,23 +144,25 @@ def network(name, path):
     return {
         "name": name,
         "id": "3" * 64,
-        "created": ("2026-01-03T03:04:05Z" if Path(f"{path}.recreated").exists() else NETWORK_TIME),
+        "created": (
+            "2026-01-03T03:04:05Z" if os.path.exists(path + ".recreated") else NETWORK_TIME
+        ),
         "driver": "bridge",
         "internal": internal,
         "dns_enabled": not internal,
         "ipv6_enabled": False,
         "subnets": [{"subnet": "10.240.57.0/24"}],
-        "labels": {"jailbox.config-digest": path.read_text().removesuffix("\n")},
+        "labels": {"jailbox.config-digest": read(path)},
     }
 
 
 def main():
-    kind, *names = sys.argv[1:]
+    kind, _, *names = sys.argv[1:]
     result = []
     failed = False
     for name in names:
-        path = ROOT / f"{kind}.{name}"
-        if not path.is_file() or os.environ.get("CONVERGENCE_INSPECT_ERROR") == kind:
+        path = ROOT + f"/{kind}.{name}"
+        if not os.path.isfile(path) or os.environ.get("CONVERGENCE_INSPECT_ERROR") == kind:
             failed = True
             continue
         result.append(
@@ -163,7 +170,3 @@ def main():
         )
     print(json.dumps(result))
     return 125 if failed else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

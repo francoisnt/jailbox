@@ -2,86 +2,25 @@
 # Batched checks retain each refusal and reject malformed/failed producers.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=tests/lib/core.sh
-source "$ROOT/tests/lib/core.sh" "$ROOT/src"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
-die() { fail "$@"; }
-refuse_sandbox() { fail "$@"; }
-export READINESS_CALLS="$tmp/ssh-calls" READINESS_PAYLOAD="$tmp/payload"
-export READINESS_REPLY=$'ok\n' READINESS_STATUS=0
-mkdir "$tmp/transport"
-printf '#!/bin/bash\nexec %q -I -B %q\n' "$(command -v python3)" "$ROOT/tests/fixtures/readiness-ssh.py" > "$tmp/transport/ssh"
-chmod 755 "$tmp/transport/ssh"
 payload_path=$PATH
-export PATH="$tmp/transport:$PATH"
-
-REMOTE_PATH='/project with spaces'
-PROJECT_PATH_POLICY_READY=true
-GIT_RELAY_ACTIVE=false
-EFFECTIVE_READONLY_PATHS=('policy with spaces' $'literal\\path\nnext')
-EGRESS_ALLOW=()
-validate_running_development
-[[ $(wc -l < "$tmp/ssh-calls") = 1 ]] || fail 'session checks did not use one SSH call'
-cmp "$ROOT/src/container/checks/validate-session.sh" "$tmp/payload"
-for token in identity authorized-keys project-write sockets hardening proxy-env direct-route mount:0 mount:1 mount:2 'mount:999999999999999999999999' garbage; do
-    if (READINESS_REPLY="$token"$'\n' validate_running_development) > "$tmp/out" 2>&1; then fail "accepted remote failure $token"; fi
-done
-for reply in '' ok $'ok\n\n' $'noise\nok\n'; do
-    if (READINESS_REPLY="$reply" validate_running_development) > "$tmp/out" 2>&1; then fail 'accepted malformed SSH response'; fi
-    grep -Fq 'check shell startup files for unexpected output' "$tmp/out" || fail 'missing unexpected-output guidance'
-done
-for status in 1 255; do
-    if (READINESS_STATUS="$status" validate_running_development) > "$tmp/out" 2>&1; then fail 'accepted failed SSH with plausible output'; fi
-    grep -Fq "SSH validation command failed (exit $status; transport or remote execution error)" "$tmp/out" || fail 'misleading SSH failure diagnostic'
-done
-cp "$tmp/ssh-calls" "$tmp/ssh-before"
-mkdir -p "$tmp/invalid-install/container/checks/validate-session.sh"
-for install in "$tmp/missing-install" "$tmp/invalid-install"; do
-    mkdir -p "$install"
-    ln -s "$ROOT/src/libexec" "$install/libexec"
-    # shellcheck disable=SC2030 # Invalid installations are isolated fixtures.
-    if (SCRIPT_DIR=$install; validate_running_development) > "$tmp/out" 2>&1; then fail 'accepted unreadable local payload'; fi
-    grep -Fq 'could not read local validation payload' "$tmp/out" || fail 'misreported local payload failure'
-    cmp "$tmp/ssh-before" "$tmp/ssh-calls" || fail 'SSH ran after local payload read failure'
-done
 (
-    # shellcheck disable=SC2030 # Mount-only configuration is intentionally local.
-    EGRESS_ALLOW=(example.com)
-    unset NETWORK_STATE
-    check_readonly_mounts
-)
-
-# shellcheck disable=SC2030 # Setup-path fixture state stays inside this subshell.
-(
-    PROJECT_DIR=$tmp
-    HOME_SETUP_SCRIPT=setup-home.sh SETUP_INPUT_SCRIPT=setup-input.sh
-    EFFECTIVE_READONLY_PATHS=(setup-home.sh setup-input.sh)
-    touch "$PROJECT_DIR/$HOME_SETUP_SCRIPT"
-    validate_development_session full
-    tail -1 "$tmp/ssh-calls" | grep -Fq "'true', '0', '0', '2', '/', '$REMOTE_PATH/$HOME_SETUP_SCRIPT', '$REMOTE_PATH/$SETUP_INPUT_SCRIPT'" ||
-        fail 'attachment did not allow only the missing setup path'
-    validate_development_session launch
-    tail -1 "$tmp/ssh-calls" | grep -Fq "'true', '0', '0', '3', '/', '$REMOTE_PATH/$HOME_SETUP_SCRIPT', '$REMOTE_PATH/$SETUP_INPUT_SCRIPT'" ||
-        fail 'launch allowed a missing setup path'
-)
-
-# The runtime harness must scope the CLI root while calling host validation.
-(
+    # Exercise the runtime mount assertions with an independent SSH responder.
     # shellcheck source=tests/integration/runtime-security.sh
     source "$ROOT/tests/integration/runtime-security.sh"
-    JAILBOX_DIR=$ROOT
-    SCRIPT_DIR="$ROOT/tests/integration"
-    mkdir "$tmp/runtime-project"
+    mkdir "$tmp/transport" "$tmp/runtime-project"
     printf 'unchanged\n' > "$tmp/runtime-project/Dockerfile"
-    pass() { printf '%s\n' "$*" >> "$tmp/runtime-passes"; }
-    export READINESS_RUNTIME=true
-    assert_readonly_mount_validation fixture-config "$tmp/runtime-project"
-    [[ "$SCRIPT_DIR" = "$ROOT/tests/integration" ]] || fail 'runtime harness changed its script directory'
-    [[ $(wc -l < "$tmp/runtime-passes") = 4 ]] || fail 'runtime mount checks did not all pass'
+    printf '#!%s -IB\n' "$(command -v python3)" > "$tmp/transport/ssh"
+    cat "$ROOT/tests/fixtures/readiness-ssh.py" >> "$tmp/transport/ssh"
+    chmod 755 "$tmp/transport/ssh"
+    export READINESS_CALLS="$tmp/ssh-calls" READINESS_PAYLOAD="$tmp/payload"
+    export READINESS_RUNTIME=true READINESS_REPLY=$'ok\n'
+    PATH="$tmp/transport:$payload_path" wrapper_test Decoys "$ROOT/src" fixture-config "$tmp/runtime-project"
+    cmp "$ROOT/src/container/checks/validate-session.sh" "$tmp/payload"
+    [[ $(wc -l < "$tmp/ssh-calls") = 3 ]] || fail 'missing runtime checks'
 )
-
 # Execute the real payload against fixture kernel files. Only absolute input
 # locations are redirected; the predicates and awk programs stay unchanged.
 # Socket checks must also use fixture paths: CI hosts may run Docker or Podman.
@@ -306,4 +245,4 @@ exit 42
 STUB
 chmod 755 "$tmp/bin/awk"
 [[ $(PATH="$tmp/bin:$payload_path" remote) = mount:0 ]] || fail 'failed mount-table reader accepted'
-printf 'PASS: batched inspection and SSH checks retain refusals, framing, paths and producer failures\n'
+printf 'PASS: session payload checks retain refusals, paths and producer failures\n'

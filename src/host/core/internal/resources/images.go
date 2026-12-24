@@ -208,16 +208,6 @@ func (o operations) image(ctx context.Context, release, op string, a []string) e
 			return err
 		}
 		result = info.ID
-	case op == "image-cache" && len(a) == 1:
-		result, err = cacheKey(a[0])
-	case op == "image-probe" && len(a) > 0:
-		data, err := o.probe(ctx, a...)
-		if err != nil {
-			podman.WriteDiagnostics(o.diagnostic, err)
-			return err
-		}
-		_, err = o.out.Write(data)
-		return err
 	case op == "image-build" && len(a) == 5:
 		display, err := filepath.Rel(a[0], a[2])
 		if err != nil {
@@ -237,15 +227,6 @@ func (o operations) image(ctx context.Context, release, op string, a []string) e
 		result, err = o.managed(ctx, a[0])
 	case op == "image-prepare" && len(a) == 7:
 		return o.prepare(ctx, release, a)
-	case op == "image-wrapper" && len(a) == 6:
-		image, err := o.inspectImage(ctx, a[1])
-		if err != nil {
-			return err
-		}
-		if image.ID != a[1] {
-			return errors.New("wrapper base image changed")
-		}
-		return o.wrapper(ctx, image, release, a[0], a[2], a[3], a[4], a[5])
 	default:
 		return invalid
 	}

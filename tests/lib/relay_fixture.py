@@ -423,7 +423,7 @@ class RelayFixture:
         resources.append((kind, name))
 
     def prepare(self):
-        # The wrapper builds the test core under a disposable HOME. Go's
+        # The wrapper builds its Go integration tests under a disposable HOME. Go's
         # default read-only module directories would prevent fixture cleanup.
         self.run(
             "bash",

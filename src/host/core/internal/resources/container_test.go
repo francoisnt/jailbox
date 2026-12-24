@@ -34,13 +34,13 @@ func TestContainerArguments(t *testing.T) {
 	}
 	c.Writable = false
 	c.Overlays = []string{"rw\tapp", "ro\tapp/bin", "rw\tapp/bin/out"}
-	c.Hidden = []string{"secret", "app/private"}
+	c.Hidden = []string{"-option/*[literal]", "dir,comma", "app/private"}
 	c.Proxy = "http://10.240.32.2:8888"
 	c.Memory, c.CPU, c.PIDs = "1.5g", "0.5", "1024"
 	want[6] = "JAILBOX_SSH_PROXY_URL=http://10.240.32.2:8888"
 	want = append(want[:len(want)-6], "/work tree:/project:Z,ro,rprivate",
 		"-v", "/work tree/app:/project/app:Z,rw,rprivate", "-v", "/work tree/app/bin:/project/app/bin:Z,ro,rprivate",
-		"-v", "/work tree/app/bin/out:/project/app/bin/out:Z,rw,rprivate", "--security-opt", "mask=/project/secret:/project/app/private",
+		"-v", "/work tree/app/bin/out:/project/app/bin/out:Z,rw,rprivate", "--security-opt", "mask=/project/-option/*[literal]:/project/dir,comma:/project/app/private",
 		"--memory=1.5g", "--cpus=0.5", "--pids-limit=1024", "--cap-drop=ALL", "--security-opt=no-new-privileges")
 	if got, err := c.Arguments(); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("filtered arguments %q, %v", got, err)
@@ -49,7 +49,8 @@ func TestContainerArguments(t *testing.T) {
 
 func TestLaunchFailure(t *testing.T) {
 	dir := t.TempDir()
-	args := []string{"dev", dir, "jailbox.config-digest=" + strings.Repeat("a", 64), "1001", "network", "", "home", "jailbox", "50222", "4g", "2", "256", "true", "wrapper", "/work", "/project", "0"}
+	config := Config{Name: "dev", Generation: dir, Label: "jailbox.config-digest=" + strings.Repeat("a", 64), UID: "1001", Network: "network", Volume: "home", User: "jailbox", Port: "50222", Source: "/work", Remote: "/project", Writable: true}
+	image := "wrapper"
 	called := false
 	failure := errors.New("creation failed")
 	o := operations{out: io.Discard, diagnostic: io.Discard, engine: podmantest.Engine{Run: func(args ...string) ([]byte, error) {
@@ -59,7 +60,7 @@ func TestLaunchFailure(t *testing.T) {
 		}
 		return []byte("container-id"), failure
 	}}}
-	if err := o.launch(t.Context(), args); err == nil || called {
+	if err := o.Launch(t.Context(), config, image); err == nil || called {
 		t.Fatal("launched without credentials")
 	}
 	if err := os.Mkdir(dir+"/server", 0700); err != nil {
@@ -68,12 +69,12 @@ func TestLaunchFailure(t *testing.T) {
 	if err := os.WriteFile(dir+"/server/authorized_keys", []byte("key"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	args[13] = ""
-	if err := o.launch(t.Context(), args); err == nil || called {
+	image = ""
+	if err := o.Launch(t.Context(), config, image); err == nil || called {
 		t.Fatal("launched without image")
 	}
-	args[13] = "wrapper"
-	if err := o.launch(t.Context(), args); !errors.Is(err, failure) || !called {
+	image = "wrapper"
+	if err := o.Launch(t.Context(), config, image); !errors.Is(err, failure) || !called {
 		t.Fatalf("creation error %v", err)
 	}
 }

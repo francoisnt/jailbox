@@ -63,10 +63,6 @@ stage_port() {
 
 # ── SSH helpers ───────────────────────────────────────────────────────────────
 
-setup_ssh_keys() {
-    "$CONVERGENCE_TEST_CORE" dev resource ssh-create "$1" jailbox-test "$2" jailbox ''
-}
-
 ssh_run() {
     local config="$1"; shift
     ssh -F "$config" -o ConnectTimeout=3 jailbox-test "$@"
@@ -134,7 +130,7 @@ cleanup_wrapper_stage() {
 run_case() {
     local stage="$1"
     local log_dir="$2"
-    local port test_build_args expect_wrapper_failure test_image_id wrapper_context install_cache_bust managed_id existing_user
+    local port test_build_args expect_wrapper_failure test_image_id wrapper_context managed_id existing_user
     # Not declared local: EXIT trap fires after the function returns, at which
     # point local variables are out of scope. Initialize here so the trap can
     # always reference them safely under set -u.
@@ -213,9 +209,8 @@ run_case() {
     fi
     test_phase_begin wrapper-image-build || return 1
     # Build jailbox wrapper
-    install_cache_bust=$(wrapper_install_cache_bust) || return 1
-    if ! test_log_capture "$build_log" test_build_wrapper "$test_image_id" "$wrapper_image" \
-        "$install_cache_bust" "$wrapper_context"; then
+    if ! test_log_capture "$build_log" wrapper_test StageBuild "$JAILBOX_DIR/src" "$test_image_id" "$wrapper_image" \
+        "$wrapper_context"; then
         if [ "$expect_wrapper_failure" = true ] && grep -Eq "already exists in the dev image|already belongs to existing image user" "$build_log"; then
             pass "wrapper image build rejects unsafe user conflict"
             return 0
@@ -236,25 +231,13 @@ run_case() {
     # performs every wrapper/container assertion.
     [ "$PREPARE_ONLY" = false ] || return 0
 
-    if [[ "$stage" = uid-owned-by-other-user ]]; then
-        if ! test_validate_dev_image "$test_image"; then
-            fail 'image probes work with a custom entrypoint'
-            return 1
-        fi
-        pass 'image probes work with a custom entrypoint'
-    fi
-
     managed_id=$(podman run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges \
         --read-only --entrypoint id "$wrapper_image" -u jailbox) || return 1
     [[ "$managed_id" =~ ^[1-9][0-9]{0,4}$ ]] || return 1
     test_phase_begin container-contract || return 1
-    assert_probe_hardening "$test_image"
     assert_writable_lanes "$wrapper_image" "$managed_id" || return 1
 
-    setup_ssh_keys "$ssh_root" "$port" || return 1
-    assert_bad_runtime_dir_fails "$wrapper_image" "$ssh_dir" "$ctr" "bad sshd runtime directory fails clearly before sshd"
-
-    # Project fixture for assert_readonly_mount_validation: Containerfile and
+    # Project fixture for TestWrapperDecoys: Containerfile and
     # .git/hooks get read-only overlays below; Dockerfile and .github/workflows
     # are deliberately listed as protected but left writable.
     project_dir=$(mktemp -d)
@@ -263,8 +246,9 @@ run_case() {
     printf 'FROM scratch\n' > "$project_dir/Containerfile"
     printf 'FROM scratch\n' > "$project_dir/Dockerfile"
 
-    printf 'root\ttrue\n' | "$CONVERGENCE_TEST_CORE" dev path-policy-file "$ssh_dir/rules" off "$(printf '%064d' 0)" '' \
-        "$project_dir" "$project_dir" || return 1
+    wrapper_test Security "$test_image" "$ssh_root" "$port" "$project_dir" || return 1
+    pass 'isolated image probes, managed SSH keys and immutable rules'
+    assert_bad_runtime_dir_fails "$wrapper_image" "$ssh_dir" "$ctr" "bad sshd runtime directory fails clearly before sshd"
 
     # Mirror production: immutable authentication and separate writable daemon state.
     if ! podman run -d \
@@ -333,16 +317,15 @@ run_case() {
     else
         fail 'SSH forwarding policy'
     fi
-    # Last: mutates effective read-only and other host-module globals (safe in this
-    # per-stage subshell, but keep it after the plain container assertions).
-    assert_readonly_mount_validation "$ssh_dir/ssh_config" "$project_dir"
+    wrapper_test Decoys "$JAILBOX_DIR/src" "$ssh_dir/ssh_config" "$project_dir" || return 1
+    pass 'live validation detects writable file and directory decoys without changing them'
 
     # Keep the normal-input wrapper tagged through project cleanup. Debian's
     # restrictive-input build above remains the one used for contract checks.
     if [[ "$stage" = debian ]]; then
         test_phase_begin canonical-wrapper-cache || return 1
-        if ! test_log_capture "$log_dir/$stage.canonical-build.log" test_build_wrapper \
-            "$test_image_id" "$wrapper_image" "$install_cache_bust" "$JAILBOX_DIR/src/container"; then
+        if ! test_log_capture "$log_dir/$stage.canonical-build.log" wrapper_test StageBuild "$JAILBOX_DIR/src" \
+            "$test_image_id" "$wrapper_image" "$JAILBOX_DIR/src/container"; then
             fail 'canonical wrapper cache preparation'
             tail -20 "$log_dir/$stage.canonical-build.log" >&2
             return 1
@@ -350,21 +333,9 @@ run_case() {
     fi
 }
 
-test_validate_dev_image() {
-    "$CONVERGENCE_TEST_CORE" dev resource image-validate "$1" ''
-}
-
-wrapper_install_cache_bust() {
-    "$CONVERGENCE_TEST_CORE" dev resource image-cache "$JAILBOX_DIR/src/container"
-}
-
-test_build_wrapper() {
-    "$CONVERGENCE_TEST_CORE" dev resource image-wrapper "$JAILBOX_DIR/src" "$1" "$2" "$(id -u)" "$3" "$4"
-}
-
 # shellcheck source=tests/lib/stage-pool.sh
 source "$JAILBOX_DIR/tests/lib/stage-pool.sh"
-STAGE_WORKER_VARIABLES="PREPARE_ONLY CONVERGENCE_TEST_CORE"
+STAGE_WORKER_VARIABLES="PREPARE_ONLY WRAPPER_TESTS"
 wrapper_fixture_dir=
 
 # ── main ──────────────────────────────────────────────────────────────────────
@@ -437,8 +408,8 @@ main() {
     echo ""
 
     wrapper_fixture_dir=$(mktemp -d)
-    export CONVERGENCE_TEST_CORE="$wrapper_fixture_dir/jailbox-core"
-    bash "$JAILBOX_DIR/scripts/build-programs.sh" --matrix-core "$CONVERGENCE_TEST_CORE"
+    export WRAPPER_TESTS="$wrapper_fixture_dir/wrapper.test"
+    bash "$JAILBOX_DIR/scripts/build-programs.sh" --wrapper-tests "$WRAPPER_TESTS"
     local pool_result=0
     run_stage_pool runtime "${JAILBOX_TEST_GATE:-runtime}/wrapper" "$log_dir" run_case "${BASH_SOURCE[0]}" "${stages[@]}" || pool_result=1
 

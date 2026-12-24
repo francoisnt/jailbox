@@ -21,6 +21,9 @@ func (CLI) Stream(ctx context.Context, out, diagnostic io.Writer, args ...string
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := fault.Stream(args); err != nil {
+		return err
+	}
 	cmd := exec.Command("podman", args...)
 	cmd.Stdout, cmd.Stderr = out, diagnostic
 	return cmd.Run()

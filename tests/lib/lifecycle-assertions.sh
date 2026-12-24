@@ -17,28 +17,16 @@ lifecycle_require_fault_coverage() {
     done <<< "$requirements"
 }
 
-# Normalize only fresh allocation identities, retaining the operation and
-# its other operands. Staging names, the home setup generation and the selected SSH port vary across replays.
-lifecycle_event_identity() {
-    sed -E 's/(\.ssh-generation\.|\.home-setup-complete\.|\.gitrelay-)[[:alnum:]]+/\1ALLOCATED/g
-        /^podman run /s/( -p 127\.0\.0\.1:)[0-9]+(:2222 )/\1PORT\2/
-        /^podman volume create /s/( --label jailbox\.home-generation=)[0-9a-f]{64}( |$)/\1GENERATION\2/'
-}
-
-# Also blank what legitimately differs between workers: the fixture directory,
-# project and configuration hashes, and the per-project subnet.
-# Everything else must match for two workers to have performed the same operations.
+# Only the project ID in resource names differs between workers.
 lifecycle_worker_neutral_event() {
-    lifecycle_event_identity |
-        sed -E 's#/tmp/jailbox-e2e-lifecycle\.[[:alnum:]]+#FIXTURE#g; s/[0-9a-f]{12,}/HASH/g
-            s/10\.240\.[0-9]+\./10.240.SUBNET./g'
+    sed -E 's/jailbox-project-[0-9a-f]{12}(-|$)/jailbox-project-HASH\1/g'
 }
 
 lifecycle_same_fault_event() {
     local expected actual point="$3"
     [[ "$point" =~ ^[1-9][0-9]*$ ]] || return 1
-    expected=$(sed -n "${point}p" "$1" | lifecycle_event_identity) || return 1
-    actual=$(sed -n "${point}p" "$2" | lifecycle_event_identity) || return 1
+    expected=$(sed -n "${point}p" "$1") || return 1
+    actual=$(sed -n "${point}p" "$2") || return 1
     [[ -n "$expected" && "$expected" = "$actual" ]]
 }
 

@@ -163,6 +163,13 @@ main() (
 
     # Private worker entry point: the caller has already chosen the host
     # target and owns the unpublished output directory.
+    if [[ ${1:-} = --wrapper-tests && $# = 2 ]]; then
+        output=$2
+        cd "$ROOT/src" || return 1
+        CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -c -mod=readonly -trimpath -tags jailbox_integration \
+            -o "$output" ./host/core/internal/resources || return 1
+        return
+    fi
     if [[ ${1:-} = --matrix-core && $# = 2 ]]; then
         output=$2
         cd "$ROOT/src" || return 1

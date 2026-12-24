@@ -33,8 +33,19 @@ reject allow
 reject refuse # Plausible records accompanying failure are invalid.
 : > "$tmp/reply"
 observe_connection refuse "$tmp/observation"
-diagnostic='read-only observer attempted mutation'
-reject refuse
+# Substitute a real launch for the observation. Only the matrix guard
+# should turn this otherwise ordinary refusal into an observer failure.
+(
+    # shellcheck source=tests/lib/public-cli.sh
+    source "$ROOT/tests/lib/public-cli.sh" "$CONVERGENCE_TEST_CORE"
+    CONVERGENCE_RUNTIME="$FIXTURE/runtime"
+    export JAILBOX_CONFIG_GIT_RELAY=off
+    cli() { launch up > "$FIXTURE/launch"; }
+    if (observe_connection refuse "$tmp/blocked") > "$tmp/reason" 2>&1; then
+        fail 'observer accepted a blocked launch'
+    fi
+    grep -Fxq 'FAIL: attachment attempted mutation' "$tmp/reason"
+)
 diagnostic=''
 reject refuse
 reply_status=0

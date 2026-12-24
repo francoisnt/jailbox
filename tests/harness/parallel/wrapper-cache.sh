@@ -19,7 +19,12 @@ for cache_scenario in prepare contract failure; do
             esac
         done < <(declare -F)
         # shellcheck disable=SC2329 # Called by run_case.
-        setup_ssh_keys() { mkdir -p "$1/ssh-generation"; }
+        wrapper_test() {
+            if [[ "$1" = StageBuild ]]; then
+                shift
+                "$WRAPPER_TESTS" -test.run '^TestWrapperStageBuild$' -- "$@"
+            fi
+        }
         # shellcheck disable=SC2329
         wait_for_ssh() { :; }
         # shellcheck disable=SC2329

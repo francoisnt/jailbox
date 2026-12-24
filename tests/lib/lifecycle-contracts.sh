@@ -115,13 +115,13 @@ lifecycle_fault_event_applies() {
             [[ ( "$policy" = git-relay-new && ( "$event" = resource\ publish || "$event" = resource\ start ) ) ||
                 "$event" = resource\ git-clone || "$event" = resource\ git-prepare ||
                 "$event" = resource\ path-policy-file ||
-                "$event" = git\ *\ clone\ * || "$event" = git\ remote\ add\ jailbox\ jailbox::* || "$event" = resource\ relay-directory ||
+                "$event" = resource\ unpublished-clone || "$event" = resource\ review-remote-creation || "$event" = resource\ relay-directory ||
                 "$event" = resource\ development-container || "$event" = resource\ sandbox-local-remote-configuration ]]
             ;;
         clean:git-relay)
             [[ "$event" =~ ^resource\ remove\ container\ jailbox-project-[[:xdigit:]]+$ || "$event" = resource\ git-clean || "$event" = resource\ state-removal ]]
             ;;
-        launch:home-setup) [[ "$event" = resource\ setup-recipient || "$event" = ssh\ *jailbox-container*exec* || "$event" = resource\ setup-record-publication ]] ;;
+        launch:home-setup) [[ "$event" = resource\ setup-recipient || "$event" = resource\ setup-execution || "$event" = resource\ setup-record-publication ]] ;;
         # From home creation on, the temporary home exists and recovery must
         # delete it, unlike the persistent home of the covering sweep.
         launch:new-ephemeral)
@@ -180,14 +180,14 @@ lifecycle_fault_requirements() {
                 'sandbox-local-remote-configuration|1|^resource sandbox-local-remote-configuration$'
             )
             if [[ "$policy" != git-relay-existing ]]; then
-                requirements+=('review-remote-creation|1|^git remote add jailbox jailbox::')
+                requirements+=('review-remote-creation|1|^resource review-remote-creation$')
             fi
             if [[ "$policy" = git-relay-new ]]; then
                 requirements+=(
                     'transport-publication|1|^resource publish$'
                     'forwarding-transport-start|1|^resource start$'
                     'relay-directory|1|^resource relay-directory$'
-                    'unpublished-clone|1|^git .* clone .*--no-local'
+                    'unpublished-clone|1|^resource unpublished-clone$'
                 )
             fi
             ;;
@@ -201,7 +201,7 @@ lifecycle_fault_requirements() {
         launch:home-setup)
             requirements=(
                 'setup-recipient|1|^resource setup-recipient$'
-                'setup-execution|1|^ssh .*jailbox-container.*exec'
+                'setup-execution|1|^resource setup-execution$'
                 'setup-record-publication|1|^resource setup-record-publication$'
             )
             ;;

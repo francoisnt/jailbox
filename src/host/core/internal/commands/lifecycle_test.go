@@ -437,3 +437,26 @@ func TestConnectionRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildSelectionChanged(t *testing.T) {
+	l := fixtureLaunch(t, nil)
+	var err error
+	l.Config, err = configuration.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"Dockerfile", "Containerfile"} {
+		if err := os.WriteFile(l.project+"/"+file, []byte("FROM scratch"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if file == "Dockerfile" {
+			l.build, err = l.Build(l.project, "launch")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := l.images(); err == nil || !strings.Contains(err.Error(), "Containerfile selection changed") {
+		t.Fatal(err)
+	}
+}

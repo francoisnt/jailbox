@@ -8,7 +8,7 @@ lifecycle_setup() {
     FIXTURE="$1"
     LOG="$2"
     PROJECT="$FIXTURE/project"
-    mkdir -p "$PROJECT" "$LOG" "$FIXTURE/bin" "$FIXTURE/real"
+    mkdir -p "$PROJECT" "$LOG" "$FIXTURE/real"
     # Host fixture commits use an isolated identity.
     export GIT_CONFIG_GLOBAL="$FIXTURE/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=0
     unset GIT_CONFIG_PARAMETERS
@@ -18,15 +18,10 @@ lifecycle_setup() {
     export JAILBOX_TEST_LEDGER_DIR="${JAILBOX_TEST_LEDGER_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/jailbox-test-ledger}"
     export XDG_STATE_HOME="$FIXTURE/state"
     export LIFECYCLE_REAL_BIN="$FIXTURE/real"
-    for tool in podman ssh ssh-keygen; do
+    # Only the reconnection fixture needs separate paths to the real tools.
+    for tool in podman ssh; do
         ln -s "$(command -v "$tool")" "$LIFECYCLE_REAL_BIN/$tool"
-        ln -s "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/$tool"
     done
-    # The relay resolves host Git to a real path; use a copied wrapper,
-    # not a symlink whose basename disappears during resolution.
-    ln -s "$(command -v git)" "$LIFECYCLE_REAL_BIN/git"
-    cp "$ROOT/tests/lib/lifecycle-fault.sh" "$FIXTURE/bin/git"
-    chmod 755 "$FIXTURE/bin/git"
     # Each worker runs a private copy of the hook-enabled native core.
     local runtime="$FIXTURE/runtime"
     mkdir -p "$runtime/libexec"
@@ -68,7 +63,7 @@ cli_exec() {
     # it can reap the separately isolated CLI process group.
     LEDGER_FILE="$LIFECYCLE_POOL_LEDGER" ledger_record_owner "$BASHPID" || exit 1
     cd "$PROJECT" || exit 1
-    exec setsid env PATH="$FIXTURE/bin:$PATH" "$LIFECYCLE_CLI" "$@"
+    exec setsid "$LIFECYCLE_CLI" "$@"
 }
 
 matrix_case_begin() {
@@ -223,9 +218,9 @@ matrix_observe() {
 }
 shell_observer_exec() {
     LEDGER_FILE="$LIFECYCLE_POOL_LEDGER" ledger_record_owner "$BASHPID" || exit 1
-    exec setsid env PATH="$FIXTURE/bin:$PATH" LIFECYCLE_READONLY=true \
+    exec setsid env LIFECYCLE_READONLY=true \
         python3 "$ROOT/tests/lib/shell-terminal.py" --cwd "$PROJECT" --expect "$1" --output "$2" \
-        -- bash "$ROOT/tests/lib/lifecycle/shell-command.sh" "$ROOT"
+        -- bash "$ROOT/tests/lib/lifecycle/shell-command.sh" "$ROOT" "$LIFECYCLE_CLI"
 }
 
 observe_shell() {

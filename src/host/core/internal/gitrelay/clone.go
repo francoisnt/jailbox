@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/host/core/internal/fault"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
@@ -137,7 +138,7 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 	clone := gitCommand(ctx, git, temporary, "file", "--no-replace-objects", "clone", "--no-local",
 		"--no-hardlinks", "--template=", "--no-recurse-submodules", "--origin="+cloneSource,
 		"--branch="+checkout.Branch, "--", root, temporary)
-	if err := clone.runWrite(); err != nil {
+	if err := fault.Do("unpublished-clone", clone.runWrite); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

@@ -1,125 +1,10 @@
 #!/bin/bash
-# Independent overlap expectations and failure publication for effective policy.
+# Check the real container mount reader against nested and masked paths.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=tests/lib/core.sh
-source "$ROOT/tests/lib/core.sh" "$ROOT/src"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
-PROJECT_DIR=$(cd "$fixture" && pwd -P)
-REMOTE_PATH=/project
-mkdir -p "$PROJECT_DIR/a/b/c/d/e" "$PROJECT_DIR/a/b/sibling" "$PROJECT_DIR/ab"
-printf 'FROM scratch\n' > "$PROJECT_DIR/a/b/Containerfile"
-chmod 755 "$PROJECT_DIR" "$PROJECT_DIR/a" "$PROJECT_DIR/a/b" "$PROJECT_DIR/a/b/c" \
-    "$PROJECT_DIR/a/b/c/d" "$PROJECT_DIR/a/b/c/d/e" "$PROJECT_DIR/a/b/sibling" "$PROJECT_DIR/ab"
-chmod 644 "$PROJECT_DIR/a/b/Containerfile"
-apply_config_defaults
-initialize_dev_image_state
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
-
-# Both consumers must reject missing/failed preparation before any engine or
-# SSH work, while a successfully finalized empty policy remains valid.
-(
-    CONTAINER_NAME=fixture MANAGED_USER=jailbox VOLUME_NAME=fixture-home SSH_DIR=/state
-    SSH_CONFIG=/state/config
-    fixture_operation() {
-        case "$1 ${2:-}" in
-            "resource session") printf 'ssh\n' >> "$fixture/calls"; printf 'ok\n' ;;
-            *) "$CONVERGENCE_TEST_CORE" dev "$@" ;;
-        esac
-    }
-    compatibility_result() { printf 'inspect\n' >> "$fixture/calls"; }
-    reject_unready_consumers() {
-        local consumer
-        : > "$fixture/calls"
-        for consumer in validate_development_mounts check_readonly_mounts validate_running_development; do
-            if "$consumer" > "$fixture/output" 2> "$fixture/diagnostic"; then fail "$consumer accepted unfinalized policy"; fi
-            grep -q 'project path policy has not been finalized' "$fixture/diagnostic"
-            [[ ! -s "$fixture/output" && ! -s "$fixture/calls" ]] || fail 'unready policy reached external checks'
-        done
-    }
-    reject_unready_consumers
-    finalize_project_path_policy
-    validate_development_mounts
-    check_readonly_mounts
-    grep -qx inspect "$fixture/calls"
-    grep -qx ssh "$fixture/calls"
-    initialize_container_runtime_state
-    reject_unready_consumers
-    finalize_project_path_policy
-    WRITABLE_PATHS=(a)
-    # shellcheck disable=SC2329 # Fail after a prior successful finalization.
-    project_config() { printf 'a\n'; return 42; }
-    if finalize_project_path_policy; then fail 'failed preparation accepted'; fi
-    reject_unready_consumers
-)
-
-# Several alternating exceptions in reverse input order; a same-category
-# ancestor cannot make the inner restriction redundant. Automatic files win.
-set_config_array HIDDEN_PATHS
-set_config_array REVIEW_REQUIRED_PATHS
-set_config_array PROTECTION_ANCHORS
-set_config_array READONLY_PATHS a/b/c a
-WRITABLE_PATHS=(a/b/c/d a/b a/b/Containerfile)
-SELECTED_DEV_CONTAINERFILE_INPUT=$PROJECT_DIR/a/b/Containerfile
-build_project_mounts
-expected=(-v "$PROJECT_DIR/a/b:/project/a/b:Z,rw,rprivate"
-    -v "$PROJECT_DIR/a/b/Containerfile:/project/a/b/Containerfile:Z,ro,rprivate"
-    -v "$PROJECT_DIR/a/b/c:/project/a/b/c:Z,ro,rprivate"
-    -v "$PROJECT_DIR/a/b/c/d:/project/a/b/c/d:Z,rw,rprivate")
-[[ ${PROJECT_MOUNTS[*]} = "${expected[*]}" ]] || fail 'alternating mount order'
-set_config_array READONLY_PATHS a a/b/c
-WRITABLE_PATHS=(a/b/Containerfile a/b a/b/c/d)
-build_project_mounts
-[[ ${PROJECT_MOUNTS[*]} = "${expected[*]}" ]] || fail 'array order changed mounts'
-set_config_array READONLY_PATHS
-WRITABLE_PATHS=(a/b/Containerfile)
-build_project_mounts
-[[ -z ${EFFECTIVE_WRITABLE_PATHS[*]-} && -n ${WRITABLE_PATHS[*]-} &&
-   -z ${EFFECTIVE_READONLY_PATHS[*]-} ]] || fail 'automatic file tie'
-set_config_array HIDDEN_PATHS a/b
-build_project_mounts
-[[ -z ${PROJECT_MOUNTS[*]-} && -n ${WRITABLE_PATHS[*]-} ]] || fail 'hidden automatic input'
-
-# Suppressed entries still require valid filesystem paths. Each producer is
-# checked even with plausible output and under conditional invocation.
-for key in READONLY_PATHS WRITABLE_PATHS HIDDEN_PATHS; do
-    (
-        set_config_array READONLY_PATHS
-        set_config_array WRITABLE_PATHS
-        set_config_array HIDDEN_PATHS a
-        set_config_array "$key" a/missing
-        if build_project_mounts; then exit 0; else exit 1; fi
-    ) > "$fixture/diagnostic" 2>&1 && fail "suppressed invalid $key accepted"
-done
-(
-    set_config_array READONLY_PATHS a
-    set_config_array WRITABLE_PATHS
-    set_config_array HIDDEN_PATHS
-    SELECTED_DEV_CONTAINERFILE_INPUT=''
-    # shellcheck disable=SC2329 # Inject a failed required producer.
-    project_config() { printf 'a\n'; return 42; }
-    if build_project_mounts; then fail 'failed validator accepted'; fi
-    [[ -z ${PROJECT_MOUNTS[*]-} && -z ${EFFECTIVE_READONLY_PATHS[*]-} &&
-       -z ${EFFECTIVE_WRITABLE_PATHS[*]-} && -z ${EFFECTIVE_HIDDEN_PATHS[*]-} ]]
-)
-(
-    # shellcheck disable=SC2329 # A failed resolver must not publish mask state.
-    fixture_operation() { printf 'mount-root\ttrue\n'; return 42; }
-    if build_project_mounts; then fail 'failed resolution accepted'; fi
-    [[ "$PROJECT_PATH_POLICY_READY" = false ]] || fail 'failed resolution retained ready policy'
-    [[ -z ${PROJECT_MOUNTS[*]-} && -z ${HIDDEN_MASK_OPTIONS[*]-} &&
-       -z ${EFFECTIVE_HIDDEN_PATHS[*]-} ]]
-)
-for malformed in $'root\tinvalid\nmount-root\ttrue' $'root\ttrue\nmount-root\tinvalid' \
-    $'root\ttrue\nmount-root\ttrue\nunknown\tpath' $'root\ttrue\nmount-root\ttrue\nmount-ro\t' $'root\ttrue'; do
-    if (
-        # shellcheck disable=SC2329 # Inject malformed successful resolver output.
-        fixture_operation() { printf 'root\ttrue\nresolved\n%s\n' "$malformed"; }
-        finalize_project_path_policy
-    ) > "$fixture/output" 2> "$fixture/diagnostic"; then fail 'malformed resolved policy accepted'; fi
-    grep -Eq 'invalid resolved path policy|incomplete resolved path policy' "$fixture/diagnostic"
-done
 # The live mount checker validates exact mount flags across nested exceptions.
 # A child mount below a mask remains forbidden even when its own flags are RO.
 cat > "$fixture/mountinfo" <<'MOUNTS'
@@ -139,24 +24,4 @@ checker=$ROOT/src/container/runtime/lib/jailbox/readonly-mount.awk
 printf '16 15 0:1 /secret /project/a/b/c/d/hidden/child ro - ext4 /dev/root rw\n' >> "$fixture/mountinfo"
 [[ $(awk -f "$checker" "$fixture/mountinfo" mask-directory /project/a/b/c/d/hidden) = 0 ]] ||
     fail 'mask checker accepted descendant overlay'
-printf 'PASS: path precedence, duplicate identity, alternating overlays and failed policy publication\n'
-
-
-# Clone metadata is exempt from local permissions without weakening the
-# publication declaration. Relay-off mounts still protect the same name.
-mkdir -p "$PROJECT_DIR/.git"
-: > "$PROJECT_DIR/.git/config"
-for protected in .git .git/config; do
-    (
-        apply_config_defaults
-        set_config_array READONLY_PATHS "$protected"
-        SELECTED_DEV_CONTAINERFILE_INPUT=""
-        GIT_RELAY_ACTIVE=true
-        finalize_project_path_policy
-        [[ "$PROJECT_ROOT_WRITABLE" = true && -z "${EFFECTIVE_READONLY_PATHS[*]-}" ]]
-        grep -Fxq "ro"$'\t'"$protected" <<< "$RELAY_POLICY_RECORDS"
-        GIT_RELAY_ACTIVE=false
-        finalize_project_path_policy
-        [[ "${EFFECTIVE_READONLY_PATHS[*]}" = "$protected" ]]
-    )
-done
+printf 'PASS: nested mount modes and concealed child overlays\n'

@@ -115,27 +115,13 @@ func (o operations) Do(ctx context.Context, release, op string, a ...string) err
 		}
 	case "create-plain-network", "create-external-network", "start-proxy", "start-development", "restore-tag", "remove-tag", "rollback-remove":
 		return o.change(ctx, op, a)
-	case "state-path", "state-check", "state-create", "ssh-remove", "ssh-absent", "ssh-present":
+	case "state-path", "state-check", "state-create", "ssh-remove", "ssh-absent":
 		if len(a) == 1 {
 			return stateOperation(op, a[0])
 		}
-	case "file":
-		if len(a) == 3 {
-			return checkFile(a[0], a[1], a[2])
-		}
-	case "ssh-create", "ssh-validate", "ssh-resume":
+	case "ssh-create":
 		if len(a) == 5 {
-			s := credentials{a[0], a[1], a[2], a[3], a[4]}
-			if op == "ssh-create" {
-				return o.create(ctx, s)
-			}
-			if err := o.validate(ctx, s, s.root()); err != nil {
-				return err
-			}
-			if op == "ssh-resume" {
-				return o.resume(ctx, s)
-			}
-			return nil
+			return o.create(ctx, credentials{a[0], a[1], a[2], a[3], a[4]})
 		}
 	case "ssh-receipt":
 		if len(a) == 1 {
@@ -160,15 +146,7 @@ func (o operations) Do(ctx context.Context, release, op string, a ...string) err
 		}
 	case "session":
 		return o.session(ctx, release, a)
-	case "mounts":
-		if len(a) >= 2 {
-			return writeMounts(o.out, a)
-		}
-	case "run":
-		if len(a) >= 15 {
-			return o.launch(ctx, a)
-		}
-	case "image-tag", "image-cache", "image-build", "image-validate", "image-wrapper", "image-user", "image-prepare", "image-probe", "image-proxy":
+	case "image-tag", "image-build", "image-validate", "image-user", "image-prepare", "image-proxy":
 		return o.image(ctx, release, op, a)
 	case "internal-network", "subnet", "proxy-ip", "proxy-run", "proxy-files", "proxy-check", "proxy-ready", "egress":
 		return o.network(ctx, release, op, a)

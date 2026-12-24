@@ -41,7 +41,7 @@ done
 JAILBOX_DIR=$ROOT
 export READINESS_CALLS="$FIXTURE/calls" READINESS_PAYLOAD="$FIXTURE/payload" READINESS_REPLY=$'ok\n'
 # shellcheck disable=SC2016 # Parameters belong to the generated Podman stub.
-printf '#!/bin/bash\nif [[ $1 = build ]]; then echo "$3" > %q; exit 0; fi\nexec %q -I -B %q\n' "$FIXTURE/image" "$(command -v python3)" "$ROOT/tests/fixtures/readiness-ssh.py" > "$FIXTURE/podman"
+printf '#!/bin/bash\nif [[ $1 = build ]]; then echo "$3" > %q; exit 0; fi\nif [[ $1 = run ]]; then echo "$4" > %q; exit 0; fi\nexec %q -I -B %q\n' "$FIXTURE/image" "$FIXTURE/container" "$(command -v python3)" "$ROOT/tests/fixtures/readiness-ssh.py" > "$FIXTURE/podman"
 chmod 755 "$FIXTURE/podman"
 # shellcheck disable=SC2031 # The probe adds its SSH shim in its own subshell.
 export PATH="$FIXTURE:$PATH"

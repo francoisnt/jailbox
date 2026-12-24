@@ -3,8 +3,11 @@
 package fault
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 )
 
@@ -36,5 +39,21 @@ func TestSelectedMutation(t *testing.T) {
 				t.Fatal("missing barrier")
 			}
 		}
+	}
+}
+
+func TestSetupTiming(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events")
+	t.Setenv("LIFECYCLE_EVENTS", path)
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	failure := exec.Command("sh", "-c", "exit 43").Run()
+	if err := Do("setup-execution", func() error { return failure }); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path + ".setup-times")
+	if err != nil || !regexp.MustCompile(`^setup-start\|[0-9]+\.[0-9]{6}\nsetup-end\|[0-9]+\.[0-9]{6}\|43\n$`).Match(data) {
+		t.Fatal(string(data), err)
 	}
 }

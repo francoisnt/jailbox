@@ -4,8 +4,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 # Exercise the public CLI with a deterministic engine and a socket-backed SSH
 # double. The runtime gate covers OpenSSH and the actual container bind mounts.
-# shellcheck source=tests/lib/convergence-fixture.sh
-source "$ROOT/tests/lib/convergence-fixture.sh"
+# shellcheck source=tests/lib/public-cli.sh
+source "$ROOT/tests/lib/public-cli.sh"
 export CONVERGENCE_FORWARD_ROOT="$ROOT"
 state="${GENERATION%/*}/forwarding"
 cleanup_forwarding_fixture() {

@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/francoisnt/jailbox/host/core/internal/fault"
 )
 
 // Engine implementations support concurrent read-only calls.
@@ -125,6 +127,9 @@ func inspect(ctx context.Context, engine Engine, stderr io.Writer, kind string, 
 }
 
 func inspectRows(ctx context.Context, engine Engine, kind string, byID bool, names []string) (map[string]json.RawMessage, error, error) {
+	if err := fault.Inspect(kind, names); err != nil {
+		return nil, err, nil
+	}
 	data, runErr := engine.Output(ctx, append([]string{kind, "inspect"}, names...)...)
 	var values []json.RawMessage
 	if len(data) != 0 || runErr == nil {

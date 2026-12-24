@@ -818,3 +818,22 @@ func TestHookEnvironmentPreservesBytes(t *testing.T) {
 		t.Fatal("private hook snapshot changed configuration bytes")
 	}
 }
+
+func TestScopeRequiresActiveSession(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	scope := func() (string, error) { return Scope(t.Context(), r.git, r.project, false, "direct", r.state.root) }
+	current, err := scope()
+	if err != nil || len(current) != 64 {
+		t.Fatal(current, err)
+	}
+	m, err := r.state.readManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(m.sessionDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = scope(); err == nil {
+		t.Fatal("retained launch authorized without session")
+	}
+}

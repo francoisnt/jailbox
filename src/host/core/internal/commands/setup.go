@@ -122,7 +122,7 @@ func (l *launch) setup() (result error) {
 		return err
 	}
 	l.retainHome = l.Scalars["EPHEMERAL_HOME"] != "true"
-	if err := cmd.Run(); err != nil {
+	if err := fault.Do("setup-execution", cmd.Run); err != nil {
 		return setupFailure("HOME_SETUP_SCRIPT", err)
 	}
 	record := l.dir + "/home-setup-complete"

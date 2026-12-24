@@ -15,9 +15,10 @@ runtime_file_digest() {
     fi
 }
 
-runtime_file_metadata() {
-    stat -c '%a:%s:%Y:%i' "$1" 2>/dev/null ||
-        stat -f '%Lp:%z:%m:%i' "$1"
+wrapper_test() {
+    local test=$1
+    shift
+    "$WRAPPER_TESTS" -test.run "^TestWrapper${test}$" -- "$@"
 }
 
 assert_runtime_dir_valid() {
@@ -136,99 +137,6 @@ assert_ssh_forwarding_disabled() (
     grep -Fixq 'allowagentforwarding no' <<< "$policy" || return 1
     grep -Fixq 'x11forwarding no' <<< "$policy"
 )
-
-# Image validation probes run before jailbox runtime hardening applies, so
-# The production image probe must supply its own constraints: no network and no capabilities.
-assert_probe_hardening() {
-    local image="$1"
-    local interfaces capabilities
-
-    interfaces=$(
-        "$CONVERGENCE_TEST_CORE" dev resource image-probe --entrypoint /bin/sh "$image" -c 'ls /sys/class/net' 2>/dev/null || true
-    )
-    if [ "$interfaces" = "lo" ]; then
-        pass "dev-image probe has no network interfaces"
-    else
-        fail "dev-image probe has no network interfaces (got: ${interfaces:-none})"
-    fi
-
-    capabilities=$(
-        "$CONVERGENCE_TEST_CORE" dev resource image-probe --entrypoint /bin/sh "$image" -c 'grep ^CapEff: /proc/self/status' 2>/dev/null || true
-    )
-    case "$capabilities" in
-        *0000000000000000)
-            pass "dev-image probe has zero effective capabilities"
-            ;;
-        *)
-            fail "dev-image probe has zero effective capabilities (got: ${capabilities:-none})"
-            ;;
-    esac
-}
-
-# Regression coverage for check_readonly_mounts itself, not just the mounts.
-# Run the production check against a project that has correctly read-only file
-# and directory paths, plus two decoys listed as protected but mounted writable
-# (Dockerfile, .github/workflows), and require it to flag exactly the decoys.
-assert_readonly_mount_validation() {
-    local config="$1" project_dir="$2"
-    local output before_hash after_hash before_stat after_stat status
-    # Host validation resolves its shipped payload relative to the CLI root.
-    local SCRIPT_DIR="$JAILBOX_DIR/src"
-
-    # shellcheck source=tests/lib/core.sh
-    source "$JAILBOX_DIR/tests/lib/core.sh" "$JAILBOX_DIR/src"
-    # shellcheck disable=SC2329 # Resource validators invoke this refusal callback.
-    refuse_sandbox() { echo "$*" >&2; exit 1; }
-
-    # Globals consumed by check_readonly_mounts. CONTAINER_NAME doubles as
-    # the ssh host alias, which this harness names jailbox-test.
-    SSH_CONFIG="$config"
-    CONTAINER_NAME="jailbox-test"
-    PROJECT_DIR="$project_dir"
-    REMOTE_PATH="/home/jailbox/project"
-
-    # Supply finalized expectations directly to exercise the live mount checker
-    # independently of the policy planner, including deliberately wrong mounts.
-    PROJECT_PATH_POLICY_READY=true
-    EFFECTIVE_READONLY_PATHS=("Containerfile" ".git/hooks")
-    if output=$(check_readonly_mounts 2>&1); then
-        pass "read-only validation passes for correctly mounted paths"
-    else
-        fail "read-only validation passes for correctly mounted paths"
-        printf '%s\n' "$output" | sed 's/^/    /'
-    fi
-
-    before_hash=$(runtime_file_digest "$project_dir/Dockerfile")
-    before_stat=$(runtime_file_metadata "$project_dir/Dockerfile")
-    EFFECTIVE_READONLY_PATHS=("Containerfile" ".git/hooks" "Dockerfile" ".github/workflows")
-    status=0
-    output=$(check_readonly_mounts 2>&1) || status=$?
-    after_hash=$(runtime_file_digest "$project_dir/Dockerfile")
-    after_stat=$(runtime_file_metadata "$project_dir/Dockerfile")
-
-    if [ "$status" -ne 0 ] && printf '%s\n' "$output" | grep -q "read-only mount.*Dockerfile"; then
-        pass "read-only validation flags writable file"
-    else
-        fail "read-only validation flags writable file"
-        printf '%s\n' "$output" | sed 's/^/    /'
-    fi
-    if [ "$before_hash" = "$after_hash" ] && [ "$before_stat" = "$after_stat" ] && [ ! -L "$project_dir/Dockerfile" ]; then
-        pass "regular-file validation leaves bytes, metadata, and link type unchanged"
-    else
-        fail "regular-file validation leaves bytes, metadata, and link type unchanged"
-    fi
-
-    EFFECTIVE_READONLY_PATHS=(".github/workflows")
-    status=0
-    output=$(check_readonly_mounts 2>&1) || status=$?
-    if [ "$status" -ne 0 ] && printf '%s\n' "$output" | grep -q "read-only mount.*.github/workflows"; then
-        pass "read-only validation flags writable directory"
-    else
-        fail "read-only validation flags writable directory"
-        printf '%s\n' "$output" | sed 's/^/    /'
-    fi
-
-}
 
 start_runtime_fixture() {
     local ctr="$1" config="$2" port output attempt
@@ -363,15 +271,8 @@ assert_writable_lanes() (
 
     # Use the actual host selector, build and mount planner. Expected denial
     # and host preservation are independently asserted by the fixture payload.
-    # shellcheck source=tests/lib/core.sh
-    source "$JAILBOX_DIR/tests/lib/core.sh" "$JAILBOX_DIR/src"
-    local shape parent_policy hidden expected actual project_options mount_destinations
-    PROJECT_DIR=$project
-    REMOTE_PATH=/project
-    PROJECT_RESOURCE_PREFIX=$probe_container
-    apply_config_defaults
-    initialize_dev_image_state
-    built_image=$PROJECT_DEV_IMAGE
+    local shape parent_policy hidden expected actual mount_destinations DEV_CONTAINERFILE
+    built_image="$probe_container-dev"
     mkdir -p "$project/lane/hidden/child" "$project/.git/info" || return 1
     # These paths exercise relay-off masks, and must remain ignored in
     # the fixture repository even when testing the mount planner directly.
@@ -407,20 +308,8 @@ SSH
     ln -s missing "$project/lane/protected/broken" || return 1
     ln -s cycle "$project/lane/protected/cycle" || return 1
     ln -s ../.. "$project/lane/protected/project-root" || return 1
-    DEV_CONTAINERFILE=lane/protected/generated/Containerfile
-    build_or_select_dev_image || return 1
-    READONLY_PATHS=(lane/protected/generated/restricted lane/protected lane/protected)
-    WRITABLE_PATHS=(lane/protected/generated/restricted/output lane/protected/generated lane
-        lane/protected/generated/Containerfile lane/protected/generated/restricted/output/hidden)
-    set_config_array HIDDEN_PATHS lane/protected/generated/restricted/output/hidden lane/protected/generated/restricted/output/hidden
-    build_project_mounts || return 1
     grace=(--time 0)
-    podman run -d --name "$probe_container" --network none --read-only \
-        --userns="keep-id:uid=$managed_id,gid=$managed_id" --user "$managed_id:$managed_id" \
-        --cap-drop=ALL --security-opt=no-new-privileges --entrypoint sleep \
-        -v "$project:/project:Z,ro,rprivate" "${PROJECT_MOUNTS[@]}" \
-        "${HIDDEN_MASK_OPTIONS[@]}" "$built_image" 300 >/dev/null || return 1
-    validate_development_session mounts || return 1
+    wrapper_test Lanes "$JAILBOX_DIR/src" "$project" "$probe_container" "$managed_id" alternating writable || return 1
     podman exec -i "$probe_container" bash -s < "$JAILBOX_DIR/tests/lib/sandbox/check-path-policy.sh" || {
         fail 'alternating project path policy'; return 1;
     }
@@ -435,27 +324,13 @@ SSH
         ln "$project/$DEV_CONTAINERFILE" "$project/hardlink" || return 1
         cp "$project/$DEV_CONTAINERFILE" "$project/copy" || return 1
         expected=$(runtime_file_digest "$project/$DEV_CONTAINERFILE") || return 1
-        build_or_select_dev_image || return 1
         for parent_policy in writable readonly; do
-            WRITABLE_PATHS=()
-            READONLY_PATHS=(lane/hidden/child)
-            if [[ "$parent_policy" = writable ]]; then WRITABLE_PATHS=(lane); else READONLY_PATHS+=(lane); fi
-            set_config_array HIDDEN_PATHS "$hidden"
-            project_options=Z,rprivate
-            [[ -z ${WRITABLE_PATHS[*]-} ]] || project_options=Z,ro,rprivate
-            build_project_mounts || return 1
-            podman run -d --name "$probe_container" --network none --read-only \
-                --tmpfs /tmp:rw,noexec,nosuid,nodev \
-                --userns="keep-id:uid=$managed_id,gid=$managed_id" --user "$managed_id:$managed_id" \
-                --cap-drop=ALL --security-opt=no-new-privileges --entrypoint sleep \
-                -v "$project:/project:$project_options" "${PROJECT_MOUNTS[@]}" \
-                "${HIDDEN_MASK_OPTIONS[@]}" "$built_image" 300 >/dev/null || return 1
+            wrapper_test Lanes "$JAILBOX_DIR/src" "$project" "$probe_container" "$managed_id" "$shape" "$parent_policy" || return 1
             # No ordinary mount may expose the masked destination or descendants.
             mount_destinations=$(podman container inspect "$probe_container" --format '{{range .Mounts}}{{println .Destination}}{{end}}') || return 1
             if grep -Eq "^/project/$hidden(/|$)" <<< "$mount_destinations"; then
                 fail 'hidden policy emitted a re-exposing overlay'; return 1
             fi
-            validate_development_session mounts || return 1
             podman exec -i "$probe_container" bash -s -- "$shape" "$parent_policy" "$project" \
                 < "$JAILBOX_DIR/tests/lib/sandbox/check-hidden-paths.sh" || { fail "hidden $shape under $parent_policy parent"; return 1; }
             actual=$(runtime_file_digest "$project/$DEV_CONTAINERFILE") || return 1

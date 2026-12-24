@@ -25,6 +25,10 @@ func load(t *testing.T, settings ...string) Config {
 }
 
 func TestEnvironment(t *testing.T) {
+	const literal = "  $(false), **  "
+	if got := load(t, "DEV_IMAGE="+literal, "READONLY_PATHS_1=a, b", "READONLY_PATHS_0= trailing "); got.Scalars["DEV_IMAGE"] != literal || !slices.Equal(got.Arrays["READONLY_PATHS"], []string{" trailing ", "a, b"}) {
+		t.Fatal("altered environment values", got)
+	}
 	c := load(t, "DEV_IMAGE=img with spaces,commas=1", "CPU_LIMIT=0.5", "MEMORY_LIMIT=1.5g", "PIDS_LIMIT=1024", "GIT_RELAY_ALLOW=", "EGRESS_ALLOW_1=api.github.com", "EGRESS_ALLOW_0=github.com", "READONLY_PATHS_0=dir with space/file,comma")
 	if c.Scalars["DEV_IMAGE"] != "img with spaces,commas=1" ||
 		c.Scalars["MEMORY_LIMIT"] != "1.5g" ||
@@ -283,5 +287,36 @@ func TestBuildSelection(t *testing.T) {
 	}
 	if _, err := load(t, "DEV_CONTAINERFILE=alias/Containerfile", "DEV_IMAGE=img").selectBuild(root, "build"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBuildPaths(t *testing.T) {
+	project, external := physicalTemp(t), physicalTemp(t)
+	file := external + "/Containerfile"
+	writeFile(t, file, "FROM scratch")
+	if err := os.Symlink(external, project+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", project+"/Containerfile"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []Config{load(t), load(t, "DEV_CONTAINERFILE="+project+"/link/Containerfile"), load(t, "DEV_CONTAINERFILE="+file, "DEV_BUILD_CONTEXT=link")} {
+		if _, err := c.Build(project, "build"); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Error(c, err)
+		}
+	}
+	c := load(t, "DEV_CONTAINERFILE="+file, "DEV_BUILD_CONTEXT="+external)
+	if got, err := c.Build(project, "build"); err != nil || got != (Build{file, file, external}) {
+		t.Fatal(got, err)
+	}
+	writeFile(t, project+"/unreadable", "")
+	if err := os.Chmod(project+"/unreadable", 0000); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{"Containerfile", "missing", "unreadable", "link", external} {
+		c := load(t, "DEV_IMAGE=fixture", "DEV_CONTAINERFILE="+input, "DEV_BUILD_CONTEXT=link")
+		if got, err := c.Build(project, "build"); err != nil || got != (Build{}) {
+			t.Error(input, got, err)
+		}
 	}
 }

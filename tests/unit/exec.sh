@@ -3,9 +3,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 export CONVERGENCE_REAL_SLEEP
 CONVERGENCE_REAL_SLEEP=$(command -v sleep)
-# shellcheck source=tests/lib/convergence-fixture.sh
-source "$ROOT/tests/lib/convergence-fixture.sh"
-write_convergence_exec_helper
+# shellcheck source=tests/lib/public-cli.sh
+source "$ROOT/tests/lib/public-cli.sh"
 export CONVERGENCE_DRAIN_STDIN=true
 export TMPDIR="$FIXTURE/tmp"
 mkdir -m 700 "$TMPDIR"
@@ -48,10 +47,10 @@ done
 # Decoder corruption, missing delimiter, empty command, extra frames, and limit.
 truncated=$(printf 'printf\0should-not-run' | base64)
 for frame in '' '!' Y2F0 Y2F0AA Y2F0AA==junk AA== "$truncated"; do
-    if bash "$CONVERGENCE_EXEC_HELPER" "$frame" < /dev/null > "$FIXTURE/output" 2> "$FIXTURE/error"; then fail "accepted frame $frame"; fi
+    if "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$frame" < /dev/null > "$FIXTURE/output" 2> "$FIXTURE/error"; then fail "accepted frame $frame"; fi
     [[ -z $(find "$TMPDIR" -type f -print) ]] || fail 'decoder leaked temporary data'
 done
-if bash "$CONVERGENCE_EXEC_HELPER" Y2F0AA== Y2F0AA== > "$FIXTURE/output" 2> "$FIXTURE/error"; then fail 'multiple frames accepted'; fi
+if "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" Y2F0AA== Y2F0AA== > "$FIXTURE/output" 2> "$FIXTURE/error"; then fail 'multiple frames accepted'; fi
 # Exactly 49152 encoded bytes: true + NUL + 36858-byte argument + NUL.
 printf -v large '%*s' 36858 ''
 launch exec true "$large"
@@ -60,9 +59,9 @@ grep -Fxq 'Error: argument list too long for jailbox exec' "$FIXTURE/error"
 # Call the decoder directly so the host cannot hide a divergent decoder cap.
 frame=$(printf '%s\0' true "$large" | base64 | tr -d '\n')
 [[ ${#frame} = 49152 ]] || fail 'wrong decoder boundary fixture'
-bash "$CONVERGENCE_EXEC_HELPER" "$frame"
+"$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$frame"
 frame=$(printf '%s\0' true "${large}x" | base64 | tr -d '\n')
-if bash "$CONVERGENCE_EXEC_HELPER" "$frame" > "$FIXTURE/output" 2> "$FIXTURE/error"; then fail 'decoder accepted oversize frame'; fi
+if "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$frame" > "$FIXTURE/output" 2> "$FIXTURE/error"; then fail 'decoder accepted oversize frame'; fi
 grep -Fxq 'Error: invalid jailbox exec frame' "$FIXTURE/error"
 # The exec handler replaces itself with SSH, so local interruption need not
 # wait for an extra supervising shell. Job control gives the child normal INT
@@ -99,9 +98,9 @@ printf 'PASS: exec argv, stdin, framing, limits, statuses, concurrency, and clea
 printf '%s\n' 'printf "text script executed"' > "$CONVERGENCE_ENGINE/no-shebang"
 chmod 755 "$CONVERGENCE_ENGINE/no-shebang"
 frame=$(printf './no-shebang\0' | base64)
-TMPDIR="$FIXTURE/missing-tmpdir" bash "$CONVERGENCE_EXEC_HELPER" "$frame" > "$FIXTURE/output"
+TMPDIR="$FIXTURE/missing-tmpdir" "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$CONVERGENCE_EXEC_PROJECT" "$frame" > "$FIXTURE/output"
 [[ $(cat "$FIXTURE/output") = 'text script executed' ]] || fail 'decoder lost Bash text-file lookup'
-if CONVERGENCE_EXEC_PROJECT="$FIXTURE/missing-directory" bash "$CONVERGENCE_EXEC_HELPER" "$frame" > "$FIXTURE/output" 2> "$FIXTURE/error"; then
+if "$CONVERGENCE_CONTAINER_PROGRAM" dev exec "$FIXTURE/missing-directory" "$frame" > "$FIXTURE/output" 2> "$FIXTURE/error"; then
     fail 'missing working directory accepted'
 fi
 [[ ! -s "$FIXTURE/output" ]] || fail 'command ran after cd failure'

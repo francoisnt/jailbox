@@ -140,6 +140,8 @@ run_portable_suites() {
         trap 'rm -rf -- "$fixture_dir"' EXIT
         export CONVERGENCE_TEST_CORE="$fixture_dir/jailbox-core"
         bash "$JAILBOX_DIR/scripts/build-programs.sh" --matrix-core "$CONVERGENCE_TEST_CORE" || exit 1
+        export WRAPPER_TESTS="$fixture_dir/wrapper.test"
+        bash "$JAILBOX_DIR/scripts/build-programs.sh" --wrapper-tests "$WRAPPER_TESTS" || exit 1
         portable_suite_pool "$run" "$workers" "$@"
     ) || result=$?
     if [[ -f "$run/summary" ]]; then

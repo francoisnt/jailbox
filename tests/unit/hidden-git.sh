@@ -2,8 +2,8 @@
 # Hidden launch inputs are checked before engine convergence, even on reuse.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=tests/lib/convergence-fixture.sh
-source "$ROOT/tests/lib/convergence-fixture.sh"
+# shellcheck source=tests/lib/public-cli.sh
+source "$ROOT/tests/lib/public-cli.sh"
 project="$FIXTURE/project"
 export XDG_CONFIG_HOME="$FIXTURE/xdg"
 git -C "$project" init -q -b main
@@ -105,7 +105,7 @@ git -C "$project" remote remove jailbox-check
 # A retained clone can be the only copy of sandbox work even after stop.
 relay="${GENERATION%/*}/git-relay"
 mkdir -m 700 "$relay"
-"$CONVERGENCE_RUNTIME/libexec/jailbox-core" dev git-clone "$relay" "$(command -v git)" "$project"
+git clone -q --no-local "$project" "$relay/clone"
 printf work > "$relay/clone/uncommitted"
 before=$(snapshot)
 : > "$CONVERGENCE_LOG"

@@ -3,6 +3,7 @@ package configuration
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -218,6 +219,111 @@ a - ab a - ab`
 		}
 		if got["mount-ro"] != row[3] || got["mount-rw"] != row[4] || got["mount-hidden"] != row[5] {
 			t.Error(line, result)
+		}
+	}
+}
+
+func TestMountRecheck(t *testing.T) {
+	project := physicalTemp(t)
+	if err := os.MkdirAll(project+"/policy/dir", 0700); err != nil {
+		t.Fatal(err)
+	}
+	for link, dest := range map[string]string{"escape": physicalTemp(t), "cycle": "cycle", "broken": "missing", "local": "dir"} {
+		if err := os.Symlink(dest, project+"/policy/"+link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range pathKeys {
+		c := load(t, key+"_0=policy")
+		before, err := c.Resolve(project, "initialize", "", false)
+		if err != nil || len(before.Overlays)+len(before.Hidden) != 1 {
+			t.Fatal(key, before, err)
+		}
+		if err := os.Rename(project+"/policy", project+"/original"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("original", project+"/policy"); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := c.Resolve(project, "initialize", "", false); err == nil || p.Declarations != "" {
+			t.Fatal(key, p, err)
+		}
+		if err := os.Remove(project + "/policy"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(project+"/original", project+"/policy"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMountOrderAndMasks(t *testing.T) {
+	project := physicalTemp(t)
+	for _, dir := range []string{"a/b/c/d", "-option", "lane/hidden"} {
+		if err := os.MkdirAll(project+"/"+dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"lane/hidden/Containerfile", "dir,comma", "-option/*[literal]"} {
+		writeFile(t, project+"/"+file, "")
+	}
+	input := project + "/lane/hidden/Containerfile"
+	c := load(t, "READONLY_PATHS_0=a/b/c/d", "READONLY_PATHS_1=a/b", "READONLY_PATHS_2=a/b", "WRITABLE_PATHS_0=a/b/c", "WRITABLE_PATHS_1=a", "HIDDEN_PATHS_0=lane/hidden", "HIDDEN_PATHS_1=dir,comma", "HIDDEN_PATHS_2=-option/*[literal]")
+	p, err := c.Resolve(project, "initialize", input, false)
+	if err != nil || p.Writable || strings.Join(p.Overlays, ",") != "rw\ta,ro\ta/b,rw\ta/b/c,ro\ta/b/c/d" || strings.Join(p.Hidden, ":") != "-option/*[literal]:dir,comma:lane/hidden" {
+		t.Fatal(p, err)
+	}
+	c = load(t, "HIDDEN_PATHS_0=lane", "WRITABLE_PATHS_0=lane/hidden", "READONLY_PATHS_0=lane/hidden/Containerfile")
+	p, err = c.Resolve(project, "initialize", input, false)
+	if err != nil || p.Writable || len(p.Overlays) != 0 || strings.Join(p.Hidden, ",") != "lane" {
+		t.Fatal(p, err)
+	}
+	for _, key := range []string{"READONLY_PATHS", "WRITABLE_PATHS"} {
+		c := load(t, "HIDDEN_PATHS_0=lane", key+"_0=lane/missing")
+		if p, err := c.Resolve(project, "initialize", input, false); err == nil || p.Declarations != "" {
+			t.Fatal(p, err)
+		}
+	}
+}
+
+func TestAutomaticFileInWritableLane(t *testing.T) {
+	project := physicalTemp(t)
+	if err := os.MkdirAll(project+"/a/b/c/d", 0700); err != nil {
+		t.Fatal(err)
+	}
+	input := project + "/a/b/Containerfile"
+	writeFile(t, input, "FROM scratch")
+	c := load(t, "READONLY_PATHS_0=a/b/c", "READONLY_PATHS_1=a", "WRITABLE_PATHS_0=a/b/c/d", "WRITABLE_PATHS_1=a/b", "WRITABLE_PATHS_2=a/b/Containerfile")
+	for range 2 {
+		p, err := c.Resolve(project, "initialize", input, false)
+		if err != nil || p.Writable || strings.Join(p.Overlays, ",") != "rw\ta/b,ro\ta/b/Containerfile,ro\ta/b/c,rw\ta/b/c/d" {
+			t.Fatal(p, err)
+		}
+		slices.Reverse(c.Arrays["READONLY_PATHS"])
+		slices.Reverse(c.Arrays["WRITABLE_PATHS"])
+	}
+	c = load(t, "WRITABLE_PATHS_0=a/b/Containerfile")
+	p, err := c.Resolve(project, "initialize", input, false)
+	if err != nil || p.Writable || len(p.Overlays) != 0 {
+		t.Fatal(p, err)
+	}
+}
+
+func TestSelectedAnchors(t *testing.T) {
+	project := physicalTemp(t)
+	c := load(t, "WRITABLE_PATHS_0=open", "PROTECTION_ANCHORS_0=jailbox.conf", "PROTECTION_ANCHORS_1=selected.conf")
+	want := []string{"root\tfalse", "rw\t.git", "rw\topen", "anchor\tjailbox.conf", "anchor\tselected.conf"}
+	for _, review := range []bool{false, true} {
+		if review {
+			c.Arrays["REVIEW_REQUIRED_PATHS"] = []string{"jailbox.conf", "selected.conf"}
+			want = append(want, "review\tjailbox.conf", "review\tselected.conf")
+		}
+		p, err := c.Resolve(project, "initialize", "", true)
+		got := strings.Split(strings.TrimSpace(p.Publication), "\n")
+		slices.Sort(got)
+		slices.Sort(want)
+		if err != nil || !p.Writable || len(p.Overlays) != 0 || !slices.Equal(got, want) {
+			t.Fatal(p, err)
 		}
 	}
 }

@@ -9,4 +9,3 @@ lifecycle.sh
 lint-discovery.sh
 machine-inventory.sh
 portable-pool.sh
-ssh-generation.sh

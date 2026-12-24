@@ -7,6 +7,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from cli_fixture import prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 CLIENT = ROOT / "tests/fixtures/editor-client"
@@ -41,33 +45,38 @@ def exercise(root):
     cli = root / "libexec/jailbox"
     shutil.copy(ROOT / "src/libexec/jailbox", cli)
 
-    def core(*args):
-        return subprocess.check_output(
-            [os.environ["CONVERGENCE_TEST_CORE"], "dev", *args], cwd=project, env=env
-        ).strip()
+    # Replay the frontend's exact request with ordinary jailcore. Stop at
+    # the first image probe so no host script or remote transfer can run.
+    tools = prepare(root, project)
 
-    # Compare the checksum sent to up with core's independent inspection.
-    # Keep the same approved request while replacing one input at a time.
-    def matches_launch(provider="", recipient="", mode="hold", programs="false", allow=""):
+    def matches_launch():
         entries = Path(f"{trace}.up.env").read_bytes().split(b"\0")
-        (approved,) = [v for v in entries if v.startswith(b"_JAILBOX_LAUNCH_CHECK=")]
-        scope = b""
-        if mode == "direct" or programs == "true":
-            scope = core("git-scope", project, shutil.which("git"), programs, mode, "")
-        current = core(
-            "launch-inputs",
-            project,
-            provider,
-            recipient,
-            "",
-            "",
-            scope,
-            mode,
-            programs,
-            allow,
-            str(mode != "off" and (project / ".git").exists()).lower(),
+        request = dict(
+            os.fsdecode(v).split("=", 1)
+            for v in entries
+            if v.startswith((b"_JAILBOX_LAUNCH_CHECK=", b"JAILBOX_CONFIG_"))
         )
-        return approved.split(b"=", 1)[1] == current
+        assert request["_JAILBOX_LAUNCH_CHECK"]
+        run_env = {
+            **env,
+            **tools,
+            **request,
+            "JAILBOX_CONFIG_DEV_IMAGE": "fixture",
+            "CONVERGENCE_FAIL_PROBE": "true",
+        }
+        actions = Path(tools["CONVERGENCE_LOG"])
+        actions.write_text("")
+        result = subprocess.run(
+            [ROOT / "src/jailcore", "up"], cwd=project, env=run_env, capture_output=True
+        )
+        assert result.returncode == 1 and b"SENSITIVE" not in result.stderr
+        if b"host permission inputs changed before launch" in result.stderr:
+            assert not actions.read_bytes()
+            return False
+        assert b"could not probe shell" in result.stderr and actions.read_text() == "probe\n", (
+            result.stderr
+        )
+        return True
 
     def launch(answer="", *, status=0, editor=False, mode="off", filtered=False):
         trace.write_text("")
@@ -117,7 +126,7 @@ def exercise(root):
         launch("\n", status=1, editor=editor)
         assert "SETUP_INPUT_SCRIPT" in launch("yes\n", editor=editor)
         launch(editor=editor)
-        assert matches_launch("input", "recipient")
+        assert matches_launch()
 
     # A second checkout with identical setup scripts has its own grants.
     original = project
@@ -146,17 +155,27 @@ def exercise(root):
         if changed:
             (project / changed).write_text("#!/bin/sh\n# changed\n")
         if changed:
-            assert not matches_launch("provide", name)
+            assert not matches_launch()
         prompt = launch("yes", status=1)
         assert "provide" in prompt and name in prompt
         launch("y\n")
         launch()
-        assert matches_launch("provide", name)
+        assert matches_launch()
 
     def git(*args):
         subprocess.run(["git", *args], cwd=project, env=env, check=True)
 
     git("init", "-q", "--template=", "--initial-branch=main")
+    git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "base",
+    )
     mode_file = state / "jailbox/launch-modes" / project_id
     mount = grants / f"{project_id}-mount"
     for editor in (False, True):
@@ -164,7 +183,7 @@ def exercise(root):
         for reply in ("", "n\n", "yes"):
             assert "original Git checkout" in launch(reply, status=1, editor=editor)
         assert "Git metadata" in launch("yes\n", editor=editor)
-        assert matches_launch(mode="off")
+        assert matches_launch()
         config.write_text(
             "EDITOR=code\nGIT_RELAY=off\nWRITABLE_PATHS=one,two\nREADONLY_PATHS=one/private\n"
         )
@@ -209,7 +228,7 @@ def exercise(root):
     for command in ("first", "second"):
         git("config", "core.sshCommand", command)
         if command == "second":
-            assert not matches_launch(programs="true")
+            assert not matches_launch()
         warning = launch(status=1)
         assert all(
             word in warning
@@ -222,18 +241,18 @@ def exercise(root):
         )
         launch("y\n", mode="hold")
         launch(mode="hold")
-        assert matches_launch(programs="true")
+        assert matches_launch()
     config.write_text("GIT_RELAY=direct\nGIT_RELAY_ALLOW=tags,delete\n")
     for address in ("git@example.com:team/repo.git", "https://example.com/next.git"):
         git("remote", "set-url", "origin", address)
         if address.startswith("https"):
-            assert not matches_launch(mode="direct", allow="tags,delete")
+            assert not matches_launch()
         prompt = launch("n\n", status=1)
         assert "example.com" in prompt and "tags,delete" in prompt
         launch("yes\n", mode="direct")
         env["SSH_AUTH_SOCK"] = str(root / "different-agent")
         launch(mode="direct")
-        assert matches_launch(mode="direct", allow="tags,delete")
+        assert matches_launch()
     before = {p.name: p.read_bytes() for p in grants.iterdir()}
     for address in (
         "https://SENSITIVE:password@example.org/repo",
@@ -259,28 +278,28 @@ def exercise(root):
     config.write_text("GIT_RELAY_PROJECT_CONFIG=true\n")
     launch("y\n", mode="hold")
     launch(mode="hold")
-    assert matches_launch(programs="true")
+    assert matches_launch()
     config.write_text("GIT_RELAY_PROJECT_CONFIG=true\nGIT_RELAY=direct\n")
     prompt = launch("y\n", mode="direct")
     assert "push.example.com" in prompt and "cannot be saved" not in prompt
     (root / ".git-credentials").write_text("https://user:SENSITIVE@push.example.com\n")
     env["SSH_AUTH_SOCK"] = str(root / "another-agent")
     launch(mode="direct")
-    assert matches_launch(mode="direct", programs="true")
+    assert matches_launch()
 
     # A non-program connection setting still changes both approvals.
     git("config", "http.extraHeader", "Authorization: Bearer SENSITIVE")
-    assert not matches_launch(mode="direct", programs="true")
+    assert not matches_launch()
     assert "GIT_RELAY_PROJECT_CONFIG=true" in launch(status=1)
     prompt = launch("y\ny\n", mode="direct")
     assert prompt.count("Allow this host access?") == 2
     launch(mode="direct")
-    assert matches_launch(mode="direct", programs="true")
+    assert matches_launch()
 
     # Fetch-only changes still invalidate the active launch checksum, but
     # do not change approval of an unchanged, explicit push destination.
     git("remote", "set-url", "origin", "https://user:SENSITIVE@fetch.example.com/repo")
-    assert not matches_launch(mode="direct", programs="true")
+    assert not matches_launch()
     launch(mode="direct")
     git("remote", "set-url", "origin", "https://fetch.example.com/repo")
 
@@ -304,7 +323,7 @@ def exercise(root):
         prompt = launch("y\n", mode="direct")
         assert prompt.count("Allow this host access?") == 1
         assert "cannot be saved" in prompt and "example.com" in prompt
-        assert matches_launch(mode="direct", programs="true")
+        assert matches_launch()
         assert before == {p.name: p.read_bytes() for p in grants.iterdir()}
 
 

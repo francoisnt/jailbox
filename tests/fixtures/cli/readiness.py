@@ -3,14 +3,15 @@
 import base64
 import json
 import os
-from pathlib import Path
-import subprocess
 import sys
 
 
-def simulate(kind, args):
+def simulate(kind, args, config):
     match kind:
         case "proof":
+            from pathlib import Path
+            import subprocess
+
             root = Path(os.environ["CONVERGENCE_FORWARD_ROOT"])
             result = subprocess.run(
                 [
@@ -18,7 +19,7 @@ def simulate(kind, args):
                     "-I",
                     "-B",
                     root / "tests/fixtures/forwarding/probe.py",
-                    Path(sys.argv[1]).parent.parent / "forwarding",
+                    Path(config).parent.parent / "forwarding",
                     args[0],
                 ],
                 capture_output=True,
@@ -33,10 +34,12 @@ def simulate(kind, args):
             if os.environ.get("CONVERGENCE_DENIAL_TRANSPORT_FAILURE") == "true":
                 return 6, b""
             if failures := os.environ.get("CONVERGENCE_CONNECT_FAILURES"):
-                path = Path(os.environ["CONVERGENCE_LOG"])
-                with path.open("a") as stream:
+                path = os.environ["CONVERGENCE_LOG"]
+                with open(path, "a") as stream:
                     print("proxy-connect", file=stream)
-                if path.read_text().splitlines().count("proxy-connect") <= int(failures):
+                with open(path) as stream:
+                    attempts = stream.read().splitlines().count("proxy-connect")
+                if attempts <= int(failures):
                     return 28, b""
             return 0, os.environ.get("CONVERGENCE_DENIAL_CODE", "403").encode()
         case "upstream":
@@ -45,16 +48,16 @@ def simulate(kind, args):
             raise ValueError(kind)
 
 
-def main():
+def main(config):
     if os.environ.get("CONVERGENCE_SSH_FAILURE") == "true":
         return 255
     for check in json.load(sys.stdin):
         kind = check["Kind"]
         args = [os.fsdecode(base64.b64decode(value)) for value in check["Args"] or []]
         if log := os.environ.get("CONVERGENCE_SSH_LOG"):
-            with Path(log).open("a") as stream:
+            with open(log, "a") as stream:
                 print("readiness", kind, *args, file=stream)
-        status, output = simulate(kind, args)
+        status, output = simulate(kind, args, config)
         record = {"Kind": kind, "Exit": status}
         if output:
             record["Output"] = base64.b64encode(output).decode()
@@ -66,7 +69,3 @@ def main():
         ):
             break
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

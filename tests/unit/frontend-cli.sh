@@ -2,8 +2,8 @@
 # Real public dispatch, child core processes, and shared attachment policy.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# shellcheck source=tests/lib/convergence-fixture.sh
-source "$ROOT/tests/lib/convergence-fixture.sh"
+# shellcheck source=tests/lib/public-cli.sh
+source "$ROOT/tests/lib/public-cli.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 export HOME="$FIXTURE/home" FAKE_TRACE="$FIXTURE/editor-trace"
 export JAILBOX_INOTIFY_MAX_USER_WATCHES_FILE="$FIXTURE/no-limit"
@@ -69,7 +69,6 @@ for editor in code codium; do
     cmp "$FIXTURE/filter.expected" "$XDG_STATE_HOME/jailbox/projects/$HASH/tinyproxy-filter"
     grep -Fq -- "$FIXTURE/project/jailbox.conf:/home/jailbox/project/jailbox.conf:Z,ro" "$CONVERGENCE_LOG"
     launch connection-info > "$FIXTURE/records"
-    write_convergence_exec_helper
     # exec.sh owns exhaustive argv/stdin fidelity. Here the contract is that
     # file-derived bootstrap policy is accepted by each machine consumer.
     mode_file="$XDG_STATE_HOME/jailbox/launch-modes/$HASH"
