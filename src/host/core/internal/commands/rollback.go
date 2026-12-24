@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 )
 
-func (l *launch) removeAttempt(target string) error {
-	kind, name, _ := strings.Cut(target, ":")
+func (l *launch) removeAttempt(target inventory.Target) error {
+	kind, name := target.Kind, target.Name
 	present, err := podman.Exists(l.ctx, l.engine, kind, name)
 	if err != nil || !present {
 		return err
@@ -30,7 +30,7 @@ func (l *launch) survivor(name string) bool {
 		return true
 	}
 	if present {
-		state, err := l.inventory("state", name)
+		state, err := l.inventory().State(name)
 		if err != nil {
 			state = "unknown"
 		}
@@ -84,8 +84,8 @@ func (l *launch) rollback() {
 	// A failed creation may still have published a container. A stopped or
 	// unreadable survivor needs its credentials, mounts and network on retry.
 	remove := func(name string) {
-		if slices.Contains(l.attempted, "container:"+name) {
-			if err := l.removeAttempt("container:" + name); err != nil {
+		if slices.Contains(l.attempted, inventory.Container(name)) {
+			if err := l.removeAttempt(inventory.Container(name)); err != nil {
 				failed = true
 				fmt.Fprintf(os.Stderr, "Error: cleanup could not remove '%s'; dependencies retained. %v\n", name, err)
 			}
@@ -95,13 +95,13 @@ func (l *launch) rollback() {
 	dev := l.survivor(l.dev)
 	if !dev {
 		remove(l.proxy)
-	} else if slices.Contains(l.attempted, "container:"+l.proxy) {
+	} else if slices.Contains(l.attempted, inventory.Container(l.proxy)) {
 		fmt.Fprintf(os.Stderr, "Retained dependency '%s' for surviving development container.\n", l.proxy)
 	}
 	proxy := l.survivor(l.proxy)
 	removed := false
 	for _, target := range slices.Backward(l.attempted) {
-		kind, _, _ := strings.Cut(target, ":")
+		kind := target.Kind
 		if kind == "container" || kind == "volume" && l.retainHome {
 			continue
 		}
@@ -160,7 +160,7 @@ func (l *launch) rollback() {
 			fmt.Fprintln(os.Stderr, "Could not inspect home retention; resolve the engine error before choosing recovery.")
 			return
 		} else if present {
-			l.retention, err = l.inventory("retention", l.home)
+			l.retention, err = l.inventory().Retention(l.home)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return

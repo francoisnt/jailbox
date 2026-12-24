@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/francoisnt/jailbox/host/core/internal/configuration"
+	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/internal/configapi"
@@ -93,6 +94,7 @@ func TestLaunchPermissionInputs(t *testing.T) {
 }
 
 type engine struct {
+	ports     bool
 	absent    error
 	present   map[string]bool
 	fail      string
@@ -102,6 +104,10 @@ type engine struct {
 func (e *engine) Output(ctx context.Context, args ...string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if slices.Equal(args, []string{"ps", "-a", "--format", "json"}) {
+		e.ports = true
+		return []byte(`[{"Ports":[{"host_port":1024,"range":64512}]}]`), nil
 	}
 	if slices.Equal(args, []string{"network", "inspect", "net"}) {
 		return []byte(`[{"Name":"net","Subnets":[{"Subnet":"10.240.1.0/24"}]}]`), nil
@@ -184,7 +190,7 @@ func TestRollbackSurvivors(t *testing.T) {
 		t.Run("failure-"+tc.fail, func(t *testing.T) {
 			e := &engine{present: map[string]bool{"dev": true, "proxy": true, "home": true, "net": true}, fail: tc.fail}
 			l := fixtureLaunch(t, e)
-			l.attempted = []string{"network:net", "container:proxy", "volume:home", "container:dev"}
+			l.attempted = []inventory.Target{inventory.Network("net"), inventory.Container("proxy"), inventory.Volume("home"), inventory.Container("dev")}
 			l.generation = l.project + "/credentials"
 			if err := os.Mkdir(l.generation, 0700); err != nil {
 				t.Fatal(err)
@@ -281,7 +287,7 @@ func TestRollbackUnknownSurvivor(t *testing.T) {
 	e := &engine{present: map[string]bool{"net": true, "home": true}}
 	l := fixtureLaunch(t, e)
 	e.absent = errors.New("failed survivor inspection")
-	l.attempted = []string{"network:net", "volume:home", "container:dev"}
+	l.attempted = []inventory.Target{inventory.Network("net"), inventory.Volume("home"), inventory.Container("dev")}
 	l.generation = l.project + "/credentials"
 	if err := os.Mkdir(l.generation, 0700); err != nil {
 		t.Fatal(err)
@@ -446,5 +452,14 @@ func TestBuildSelectionChanged(t *testing.T) {
 	}
 	if err := l.images(); err == nil || !strings.Contains(err.Error(), "Containerfile selection changed") {
 		t.Fatal(err)
+	}
+}
+
+func TestLaunchPortSelection(t *testing.T) {
+	e := &engine{}
+	l := fixtureLaunch(t, e)
+	l.dir = l.project + "/0123456789ab"
+	if _, err := l.realSelectPort(); !e.ports || err == nil || !strings.Contains(err.Error(), "no free local SSH port") {
+		t.Fatal(e.ports, err)
 	}
 }

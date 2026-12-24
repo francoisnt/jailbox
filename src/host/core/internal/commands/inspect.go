@@ -127,8 +127,11 @@ func validate(m *machine, _ []string) error {
 
 func (s *sandbox) observe(attach bool) error {
 	s.snapshot = compatibility.Observe(s.ctx, s.engine, s.dev, s.proxy, s.network, s.home)
-	for _, target := range s.targets()[:5] {
-		kind, name, _ := strings.Cut(target, ":")
+	for _, target := range s.targets() {
+		if target.Kind == "volume" {
+			continue
+		} // checkHome validates retention metadata separately.
+		kind, name := target.Kind, target.Name
 		entries := s.snapshot.Networks
 		if kind == "container" {
 			entries = s.snapshot.Containers

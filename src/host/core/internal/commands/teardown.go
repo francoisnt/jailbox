@@ -24,15 +24,15 @@ func (m *machine) teardown(action string) error {
 	clean := action == "--clean"
 	targets := m.targets()
 	if clean {
-		targets = append(targets, "image:"+m.dev+"-image", "image:"+m.proxy, "image:"+m.dev+"-dev")
+		targets = append(targets, inventory.Image(m.dev+"-image"), inventory.Image(m.proxy), inventory.Image(m.dev+"-dev"))
 	}
-	present, err := inventory.Present(m.ctx, m.engine, targets)
+	present, err := m.inventory().Present(targets)
 	if err != nil {
 		return err
 	}
 	keep := false
-	if !clean && slices.Contains(present, "volume:"+m.home) {
-		policy, err := m.inventory("retention", m.home)
+	if !clean && slices.Contains(present, inventory.Volume(m.home)) {
+		policy, err := m.inventory().Retention(m.home)
 		if err != nil {
 			return err
 		}
@@ -41,7 +41,7 @@ func (m *machine) teardown(action string) error {
 			if policy == "corrupt" {
 				fmt.Fprintf(os.Stderr, "Warning: home '%s' has corrupt retention metadata; preserving it.\n", m.home)
 			}
-			present = slices.DeleteFunc(present, func(target string) bool { return target == "volume:"+m.home })
+			present = slices.DeleteFunc(present, func(target inventory.Target) bool { return target == inventory.Volume(m.home) })
 		}
 	}
 	if clean {
@@ -61,7 +61,7 @@ func (m *machine) teardown(action string) error {
 		fmt.Println("🛑 Stopping jailbox...")
 	}
 	if len(present) > 0 {
-		if _, err = m.inventory("remove", present...); err != nil {
+		if err = m.inventory().Remove(present); err != nil {
 			return err
 		}
 	}

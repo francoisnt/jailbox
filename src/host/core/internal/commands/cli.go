@@ -247,12 +247,13 @@ func (m *machine) query(op string, args ...string) (string, error) {
 	return m.ops.Query(m.ctx, version, op, args...)
 }
 
-func (m *machine) inventory(op string, args ...string) (string, error) {
-	return inventory.Query(m.ctx, m.engine, op, args...)
-}
-
-func (m *machine) targets() []string {
-	return []string{"container:" + m.dev, "container:" + m.proxy, "network:" + m.network, "network:" + m.network + "-internal", "network:" + m.network + "-external", "volume:" + m.home}
+func (m *machine) inventory() inventory.Inventory { return inventory.New(m.ctx, m.engine) }
+func (m *machine) targets() []inventory.Target {
+	return []inventory.Target{
+		inventory.Container(m.dev), inventory.Container(m.proxy),
+		inventory.Network(m.network), inventory.Network(m.network + "-internal"), inventory.Network(m.network + "-external"),
+		inventory.Volume(m.home),
+	}
 }
 
 func require(names ...string) error {
@@ -268,7 +269,7 @@ func status(m *machine, _ []string) error {
 	if err := require("podman"); err != nil {
 		return err
 	}
-	result, err := m.inventory("status", m.targets()...)
+	result, err := m.inventory().Status(m.dev, m.targets())
 	if err != nil {
 		return err
 	}

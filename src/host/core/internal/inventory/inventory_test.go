@@ -5,19 +5,20 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/francoisnt/jailbox/host/core/internal/podmantest"
 )
 
-func fixture(t *testing.T, run func(...string) ([]byte, error)) inventory {
-	return inventory{t.Context(), podmantest.Engine{Run: run}, io.Discard}
+func fixture(t *testing.T, run func(...string) ([]byte, error)) Inventory {
+	return Inventory{t.Context(), podmantest.Engine{Run: run}, io.Discard}
 }
 
 func TestStatus(t *testing.T) {
 	absent := exec.Command("false").Run()
-	resources := []string{"container:dev", "container:proxy", "network:net", "network:internal", "network:external", "volume:home"}
+	resources := []Target{Container("dev"), Container("proxy"), Network("net"), Network("internal"), Network("external"), Volume("home")}
 	for mask := range 1 << len(resources) {
 		for _, running := range []bool{false, true} {
 			calls := 0
@@ -27,7 +28,7 @@ func TestStatus(t *testing.T) {
 					return fmt.Appendf(nil, `[{"Name":"dev","State":{"Running":%t}}]`, running), nil
 				}
 				for j, r := range resources {
-					if args[1] == "exists" && args[0]+":"+args[2] == r {
+					if args[1] == "exists" && args[0]+":"+args[2] == r.String() {
 						if mask&(1<<j) != 0 {
 							return nil, nil
 						}
@@ -43,7 +44,7 @@ func TestStatus(t *testing.T) {
 			} else if mask&1 != 0 && running {
 				want = "running"
 			}
-			if got, err := i.status(resources); err != nil || got != want || calls != 6+mask&1 {
+			if got, err := i.Status("dev", resources); err != nil || got != want || calls != 6+mask&1 {
 				t.Fatalf("%d %t got %q %v in %d calls", mask, running, got, err, calls)
 			}
 		}
@@ -61,7 +62,7 @@ func TestIncompleteInspection(t *testing.T) {
 			}
 			return []byte(row), nil
 		})
-		if got, err := i.status([]string{"container:dev"}); err == nil || got != "" {
+		if got, err := i.Status("dev", []Target{Container("dev")}); err == nil || got != "" {
 			t.Fatalf("accepted %q", row)
 		}
 	}
@@ -83,23 +84,23 @@ func TestCleanupInventory(t *testing.T) {
 			return nil, nil
 		}
 	})
-	args := []string{"present", "container:dev", "network:a", "network:b", "volume:home"}
+	args := []Target{Container("dev"), Network("a"), Network("b"), Volume("home")}
 	for _, listing = range []string{"", "null", "[{}]", `[{"Name":"a"},{"Name":"a"}]`} {
-		if got, err := i.run(args); err == nil || got != "" {
+		if got, err := i.Present(args); err == nil || got != nil {
 			t.Fatal("accepted", listing)
 		}
 	}
 	for _, listing = range []string{"[]", `[{"Name":"ab"},{"Name":"b"}]`} {
-		want := "container:dev\nvolume:home"
+		want := []Target{Container("dev"), Volume("home")}
 		if listing != "[]" {
-			want = "container:dev\nnetwork:b\nvolume:home"
+			want = []Target{Container("dev"), Network("b"), Volume("home")}
 		}
 		calls = 0
-		if got, err := i.run(args); err != nil || got != want || calls != 3 {
+		if got, err := i.Present(args); err != nil || !slices.Equal(got, want) || calls != 3 {
 			t.Fatal(got, err, calls)
 		}
 		failure = errors.New("partial")
-		if got, err := i.run(args); err == nil || got != "" {
+		if got, err := i.Present(args); err == nil || got != nil {
 			t.Fatal("accepted", listing)
 		}
 		failure = nil
@@ -115,7 +116,7 @@ func TestFailedStopStillTriesPlainRemoval(t *testing.T) {
 		}
 		return nil, nil
 	})
-	if err := i.remove("container:dev"); err != nil || strings.Join(calls, ",") != "stop dev,rm dev" {
+	if err := i.remove(Container("dev")); err != nil || strings.Join(calls, ",") != "stop dev,rm dev" {
 		t.Fatal(calls, err)
 	}
 }
@@ -131,7 +132,7 @@ func TestFailedRemovalBlocksDependencies(t *testing.T) {
 			}
 			return nil, nil
 		})
-		if _, err := i.run([]string{"remove", "container:dev", "network:net", "volume:home"}); err == nil || calls[len(calls)-2] != failed || !strings.Contains(calls[len(calls)-1], " exists ") {
+		if err := i.Remove([]Target{Container("dev"), Network("net"), Volume("home")}); err == nil || calls[len(calls)-2] != failed || !strings.Contains(calls[len(calls)-1], " exists ") {
 			t.Fatal(calls, err)
 		}
 	}
@@ -145,7 +146,7 @@ func TestHome(t *testing.T) {
 			}
 			return []byte(`[{"Name":"home","Labels":` + value + `}]`), nil
 		})
-		if got, err := i.run([]string{"retention", "home"}); err != nil || got != want {
+		if got, err := i.Retention("home"); err != nil || got != want {
 			t.Fatal(got, err)
 		}
 	}
@@ -160,10 +161,10 @@ func TestHome(t *testing.T) {
 			return nil, nil
 		}
 	})
-	if _, err := i.run([]string{"create-home", "home", "false", "plain"}); err == nil {
+	if err := i.CreateHome(Home{"home", "false", "plain"}); err == nil {
 		t.Fatal("ignored creation failure")
 	}
-	if _, err := i.run([]string{"retention", "home"}); err == nil {
+	if _, err := i.Retention("home"); err == nil {
 		t.Fatal("accepted missing metadata")
 	}
 }

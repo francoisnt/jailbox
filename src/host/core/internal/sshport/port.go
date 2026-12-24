@@ -126,41 +126,25 @@ func selectPort(ctx context.Context, engine podman.Engine, projectDir string, di
 	return port, err
 }
 
-func Run(ctx context.Context, operation string, args []string, out, diagnostics io.Writer) error {
-	switch operation {
-	case "select-ssh-port":
-		if len(args) == 1 {
-			port, err := selectPort(ctx, podman.CLI{}, args[0], diagnostics, probeLocal, outgoingRange)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(out, port)
-			return err
-		}
-	case "check-ssh-port":
-		if len(args) == 1 {
-			port, err := Parse(args[0])
-			if err != nil {
-				return err
-			}
-			free, err := probeLocal(port)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(out, free)
-			return err
-		}
-	case "store-ssh-port":
-		if len(args) == 2 {
-			port, err := Parse(args[1])
-			if err != nil {
-				return err
-			}
-			if err := storeRecord(ctx, args[0], port, diagnostics); err != nil {
-				fmt.Fprintf(diagnostics, "Warning: could not store local SSH port %d: %v\n", port, err)
-			}
-			return nil
-		}
+func Select(ctx context.Context, engine podman.Engine, dir string, diagnostics io.Writer) (int, error) {
+	return selectPort(ctx, engine, dir, diagnostics, probeLocal, outgoingRange)
+}
+
+func Available(value string) (bool, error) {
+	port, err := Parse(value)
+	if err != nil {
+		return false, err
 	}
-	return errors.New("invalid SSH port operation or arguments")
+	return probeLocal(port)
+}
+
+func Store(ctx context.Context, dir, value string, diagnostics io.Writer) error {
+	port, err := Parse(value)
+	if err != nil {
+		return err
+	}
+	if err := storeRecord(ctx, dir, port, diagnostics); err != nil {
+		fmt.Fprintf(diagnostics, "Warning: could not store local SSH port %d: %v\n", port, err)
+	}
+	return nil
 }

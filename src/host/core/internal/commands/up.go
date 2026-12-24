@@ -12,6 +12,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/fault"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/inventory"
 	"github.com/francoisnt/jailbox/host/core/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
 	"github.com/francoisnt/jailbox/host/core/internal/sshport"
@@ -21,7 +22,8 @@ import (
 
 type launch struct {
 	*sandbox
-	attempted, paths                                                      []string
+	attempted                                                             []inventory.Target
+	paths                                                                 []string
 	tags                                                                  map[string]string
 	forwarding, collision, setupActive, retainHome                        bool
 	check, scope, inputs, manifest, commit, uid, frame, provider, setupID string
@@ -57,7 +59,7 @@ func up(m *machine, _ []string) error {
 	}
 	// Port publication is advisory once the sandbox is ready.
 	if err = fault.Do("store-ssh-port", func() error {
-		return sshport.Run(l.ctx, "store-ssh-port", []string{l.dir, l.port}, os.Stdout, os.Stderr)
+		return sshport.Store(l.ctx, l.dir, l.port, os.Stderr)
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not store local SSH port %s; the sandbox is ready.\n", l.port)
 	}
@@ -250,7 +252,7 @@ func (l *launch) runtimeDir() error {
 
 func (l *launch) networkSetup() error {
 	if l.snapshot.Networks[l.networkName].Data == nil {
-		l.attempted = append(l.attempted, "network:"+l.networkName)
+		l.attempted = append(l.attempted, inventory.Network(l.networkName))
 		if !l.egress() {
 			return l.do("create-plain-network", l.networkName, l.label())
 		}
@@ -263,7 +265,7 @@ func (l *launch) networkSetup() error {
 	}
 	external := l.network + "-external"
 	if l.snapshot.Networks[external].Data == nil {
-		l.attempted = append(l.attempted, "network:"+external)
+		l.attempted = append(l.attempted, inventory.Network(external))
 		if err := l.do("create-external-network", external, l.label()); err != nil {
 			return err
 		}
@@ -291,7 +293,7 @@ func (l *launch) networkSetup() error {
 		if err = l.proxyFiles("proxy-files", subnet); err != nil {
 			return err
 		}
-		l.attempted = append(l.attempted, "container:"+l.proxy)
+		l.attempted = append(l.attempted, inventory.Container(l.proxy))
 		return l.do("proxy-run", append([]string{l.proxy, l.label(), external, l.networkName, l.ip, filter, conf, l.proxy}, l.Arrays["EGRESS_ALLOW"]...)...)
 	default:
 		return l.do("start-proxy", l.proxy)
@@ -329,8 +331,8 @@ func (l *launch) create() error {
 			}
 			generation = l.setupID
 		}
-		l.attempted = append(l.attempted, "volume:"+l.home)
-		if _, err := l.inventory("create-home", l.home, l.Scalars["EPHEMERAL_HOME"], generation); err != nil {
+		l.attempted = append(l.attempted, inventory.Volume(l.home))
+		if err := l.inventory().CreateHome(inventory.Home{Name: l.home, Ephemeral: l.Scalars["EPHEMERAL_HOME"], Generation: generation}); err != nil {
 			return preserve(err)
 		}
 	}
@@ -356,7 +358,7 @@ func (l *launch) start() error {
 			Writable: l.policy.Writable, Overlays: l.policy.Overlays, Hidden: l.policy.Hidden,
 		}
 		fmt.Println("🚢 Starting jailbox...")
-		l.attempted = append(l.attempted, "container:"+l.dev)
+		l.attempted = append(l.attempted, inventory.Container(l.dev))
 		return preserve(l.ops.Launch(l.ctx, c, l.dev+"-image"))
 	default:
 		if err := l.do("start-development", l.dev); err != nil {
@@ -451,13 +453,11 @@ func (l *launch) converge() error {
 }
 
 func (l *launch) realSelectPort() (string, error) {
-	var out strings.Builder
-	err := sshport.Run(l.ctx, "select-ssh-port", []string{l.dir}, &out, os.Stderr)
-	return strings.TrimSpace(out.String()), err
+	port, err := sshport.Select(l.ctx, l.engine, l.dir, os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	return strconv.Itoa(port), nil
 }
 
-func (l *launch) realAvailable() (bool, error) {
-	var out strings.Builder
-	err := sshport.Run(l.ctx, "check-ssh-port", []string{l.port}, &out, os.Stderr)
-	return out.String() == "true\n", err
-}
+func (l *launch) realAvailable() (bool, error) { return sshport.Available(l.port) }

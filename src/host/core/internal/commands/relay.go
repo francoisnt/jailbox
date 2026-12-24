@@ -113,7 +113,7 @@ func (s *sandbox) checkForwarding() error {
 }
 
 func (l *launch) storage() error {
-	home, err := l.inventory("storage", l.home)
+	home, err := l.inventory().Storage(l.home)
 	if err != nil {
 		return err
 	}
@@ -197,7 +197,7 @@ func (l *launch) startForwarding() error {
 	if err != nil {
 		return err
 	}
-	mounts, err := l.inventory("mounts", l.dev)
+	mounts, err := l.inventory().Mounts(l.dev)
 	if err != nil {
 		return err
 	}
