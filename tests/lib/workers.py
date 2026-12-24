@@ -12,6 +12,8 @@ def worker_budget(root, gate):
     # 11.5.1.7 replaces this bridge with shared Python sizing.
     command = {
         "portable": "worker_tool_budget portable",
+        "runtime": "worker_tool_budget runtime",
+        "editor": "worker_tool_budget editor",
         "matrix": 'resources=$(worker_host_resources) && IFS="|" read -r cpu mem <<< "$resources" && echo "$cpu $mem" && lifecycle_worker_budget "$cpu" "$mem"',
     }[gate]
     result = subprocess.run(
@@ -95,8 +97,8 @@ class Cancellation:
             raise subprocess.CalledProcessError(status, command)
 
 
-def run_workers(jobs, limit, launch, report, progress, cancellation):
-    """Stop scheduling on failure, drain active jobs, and cancel on interruption."""
+def run_workers(jobs, limit, launch, report, progress, cancellation, *, fail_fast=True):
+    """Optionally stop scheduling on failure, drain active jobs, and cancel on interruption."""
     if limit < 1:
         raise ValueError("worker limit must be positive")
     pending = deque(jobs)
@@ -110,7 +112,7 @@ def run_workers(jobs, limit, launch, report, progress, cancellation):
                 if status is None:
                     continue
                 del active[child]
-                if status:
+                if status and fail_fast:
                     failed = True
                 report(job, status if status >= 0 else 128 - status, int(time.monotonic() - start))
             while pending and not failed and len(active) < limit:

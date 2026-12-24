@@ -10,10 +10,9 @@ import tempfile
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from cli_fixture import prepare
+from cli_fixture import install_editor_client, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
-CLIENT = ROOT / "tests/fixtures/editor-client"
 
 
 def exercise(root):
@@ -26,9 +25,7 @@ def exercise(root):
     records = root / "records"
     state = root / "state"
     grants = state / "jailbox/permissions"
-    for source, name in (("editor.sh", "code"), ("core.sh", "jailcore"), ("watcher-ssh.sh", "ssh")):
-        shutil.copyfile(CLIENT / source, root / name)
-        (root / name).chmod(0o700)
+    install_editor_client(root / "jailcore", root, "code")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "JAILBOX_CONFIG_"))}
     env.update(
         PATH=str(root) + os.pathsep + os.environ["PATH"],

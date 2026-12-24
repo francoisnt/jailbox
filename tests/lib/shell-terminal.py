@@ -37,7 +37,7 @@ class Terminal:
 
         register = None
         if os.environ.get("LIFECYCLE_POOL_LEDGER"):
-            from lifecycle.processes import registration
+            from resource_ledger import registration
 
             register = registration(Path(os.environ["LIFECYCLE_POOL_LEDGER"]))
 

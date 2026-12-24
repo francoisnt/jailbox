@@ -182,7 +182,7 @@ servers. Matrix keeps relay lifecycle and interruption checks, editor keeps
 relay behavior inside both editors, and portable keeps the Go relay transport
 and policy tests.
 
-The installed Go programs run without Bash. The installer supports Bash 3.2, including the macOS system shell. Checkout builds use Bash and Podman or the development image's Go toolchain. The Bash test suites require Bash 4.4 or newer (`brew install bash` on macOS).
+The installed Go programs run without Bash. The installer supports Bash 3.2, including the macOS system shell. Checkout builds use Bash and Podman or the development image's Go toolchain. The Bash tooling and shell fixtures require Bash 4.4 or newer (`brew install bash` on macOS).
 
 The macOS portable gate also needs GNU coreutils and findutils. Run
 `bash tests/ci/setup-portable.sh` to install the test dependencies; for local
@@ -213,7 +213,7 @@ CI installs Python for those tools. The gates also use the latest Go release of
 the `src/go.mod` series for formatting, analysis, tests, and helper builds. Runtime binaries ship
 with each release.
 Lint, portable suites, runtime stages, editor stages, and the lifecycle
-matrix share resource detection. Portable and matrix use the same Python worker pool. Worker counts adapt to available CPUs and memory,
+matrix share resource detection. Portable, matrix, runtime and editor use the same Python worker pool. Worker counts adapt to available CPUs and memory,
 including Linux affinity/cgroup limits and macOS available-page estimates.
 Unknown resource data selects one worker; all pools have a ceiling of 16.
 Lint budgets one CPU and 1.5 GiB per worker, with 512 MiB reserved; portable units
@@ -244,8 +244,8 @@ On a Linux host with Podman, VSCodium, Remote SSH, and a display (or Xvfb), reru
 only the Alpine scenario with:
 
 ```bash
-tests/integration/wrapper-images.sh --prepare-only alpine
-JAILBOX_EDITOR=codium tests/e2e/editor-smoke.sh alpine
+tests/integration/wrapper-images.py --prepare-only alpine
+JAILBOX_EDITOR=codium tests/e2e/editor-smoke.py alpine
 ```
 
 This is partial editor coverage, not a passing full editor gate.
@@ -317,14 +317,11 @@ distribution. The later filtered-frontend check retains real login startup,
 proxy environment, customization, and changed-policy refusal without repeating
 the baseline attachment or terminal mechanics. All selected
 stages are attempted and any crash or assertion failure fails the gate. Editor
-workers retain their slot through teardown; cache writes retain their existing
-locks. Debian contract checks still build from restrictive input permissions;
+workers retain their slot through teardown; a file lock serializes writes to each editor archive. Debian contract checks still build from restrictive input permissions;
 preparation then retains a normally built `jailbox-wrapper-debian` tag so later
 CLI builds can reuse its layers through project cleanup. Preparation-only runs
 use normal inputs directly. Runtime and editor fixture allocation reserves SSH ports across each
-run, including intervals when stop/reopen tests leave them unbound. Workers
-start in fresh Bash processes so coordinator error handling cannot suppress
-their errexit behavior. Cancellation joins workers before the coordinator releases shared state.
+run, including intervals when stop/reopen tests leave them unbound. Each worker runs in its own process group and registers for cleanup before starting work. Cancellation joins workers before the coordinator releases shared state.
 
 ```bash
 tests/run            # Every gate in order
@@ -464,7 +461,7 @@ For a short before/after performance comparison, prepare the Debian images once
 and run the opt-in 50-case sample with a fixed worker count:
 
 ```bash
-tests/integration/wrapper-images.sh --prepare-only debian
+tests/integration/wrapper-images.py --prepare-only debian
 JAILBOX_LIFECYCLE_JOBS=8 python3 tests/integration/lifecycle-state.py --sample-50
 ```
 

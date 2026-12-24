@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from process_identity import running_identity
+from resource_ledger import registration
 from runner_log import timestamp
 from workers import Cancellation, signal_group
 
@@ -23,35 +23,6 @@ def append(path, line):
 def require(ok, message):
     if not ok:
         raise AssertionError(message)
-
-
-def registration(ledger):
-    parent = os.getpid()
-
-    def register():
-        record_owner(ledger)
-        require(os.getppid() == parent, "launcher exited during registration")
-
-    return register
-
-
-def record_owner(ledger):
-    # Single-threaded launchers call this before exec. Even if the parent dies,
-    # no child can start mutating before it is visible to stale-run cleanup.
-    pid = os.getpid()
-    if sys.platform == "linux":
-        start = running_identity(pid)
-    else:
-        start = "_".join(
-            subprocess.check_output(["ps", "-o", "lstart=", "-p", str(pid)], text=True).split()
-        )
-    require(start, "missing ledger owner identity")
-    record = f"owner {pid} {start}\n".encode()
-    fd = os.open(ledger, os.O_WRONLY | os.O_APPEND)
-    try:
-        require(os.write(fd, record) == len(record), "incomplete owner record")
-    finally:
-        os.close(fd)
 
 
 BARRIER_TIMEOUT = 60

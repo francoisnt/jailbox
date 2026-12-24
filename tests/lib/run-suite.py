@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Supervise one portable suite and clean up its process group on cancellation."""
+"""Supervise one suite or integration stage and clean up its process group on cancellation."""
 
 import os
 import signal
@@ -48,9 +48,19 @@ def main():
         JAILBOX_TEST_PROGRESS_TERMINAL="false",
         JAILBOX_TEST_LOG_ROOT=os.fsdecode(LOG_ROOT),
     )
+    command = sys.argv[1:]
+    stage = command[0] == "--stage"
+    before_exec = None
+    if stage:
+        _, ledger, *command = command
+        if ledger:
+            from resource_ledger import registration
+
+            before_exec = registration(Path(ledger))
     child = subprocess.Popen(
-        sys.argv[1:],
+        command,
         start_new_session=True,
+        preexec_fn=before_exec,
         env=environment,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -76,7 +86,7 @@ def main():
                             os.killpg(child.pid, signal.SIGTERM)
                         except ProcessLookupError:
                             pass
-                    if time.monotonic() - ended >= 5:
+                    if (not stage or child.poll() is not None) and time.monotonic() - ended >= 5:
                         trace(
                             "kill-deadline", child_status=child.returncode, output_open=output_open
                         )

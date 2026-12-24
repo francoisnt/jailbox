@@ -71,21 +71,6 @@ test_log_entrypoint() {
     exit "$result"
 }
 
-# Run in the caller shell so lifecycle worker IDs and editor counters survive.
-# A dedicated descriptor lets us join the formatter before assertions read the
-# log. Call this where the command's status is already handled explicitly.
-test_log_capture() {
-    local destination="$1" log_fd log_pid result=0
-    shift
-    exec {log_fd}> >(test_timestamp_stream > "$destination")
-    log_pid=$!
-    # Only stdout/stderr belong to the command. A detached helper may close
-    # those but retain an extra inherited writer, preventing the reader's EOF.
-    "$@" >&"$log_fd" 2>&1 {log_fd}>&- || result=$?
-    exec {log_fd}>&-
-    wait "$log_pid" || return 1
-    return "$result"
-}
 
 # Coordinators retain their own clock; only the cadence policy is shared.
 test_progress_due() {
@@ -139,11 +124,6 @@ test_display_stream() {
 
 # Only coordinators emit results or CI control records. Worker logs are already
 # timestamped, so command-like diagnostic text is never interpreted by Actions.
-test_log_result() {
-    local result=$1 task=$2 elapsed=$3
-    printf '%-5s %-40s %ss\n' "$result" "$task" "$elapsed"
-}
-
 test_log_group() {
     local title=$1 file=$2
     if [[ ${GITHUB_ACTIONS:-false} = true ]]; then
@@ -158,63 +138,4 @@ test_log_group() {
     cat "$file" || result=$?
     [[ ${GITHUB_ACTIONS:-false} != true ]] || printf '::endgroup::\n'
     return "$result"
-}
-
-# Each worker has one append-only log. Keep read offsets and partial lines in
-# the coordinator; workers never write to the display or move its cursor.
-declare -A TEST_LOG_READERS=() TEST_LOG_PARTIAL=()
-test_log_drain() {
-    local file=$1 kind=$2 label=$3 fd line message stamp
-    [[ -f "$file" ]] || return 0
-    if [[ ! -v TEST_LOG_READERS[$file] ]]; then
-        exec {fd}< "$file" || return 1
-        TEST_LOG_READERS[$file]=$fd
-        TEST_LOG_PARTIAL[$file]=""
-    fi
-    fd=${TEST_LOG_READERS[$file]}
-    while IFS= read -r line <&"$fd"; do
-        line=${TEST_LOG_PARTIAL[$file]}$line
-        TEST_LOG_PARTIAL[$file]=""
-        stamp=${line%%] *}]
-        message=${line#*] }
-        case "$kind:$message" in
-            stage:'Phase started: '*) printf '%s RUN   %s/%s\n' "$stamp" "$label" "${message#Phase started: }" ;;
-            matrix:'PASS ['*|matrix:'FAIL ['*)
-                message=${message/ [/  matrix/}
-                message=${message/]/}
-                printf '%s %s\n' "$stamp" "$message" ;;
-        esac
-    done
-    TEST_LOG_PARTIAL[$file]+=$line
-}
-
-test_log_close() {
-    local file=$1 fd
-    [[ -v TEST_LOG_READERS[$file] ]] || return 0
-    fd=${TEST_LOG_READERS[$file]}
-    exec {fd}<&-
-    unset 'TEST_LOG_READERS[$file]' 'TEST_LOG_PARTIAL[$file]'
-}
-
-# Sequential phase boundaries inside an isolated stage worker. Keep explicit
-# records alongside timestamped output, including phases stopped by failure.
-TEST_PHASE_NAME=""
-TEST_PHASE_STARTED=0
-TEST_PHASE_LOG=""
-test_phase_end() {
-    local status=${1:-0} elapsed
-    [[ -n "$TEST_PHASE_NAME" ]] || return 0
-    elapsed=$((SECONDS - TEST_PHASE_STARTED))
-    printf 'Phase finished: %s · %ss · status=%s\n' "$TEST_PHASE_NAME" "$elapsed" "$status" || return 1
-    if [[ -n "$TEST_PHASE_LOG" ]]; then
-        printf '%s|%s|%s\n' "$TEST_PHASE_NAME" "$elapsed" "$status" >> "$TEST_PHASE_LOG" || return 1
-    fi
-    TEST_PHASE_NAME=""
-}
-
-test_phase_begin() {
-    test_phase_end || return 1
-    TEST_PHASE_NAME=$1
-    TEST_PHASE_STARTED=$SECONDS
-    printf 'Phase started: %s\n' "$TEST_PHASE_NAME"
 }

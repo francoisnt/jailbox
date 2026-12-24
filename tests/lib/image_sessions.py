@@ -9,6 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from project_identity import prefix
+from resource_ledger import project_resources
 
 ROOT = Path(__file__).resolve().parents[2]
 PROXIES = (
@@ -83,16 +84,7 @@ class Session:
 def session():
     with TemporaryDirectory(dir="/tmp", prefix="jailbox-e2e-image-") as directory:
         case = Session(Path(directory).resolve())
-        planned = run(
-            "bash",
-            "-c",
-            'source "$1" && LEDGER_FILE=/dev/stdout && ledger_record_project_resources "$2"',
-            "image-ledger",
-            ROOT / "tests/lib/resource-ledger.sh",
-            case.project,
-        )
-        for line in [*planned.stdout.decode().splitlines(), "image " + case.tag]:
-            kind, name = line.split()
+        for kind, name in [*project_resources(case.project), ("image", case.tag)]:
             if run("podman", kind, "exists", name, check=False).returncode != 1:
                 raise RuntimeError(f"cannot establish absence of {kind} {name}")
         try:

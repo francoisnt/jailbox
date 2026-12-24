@@ -57,7 +57,7 @@ class Streams(Observer):
         self.assertEqual(writes.read_bytes(), before)
 
     def test_streams(self):
-        f = self.install("worker-stdin-cli.sh")
+        f = self.install("worker-stdin-cli.py")
         observe.probe(f, "initial", "exec", "allow")
         observe.shell(f, "initial", "allow")
         one = b"first\0binary\xff\n"

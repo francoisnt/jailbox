@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 
-from project_identity import prefix
+from project_identity import prefix, subnet_offset
 from runner_log import ROOT, timestamp
 from .processes import Commands, append, require
 
@@ -340,7 +340,3 @@ class Fixture(Commands):
             append(g / "ssh_config", "    StrictHostKeyChecking no")
         else:
             raise ValueError(key)
-
-
-def subnet_offset(name):
-    return int(name[-12:-4], 16) % 16383 % 200

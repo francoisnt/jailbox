@@ -5,12 +5,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 
 
 def main():
-    cli = [sys.argv[1]]
+    cli = [Path(__file__).resolve().parents[2] / "src/jailcore"]
     prefix = "JAILBOX_CONFIG_"
     environment = {k: v for k, v in os.environ.items() if not k.startswith(prefix)}
     with tempfile.TemporaryDirectory(prefix="jailbox-schema-consumer.") as directory:

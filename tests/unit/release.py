@@ -1,0 +1,186 @@
+from pathlib import Path
+import sys
+import unittest
+import shutil
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from tool_case import Tools, ROOT
+
+
+class Release(Tools):
+    def setUp(self):
+        super().setUp()
+        self.copy("scripts/release.sh", "scripts/select-release-request.sh", "src/go.mod")
+        for folder in ("scripts/lib", "src/internal/configapi", "src/internal/cmd/apidiff"):
+            shutil.copytree(
+                ROOT / folder, self.project / folder, ignore=shutil.ignore_patterns("__pycache__")
+            )
+        self.api = self.project / "src/internal/configapi/api.go"
+        self.git("init", "-q")
+        self.git("add", "scripts", "src")
+        self.git("commit", "-qm", "baseline")
+
+    def version(self, expected, *args):
+        result = self.script("release", "--print-version", *args, status=0 if expected else None)
+        if expected:
+            self.assertEqual(result.stdout.decode().strip(), expected)
+        else:
+            self.assertFalse(result.stdout)
+            self.assertTrue(result.stderr)
+        return result.stderr
+
+    def test_bumps(self):
+        self.assertIn(
+            b"Use --yes to skip the bump prompt for unattended previews",
+            self.script("release", "--help").stdout,
+        )
+        self.version("v0.1.0")
+        self.version("v1.0.0", "--bump", "major")
+        self.version("v1.0.0", "--first-major")
+        self.git("tag", "v0.8.2")
+        self.version("v0.8.3", "--yes")
+        for args in (
+            "--bump invalid",
+            "--bump",
+            "--bump minor --first-major",
+            "--first-major --bump major",
+        ):
+            self.version(None, *args.split())
+        baseline = self.api.read_text()
+        added = "".join(
+            line + ('    {"ADDED", "scalar", "machine", ""},\n' if '{"DEV_IMAGE",' in line else "")
+            for line in baseline.splitlines(True)
+        )
+        removed = "".join(line for line in added.splitlines(True) if '{"DEV_IMAGE",' not in line)
+
+        def commit(contents):
+            self.api.write_text(contents)
+            self.git("commit", "-qam", "Change public keys")
+
+        for tag, patch, minor, major in [
+            ("v0.8.2", "v0.8.3", "v0.9.0", "v1.0.0"),
+            ("v1.2.3", "v1.2.4", "v1.3.0", "v2.0.0"),
+        ]:
+            stable = tag == "v1.2.3"
+            if stable:
+                self.git("tag", tag)
+                self.version(None, "--first-major")
+            self.version(patch)
+            for level, expected in [("minor", minor), ("major", major), ("patch", patch)]:
+                self.version(expected, "--bump", level)
+            commit(added)
+            self.version(minor if stable else patch, "--bump", "patch")
+            commit(removed)
+            self.version(major if stable else minor, "--bump", "minor")
+            if not stable:
+                self.version(minor, "--bump", "patch")
+                commit(baseline)
+
+    def test_requests(self):
+        self.git("tag", "v0.8.2")
+
+        def select(expected, **env):
+            result = self.script("select-release-request", status=0 if expected else None, **env)
+            self.assertEqual(result.stdout.decode().strip(), expected or "")
+            if not expected:
+                self.assertTrue(result.stderr)
+
+        for level, expected in [("patch", "v0.8.3"), ("minor", "v0.9.0"), ("major", "v1.0.0")]:
+            select(expected, RELEASE_EVENT="push", REQUEST_TAG="release-request-bump-" + level)
+            select(expected, RELEASE_EVENT="workflow_dispatch", FIRST_MAJOR="false", BUMP=level)
+        select("v0.8.3", RELEASE_EVENT="push", REQUEST_TAG="release-request")
+        select("v1.0.0", RELEASE_EVENT="push", REQUEST_TAG="release-request-first-major")
+        select(None, RELEASE_EVENT="push", REQUEST_TAG="v9.9.9")
+        for bump in ("minor", "major"):
+            select(None, RELEASE_EVENT="workflow_dispatch", FIRST_MAJOR="true", BUMP=bump)
+        select(None, RELEASE_EVENT="workflow_dispatch", BUMP="invalid")
+        select("v0.8.3", RELEASE_EVENT="workflow_dispatch", BUMP="auto")
+
+    def test_prompt(self):
+        self.git("tag", "v1.2.3")
+        # Exercise actual Bash variable changes and capture dispatch locally.
+        result = self.command(
+            "bash",
+            "-c",
+            r"""
+source scripts/release.sh
+git() {
+    if [[ $1 == push ]]; then printf '%s\n' "$3" >> "$PUSH_LOG"
+    else command git "$@"; fi
+}
+select_release_version
+REQUESTED_BUMP=minor
+select_release_version
+choose_bump <<< ''
+choose_bump <<< major
+[[ "$SELECTED_VERSION" == v2.0.0 ]]
+confirm_release <<< y
+dispatch_release
+REQUESTED_BUMP=""
+dispatch_release
+YES=true
+choose_bump </dev/null
+""",
+            env={"PUSH_LOG": str(self.root / "push")},
+        )
+        for text in (
+            b"Automatic bump: patch.",
+            b"Requested minimum bump: minor.",
+            b"Selected version after applying the minimum: v1.3.0.",
+        ):
+            self.assertIn(text, result.stdout)
+        major, auto = (self.root / "push").read_text().splitlines()
+        self.assertRegex(major, r"^([0-9a-f]{40}):refs/tags/release-request-bump-major-\1$")
+        self.assertRegex(auto, r"^([0-9a-f]{40}):refs/tags/release-request-\1$")
+
+    def test_invalid(self):
+        for tag in ("v09.2.3", "v9.02.3", "v9.2.03"):
+            self.git("tag", tag)
+            self.assertIn(f"invalid version '{tag}'".encode(), self.version(None))
+            self.version(None, "--bump", "major")
+            self.git("tag", "-d", tag)
+
+    def test_failed_inspections(self):
+        for partial in ("", "v0.8.2"):
+            for check in (
+                "ensure_clean_tree",
+                "ensure_no_local_only_version_tags",
+                "has_v1_or_later_tag",
+            ):
+                result = self.command(
+                    "bash",
+                    "-c",
+                    """source scripts/release.sh
+git() { printf '%s' "$PARTIAL"; return 42; }
+"$1" || exit $?""",
+                    "bash",
+                    check,
+                    env={"PARTIAL": partial},
+                    status=2 if check == "has_v1_or_later_tag" else None,
+                )
+                self.assertFalse(result.stdout)
+                if check != "has_v1_or_later_tag":
+                    self.assertTrue(result.stderr)
+        for command in (
+            "main --print-version",
+            "FIRST_MAJOR=true; select_version v0.0.0 initial",
+            "select_version v0.0.0 initial",
+        ):
+            result = self.command(
+                "bash",
+                "-c",
+                """source scripts/release.sh
+git() {
+    case "$1" in tag|rev-parse|for-each-ref) return 42 ;; esac
+    command git "$@"
+}
+"""
+                + command,
+                status=None,
+            )
+            self.assertFalse(result.stdout)
+            self.assertTrue(result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

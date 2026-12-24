@@ -36,7 +36,7 @@ func TestDeclarations(t *testing.T) {
 	}
 }
 
-// machine-inventory.sh exercises these fixed formats against the actual CLI.
+// machine-inventory.py exercises these fixed formats against the actual CLI.
 func TestFixedLayouts(t *testing.T) {
 	for name, want := range map[string][]configapi.Field{
 		"status":        {{Name: "state", Type: "running|stopped|absent"}},

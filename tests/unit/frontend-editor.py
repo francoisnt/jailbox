@@ -7,13 +7,15 @@ import runpy
 import os
 from pathlib import Path
 import shutil
+import sys
 import signal
 import subprocess
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "tests/fixtures/editor-client"
+sys.path.insert(0, str(ROOT / "tests/lib"))
+from cli_fixture import install_editor_client
 
 
 def terminal_interrupt(cli, project, env, trace):
@@ -46,14 +48,7 @@ def exercise(root):
     core = runtime / "jailcore"
     tools = root / "tools"
     tools.mkdir()
-    for name, source in [
-        (core, "core"),
-        (tools / "code", "editor"),
-        (tools / "codium", "editor"),
-        (tools / "ssh", "watcher-ssh"),
-    ]:
-        shutil.copyfile(FIXTURES / f"{source}.sh", name)
-        name.chmod(0o700)
+    install_editor_client(core, tools, "code", "codium")
     for name in ("bash", "env", "cat", "sleep"):
         (tools / name).symlink_to(shutil.which(name))
     trace = root / "trace"

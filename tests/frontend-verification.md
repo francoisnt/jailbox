@@ -12,11 +12,11 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 
 | Contract | Regression evidence |
 |---|---|
-| Strict file grammar, controls/NUL, anchors, deduplication, inherited-policy removal, unrelated environment preservation, value-free notices | `policy_test.go`, value-free names/order in [Go lifecycle tests](../src/host/core/internal/commands/); public launch/headless/file-validation NUL refusals in `frontend-cli.sh` |
-| Real public file validation without engine/SSH/editor prerequisites; file-only keys and selected-file failures | `frontend-cli.sh`, `validate-command.sh`; failed child validation in `frontend-editor.py` |
-| Identical up/connection-info environments, command order, current validation after successful up, failure status and prevention of editor launch | `launch_test.go`, `frontend-editor.py` with `fixtures/editor-client/core.sh` |
-| Both editors' exact bootstrap sets reach the digest gate and rendered filter; machine/frontend/headless equivalent reuse; actual policy changes refuse without mutation | `frontend-cli.sh` with the existing convergence engine/transport fixture; Go network tests and [Go digest tests](../src/host/core/internal/configuration/) retain core set semantics |
-| Default/selected anchors reach digest and read-only mount arguments; external selection adds no anchor; prelisted anchors allow equivalent selection | `frontend-cli.sh`; actual mount immutability remains in runtime `e2e/headless.sh` |
+| Strict file grammar, controls/NUL, anchors, deduplication, inherited-policy removal, unrelated environment preservation, value-free notices | `policy_test.go`, value-free names/order in [Go lifecycle tests](../src/host/core/internal/commands/); public launch/headless/file-validation NUL refusals in `frontend-cli.py` |
+| Real public file validation without engine/SSH/editor prerequisites; file-only keys and selected-file failures | `frontend-cli.py`, `validate-command.py`; failed child validation in `frontend-editor.py` |
+| Identical up/connection-info environments, command order, current validation after successful up, failure status and prevention of editor launch | `launch_test.go`, `frontend-editor.py` with `fixtures/editor-client/core.py` |
+| Both editors' exact bootstrap sets reach the digest gate and rendered filter; machine/frontend/headless equivalent reuse; actual policy changes refuse without mutation | `frontend-cli.py` with the existing convergence engine/transport fixture; Go network tests and [Go digest tests](../src/host/core/internal/configuration/) retain core set semantics |
+| Default/selected anchors reach digest and read-only mount arguments; external selection adds no anchor; prelisted anchors allow equivalent selection | `frontend-cli.py`; actual mount immutability remains in runtime `e2e/headless.py` |
 | File-only editor selection, automatic Codium/Code fallback, ignored inherited editor variables, complete preflight refusals, inventory failures, versions differing from pins | `frontend-editor.py` |
 | Required connection values/order, NUL framing, duplicates, truncation, malformed input, opaque trailing fields | `editor_test.go`; launch refusal after malformed records in `frontend-editor.py` |
 | Independent JSON round trips for spaces, quotes, backslashes and Unicode; personal proxy preservation; no terminal proxy block | `editor_test.go`, `lib/editor/check-settings.py`, `frontend-editor.py` |
@@ -25,17 +25,17 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 | Terminal Ctrl-C during setup finishes rollback, direct signals keep their exit status | `frontend-editor.py` with a pseudo-terminal and the core launch traps |
 | Stop retains grants. Confirmed reset and cleanup revoke mount, setup, Git program and direct push approvals | `host-permissions.py` |
 | Failed first settings write retries with defaults. Existing profiles preserve deletions | `frontend-editor.py`, `editor_test.go` |
-| Init suggestions, stable ordering, one live assignment, applying multiple suggestions, no-overwrite and safe publication | `policy_test.go`; no runtime prerequisites in `init-config.sh`; running/stopped/network/home inventories preserved in `frontend-cli.sh` |
-| Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.sh`, `src/internal/configapi/api_test.go`, `validate-command.sh`, `exec.sh`, `shell.sh` |
-| Private functions/globals/state paths and engine access forbidden across the boundary | `frontend-boundary.sh`, `scripts/check-frontend-boundary.py` |
-| Migrated runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.sh`, `TestInstallTree`, `container-start.py`, `embedded-programs.sh`, `lint-discovery.sh`, `portable/smoke.sh` |
-| Test editor shutdown allows two seconds before forced termination and ten more to verify exit. A failed close blocks proof installation or fails final cleanup. | `editor-session.sh` |
-| Reopen/resume requires fresh task proof; frontend failure prevents readiness/task checks; switch launches do not seed using stale machine policy | `editor-smoke-setup.sh`, `editor-session.sh` |
-| Human SSH instructions quote the identity-derived path even under symlinked temporary roots | `ssh-instructions.sh`; fixture uses physical paths like the CLI |
+| Init suggestions, stable ordering, one live assignment, applying multiple suggestions, no-overwrite and safe publication | `policy_test.go`; no runtime prerequisites in `init-config.py`; running/stopped/network/home inventories preserved in `frontend-cli.py` |
+| Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.py`, `src/internal/configapi/api_test.go`, `validate-command.py`, `exec.py`, `shell.py` |
+| Private functions/globals/state paths and engine access forbidden across the boundary | `frontend-boundary.py`, `scripts/check-frontend-boundary.py` |
+| Migrated runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.py`, `TestInstallTree`, `container-start.py`, `embedded-programs.py`, `lint-discovery.py`, `portable/smoke.py` |
+| Test editor shutdown allows two seconds before forced termination and ten more to verify exit. A failed close blocks proof installation or fails final cleanup. | `editor-session.py` |
+| Reopen/resume requires fresh task proof; frontend failure prevents readiness/task checks; switch launches do not seed using stale machine policy | `editor-smoke-setup.py`, `editor-session.py` |
+| Human SSH instructions quote the identity-derived path even under symlinked temporary roots | `ssh-instructions.py`; fixture uses physical paths like the CLI |
 
 ## Real runtime and lifecycle evidence
 
-`e2e/headless.sh` retains core assertions for SSH, mounts, proxy enforcement,
+`e2e/headless.py` retains core assertions for SSH, mounts, proxy enforcement,
 resource reuse and cleanup. The generated SSH configuration uses no client
 `SetEnv`. The headless test checks server delivery of all eight proxy variables;
 `TestResumeReceipt` checks refusal of missing or inconsistent container
@@ -52,9 +52,11 @@ matrix, attachment refusals and mutation observations. Frontend commands are
 not added to its lifecycle membership. Core identity and authorized-key checks
 remain in the wrapper/security/attachment tests; they are not editor assertions.
 
+Compare fixture setup and cleanup for the same image and network mode in the headless and editor phase logs. Time attachment separately. Headless launches with `--no-editor` and restores the original login profile after terminal checks. Editor launch includes bootstrap and must produce fresh remote task results even when the server archive is cached.
+
 ## Real editor evidence
 
-`e2e/editor-smoke.sh` and `lib/editor/workflows.sh` use the selected pinned editor
+`e2e/editor-smoke.py` and `lib/editor/workflows.py` use the selected pinned editor
 on its existing supported image stages. The fixture writes file `EDITOR`.
 The gate observes actual remote extension-host attachment, editor task execution,
 workspace writes, effective settings through the editor configuration API, and
@@ -80,12 +82,12 @@ is not implemented by jailbox and needs no duplicate consumer fixture here.
 
 | Boundary | Existing evidence and focused integration coverage |
 |---|---|
-| Version framing, invalid stamps, source and installed version identity | `version.sh`, `portable/smoke.sh` |
-| Schema framing, new declarations, invalid declarations and dependency isolation | `machine-inventory.sh`, `src/internal/configapi/api_test.go` |
-| File-to-environment composition, identical up/connection-info inputs, command order and failed producers with plausible stdout | `policy_test.go`, `frontend-editor.py`, `frontend-cli.sh` |
+| Version framing, invalid stamps, source and installed version identity | `version.py`, `portable/smoke.py` |
+| Schema framing, new declarations, invalid declarations and dependency isolation | `machine-inventory.py`, `src/internal/configapi/api_test.go` |
+| File-to-environment composition, identical up/connection-info inputs, command order and failed producers with plausible stdout | `policy_test.go`, `frontend-editor.py`, `frontend-cli.py` |
 | Required connection framing and semantics, missing/duplicate/truncated records, opaque future values | `editor_test.go`; `frontend-editor.py` proves a future field preserves launch arguments/settings and duplicate or invalid required values prevent launch and settings publication |
-| Real public CLI composition, filtered exec/shell attachment and changed-policy refusal | `e2e/headless.sh`, `lib/frontend-attachment.sh` |
-| Real editor attachment, settings, reopen and policy switching | `e2e/editor-smoke.sh` |
+| Real public CLI composition, filtered exec/shell attachment and changed-policy refusal | `e2e/headless.py`, `lib/attachment.py` |
+| Real editor attachment, settings, reopen and policy switching | `e2e/editor-smoke.py` |
 
 ## Release verification
 

@@ -13,12 +13,12 @@ import time
 
 from runner_log import ROOT, Log, run_directory
 from workers import Cancellation, run_workers, worker_budget
-from project_identity import prefix
-from process_identity import identities_gone, running_identity
+from project_identity import prefix, subnet_offset
+import resource_ledger
+from resource_ledger import registration
 from .catalog import catalog, declarations, fixed, history, ordered, shard_jobs
 from .coverage import collect, verify, write
-from .fixture import subnet_offset
-from .processes import registration, require
+from .processes import require
 from .worker import progress
 
 HERE = Path(__file__).resolve().parent
@@ -51,7 +51,7 @@ def prepare(cancel, log):
         if exc.returncode != 1:
             raise
         raise ValueError(
-            "Missing jailbox-test-debian. Run tests/integration/wrapper-images.sh --prepare-only debian first."
+            "Missing jailbox-test-debian. Run tests/integration/wrapper-images.py --prepare-only debian first."
         ) from exc
     # A shared cache tag prevents one worker's clean racing another's build.
     with tempfile.TemporaryDirectory() as directory:
@@ -88,59 +88,23 @@ def allocate(used):
     raise ValueError("could not allocate distinct worker identities with free subnets")
 
 
-# Temporary bridge to the shared exact-name ledger until 11.5.1.3.
-def ledger_call(script, *args):
-    return subprocess.check_output(
-        [
-            "bash",
-            "-c",
-            'set -euo pipefail; source "$1"; shift; ' + script,
-            "bash",
-            HERE.parent / "resource-ledger.sh",
-            *args,
-        ],
-        text=True,
-        start_new_session=True,
-    ).strip()
-
-
 def begin():
-    return Path(
-        ledger_call(
-            'ledger_begin_run lifecycle-pool "$1"; ledger_prune_stale_runs >&2; echo "$LEDGER_FILE"',
-            str(os.getpid()),
-        )
-    ).absolute()
+    return resource_ledger.begin("lifecycle-pool")
 
 
 def record(ledger, fixture):
     project = fixture / "project"
-    ledger_call(
-        'LEDGER_FILE=$1; ledger_record_project_resources "$2"; ledger_record network "$3"',
+    resource_ledger.record(
         ledger,
-        project,
-        prefix(project) + "-fixture-extra",
+        [
+            *resource_ledger.project_resources(project),
+            ("network", prefix(project) + "-fixture-extra"),
+        ],
     )
 
 
 def cleanup(ledger, fixtures):
-    # One ledger protects all worker tags and their shared image layers. Avoid
-    # spawning a shell per owner when checking thousands of exited commands.
-    if sys.platform == "linux":
-        owners = []
-        header, *lines = ledger.read_text().splitlines()
-        require(header.startswith(f"run {os.getpid()} "), "unexpected lifecycle ledger")
-        require(running_identity(os.getpid()), "cannot observe lifecycle owners")
-        for line in lines:
-            if line.split()[:1] == ["owner"]:
-                _, pid, start = line.split()
-                require(pid.isdecimal() and start.isdecimal(), "unknown lifecycle owner")
-                owners.append((int(pid), start))
-        safe = identities_gone(owners)
-    else:
-        safe = ledger_call('ledger_file_state "$1" owners', ledger) == "ended"
-    require(safe, "a lifecycle owner is still active, preserving its resources and ledger")
-    print(ledger_call('ledger_sweep_file "$1" "lifecycle worker"', ledger), flush=True)
+    resource_ledger.sweep(ledger, runner=os.getpid(), label="lifecycle worker")
     require(not ledger.exists(), f"cleanup incomplete, preserving fixtures and {ledger}")
     for fixture in fixtures:
         shutil.rmtree(fixture)

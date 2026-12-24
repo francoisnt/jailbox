@@ -1,11 +1,11 @@
 # Deliberate development defaults, not a timing filter. Full portable runs all.
 # CLI integration, real credentials, and nested scheduler/lint workloads.
-attachment.sh
-convergence.sh
-exec.sh
-frontend-cli.sh
+attachment.py
+convergence.py
+exec.py
+frontend-cli.py
 lifecycle-pool.py
-lifecycle.sh
-lint-discovery.sh
-machine-inventory.sh
-portable-pool.sh
+lifecycle.py
+lint-discovery.py
+machine-inventory.py
+portable-pool.py

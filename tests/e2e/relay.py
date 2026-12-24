@@ -9,6 +9,7 @@ import signal
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from runner_log import ROOT, run_directory
 from relay_fixture import (
     FixtureError,
     Interrupted,
@@ -165,13 +166,17 @@ def run_fixture(fixture, prepare_only, cases=CASES):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--log-dir", type=Path, required=True)
+    parser.add_argument("--log-dir", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     try:
         cases = selected_cases(os.environ.get("JAILBOX_RELAY_SHARD", ""))
     except ValueError as error:
         parser.error(str(error))
+    if args.log_dir is None:
+        suite = "prepare" if args.prepare_only else "system"
+        args.log_dir = run_directory(ROOT) / "relay" / suite
+        args.log_dir.mkdir(parents=True, exist_ok=True)
     fixture = RelayFixture(args.log_dir, os.environ.copy())
     for sig in SIGNALS:
         signal.signal(sig, fixture.interrupted)

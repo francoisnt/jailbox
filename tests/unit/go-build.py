@@ -1,0 +1,177 @@
+from pathlib import Path
+import sys
+import unittest
+import os
+import shutil
+import subprocess
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from distribution import ROOT, platform
+
+
+class Build(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.tree = self.root / "tree"
+        self.tools = self.root / "tools"
+        self.build = self.tree / "scripts/build-programs.sh"
+        self.output = self.tree / "src/libexec"
+        for folder in (self.tools, self.build.parent, self.output.parent):
+            folder.mkdir(parents=True)
+        for name in (
+            "scripts/build-programs.sh",
+            "scripts/go-series.sh",
+            "src/go.mod",
+            "Containerfile",
+        ):
+            shutil.copy(ROOT / name, self.tree / name)
+        for tool, source in [("go", "command"), ("podman", "podman")]:
+            shutil.copy(ROOT / f"tests/fixtures/go-build-{source}.py", self.tools / tool)
+            (self.tools / tool).chmod(0o755)
+        self.source = self.tree / "src/input with space"
+        self.source.write_text("original")
+        self.trace = self.root / "trace"
+        self.containers = self.root / "containers"
+        self.native = platform()
+        self.series = subprocess.check_output(
+            ["bash", ROOT / "scripts/go-series.sh"], text=True
+        ).strip()
+        self.env = dict(
+            os.environ,
+            PATH=f"{self.tools}:{os.environ['PATH']}",
+            GO_BUILD_TRACE=str(self.trace),
+            GO_BUILD_MARKER="initial",
+            GO_BUILD_SERIES=self.series,
+            GO_BUILD_CONTAINER_TRACE=str(self.containers),
+        )
+
+    def invoke(self, *args, fail=False, **env):
+        self.trace.write_bytes(b"")
+        result = subprocess.run(["bash", *args], env=self.env | env, capture_output=True)
+        self.assertEqual(bool(result.returncode), fail, result)
+        return result.stderr
+
+    def layout(self, marker="initial", target=None, output=None):
+        directory = output or self.output
+        for path, program in [
+            ("jailbox-core", "host/core/cmd/jailbox-core"),
+            ("jailbox", "host/frontend/cmd/jailbox"),
+            ("native/jailbox-container", "container/cmd/jailbox-container"),
+        ]:
+            self.assertEqual(
+                (directory / path).read_text(), f"{target or self.native} ./{program} {marker}\n"
+            )
+        for arch in ("amd64", "arm64"):
+            self.assertTrue(os.access(directory / f"linux-{arch}/jailbox-container", os.X_OK))
+        if not output:
+            self.assertFalse((directory / "core").exists())
+            self.assertTrue((directory / ".build-fingerprint").is_file())
+            self.assertFalse(list(directory.glob(".build.*")))
+
+    def test_checkout(self):
+        container = "./container/cmd/jailbox-container"
+        for option, targets in [
+            ("--local", [self.native]),
+            ("--check-platforms", ["linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"]),
+        ]:
+            self.invoke(self.build, option)
+            expected = [f"linux-{arch} {container}" for arch in ("amd64", "arm64")]
+            for target in targets:
+                expected.extend(
+                    [
+                        f"{target} ./host/core/cmd/jailbox-core",
+                        f"{target} ./host/frontend/cmd/jailbox",
+                    ]
+                )
+            if self.native.startswith("darwin"):
+                expected.append(f"{self.native} {container}")
+            self.assertEqual(self.trace.read_text().splitlines(), expected)
+            self.layout()
+
+        def unchanged_after_failure(target, *args):
+            before = self.root / "before"
+            shutil.copytree(self.output, before, symlinks=True)
+            self.invoke(
+                self.build, *args, GO_BUILD_FAIL_TARGET=target, GO_BUILD_MARKER="changed", fail=True
+            )
+            subprocess.run(["diff", "-r", before, self.output], check=True)
+            shutil.rmtree(before)
+
+        unchanged_after_failure(
+            "linux-amd64" if self.native == "darwin-amd64" else "darwin-amd64", "--check-platforms"
+        )
+        self.invoke(self.build, "--if-needed", GO_BUILD_FAIL_TARGET=self.native)
+        self.assertFalse(self.trace.read_bytes() or self.containers.exists())
+        metadata = self.source.stat()
+        self.source.write_text("modified")
+        os.utime(self.source, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+        rebuild = [self.build, "--local", "--if-needed"]
+        self.invoke(*rebuild, GO_BUILD_MARKER="changed")
+        self.layout("changed")
+        self.invoke(*rebuild)
+        self.assertFalse(self.trace.read_bytes())
+        for name in ("linux-arm64/jailbox-container", "jailbox-core", ".build-fingerprint"):
+            path = self.output / name
+            if name == "jailbox-core":
+                path.write_text("replacement")
+            else:
+                path.unlink()
+            self.invoke(*rebuild)
+            self.layout()
+        (self.tree / "src/another-input").write_text("new input")
+        unchanged_after_failure(self.native, *rebuild[1:])
+        self.invoke(*rebuild, GO_BUILD_MARKER="retry")
+        self.layout("retry")
+        with self.build.open("a") as stream:
+            print("\n# fixture build revision", file=stream)
+        move = self.tools / "mv"
+        move.write_text(
+            '#!/bin/bash\nif [[ $1 = -f && $* = *jailbox-core* ]]; then exit 42; fi\nexec /bin/mv "$@"\n'
+        )
+        move.chmod(0o755)
+        self.invoke(*rebuild, GO_BUILD_MARKER="partial", fail=True)
+        self.assertFalse((self.output / ".build-fingerprint").exists())
+        move.unlink()
+        self.invoke(*rebuild)
+        self.layout()
+
+    def test_container(self):
+        file = self.tree / "Containerfile"
+        original = file.read_text()
+        for variant in ("trixie", "bookworm"):
+            stage = self.root / variant
+            stage.mkdir()
+            file.write_text(
+                original.replace(f"golang:{self.series}-trixie", f"golang:{self.series}-{variant}")
+            )
+            self.invoke(
+                "-c",
+                'source "$1"; fingerprint=$(source_fingerprint "$ROOT" darwin-arm64); build_in_container darwin-arm64 "$2" "$fingerprint"',
+                "bash",
+                self.build,
+                stage,
+                GO_BUILD_EXPECTED_IMAGE=f"docker.io/library/golang:{self.series}-{variant}",
+            )
+            self.layout(target="darwin-arm64", output=stage / "programs")
+            self.assertFalse((stage / "source/src/libexec").exists())
+        self.assertEqual(self.containers.read_text().splitlines(), ["darwin-arm64"] * 2)
+        file.write_text(original.replace(f"golang:{self.series}-trixie", "golang:1.0-bookworm"))
+        self.assertIn(
+            b"does not match the Go series",
+            self.invoke("-c", 'source "$1"; go_build_image', "bash", self.build, fail=True),
+        )
+        file.write_text(original)
+        self.containers.write_bytes(b"")
+        self.invoke(self.build)
+        self.layout()
+        self.assertEqual(
+            self.containers.read_text().splitlines(),
+            [] if Path("/run/jailbox-sshd").is_dir() else [self.native],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

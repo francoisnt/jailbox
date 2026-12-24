@@ -325,7 +325,7 @@ class FixtureTests(unittest.TestCase):
             with patch.object(fixture, "run") as run:
                 fixture.prepare()
             wrapper, *servers = run.call_args_list
-            self.assertEqual(Path(wrapper.args[1]).name, "wrapper-images.sh")
+            self.assertEqual(Path(wrapper.args[1]).name, "wrapper-images.py")
             build = wrapper.kwargs["env"]
             self.assertEqual(build["HOME"], str(fixture.root / "home"))
             self.assertNotIn("GOMODCACHE", build)

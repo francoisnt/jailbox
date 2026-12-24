@@ -76,7 +76,7 @@ class Pool(unittest.TestCase):
         self.assertNotIn(b"Traceback", out)
         if sys.platform == "linux":
             _, out = self.invoke("image", fail=True, POOL_IMAGE_STATUS="1")
-            self.assertIn(b"wrapper-images.sh --prepare-only debian", out)
+            self.assertIn(b"wrapper-images.py --prepare-only debian", out)
             self.assertNotIn(b"Traceback", out)
 
     def test_preparation(self):

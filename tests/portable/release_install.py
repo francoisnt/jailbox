@@ -1,0 +1,84 @@
+"""Exercise an already validated platform archive with the native system tools."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from distribution import installation, unpack
+
+
+def uninstall(root, env):
+    target = Path(env["JAILBOX_INSTALL_DIR"])
+    subprocess.run(["/bin/bash", target / "install.sh", "--uninstall"], env=env, check=True)
+    assert not os.path.lexists(target)
+    for name in ("jailbox", "jailcore", "git-remote-jailbox"):
+        assert not os.path.lexists(root / "bin" / name)
+
+
+def verify(dist, version, platform):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        unpack(dist / f"jailbox-{version}-{platform}.tar.gz", root)
+        env = installation(root)
+        home = root / "home"
+        home.mkdir()
+        project = root / "project"
+        project.mkdir()
+        env.update(HOME=str(home), XDG_STATE_HOME=str(root / "state"))
+        if sys.platform == "darwin":
+            env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        else:
+            tools = root / "tools"
+            tools.mkdir()
+            for (
+                tool
+            ) in "basename cat chmod cp dirname find ln mkdir mktemp mv readlink rm uname".split():
+                (tools / tool).symlink_to(shutil.which(tool))
+            (tools / "sort").symlink_to(shutil.which("false"))
+            env["PATH"] = str(tools)
+        install = ["/bin/bash", root / f"jailbox-{version}/install.sh"]
+        target = root / "share/jailbox"
+        subprocess.run(install, env=env, check=True)
+        previous = target / "previous"
+        previous.write_text("old\n")
+        subprocess.run(install, env=env, check=True)
+        assert not previous.exists()
+        subprocess.run(
+            [root / "bin/jailcore", "validate"],
+            cwd=project,
+            env=dict(env, JAILBOX_CONFIG_DEV_IMAGE="example.invalid/dev"),
+            check=True,
+        )
+        stamp = version.removeprefix("v")
+        for name in ("jailbox", "jailcore"):
+            assert (
+                subprocess.check_output(
+                    [root / "bin" / name, "--version"], env=env, text=True
+                ).strip()
+                == f"jailbox {stamp}"
+            )
+        subprocess.run(
+            [root / "bin/jailcore", "config-schema"], stdout=subprocess.DEVNULL, env=env, check=True
+        )
+        core = target / "libexec/jailbox-core"
+        assert os.readlink(root / "bin/git-remote-jailbox") == str(core)
+        result = subprocess.run(
+            [core, stamp, "resource", "ssh-instructions", "/unused", "fixture"],
+            env=env,
+            capture_output=True,
+        )
+        assert result.returncode, "release exposes test resource operations"
+        for arch in ("amd64", "arm64"):
+            assert os.access(target / f"libexec/linux-{arch}/jailbox-container", os.X_OK)
+        uninstall(root, env)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit(2)
+    verify(Path(sys.argv[1]), *sys.argv[2:])

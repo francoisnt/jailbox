@@ -38,7 +38,7 @@ class Reconnection:
     def __init__(self, work, cli, project, prefix, state, env=None):
         self.register = None
         if env is None and os.environ.get("LIFECYCLE_POOL_LEDGER"):
-            from lifecycle.processes import registration
+            from resource_ledger import registration
 
             self.register = registration(Path(os.environ["LIFECYCLE_POOL_LEDGER"]))
         self.work = work

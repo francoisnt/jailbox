@@ -17,6 +17,9 @@ import subprocess
 import tempfile
 import time
 
+from resource_ledger import project_resources
+from workspace import base_images
+
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests/fixtures/relay"
@@ -426,8 +429,8 @@ class RelayFixture:
         # The wrapper builds its Go integration tests under a disposable HOME. Go's
         # default read-only module directories would prevent fixture cleanup.
         self.run(
-            "bash",
-            ROOT / "tests/integration/wrapper-images.sh",
+            "python3",
+            ROOT / "tests/integration/wrapper-images.py",
             "--prepare-only",
             "debian",
             "fedora",
@@ -435,19 +438,14 @@ class RelayFixture:
             env={**self.env, "GOFLAGS": "-modcacherw"},
             timeout=3600,
         )
-        # versions.env is the canonical, data-only pin file.
-        match = re.search(
-            r'^BASE_IMAGE_DEBIAN="([^"\n]+)"\s*(?:#.*)?$',
-            (ROOT / "versions.env").read_text(),
-            re.MULTILINE,
-        )
-        if not match:
+        debian = base_images().get("debian")
+        if not debian:
             raise FixtureError("missing Debian image pin")
         for transport, image in IMAGES.items():
             self.podman(
                 "build",
                 "--build-arg",
-                f"BASE_IMAGE_DEBIAN={match[1]}",
+                f"BASE_IMAGE_DEBIAN={debian}",
                 "-t",
                 image,
                 "-f",
@@ -766,24 +764,7 @@ class RelayFixture:
         # Reuse the repository's exact project-resource naming contract, not
         # a second copy of the hash/slug/suffix rules in Python. Validate every
         # name before recording ownership or attempting the first public up.
-        planned = self.root / "planned-resources"
-        write_file(planned, "")
-        self.run(
-            "bash",
-            "-c",
-            'source "$1" || exit 1; LEDGER_FILE=$2; ledger_record_project_resources "$3"',
-            "relay-ledger",
-            ROOT / "tests/lib/resource-ledger.sh",
-            planned,
-            project,
-        )
-        resources = [tuple(line.split()) for line in planned.read_text().splitlines()]
-        if (
-            not resources
-            or any(len(entry) != 2 for entry in resources)
-            or resources[0][0] != "container"
-        ):
-            raise FixtureError("could not determine project resource names")
+        resources = project_resources(project)
         for kind, name in resources:
             if self.exists(kind, name):
                 raise FixtureError(f"refusing to reuse pre-existing {kind} {name}")

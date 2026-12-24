@@ -3,10 +3,26 @@
 from pathlib import Path
 import os
 import sys
+import shutil
 from project_identity import prefix
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tests/fixtures/cli"
+
+
+def install_python(source, target, mode):
+    # The restricted PATH in these tests need not include a Python interpreter.
+    target.write_bytes(b"#!" + os.fsencode(sys.executable) + b" -ISB\n" + source.read_bytes())
+    target.chmod(mode)
+
+
+def install_editor_client(core, tools, *editors):
+    fixtures = ROOT / "tests/fixtures/editor-client"
+    install_python(fixtures / "core.py", core, 0o700)
+    for name in editors:
+        install_python(fixtures / "editor.py", tools / name, 0o700)
+    shutil.copyfile(fixtures / "watcher-ssh.sh", tools / "ssh")
+    (tools / "ssh").chmod(0o700)
 
 
 def prepare(directory, project):
@@ -15,11 +31,7 @@ def prepare(directory, project):
     folder = directory / "bin"
     folder.mkdir()
     for tool in ("podman", "ssh"):
-        target = folder / tool
-        target.write_bytes(
-            b"#!" + os.fsencode(sys.executable) + b" -ISB\n" + (TOOLS / f"{tool}.py").read_bytes()
-        )
-        target.chmod(0o755)
+        install_python(TOOLS / f"{tool}.py", folder / tool, 0o755)
     state = directory / "state with spaces"
     name = prefix(project)
     generation = state / "jailbox/projects" / name[-12:] / "ssh-generation"
@@ -41,21 +53,3 @@ def prepare(directory, project):
         CONVERGENCE_EXEC_PROJECT=str(engine),
         CONVERGENCE_FORWARD_ROOT=str(ROOT),
     )
-
-
-if __name__ == "__main__":
-    directory = Path(sys.argv[1])
-    project = directory / "project"
-    project.mkdir()
-    if len(sys.argv) > 2:
-        import shutil
-
-        runtime = directory / "runtime"
-        (runtime / "libexec").mkdir(parents=True)
-        shutil.copy(sys.argv[2], runtime / "libexec/jailbox-core")
-        (runtime / "jailcore").symlink_to("libexec/jailbox-core")
-        for path in ("container", "libexec/linux-amd64", "libexec/linux-arm64"):
-            (runtime / path).symlink_to(ROOT / "src" / path)
-    for key, value in prepare(directory, project).items():
-        sys.stdout.buffer.write(os.fsencode(f"{key}={value}") + b"\0")
-    sys.stdout.buffer.write(prefix(project).encode() + b"\0")

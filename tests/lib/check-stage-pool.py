@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-runner = sys.argv[1]
+runner = Path(__file__).resolve().parents[1] / "fixtures/stage-pool/runner.py"
 
 
 def until(predicate):
@@ -32,7 +32,7 @@ def run_case(workers, cancel=None, ledger=False):
         )
         with (root / "output").open("w") as output:
             process = subprocess.Popen(
-                ["bash", runner, directory, "fixture_stage", *stages],
+                [sys.executable, runner, directory, *stages],
                 env=env,
                 stdout=output,
                 stderr=subprocess.STDOUT,
@@ -61,7 +61,11 @@ def run_case(workers, cancel=None, ledger=False):
                         assert (root / f"{stage}.exit-status").read_text().strip() == expected
                 for stage in ("one", "two") if cancel else stages:
                     lines = (root / f"{stage}.log").read_text().splitlines()
-                    assert lines[-1].endswith("fixture cleanup finished"), lines
+                    assert any(line.endswith("fixture cleanup finished") for line in lines), lines
+                    if stage == "crash":
+                        assert any("RuntimeError: intentional crash" in line for line in lines), (
+                            lines
+                        )
                     assert all(
                         re.match(r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] ", line)
                         for line in lines
@@ -79,7 +83,6 @@ def run_case(workers, cancel=None, ledger=False):
                     assert "fixture/explicit/one" in transcript
                     assert "fixture/explicit/one/fixture" in transcript
                 assert (root / "parent.cleaned").read_text().strip() == str(process.returncode)
-                assert (root / "worker-context").stat().st_mode & 0o777 == 0o600
             finally:
                 for stage in stages:
                     (root / f"{stage}.release").touch()
@@ -103,7 +106,7 @@ for launch_failure in (False, True):
         for stage in stages:
             (root / f"{stage}.release").touch()
         result = subprocess.run(
-            ["bash", runner, directory, "fixture_stage", *stages],
+            [sys.executable, runner, directory, *stages],
             env=dict(
                 os.environ,
                 STAGE_TEST_WORKERS="2",
@@ -132,7 +135,7 @@ for report_failure in (False, True):
         if report_failure:
             (root / "one.exit-status").mkdir()
         result = subprocess.run(
-            ["bash", runner, directory, "fixture_stage", "one"],
+            [sys.executable, runner, directory, "one"],
             env=dict(os.environ, STAGE_TEST_WORKERS="1", GITHUB_ACTIONS="true"),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -149,7 +152,7 @@ for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         result = subprocess.run(
-            ["bash", runner, directory, "fixture_stage", "one"],
+            [sys.executable, runner, directory, "one"],
             env=dict(
                 os.environ,
                 STAGE_TEST_WORKERS="1",

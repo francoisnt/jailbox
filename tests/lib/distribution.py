@@ -1,0 +1,52 @@
+"""Disposable release builds and independent expectations for native assets."""
+
+from pathlib import Path
+import os
+import shutil
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def platform():
+    system, _, _, _, machine = os.uname()
+    arch = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[machine]
+    return {"Linux": "linux", "Darwin": "darwin"}[system] + "-" + arch
+
+
+def source_tree(target):
+    target.mkdir()
+    for name in ("src", "scripts", "docs"):
+        shutil.copytree(
+            ROOT / name,
+            target / name,
+            symlinks=True,
+            ignore=shutil.ignore_patterns(".env", ".env.*", "__pycache__"),
+        )
+    for name in ("LICENSE", "README.md", "Containerfile"):
+        shutil.copy2(ROOT / name, target / name)
+    return target
+
+
+def build(source, version, env=None, *, reject=False):
+    result = subprocess.run(
+        ["bash", source / "scripts/build-tarball.sh", version],
+        cwd=source,
+        env=env,
+        capture_output=True,
+    )
+    if bool(result.returncode) != reject:
+        raise AssertionError(result)
+    return result.stderr
+
+
+def unpack(archive, root):
+    subprocess.run(["tar", "-xzf", archive, "-C", root], check=True)
+
+
+def installation(root):
+    return dict(
+        os.environ,
+        JAILBOX_INSTALL_DIR=str(root / "share/jailbox"),
+        JAILBOX_BIN_DIR=str(root / "bin"),
+    )

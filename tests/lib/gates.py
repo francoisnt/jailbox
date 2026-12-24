@@ -200,7 +200,7 @@ def run_gate(results, directory, editor, suites, cancellation):
             GOARCH="amd64",
         )
     if gate == "dev":
-        suite("syntax", ["bash", tests / "portable/syntax.sh"])
+        suite("syntax", ["python3", tests / "portable/syntax.py"])
         suite("shellcheck-worktree", ["bash", scripts / "lint.sh", "--worktree"])
     if gate == "lint":
         suite("shellcheck", ["bash", scripts / "lint.sh"])
@@ -221,11 +221,11 @@ def run_gate(results, directory, editor, suites, cancellation):
             suites = catalog(tests, gate)
         run_suites(ROOT, suites, directory / gate / "suites", results, cancellation)
         if gate == "portable" and not results.failed:
-            suite("distribution", ["bash", tests / "portable/smoke.sh"])
+            suite("distribution", ["python3", tests / "portable/smoke.py"])
     elif gate == "runtime":
-        suite("checkout-build", ["bash", tests / "integration/build-checkout.sh"])
-        suite("container-contract", ["bash", tests / "integration/wrapper-images.sh"])
-        suite("system/headless", ["bash", tests / "e2e/headless.sh"])
+        suite("checkout-build", ["python3", tests / "integration/build-checkout.py"])
+        suite("container-contract", ["python3", tests / "integration/wrapper-images.py"])
+        suite("system/headless", ["python3", tests / "e2e/headless.py"])
         suite("system/image-sessions", ["python3", tests / "lib/image_sessions.py"])
     elif gate in ("matrix", "editor"):
         stages = ["debian"]
@@ -235,15 +235,15 @@ def run_gate(results, directory, editor, suites, cancellation):
             stages.append("fedora")
         suite(
             "wrapper-image-preparation",
-            ["bash", tests / "integration/wrapper-images.sh", "--prepare-only", *stages],
+            ["python3", tests / "integration/wrapper-images.py", "--prepare-only", *stages],
         )
         if gate == "matrix":
             suite("lifecycle-state", ["python3", tests / "integration/lifecycle-state.py"])
         else:
-            suite("system/editor", ["bash", tests / "e2e/editor-smoke.sh"])
+            suite("system/editor", ["python3", tests / "e2e/editor-smoke.py"])
     elif gate == "relay":
-        suite("relay-image-preparation", ["bash", tests / "e2e/relay.sh", "--prepare-only"])
-        suite("system/relay", ["bash", tests / "e2e/relay.sh"])
+        suite("relay-image-preparation", ["python3", tests / "e2e/relay.py", "--prepare-only"])
+        suite("system/relay", ["python3", tests / "e2e/relay.py"])
     elif gate != "lint":
         raise ValueError(f"no implementation for test gate: {gate}")
 

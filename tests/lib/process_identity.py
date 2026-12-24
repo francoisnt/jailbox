@@ -10,6 +10,8 @@ def running_identity(pid):
         # ENOENT and ESRCH are both possible races against process exit.
         return None
     # A zombie is already exited. Other observation failures must propagate.
+    if not fields[19].isascii() or not fields[19].isdecimal():
+        raise ValueError("malformed process start time")
     return fields[19] if fields[0] != "Z" else None
 
 

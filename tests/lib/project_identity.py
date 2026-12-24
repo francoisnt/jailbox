@@ -14,5 +14,9 @@ def prefix(path):
     return f"jailbox-{slug}-{digest}" if slug else f"jailbox-{digest}"
 
 
+def subnet_offset(name):
+    return int(name[-12:-4], 16) % 16383 % 200
+
+
 if __name__ == "__main__":
     print(prefix(sys.argv[1]))

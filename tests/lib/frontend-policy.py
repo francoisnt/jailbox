@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (runtime / "libexec").mkdir()
     cli = runtime / "libexec/jailbox"
     shutil.copy(root / "src/libexec/jailbox", cli)
-    shutil.copy(root / "tests/fixtures/frontend-core.sh", runtime / "jailcore")
+    shutil.copy(root / "tests/fixtures/frontend-core.py", runtime / "jailcore")
     (runtime / "jailcore").chmod(0o700)
     output = runtime / "policy"
     subprocess.run(

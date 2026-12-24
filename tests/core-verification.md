@@ -16,9 +16,9 @@ Machine tests call `src/jailcore` directly. The frontend suites separately cover
 
 | Former fixture checks | Where failures are caught |
 | --- | --- |
-| Configuration, selected build input and mount order | [Configuration tests](../src/host/core/internal/configuration/) cover invalid inputs, symlink substitution, suppressed lanes and automatic file protection. `review-paths.py` checks frontend composition and public validation. `attachment.sh` checks labels after relocation. |
+| Configuration, selected build input and mount order | [Configuration tests](../src/host/core/internal/configuration/) cover invalid inputs, symlink substitution, suppressed lanes and automatic file protection. `review-paths.py` checks frontend composition and public validation. `attachment.py` checks labels after relocation. |
 | Publication and launch rules | [Launch rules](../src/host/core/internal/pathpolicy/launch_test.go) check absent paths, warnings, launch metadata, permissions and refusal to overwrite. `TestSelectedAnchors` checks the exact publication rules with and without review. |
-| SSH and proxy observations | [Session tests](../src/host/core/internal/resources/session_test.go) check framing, refusal and transport failures. [Container tests](../src/container/internal/readiness/) cover account, mount, marker cleanup, process, proxy and route checks. `validation-batches.sh` runs the runtime decoy assertions with simulated SSH. |
+| SSH and proxy observations | [Session tests](../src/host/core/internal/resources/session_test.go) check framing, refusal and transport failures. [Container tests](../src/container/internal/readiness/) cover account, mount, marker cleanup, process, proxy and route checks. `validation-batches.py` runs the runtime decoy assertions with simulated SSH. |
 | Wrapper setup and startup | [Wrapper tests](../src/container/internal/wrapper/) cover account collisions and exhaustion, package failures, installation modes, keys and daemon launch. `container-start.py` runs the launcher with sh and Bash. Runtime exercises each positive image and rejects a conflicting account. |
 | Downloader settings | [Downloader tests](../src/container/internal/downloader/) cover unsafe links, malformed blocks, file modes, preservation of unrelated bytes, failed replacement and retry after interruption between updates. |
 | Permission inputs and relay setup | `host-permissions.py` replays the frontend request through `up` and stops at the first image probe. `host-review.py` prepares and stops a real relay session with simulated Podman and SSH. `TestScopeRequiresActiveSession` rejects a missing session. |
@@ -29,7 +29,7 @@ credentials and proxy files. They inject command errors, including failed
 commands returning usable output. [Signal tests](../src/host/core/internal/resources/signals_test.go)
 run resource operations with a stand-in Podman in a private process group. They check
 that Podman can finish after an interrupt, rollback ignores repeated signals
-and warnings reach the caller directly. `home-setup.sh` also sends HUP, INT and TERM during rollback after a provider failure and checks the original exit status and cleanup. Runtime inspects real detached launches.
+and warnings reach the caller directly. `home-setup.py` also sends HUP, INT and TERM during rollback after a provider failure and checks the original exit status and cleanup. Runtime inspects real detached launches.
 The matrix records each persistent operation by name in a separate tagged
 build. The shared state directory is created once. Its failure stops all
 dependent file creation. Publication and cleanup still have separate faults.
@@ -67,27 +67,27 @@ proof for equivalent contracts. The cases themselves are not removed.
 
 | Contract / previous assertion | Current evidence |
 |---|---|
-| Machine defaults, environment grammar, compatibility digest and path validation | [Go configuration tests](../src/host/core/internal/configuration/), `validate-command.sh` and `schema-consumer.sh` |
-| Host paths and tools | `TestPhysical` checks resolution and `project-boundary.sh` checks refusal before Podman. `release-install.sh` exercises installed commands with system tools on macOS and a restricted PATH on Linux. `bundle-install.sh` checks that an incompatible sort leaves the installed release intact. |
-| Project identity and SSH state layout | Go project naming tests, `project-state.sh`, `lifecycle.sh` and `machine-inventory.sh` compare against independent fixture names and check failed helper output before Podman |
-| Setup, retention defaults and reporting through both launch interfaces | `home-setup.sh`, connection records and launch summaries, headless and editor workflows |
-| Resource absence, fresh inventory, failed producers with plausible output, exact status framing | [Go inventory tests](../src/host/core/internal/inventory/) cover every presence combination and failure before removal. `machine-inventory.sh`, all matrix status observations |
-| Running versus stopped versus unsupported container state; structure, hardening, mounts, and failed inspections | [Go lifecycle tests](../src/host/core/internal/commands/), `convergence.sh`, `validation-batches.sh`, runtime security, constructed matrix and health variants |
-| Ordinary/internal/external network suitability, attachment identity, recreated networks, unrelated members, subnet collision | Go network tests, `TestProxyAttachments`, `convergence.sh`, corresponding matrix rows and runtime egress |
-| Persistent/ephemeral/legacy/empty/corrupt/newline home metadata, ownership, data retention and recovery precedence | [Go lifecycle tests](../src/host/core/internal/commands/), `lifecycle.sh`, all home and combined-defect matrix rows; marker assertions before/after interrupted recovery |
-| SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `TestCredentialDamage`, `project-state.sh`, Go credential tests and the live host-key mismatch check, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
-| A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime-restart.sh` with simulated Podman, real mount checks in runtime |
+| Machine defaults, environment grammar, compatibility digest and path validation | [Go configuration tests](../src/host/core/internal/configuration/), `validate-command.py` and `schema-consumer.py` |
+| Host paths and tools | `TestPhysical` checks resolution and `project-boundary.py` checks refusal before Podman. `release_install.py` exercises installed commands with system tools on macOS and a restricted PATH on Linux. `bundle-install.py` checks that an incompatible sort leaves the installed release intact. |
+| Project identity and SSH state layout | Go project naming tests, `project-state.py`, `lifecycle.py` and `machine-inventory.py` compare against independent fixture names and check failed helper output before Podman |
+| Setup, retention defaults and reporting through both launch interfaces | `home-setup.py`, connection records and launch summaries, headless and editor workflows |
+| Resource absence, fresh inventory, failed producers with plausible output, exact status framing | [Go inventory tests](../src/host/core/internal/inventory/) cover every presence combination and failure before removal. `machine-inventory.py`, all matrix status observations |
+| Running versus stopped versus unsupported container state; structure, hardening, mounts, and failed inspections | [Go lifecycle tests](../src/host/core/internal/commands/), `convergence.py`, `validation-batches.py`, runtime security, constructed matrix and health variants |
+| Ordinary/internal/external network suitability, attachment identity, recreated networks, unrelated members, subnet collision | Go network tests, `TestProxyAttachments`, `convergence.py`, corresponding matrix rows and runtime egress |
+| Persistent/ephemeral/legacy/empty/corrupt/newline home metadata, ownership, data retention and recovery precedence | [Go lifecycle tests](../src/host/core/internal/commands/), `lifecycle.py`, all home and combined-defect matrix rows; marker assertions before/after interrupted recovery |
+| SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `TestCredentialDamage`, `project-state.py`, Go credential tests and the live host-key mismatch check, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
+| A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime-restart.py` with simulated Podman, real mount checks in runtime |
 | Developer-owned Git settings | `lifecycle-git.py` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects the old mount. |
-| Runtime files, safe publication, cleanup ownership and failure propagation | `TestContainerArguments`, `test-cleanup.sh`, existing fault-role requirements and interrupted cleanup assertions |
+| Runtime files, safe publication, cleanup ownership and failure propagation | `TestContainerArguments`, `test-cleanup.py`, existing fault-role requirements and interrupted cleanup assertions |
 | Effective filter equivalence, configuration file safety and live SSH proxy delivery | Go network tests, `TestResumeReceipt`, `TestSessionEnvironment`, runtime egress, editor task inheritance |
-| Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `TestBuildSelectionChanged`, `convergence.sh`, runtime mounts and lifecycle cleanup |
-| Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.py`, `attachment.sh` |
-| Exec and shell delegate to the same attachment boundary and refuse before execution | `exec.sh`, `shell.sh`; all constructed-state and targeted-failure matrix exec/shell observations |
+| Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `TestBuildSelectionChanged`, `convergence.py`, runtime mounts and lifecycle cleanup |
+| Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.py`, `attachment.py` |
+| Exec and shell delegate to the same attachment boundary and refuse before execution | `exec.py`, `shell.py`; all constructed-state and targeted-failure matrix exec/shell observations |
 | Exec binary stdin and shell PTY behavior previously repeated at every interruption | Constructed-state/targeted matrix observations retained; `running.up` transport and concurrent exec tests; headless argv/stdin/exit/terminal/signal coverage. Interruption sweeps retain connection-info's full shared validation instead of repeating it through both transports. |
 | Healthy creation/reuse/resume; persistent and ephemeral stop/relaunch, reset/relaunch and clean/relaunch | Existing constructed-state matrix command cases and every interrupted recovery sequence |
 | Interrupted launch/stop/reset/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, persistent home reset with setup, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle/contracts.py`, fixture snapshots/marker assertions and real recovery remain unchanged |
-| Observer effectiveness and missing coverage | `lifecycle-observer.py`, `lifecycle-recovery.py`, `connection-observer.py`, `exec-observer.py`, `shell-observer.sh`, `lifecycle-matrix.py`, `lifecycle-pool.py`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
-| Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Go tests in `src/internal/configapi/` and `src/internal/cmd/apidiff/`, `release-notes.sh`, `lifecycle-pool.py`, portable dispatch/boundary/distribution suites, `bundle-install.sh` |
+| Observer effectiveness and missing coverage | `lifecycle-observer.py`, `lifecycle-recovery.py`, `connection-observer.py`, `exec-observer.py`, `shell-observer.py`, `lifecycle-matrix.py`, `lifecycle-pool.py`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
+| Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Go tests in `src/internal/configapi/` and `src/internal/cmd/apidiff/`, `release-notes.py`, `lifecycle-pool.py`, portable dispatch/boundary/distribution suites, `bundle-install.py` |
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
 | The Git relay reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.lifecycle` |
 
@@ -114,7 +114,7 @@ worker settings across runs. Nested timings overlap their enclosing cases.
   start and end of successful observations, including any required snapshots.
   Fixture creation and repair are outside that interval. The home setup trace
   records the setup SSH command and its exit status in `events.live.setup-times`.
-- Portable's `suites/unit/home-setup.sh.log` records the launch that fails in
+- Portable's `suites/unit/home-setup.py.log` records the launch that fails in
   the provider, the pause and release during rollback, and a separate retry
   with a retained completion marker. These are simulated launches. Exclude
   the deliberate pause when comparing elapsed times.

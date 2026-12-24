@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(sys.argv.pop(1)).resolve()
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import compatibility_history as rules  # noqa: E402
 
@@ -296,7 +296,7 @@ class RecorderTests(unittest.TestCase):
 
             # A policy/hook rejection must fail once, without claiming a race.
             hook = repo / ".git/hooks/pre-push"
-            shutil.copyfile(ROOT / "tests/fixtures/compatibility-push.sh", hook)
+            shutil.copyfile(ROOT / "tests/fixtures/compatibility-push.py", hook)
             hook.chmod(0o755)
             env.update(PUSH_MODE="reject", PUSH_LOG=str(root / "push.log"))
             rejected = record("v2.0.0")
