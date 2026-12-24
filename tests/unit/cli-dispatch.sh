@@ -13,6 +13,20 @@ grep -q -- --no-editor "$tmp/help"
 cp "$ROOT/src/jailcore" "$tmp/tool/"
 "$tmp/tool/jailcore" config-schema > "$tmp/schema"
 if grep -q EDITOR "$tmp/schema"; then exit 1; fi
+for args in unknown extra; do
+    status=0
+    case "$args" in
+        unknown) "$tmp/tool/jailcore" nonexistent misleading ;;
+        extra) "$tmp/tool/jailcore" validate misleading ;;
+    esac > "$tmp/out" 2> "$tmp/error" || status=$?
+    [[ "$status" = 2 && ! -s "$tmp/out" ]]
+    grep -q '^Usage: jailcore ' "$tmp/error"
+    if [[ $args = unknown ]]; then
+        grep -Fxq 'Error: unknown command "nonexistent"' "$tmp/error"
+    else
+        grep -Fxq 'Error: unexpected argument: misleading' "$tmp/error"
+    fi
+done
 cli init
 [[ -f "$tmp/project/jailbox.conf" ]]
 # Lookup inputs are data, including shell-looking text and array syntax.

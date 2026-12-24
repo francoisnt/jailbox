@@ -19,7 +19,7 @@ for argument in -- --help command ''; do
     grep -q 'unexpected argument' "$FIXTURE/shell.stderr"
 done
 terminal --expect refuse -- "$ROOT/src/jailcore" --config missing shell
-grep -q -- 'unexpected argument' "$FIXTURE/shell.stderr"
+grep -Fq 'unknown command "--config"' "$FIXTURE/shell.stderr"
 # Invalid project configuration and host profiles must not be interpreted.
 printf 'not valid file configuration\n' > "$FIXTURE/project/jailbox.conf"
 mkdir "$FIXTURE/host-home"

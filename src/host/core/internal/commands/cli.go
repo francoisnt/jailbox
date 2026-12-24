@@ -183,8 +183,11 @@ func Run(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if len(args) == 0 || h[args[0]] == nil || len(args) > 1 && !slices.Contains(configapi.CoreArguments, args[0]) {
-		if len(args) > 1 {
+	unknown := len(args) > 0 && h[args[0]] == nil
+	if len(args) == 0 || unknown || len(args) > 1 && !slices.Contains(configapi.CoreArguments, args[0]) {
+		if unknown {
+			fmt.Fprintf(os.Stderr, "Error: unknown command %q\n", args[0])
+		} else if len(args) > 1 {
 			fmt.Fprintln(os.Stderr, "Error: unexpected argument:", args[1])
 		}
 		usage(os.Stderr)
