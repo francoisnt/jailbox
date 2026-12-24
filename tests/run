@@ -261,6 +261,7 @@ run_gate() {
             run_suite "checkout-build" bash "$SCRIPT_DIR/integration/build-checkout.sh"
             run_suite "container-contract" bash "$SCRIPT_DIR/integration/wrapper-images.sh"
             run_suite "system/headless" bash "$SCRIPT_DIR/e2e/headless.sh"
+            run_suite "system/image-sessions" python3 "$SCRIPT_DIR/lib/image_sessions.py"
             ;;
         matrix)
             run_suite "wrapper-image-preparation" bash "$SCRIPT_DIR/integration/wrapper-images.sh" --prepare-only debian
@@ -284,6 +285,11 @@ run_gate() {
             ;;
         *) die "no implementation for test gate: $1" ;;
     esac
+    # Temporary cold comparison on the same runners and prepared images.
+    if [[ ${GITHUB_ACTIONS:-false} == true && ( $1 == runtime || $1 == editor ) ]]; then
+        run_suite downloader-comparison bash "$SCRIPT_DIR/ci/capture-step.sh" "$1" downloader-comparison \
+            python3 "$SCRIPT_DIR/ci/compare-downloaders.py" "$1"
+    fi
 }
 
 usage() {

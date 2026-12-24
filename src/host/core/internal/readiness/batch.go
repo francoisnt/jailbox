@@ -46,10 +46,15 @@ func request(args []string) (batch, error) {
 			b.label = "forwarding"
 			values = values[:1]
 		case "session":
-			if count < 8 || (values[0] != "full" && values[0] != "mounts" && values[0] != "launch") {
+			if count < 8 || (values[0] != "reuse" && values[0] != "full" && values[0] != "mounts" && values[0] != "launch") {
 				return b, errors.New("invalid session readiness arguments")
 			}
 			b.label = values[0]
+			// Reuse reports image warnings on up, but uses exactly the same
+			// read-only checks as attachment, including the existing wire format.
+			if b.label == "reuse" {
+				values = append([]string{"full"}, values[1:]...)
+			}
 			if b.label == "launch" && len(b.checks) != 0 {
 				return b, errors.New("launch write probes must be the first readiness check")
 			}

@@ -14,10 +14,17 @@ ARG BASE_IMAGE_FEDORA
 # one.
 
 FROM ${BASE_IMAGE_DEBIAN} AS debian
+ENV TZ=UTC+7
+RUN mkdir -p /opt/tools/bin && printf '#!/bin/sh\nexec /bin/sh "$@"\n' > /opt/tools/bin/image-shell && chmod 755 /opt/tools/bin/image-shell
+ENV PATH="/opt/tools/bin:${PATH}" TOOLCHAIN_ROOT=/opt/tools
 
 FROM ${BASE_IMAGE_ALPINE} AS alpine
+RUN mkdir -p /opt/tools/bin && printf '#!/bin/sh\nexec /bin/sh "$@"\n' > /opt/tools/bin/image-shell && chmod 755 /opt/tools/bin/image-shell
+ENV PATH="/opt/tools/bin:${PATH}" TOOLCHAIN_ROOT=/opt/tools
 
 FROM ${BASE_IMAGE_FEDORA} AS fedora
+RUN mkdir -p /opt/tools/bin && printf '#!/bin/sh\nexec /bin/sh "$@"\n' > /opt/tools/bin/image-shell && chmod 755 /opt/tools/bin/image-shell
+ENV PATH="/opt/tools/bin:${PATH}" TOOLCHAIN_ROOT=/opt/tools
 
 # ── Arbitrary existing user conflict ──────────────────────────────────────────
 # The host UID already belongs to a non-managed image user. Wrapper setup

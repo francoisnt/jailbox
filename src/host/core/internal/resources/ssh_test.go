@@ -19,7 +19,7 @@ func TestOpenSSHConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{`IdentityFile "/tmp/jailbox \"quoted\"/ssh-generation/key"`, `UserKnownHostsFile "/tmp/jailbox \"quoted\"/ssh-generation/known_hosts"`, "StrictHostKeyChecking yes", "GlobalKnownHostsFile /dev/null", "ForwardAgent no", "ForwardX11 no", "SetEnv HTTP_PROXY=http://10.240.57.2:8888 HTTPS_PROXY=http://10.240.57.2:8888"} {
+	for _, part := range []string{`IdentityFile "/tmp/jailbox \"quoted\"/ssh-generation/key"`, `UserKnownHostsFile "/tmp/jailbox \"quoted\"/ssh-generation/known_hosts"`, "StrictHostKeyChecking yes", "GlobalKnownHostsFile /dev/null", "ForwardAgent no", "ForwardX11 no"} {
 		if !strings.Contains(block, part) {
 			t.Fatalf("missing %q in %s", part, block)
 		}
@@ -31,7 +31,7 @@ func TestOpenSSHConfig(t *testing.T) {
 		t.Fatalf("effective config %s %v", data, err)
 	}
 	s.proxy = ""
-	if plain, err := s.config(); err != nil || strings.Contains(plain, "SetEnv") {
+	if plain, err := s.config(); err != nil || plain != block || strings.Contains(plain, "SetEnv") {
 		t.Fatal(plain, err)
 	}
 	s.proxy = "http://:8888"

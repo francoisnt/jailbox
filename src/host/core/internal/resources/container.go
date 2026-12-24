@@ -41,6 +41,11 @@ func (c Config) Mask() string {
 	return ""
 }
 
+// Ignore application defaults on both development probes and SSH containers.
+func developmentOptions() []string {
+	return []string{"--workdir=/", "--image-volume=ignore", "--no-healthcheck", "--stop-signal=SIGTERM"}
+}
+
 func (c Config) Arguments() ([]string, error) {
 	if c.Name == "" || c.Volume == "" || c.Network == "" || c.Source == "" || c.Remote == "" || c.Generation == "" || c.User == "" || !containerID.MatchString(strings.TrimPrefix(c.Label, "jailbox.config-digest=")) || !strings.HasPrefix(c.Label, "jailbox.config-digest=") {
 		return nil, errors.New("incomplete container launch state")
@@ -63,12 +68,15 @@ func (c Config) Arguments() ([]string, error) {
 		"--env", "JAILBOX_SSH_PROXY_URL=" + c.Proxy, "--label", c.Label,
 		"--userns=keep-id:uid=" + c.UID + ",gid=" + c.UID, "--user", c.UID + ":" + c.UID,
 		"--network", c.Network, "--read-only",
+	}
+	args = append(args, developmentOptions()...)
+	args = append(args,
 		// Tools may unpack executables into /tmp. Only /run needs private ownership.
 		"--tmpfs", "/tmp:rw,size=512m", "--mount", "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true",
-		"-v", c.Generation + "/server:/run/jailbox-sshd:ro,Z", "-v", c.Generation + "/path-policy:/run/jailbox:ro,Z",
-		"-v", c.Volume + ":/home/" + c.User, "-p", "127.0.0.1:" + c.Port + ":2222",
-		"-v", c.Source + ":" + c.Remote + ":" + opts,
-	}
+		"-v", c.Generation+"/server:/run/jailbox-sshd:ro,Z", "-v", c.Generation+"/path-policy:/run/jailbox:ro,Z",
+		"-v", c.Volume+":/home/"+c.User, "-p", "127.0.0.1:"+c.Port+":2222",
+		"-v", c.Source+":"+c.Remote+":"+opts,
+	)
 	mounts, mask, err := c.mounts()
 	if err != nil {
 		return nil, err

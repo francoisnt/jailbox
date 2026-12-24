@@ -108,28 +108,28 @@ func sessionEnvironment() (string, error) {
 	if !ok {
 		return "", errors.New("missing jailbox SSH proxy configuration")
 	}
-	bypass := ""
-	if proxy != "" {
-		if !strings.HasPrefix(proxy, "http://") || !strings.HasSuffix(proxy, ":8888") {
-			return "", errors.New("invalid jailbox SSH proxy URL")
-		}
-		address := strings.TrimSuffix(strings.TrimPrefix(proxy, "http://"), ":8888")
-		octets := strings.Split(address, ".")
-		if len(octets) != 4 || strings.Trim(address, "0123456789.") != "" {
-			return "", errors.New("invalid jailbox SSH proxy IPv4 address")
-		}
-		for _, octet := range octets {
-			if len(octet) == 0 || len(octet) > 3 || len(octet) == 3 && octet > "255" {
-				return "", errors.New("invalid jailbox SSH proxy IPv4 octet")
-			}
-		}
-		bypass = "localhost,127.0.0.1"
+	if proxy == "" {
+		return "SetEnv JAILBOX_FILTERED=no", nil
 	}
-	return fmt.Sprintf("SetEnv HTTP_PROXY=%s HTTPS_PROXY=%s http_proxy=%s https_proxy=%s NO_PROXY=%s no_proxy=%s", proxy, proxy, proxy, proxy, bypass, bypass), nil
+	if !strings.HasPrefix(proxy, "http://") || !strings.HasSuffix(proxy, ":8888") {
+		return "", errors.New("invalid jailbox SSH proxy URL")
+	}
+	address := strings.TrimSuffix(strings.TrimPrefix(proxy, "http://"), ":8888")
+	octets := strings.Split(address, ".")
+	if len(octets) != 4 || strings.Trim(address, "0123456789.") != "" {
+		return "", errors.New("invalid jailbox SSH proxy IPv4 address")
+	}
+	for _, octet := range octets {
+		if len(octet) == 0 || len(octet) > 3 || len(octet) == 3 && octet > "255" {
+			return "", errors.New("invalid jailbox SSH proxy IPv4 octet")
+		}
+	}
+	const bypass = "localhost,127.0.0.1"
+	return fmt.Sprintf("SetEnv JAILBOX_FILTERED=yes ALL_PROXY= all_proxy= HTTP_PROXY=%s HTTPS_PROXY=%s http_proxy=%s https_proxy=%s NO_PROXY=%s no_proxy=%s", proxy, proxy, proxy, proxy, bypass, bypass), nil
 }
 
 func daemon(sshd, env string, replace func(string, []string, []string) error) error {
-	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"} {
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"} {
 		if err := os.Unsetenv(name); err != nil {
 			return err
 		}

@@ -15,11 +15,13 @@ func TestProxyEnvironment(t *testing.T) {
 		t.Setenv(name, proxy)
 	}
 	t.Setenv("NO_PROXY", "localhost,127.0.0.1")
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("all_proxy", "")
 	t.Setenv("no_proxy", os.Getenv("NO_PROXY"))
 	if !proxyEnvironment(proxy) {
 		t.Fatal("healthy proxy refused")
 	}
-	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"} {
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"} {
 		old := os.Getenv(name)
 		t.Setenv(name, "wrong")
 		if proxyEnvironment(proxy) {

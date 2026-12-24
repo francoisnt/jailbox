@@ -24,8 +24,7 @@ choose an image, configure access, and troubleshoot your session.
   and attachment check these capabilities and refuse with setup instructions
   if they are unavailable.
 - `podman`, `ssh` and `ssh-keygen`. The installer uses `sha256sum` or `shasum`
-  to verify downloads. Filtered launches require
-  an SSH client with `SetEnv` support (OpenSSH 7.8+).
+  to verify downloads.
 - Git 2.34 or newer on the host when using the default [Git relay](#use-git-in-the-sandbox).
 - VS Code or VSCodium with the **Remote - SSH** extension (for the editor
   workflow)
@@ -715,7 +714,7 @@ jailbox follows a clean layered approach:
 
 **What remains unavoidable** (due to Remote SSH limitations):
 - An OpenSSH server is still required
-- A generated SSH config is needed for dynamic ports and proxy settings
+- A generated SSH config is needed for dynamic ports and host key pinning
 - jailbox uses per-project editor profiles to avoid mutating your normal VS Code settings
 
 **What jailbox avoids**:
@@ -727,22 +726,7 @@ jailbox follows a clean layered approach:
 
 ### Project image requirements
 
-- Existing image users (such as `node`) are preserved. jailbox creates its own
-  `jailbox` user and group with unused IDs and maps your host identity to them.
-  Do not pre-create a `jailbox` user or group or require tools from another
-  user's private home.
-- Install all tools, language runtimes, and dependencies **globally**
-  (system-wide) so they are available to the `jailbox` user.
-- Include `bash` (preferred) or a working `/bin/sh`.
-- Provide a supported package manager (`apt-get`, `apk`, `dnf`, or `yum`).
-- Jailbox starts its own SSH server. Any setup performed by your image's
-  entrypoint must be available through the image build or your session setup.
-- The installed OpenSSH server must support `SetEnv` (introduced in OpenSSH
-  7.8). Wrapper builds check this feature and report an error if unavailable.
-  Proxy delivery does not require the newer server `Include` directive.
-
-If your final stage is distroless or production-only, use `DEV_TARGET_STAGE`
-to target a proper development stage.
+Use a development stage with a shell, a supported package manager and shared tools accessible to the managed user. See [Designing a development image for jailbox](image-compatibility.md) for requirements, inherited settings and writable cache examples.
 
 ## Troubleshooting
 
@@ -768,6 +752,8 @@ command with the intended settings, including any `--config` selection.
 
 | Symptom | Cause / fix |
 |---|---|
+| Tools disappear or their first download fails | Check the [image search path and cache locations](image-compatibility.md#toolchain-workflows). Stop and relaunch after rebuilding. |
+| Git ignores saved settings or cannot write them | Check [image Git variables and retained settings](image-compatibility.md#git-and-retained-settings). |
 | `no Containerfile found` | Set `DEV_IMAGE=<image>` or `DEV_CONTAINERFILE=<path>` in `jailbox.conf` |
 | `dev image has no usable shell` / `no supported package manager` | The selected image/stage is production or distroless; set `DEV_TARGET_STAGE` to a dev stage or use `DEV_IMAGE` |
 | `managed user 'jailbox' already exists in the dev image` | Remove/rename that user in the dev image; jailbox manages its own user |

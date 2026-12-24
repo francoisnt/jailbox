@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -29,8 +30,7 @@ func managementEnvironment(operation string) map[string]string {
 	var keep []string
 	switch operation {
 	case "bootstrap", "start":
-		// OpenSSH passes the daemon’s time zone to development sessions.
-		keep = []string{"JAILBOX_RUNTIME_VERSION", "JAILBOX_SSH_PROXY_URL", "TZ"}
+		keep = []string{"JAILBOX_RUNTIME_VERSION", "JAILBOX_SSH_PROXY_URL"}
 	case "git", "check-commit":
 		keep = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
 			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", forwardproto.CheckTipEnv,
@@ -67,6 +67,10 @@ func management(operation string) {
 }
 
 func main() {
+	if strings.TrimPrefix(filepath.Base(os.Args[0]), "-") == "jailbox-shell" {
+		fmt.Fprintln(os.Stderr, "Error:", wrapper.Shell(os.Args))
+		os.Exit(1)
+	}
 	args := os.Args[1:]
 	if len(args) == 1 && args[0] == "bootstrap" {
 		management("bootstrap")
@@ -82,7 +86,12 @@ func main() {
 		os.Exit(1)
 	}
 	switch args[1] {
-	case "setup", "version", "readiness", "exec", "git-session":
+	case "readiness", "exec", "git-session":
+		if err := wrapper.RestoreStartup(); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
+	case "setup", "version":
 		// Build-time setup and real session observations keep their inputs.
 	default:
 		management(args[1])

@@ -112,10 +112,7 @@ func createUser(preferred string) error {
 	if err != nil {
 		return err
 	}
-	shell, err := exec.LookPath("bash")
-	if err != nil {
-		shell = "/bin/sh"
-	}
+	const shell = "/usr/local/lib/jailbox/jailbox-shell"
 	switch {
 	case available("useradd") && available("groupadd"):
 		if err := run("groupadd", "-g", id, "jailbox"); err != nil {
@@ -146,7 +143,7 @@ func createUser(preferred string) error {
 			return errors.New("invalid managed home")
 		}
 		if !available(f[6]) {
-			return fmt.Errorf("managed user 'jailbox' has unusable shell '%s'.\nFix: use an image with bash or /bin/sh available.", f[6])
+			return fmt.Errorf("managed user 'jailbox' has unusable shell '%s'. Check execute permissions under /usr/local/lib/jailbox.", f[6])
 		}
 		if err := os.MkdirAll(f[5], 0755); err != nil {
 			return err
@@ -250,13 +247,10 @@ func Setup(preferred string) error {
 		return errors.New("wrapper setup requires root")
 	}
 	if err := packages(); err != nil {
-		return err
+		return fmt.Errorf("could not install wrapper packages. Check the development image repositories and package manager: %w", err)
 	}
 	if !available("sshd") {
 		return errors.New("sshd not found after package installation")
-	}
-	if err := createUser(preferred); err != nil {
-		return err
 	}
 	// The root-run feature test needs baseline keys and a privilege separation
 	// directory. Runtime uses fresh host keys on a separate read-only mount.
@@ -283,6 +277,24 @@ func Setup(preferred string) error {
 		return err
 	}
 	if err := os.Chmod("/usr/local/lib/jailbox/jailbox-container", 0755); err != nil {
+		return err
+	}
+	if !available("/bin/bash") {
+		return errors.New("install Bash at /bin/bash in the development image")
+	}
+	if err := os.Symlink("jailbox-container", "/usr/local/lib/jailbox/jailbox-shell"); err != nil {
+		return err
+	}
+	if err := createUser(preferred); err != nil {
+		return err
+	}
+	if err := os.MkdirAll("/etc/profile.d", 0755); err != nil {
+		return err
+	}
+	if err := installFile("/etc/profile.d/zz-jailbox-path.sh", []byte(`if [ -n "${JAILBOX_IMAGE_PATH-}" ] && { [ -z "${BASH_VERSION-}" ] || shopt -q login_shell; }; then
+    export PATH="$JAILBOX_IMAGE_PATH"
+fi
+`), 0644); err != nil {
 		return err
 	}
 	git, err := exec.LookPath("git")
@@ -316,6 +328,5 @@ AllowStreamLocalForwarding yes
 StreamLocalBindUnlink yes
 PermitTunnel no
 GatewayPorts no
-AcceptEnv HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
 AllowUsers jailbox
 `

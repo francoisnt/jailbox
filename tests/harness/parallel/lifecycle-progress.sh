@@ -82,6 +82,17 @@ for suite in integration/build-checkout integration/wrapper-images integration/l
     printf '#!/bin/bash\nprintf "%%s|%%s\\n" "%s" "$*" >> "$SUITE_TRACE"\n[[ ${FIXTURE_FAILED_SUITE:-} != "%s" ]]\n' \
         "$suite" "$suite" > "$tmp/tree/tests/$suite.sh"
 done
+mkdir -p "$tmp/tree/tests/ci"
+cp "$ROOT/tests/ci/capture-step.sh" "$tmp/tree/tests/ci/"
+cat > "$tmp/tree/tests/lib/image_sessions.py" <<'PYTHON'
+import os, sys
+from pathlib import Path
+suite = Path(__file__).stem
+with open(os.environ["SUITE_TRACE"], "a") as trace:
+    print(suite + "|" + " ".join(sys.argv[1:]), file=trace)
+sys.exit(int(os.environ.get("FIXTURE_FAILED_SUITE") == suite))
+PYTHON
+cp "$tmp/tree/tests/lib/image_sessions.py" "$tmp/tree/tests/ci/compare-downloaders.py"
 export SUITE_TRACE="$tmp/suites"
 for option in --help -h; do
     bash "$tmp/tree/tests/run" "$option" > "$tmp/help"
@@ -92,7 +103,7 @@ for option in --help -h; do
 done
 pass 'help prints without timestamps or test execution'
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime > "$tmp/output"
-[[ $(wc -l < "$SUITE_TRACE") -eq 4 ]] || fail 'default runtime build and suite count'
+[[ $(wc -l < "$SUITE_TRACE") -eq 5 ]] || fail 'default runtime build and suite count'
 if grep -q lifecycle "$SUITE_TRACE"; then fail 'matrix assertions overlap runtime'; fi
 : > "$SUITE_TRACE"
 PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" matrix > "$tmp/output"
@@ -130,9 +141,10 @@ grep -Eq 'FAIL +portable/build-programs' "${logs[0]}" || fail 'gate log lost ear
 : > "$SUITE_TRACE"
 GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$tmp/summary" JAILBOX_TEST_LOG_ACTIVE=false JAILBOX_TEST_LOG_SCRIPT='' \
     PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime > "$tmp/ci-output"
-grep -Fxq '| runtime | 4 | 0 | 0s |' "$tmp/summary" || \
-    grep -Eq '^\| runtime \| 4 \| 0 \| [0-9]+s \|$' "$tmp/summary"
+grep -Fxq '| runtime | 6 | 0 | 0s |' "$tmp/summary" || \
+    grep -Eq '^\| runtime \| 6 \| 0 \| [0-9]+s \|$' "$tmp/summary"
 grep -Eq '^\[[0-9:]+\] jailbox tests .* UTC$' "$tmp/ci-output"
+grep -Fxq 'compare-downloaders|runtime' "$SUITE_TRACE" || fail 'missing CI downloader comparison'
 pass 'CI gate summary and compact UTC console timestamps'
 : > "$SUITE_TRACE"
 
@@ -197,6 +209,7 @@ scripts/build-programs|--local
 integration/build-checkout|
 integration/wrapper-images|
 e2e/headless|
+image_sessions|
 scripts/build-programs|--local
 integration/wrapper-images|--prepare-only debian
 integration/lifecycle-state|

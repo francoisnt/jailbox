@@ -200,8 +200,7 @@ Jailbox reserves binary stdin for the command and never reads it during
 validation.
 The installed exec helper starts the command in `/home/jailbox/project`.
 No login shell is added: request one explicitly with
-`jailcore exec -- bash -lc 'your command'` when needed. The SSH session retains
-the generated uppercase and lowercase HTTP/HTTPS/NO_PROXY environment policy.
+`jailcore exec -- bash -lc 'your command'` when needed. The [SSH session environment](image-compatibility.md#session-environment) includes image defaults. Filtering supplies the managed proxy settings.
 
 SSH starts a noninteractive shell that may read `~/.bashrc` in the sandbox.
 The exec helper does not source it again. If a startup file reads stdin, it can consume data meant for your command.
@@ -230,7 +229,7 @@ launch, including any `--config` selection. Use `jailcore up` only with the
 matching machine environment. Other refusals explain the required recovery.
 
 The shell starts in `/home/jailbox/project` with the SSH session environment,
-including jailbox's proxy variables, before sandbox-local login startup files
+including any proxy settings, before sandbox-local login startup files
 run. A failed directory change aborts attachment. Startup files may customize
 PATH, the working directory, and proxy variables; jailbox does not reset those
 customizations afterward or load the host's login profiles. You can also use
@@ -264,6 +263,8 @@ with a literal TAB separating its name and verbatim value:
 | `proxy_url` | Live internal `http://<IPv4-address>:8888`, or empty without filtering |
 | `git_relay` | Active `hold` or `direct` relay, or `off` for a direct mount including a non-Git project |
 | `ephemeral_home` | Validated home retention, `true` if stop deletes it or `false` if stop keeps it |
+
+`proxy_url` describes only the jailbox proxy. Without filtering it stays empty even when programs use an image-defined proxy.
 
 The last two fields extend the original five in place. Readers requiring
 only the original fields can ignore the additions.

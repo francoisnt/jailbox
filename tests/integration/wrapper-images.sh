@@ -256,7 +256,7 @@ run_case() {
     if [[ "$stage" = debian ]]; then
         printf '#!/bin/sh\ntouch /home/jailbox/unexpected-tool\nexit 19\n' > "$home_dir/ssh-keygen" || return 1
         chmod 700 "$home_dir/ssh-keygen" || return 1
-        startup_env=(--env TZ=UTC+7 --env PATH=/home/jailbox:/usr/sbin:/usr/bin:/sbin:/bin --env BASH_ENV=/home/jailbox/ssh-keygen)
+        startup_env=(--env TZ=UTC+3 --env PATH=/home/jailbox:/usr/sbin:/usr/bin:/sbin:/bin --env BASH_ENV=/home/jailbox/ssh-keygen)
     fi
     # Mirror production: immutable authentication and separate writable daemon state.
     if ! podman run -d \

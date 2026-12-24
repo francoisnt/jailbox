@@ -1,11 +1,13 @@
 ARG DEV_IMAGE
 FROM ${DEV_IMAGE}
 USER root
+WORKDIR /
 
 ARG USER_ID=1000
 ARG JAILBOX_INSTALL_CACHE_BUST=""
 ARG JAILBOX_VERSION
 
+COPY image-env.json /tmp/jailbox-container/runtime/lib/jailbox/image-env.json
 COPY runtime/ /tmp/jailbox-container/runtime/
 COPY jailbox-container /tmp/jailbox-container/runtime/lib/jailbox/jailbox-container
 RUN : "$JAILBOX_INSTALL_CACHE_BUST" && \

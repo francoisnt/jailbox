@@ -36,8 +36,8 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 ## Real runtime and lifecycle evidence
 
 `e2e/headless.sh` retains core assertions for SSH, mounts, proxy enforcement,
-resource reuse and cleanup. A copy of the generated SSH configuration with
-client `SetEnv` removed checks server delivery of all six proxy variables;
+resource reuse and cleanup. The generated SSH configuration uses no client
+`SetEnv`. The headless test checks server delivery of all eight proxy variables;
 `TestResumeReceipt` checks refusal of missing or inconsistent container
 proxy input, and the Go wrapper tests check startup validation and failure
 propagation. The real editor task remains the proof that

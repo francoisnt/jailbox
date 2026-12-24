@@ -168,3 +168,10 @@ func TestUpstreamIsAdvisoryAfterDenial(t *testing.T) {
 		})
 	}
 }
+
+func TestReuseReportsWarningsWithReadOnlyChecks(t *testing.T) {
+	b, err := request([]string{"session", "8", "reuse", "/project", "", "true", "0", "0", "1", "/"})
+	if err != nil || b.label != "reuse" || string(b.checks[0].Args[0]) != "full" {
+		t.Fatal(b, err)
+	}
+}

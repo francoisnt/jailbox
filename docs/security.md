@@ -162,7 +162,7 @@ over authenticated SSH. The host environment and secret-manager session
 credentials stay on the host unless your provider explicitly includes them
 in its output. Jailbox does not log, hash, or retain the payload.
 
-Before sending credentials, check the startup files used by the sandbox's
+Review [inherited image settings and session precedence](image-compatibility.md#session-environment), especially startup files and preloaded libraries. Before sending credentials, check the startup files used by the sandbox's
 [noninteractive SSH shell](automation.md#connection-metadata-and-local-validation)
 and the setup script's interpreter. These files can read the input before
 the setup script does. Keep them from reading stdin or writing stdout.

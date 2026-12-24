@@ -15,7 +15,7 @@ func TestContainerArguments(t *testing.T) {
 	label := "jailbox.config-digest=" + strings.Repeat("b", 64)
 	c := Config{Name: "dev", Generation: "/state", Label: label, UID: "1001", Network: "private", Volume: "home", User: "jailbox", Port: "50222", Source: "/work tree", Remote: "/project", Memory: "4g", CPU: "2", PIDs: "256", Writable: true}
 	want := []string{"--name", "dev", "--cidfile", "/state/container-id", "--http-proxy=false", "--env", "JAILBOX_SSH_PROXY_URL=", "--label", label,
-		"--userns=keep-id:uid=1001,gid=1001", "--user", "1001:1001", "--network", "private", "--read-only",
+		"--userns=keep-id:uid=1001,gid=1001", "--user", "1001:1001", "--network", "private", "--read-only", "--workdir=/", "--image-volume=ignore", "--no-healthcheck", "--stop-signal=SIGTERM",
 		"--tmpfs", "/tmp:rw,size=512m", "--mount", "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true",
 		"-v", "/state/server:/run/jailbox-sshd:ro,Z", "-v", "/state/path-policy:/run/jailbox:ro,Z",
 		"-v", "home:/home/jailbox", "-p", "127.0.0.1:50222:2222", "-v", "/work tree:/project:Z,rprivate",

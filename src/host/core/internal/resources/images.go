@@ -18,7 +18,10 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 )
 
-type imageInfo struct{ ID, Architecture string }
+type imageInfo struct {
+	ID, Architecture string
+	Config           struct{ Env []string }
+}
 
 func (o operations) inspectImage(ctx context.Context, name string) (imageInfo, error) {
 	data, err := o.engine.Output(ctx, "image", "inspect", name)
@@ -36,7 +39,8 @@ func (o operations) inspectImage(ctx context.Context, name string) (imageInfo, e
 func (o operations) probe(ctx context.Context, args ...string) ([]byte, error) {
 	// Even a probe creates a container. Let Podman finish --rm on interrupt.
 	var out, diagnostic bytes.Buffer
-	args = append([]string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges"}, args...)
+	options := append([]string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--http-proxy=false", "--env=BASH_ENV=", "--env=ENV="}, developmentOptions()...)
+	args = append(options, args...)
 	err := o.engine.Stream(ctx, &out, &diagnostic, args...)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -72,8 +76,9 @@ func (o operations) validateImage(ctx context.Context, image, stage string) (str
 			case "apt-get", "apk", "dnf", "yum":
 				return name, nil
 			}
+			return "", errors.New("unexpected package manager probe output. Check the development image for shell startup output")
 		}
-		problem = "no supported package manager (apt-get, apk, dnf, yum)"
+		problem = "no supported package manager (apt-get, apk, dnf, yum) on PATH"
 		break
 	}
 	if stage != "" {
@@ -137,6 +142,15 @@ func (o operations) wrapper(ctx context.Context, image imageInfo, release, root,
 		return fmt.Errorf("unsupported development image architecture: %s (expected amd64 or arm64).", arch)
 	}
 	return o.buildHelperImage(ctx, root, arch, "wrapper", []string{sources + "/Containerfile.wrapper", sources + "/runtime"}, func(stage string) error {
+		// Capture declared values from the same immutable ID as FROM. A RUN
+		// environment also contains builder inputs and host proxy settings.
+		data, err := json.Marshal(image.Config.Env)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(stage+"/image-env.json", data, 0600); err != nil {
+			return err
+		}
 		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile.wrapper", "--pull=never", "--arch", arch,
 			"--build-arg", "DEV_IMAGE="+image.ID, "--build-arg", "USER_ID="+uid,
 			"--build-arg", "JAILBOX_INSTALL_CACHE_BUST="+cache, "--build-arg", "JAILBOX_VERSION="+release, stage)

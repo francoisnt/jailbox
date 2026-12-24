@@ -23,6 +23,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 proxy=$(shell_connection_proxy "$PROJECT" "$ROOT/src/jailcore" "$OUTPUT.connection-info") || exit 1
+printf '%s\n' "$proxy" > "$OUTPUT.proxy" || exit 1
 for name in "${!JAILBOX_CONFIG_@}"; do unset "$name"; done
 if [[ "$scope" = full ]]; then
     (cd "$PROJECT" && "$ROOT/src/jailbox" --config config/runtime.conf exec -- test -d /home/jailbox/project)

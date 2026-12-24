@@ -138,7 +138,52 @@ git config --global remote.jailbox-check.pushurl private-destination
     case.cli("--clean")
 
 
+def exercise_image_settings(fixture):
+    case = seed_case(fixture, "image-settings")
+    case.env = fixture.project_config(DEV_IMAGE="", GIT_RELAY="hold")
+    write_file(
+        case.project / "Containerfile",
+        """FROM localhost/jailbox-test-fedora
+COPY git-settings /etc/image-git
+ENV GIT_CONFIG_GLOBAL=/etc/image-git GIT_DIR=/wrong GIT_COMMON_DIR=/wrong GIT_WORK_TREE=/wrong GIT_INDEX_FILE=/wrong GIT_OBJECT_DIRECTORY=/wrong GIT_CONFIG=/wrong
+""",
+        0o644,
+    )
+    settings = case.project / "git-settings"
+    write_file(
+        settings,
+        '[remote "origin"]\n pushurl = private-destination\n[hook "jailbox-path-permissions"]\n command = personal-hook\n',
+        0o644,
+    )
+    launch_session(
+        case,
+        'sandbox Git remote "origin"',
+        "advisory Git hooks were skipped for hook.jailbox-path-permissions",
+    )
+    require(case.git_series("Fedora") >= (2, 54), "need Git 2.54 for configured hooks")
+    check_hook_collision(case)
+    require(
+        case.value("git", "rev-parse", "--show-toplevel") == "/home/jailbox/project",
+        "image redirected checkout",
+    )
+    case.configure_author()
+    case.git("commit", "--allow-empty", "-qm", "unpublished")
+    refs = case.server_refs()
+    host = case.host_state()
+    result = case.git("push", "jailbox-check", "HEAD")
+    require(
+        "Nothing was published" in result.stderr and refs == case.server_refs(),
+        "unexpected publication",
+    )
+    same_host(host, case.host_state())
+    case.cli("stop")
+    write_file(settings, "[private-destination\n", 0o644)
+    launch_session(case, "could not verify the sandbox Git")
+    case.cli("--clean")
+
+
 def exercise_checks(fixture):
+    exercise_image_settings(fixture)
     exercise_setup_conflict(fixture)
     for mode in ("hold", "direct"):
         case = seed_case(fixture, f"check-{mode}")

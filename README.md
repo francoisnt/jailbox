@@ -45,7 +45,7 @@ clean up sandboxes without an editor.
 You need Linux or macOS on amd64 or arm64, Podman (rootless preferred), OpenSSH client tools and GNU coreutils or compatible utilities.
 Installation requires Bash 3.2 or newer and a SHA-256 utility. Git projects also need host Git 2.34 or newer by default. For
 the optional editor workflow, install VS Code or VSCodium and its Remote SSH extension.
-Your project needs a compatible development image or Containerfile/Dockerfile.
+Your project needs a [compatible development image](docs/image-compatibility.md) or Containerfile/Dockerfile. SSH sessions inherit image settings, including Git preferences.
 Jailbox supplies its own Linux helper, so your image needs no Go compiler.
 See [full requirements and setup](docs/development.md#requirements).
 
@@ -131,7 +131,7 @@ overrides and automatic setup. Commit your changes in the sandbox clone
 and run `jailbox review` from the host checkout.
 
 Prefer a prebuilt image? Set `DEV_IMAGE=node:22-bookworm` in `jailbox.conf` for a Node.js
-development image, or select another [compatible image](docs/development.md#project-image-requirements).
+development image, or select another [compatible image](docs/image-compatibility.md).
 
 **By default, Git projects have their own sandbox clone.** Start from the top
 level of your checkout. The first launch copies committed work, including

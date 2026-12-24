@@ -50,6 +50,7 @@ podman() { printf '10.240.57.0/24\n'; }
 export HTTP_PROXY=http://10.240.57.2:8888 HTTPS_PROXY=http://10.240.57.2:8888
 export http_proxy=http://10.240.57.2:8888 https_proxy=http://10.240.57.2:8888
 export NO_PROXY=localhost no_proxy=localhost
+export ALL_PROXY='' all_proxy=''
 verify_exec_proxy_environment
 if (HTTP_PROXY=http://wrong:8888; verify_exec_proxy_environment) > "$tmp/out" 2> "$tmp/err"; then
     fail 'streamed proxy assertion accepted the wrong environment'

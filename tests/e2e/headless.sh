@@ -341,7 +341,7 @@ EOF
     else
         fail 'public shell terminal and login behavior'
     fi
-    if [[ "$stage" = debian || "$stage" = egress ]]; then
+    if [[ "$stage" = debian || "$stage" = egress || "$stage" = fedora ]]; then
         python3 "$JAILBOX_DIR/tests/lib/session_environment.py" "$project_dir" "$ssh_cfg" "$ctr" "$stage" || {
             fail "noninteractive SSH environment and exec streams"
             return 1
@@ -390,28 +390,19 @@ EOF
     if [[ "$stage" == "egress" ]]; then
         local proxy_ctr="${ctr}-proxy" proxy_url state_hash filter_path
 
-        proxy_url=$(grep -Eo 'HTTPS_PROXY=[^ ]+' "$ssh_cfg" | head -1 | cut -d= -f2-)
+        read -r proxy_url < "$log_dir/$stage.shell.proxy" || return 1
+        [[ -n "$proxy_url" ]] || return 1
         state_hash=$(jailbox_project_hash_for_path "$project_dir")
         filter_path="${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/projects/$state_hash/tinyproxy-filter"
 
         assert_ssh "$ssh_cfg" "$ctr" "HTTPS_PROXY is set in SSH session" \
             "[ -n \"\$HTTPS_PROXY\" ]"
-        # Model editor SSH libraries that do not forward client SetEnv. Keep
-        # the generated identity and strict host pinning in this test copy.
-        local server_env_config="$log_dir/$stage.server-env.ssh-config"
-        sed '/^[[:space:]]*SetEnv[[:space:]]/d' "$ssh_cfg" > "$server_env_config" || return 1
-        assert_ssh "$server_env_config" "$ctr" "server supplies all proxy variables without client SetEnv" \
+        assert_ssh "$ssh_cfg" "$ctr" "server supplies all proxy variables" \
             "bash -s -- $(printf '%q' "$proxy_url")" < "$JAILBOX_DIR/tests/lib/sandbox/check-proxy-environment.sh"
         assert_ssh "$ssh_cfg" "$ctr" "curl downloader proxy block is managed" \
             "bash -s -- curl $(printf '%q' "$proxy_url")" < "$JAILBOX_DIR/tests/lib/sandbox/check-managed-proxy.sh"
         assert_ssh "$ssh_cfg" "$ctr" "wget downloader proxy block is managed" \
             "bash -s -- wget $(printf '%q' "$proxy_url")" < "$JAILBOX_DIR/tests/lib/sandbox/check-managed-proxy.sh"
-        if [[ "$proxy_url" =~ ^http://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:8888$ ]] &&
-            grep -Fq "HTTPS_PROXY=$proxy_url" "$ssh_cfg"; then
-            pass "generated SSH config carries proxy environment"
-        else
-            fail "generated SSH config carries proxy environment"
-        fi
         assert_ssh_fails "$ssh_cfg" "$ctr" "DNS resolution is disabled on egress network when getent is available" \
             "command -v getent >/dev/null 2>&1 && getent hosts api.ipify.org"
         if [[ -f "$filter_path" ]] &&
@@ -439,8 +430,6 @@ EOF
         echo "  [diag] proxy env vars in SSH session:"
         ssh -F "$ssh_cfg" -o ConnectTimeout=3 "$ctr" \
             "env | grep -i proxy || echo '(none)'" 2>/dev/null || true
-        echo "  [diag] SetEnv lines in generated SSH config:"
-        grep -i setenv "$ssh_cfg" 2>/dev/null || echo "(none)"
         echo "  [diag] managed downloader proxy blocks:"
         ssh -F "$ssh_cfg" -o ConnectTimeout=3 "$ctr" \
             'bash -s -- proxy' < "$JAILBOX_DIR/tests/lib/editor/remote-diagnostics.sh" \

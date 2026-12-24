@@ -52,6 +52,7 @@ for mask in 0022 0002; do
     (cd "$tmp/project-$mask"; umask "$mask"; "$JAILBOX_BIN_DIR/jailbox" init)
     cmp "$ROOT/src/host/frontend/jailbox.conf.template" "$tmp/project-$mask/jailbox.conf"
 done
+python3 "$ROOT/tests/lib/image_guide.py" "$ROOT" "$JAILBOX_INSTALL_DIR"
 "$WRAPPER_TESTS" -test.run '^TestWrapperPrograms$' -- "$JAILBOX_INSTALL_DIR" 9.8.7
 # Checkout installation builds missing programs; a failed build must leave
 # the previous release intact. Portable tests model Podman with local Go,

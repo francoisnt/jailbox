@@ -215,10 +215,10 @@ assert_no_mutation
 if grep -Eq 'jailbox (reset|--clean)|corrupt retention' "$FIXTURE/output"; then exit 1; fi
 launch --clean >/dev/null
 
-# Egress creation uses the actual fallback subnet before rendering SSH config.
+# Pass the actual fallback subnet to the SSH server in the development container.
 export JAILBOX_CONFIG_EGRESS_ALLOW_0=example.com
 expect_success
-grep -q 'http://10.240.57.2:8888' "$GENERATION/ssh_config"
+grep -Eq '^run .* JAILBOX_SSH_PROXY_URL=http://10[.]240[.]57[.]2:8888 ' "$CONVERGENCE_LOG"
 check_managed_settings_failure 'managed downloader settings are not synchronized'
 for state in proxy_stopped dev_stopped proxy_missing; do
     case "$state" in

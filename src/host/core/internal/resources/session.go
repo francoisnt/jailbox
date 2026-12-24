@@ -56,7 +56,7 @@ func (o operations) session(ctx context.Context, release string, a []string) err
 			case 2:
 				// A host rename can move a direct bind. Only a genuinely missing
 				// setup input may be absent during a read-only attachment.
-				if mode == "full" && (path == setup || path == provider) {
+				if (mode == "full" || mode == "reuse") && (path == setup || path == provider) {
 					if _, err := os.Lstat(project + "/" + path); errors.Is(err, os.ErrNotExist) {
 						missing = append(missing, dst)
 						continue

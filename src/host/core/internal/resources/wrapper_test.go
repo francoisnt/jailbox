@@ -244,7 +244,7 @@ func TestWrapperPrograms(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := o.wrapper(t.Context(), imageInfo{"base", pair[0]}, version, root, "wrapper", "1000", cache, root+"/container"); err != nil {
+		if err := o.wrapper(t.Context(), imageInfo{ID: "base", Architecture: pair[0]}, version, root, "wrapper", "1000", cache, root+"/container"); err != nil {
 			t.Fatal(err)
 		}
 		if err := o.proxyImage(t.Context(), version, "proxy", root); err != nil {

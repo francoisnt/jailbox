@@ -12,11 +12,11 @@ import (
 func TestSessionEnvironment(t *testing.T) {
 	const key = "JAILBOX_SSH_PROXY_URL"
 	t.Setenv(key, "")
-	if got, err := sessionEnvironment(); err != nil || got != "SetEnv HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= NO_PROXY= no_proxy=" {
+	if got, err := sessionEnvironment(); err != nil || got != "SetEnv JAILBOX_FILTERED=no" {
 		t.Fatal(got, err)
 	}
 	t.Setenv(key, "http://10.240.32.2:8888")
-	if got, err := sessionEnvironment(); err != nil || got != "SetEnv HTTP_PROXY=http://10.240.32.2:8888 HTTPS_PROXY=http://10.240.32.2:8888 http_proxy=http://10.240.32.2:8888 https_proxy=http://10.240.32.2:8888 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1" {
+	if got, err := sessionEnvironment(); err != nil || got != "SetEnv JAILBOX_FILTERED=yes ALL_PROXY= all_proxy= HTTP_PROXY=http://10.240.32.2:8888 HTTPS_PROXY=http://10.240.32.2:8888 http_proxy=http://10.240.32.2:8888 https_proxy=http://10.240.32.2:8888 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1" {
 		t.Fatal(got, err)
 	}
 	for _, bad := range []string{"http://10.0.0.1:8888 OTHER=value", "http://10.0.0.1:8888\nAllowUsers *", "http://$(touch marker):8888", "http://10.*.0.1:8888", "http://10.0.0.1.:8888", "http://10..0.1:8888", "http://256.0.0.1:8888", "http://10.0.1:8888", "http://10.0.0.1:80", "https://10.0.0.1:8888"} {
@@ -34,6 +34,9 @@ func TestSessionEnvironment(t *testing.T) {
 }
 
 func TestDaemon(t *testing.T) {
+	if strings.Contains(serverConfig, "AcceptEnv") {
+		t.Fatal("SSH must not import client settings")
+	}
 	for _, line := range []string{"AllowAgentForwarding no", "X11Forwarding no", "PermitListen none", "PermitRootLogin no", "PasswordAuthentication no", "StrictModes yes", "AllowUsers jailbox"} {
 		if !slices.Contains(strings.Split(serverConfig, "\n"), line) {
 			t.Fatal(line)
@@ -53,7 +56,7 @@ func TestDaemon(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("SESSION_TRACE", dir+"/trace")
-	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"} {
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"} {
 		t.Setenv(name, "stale")
 	}
 	t.Setenv("JAILBOX_SSH_PROXY_URL", "malformed")
@@ -72,7 +75,7 @@ func TestDaemon(t *testing.T) {
 		t.Fatal("unexpected daemon call")
 	}
 	t.Setenv("JAILBOX_SSH_PROXY_URL", "")
-	const options = "-f\n/etc/ssh/jailbox_sshd_config\n-o\nSetEnv HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= NO_PROXY= no_proxy=\n"
+	const options = "-f\n/etc/ssh/jailbox_sshd_config\n-o\nSetEnv JAILBOX_FILTERED=no\n"
 	for _, status := range []string{"0", "42"} {
 		t.Setenv("SESSION_CHECK_STATUS", status)
 		t.Setenv("SESSION_START_STATUS", "43")

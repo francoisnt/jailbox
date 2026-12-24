@@ -14,6 +14,14 @@ commitments.
 > keep the split-era names JailIDE and `WRAPPER_SETUP` deliberately. See the
 > addendum in `repository-split-rationale.md`.
 
+## Personal downloader settings
+
+Keep the managed curl and wget blocks pending a cold comparison. The current synchronizer refuses symlinks and incomplete blocks before editing either file, and readiness can refuse attachment. SSH supplies proxy variables independently. Neither fact establishes where editors download their servers.
+
+The runtime and both editor CI gates temporarily run `tests/ci/compare-downloaders.py` after their normal checks. Review `downloader-comparison.log` and the cold editor stage logs in their artifacts, then remove the experiment and its scheduling. The temporary build bypasses synchronization and its checks. Compare shell and exec access, preserved personal files, allowed and denied requests, retained stale proxies, and fresh editor logs against proxy traffic. A host fallback or an unobserved route is inconclusive. No local Podman result is available. If a backend still needs a file, repeat with temporary downloader settings scoped to that installation before proposing narrower management.
+
+Retire blocks only after verifying the proxy routes and reviewing migration. Remove only complete recognized jailbox blocks in ordinary private files, preserve all other bytes and permissions, and leave links, ambiguous blocks and changed files alone with recovery instructions. Old proxies can break unfiltered downloads even when SSH supplies no proxy.
+
 ## Lifecycle safety
 
 ### Finding a retained sandbox clone

@@ -43,6 +43,11 @@ func proxyEnvironment(url string) bool {
 			return false
 		}
 	}
+	for _, key := range []string{"ALL_PROXY", "all_proxy"} {
+		if v, ok := os.LookupEnv(key); !ok || v != "" {
+			return false
+		}
+	}
 	return os.Getenv("NO_PROXY") == "localhost,127.0.0.1" && os.Getenv("no_proxy") == "localhost,127.0.0.1"
 }
 

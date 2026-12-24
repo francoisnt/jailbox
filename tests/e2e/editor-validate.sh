@@ -18,6 +18,8 @@ write_probe=.jailbox-editor-write-check.$$
     echo "uid=$(id -u)"
     [[ $(command -v git) -ef $(cat /usr/local/lib/jailbox/image-git-path) ]]
     echo "image_git=yes"
+    [[ ${TOOLCHAIN_ROOT:-} == /opt/tools && $(command -v image-shell) == /opt/tools/bin/image-shell ]]
+    image-shell -c true
     echo "pwd=$(pwd)"
     echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "REMOTE_CONTAINERS=${REMOTE_CONTAINERS:-}"

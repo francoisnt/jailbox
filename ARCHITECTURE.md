@@ -47,9 +47,11 @@ configuration without Podman or sandbox-state inspection.
 File `EDITOR` selects the editor, otherwise discovery prefers Codium then Code.
 Inherited editor variables do not override file selection. Preflight checks the
 selected executable and Remote SSH extension before lifecycle calls. Editor
-settings maintain the connection endpoint and disable agent forwarding; SSH supplies
-remote session proxy environment variables through server startup options,
-including for editor SSH libraries that ignore client `SetEnv` directives.
+settings maintain the connection endpoint and disable agent forwarding.
+The SSH server supplies filtered proxy settings and a one-use marker.
+The registered account shell consumes the marker, applies the development
+image's declared environment from the wrapper and starts Bash. Nested
+invocations keep the session's settings. Client variables are ignored.
 Core passes the live proxy address through the container environment and
 validates it on reuse; startup validates the address before creating SSH options.
 

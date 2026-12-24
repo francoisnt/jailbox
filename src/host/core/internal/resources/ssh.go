@@ -59,12 +59,8 @@ func (s credentials) config() (string, error) {
     ForwardAgent no
     ForwardX11 no
 `, s.host, s.port, s.user, quote(s.root()+"/key"), quote(s.root()+"/known_hosts"))
-	if s.proxy != "" {
-		if !validURL(s.proxy) {
-			return "", errors.New("could not determine an internal proxy IPv4 URL")
-		}
-		// OpenSSH takes only the first SetEnv line.
-		block += fmt.Sprintf("    SetEnv HTTP_PROXY=%[1]s HTTPS_PROXY=%[1]s http_proxy=%[1]s https_proxy=%[1]s NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1\n", s.proxy)
+	if s.proxy != "" && !validURL(s.proxy) {
+		return "", errors.New("could not determine an internal proxy IPv4 URL")
 	}
 	return block, nil
 }

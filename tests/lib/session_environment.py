@@ -24,6 +24,14 @@ def main(project, config, container, stage):
     def manage(script, data=b""):
         return run("podman", "exec", "-i", container, "/bin/sh", "-ec", script, data=data)
 
+    if stage == "fedora":
+        run(*ssh, """PATH=/usr/bin:/bin bash -lc 'command -v image-shell >/dev/null'""")
+        run(
+            *ssh,
+            """PATH=/venv/bin:$PATH bash -ic 'case ":$PATH:" in *:/venv/bin:*) exit 0;; *) exit 1;; esac'""",
+        )
+        return
+
     manage(
         "cd /home/jailbox; mkdir -m 700 saved-rc; if test -f .bashrc; then mv .bashrc saved-rc/; fi"
     )

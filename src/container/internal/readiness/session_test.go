@@ -190,6 +190,8 @@ func TestSessionCheck(t *testing.T) {
 		t.Setenv(name, proxy)
 	}
 	t.Setenv("NO_PROXY", "localhost,127.0.0.1")
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("all_proxy", "")
 	t.Setenv("no_proxy", "localhost,127.0.0.1")
 	const rootMount = "1 0 0:1 / / ro - ext4 root rw\n"
 	laneMount := "2 1 0:2 / " + strings.ReplaceAll(lane, " ", `\040`) + " rw - tmpfs tmpfs rw\n"

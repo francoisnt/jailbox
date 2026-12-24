@@ -407,7 +407,7 @@ func (l *launch) converge() error {
 	}
 	mode := "launch"
 	if l.devState == "running" {
-		mode = "full"
+		mode = "reuse"
 	}
 	if err = l.session(mode); err != nil {
 		return err
@@ -427,7 +427,7 @@ func (l *launch) converge() error {
 	} else if err = l.batch("downloader", "1", "check-disable"); err != nil {
 		return l.refuse("stale managed downloader settings remain")
 	}
-	if mode == "full" {
+	if mode == "reuse" {
 		l.reconcile()
 	}
 	if l.forwarding {

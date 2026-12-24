@@ -38,7 +38,7 @@ func TestManagedUser(t *testing.T) {
 	for _, reply := range []string{"1002\n1002\n", "1002\n1002", "1002\n1002\n\n", "", "0\n0\n", "01002\n01002\n", "1002\n1003\n", "60001\n60001\n", "1002\n1002\nnoise"} {
 		for _, status := range []error{nil, errors.New("probe failed")} {
 			o := operations{diagnostic: io.Discard, engine: podmantest.Engine{Run: func(args ...string) ([]byte, error) {
-				if !slices.Equal(args[:9], []string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--entrypoint", "/bin/sh", "wrapper"}) {
+				if !slices.Equal(args[:16], []string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--http-proxy=false", "--env=BASH_ENV=", "--env=ENV=", "--workdir=/", "--image-volume=ignore", "--no-healthcheck", "--stop-signal=SIGTERM", "--read-only", "--entrypoint", "/bin/sh", "wrapper"}) {
 					t.Fatal(args)
 				}
 				return []byte(reply), status
@@ -100,6 +100,8 @@ case "$*" in
 esac
 for last do :; done
 cat "$last/jailbox-container"
+cat "$last/image-env.json"
+echo
 printf '%s\n' "$@"
 exit 42
 `, 0700)
@@ -110,7 +112,7 @@ exit 42
 		writeFixture(t, dir+"/libexec/linux-"+arch+"/jailbox-container", arch+" helper\n", 0700)
 		var out strings.Builder
 		id := strings.Repeat("f", 64)
-		t.Setenv("IMAGE_INFO", fmt.Sprintf(`[{"Id":"%s","Architecture":"%s"}]`, id, arch))
+		t.Setenv("IMAGE_INFO", fmt.Sprintf(`[{"Id":"%s","Architecture":"%s","Config":{"Env":["TOOL=parent","TOOL=child"]}}]`, id, arch))
 		o := operations{out: &out, diagnostic: io.Discard, engine: podman.CLI{}, execute: (*exec.Cmd).Run}
 		err := o.prepare(t.Context(), "dev", []string{dir, "base", "wrapper", "1000", "false", "dev", "apk"})
 		if err == nil || !strings.Contains(err.Error(), "Stage:           dev") || !strings.Contains(err.Error(), "Fix:") || strings.Contains(out.String(), "Fix:") {
@@ -122,7 +124,7 @@ exit 42
 			}
 			continue
 		}
-		for _, part := range []string{arch + " helper\n", "--arch\n" + arch + "\n", "DEV_IMAGE=" + id + "\n", "JAILBOX_VERSION=dev\n", "USER_ID=1000\n"} {
+		for _, part := range []string{arch + " helper\n", `["TOOL=parent","TOOL=child"]`, "--arch\n" + arch + "\n", "DEV_IMAGE=" + id + "\n", "JAILBOX_VERSION=dev\n", "USER_ID=1000\n"} {
 			if !strings.Contains(out.String(), part) {
 				t.Fatalf("missing %q in %q", part, out.String())
 			}
@@ -156,7 +158,7 @@ func TestValidateImage(t *testing.T) {
 			if calls > 0 && tc.probes[0] != nil {
 				shell = "bash"
 			}
-			if !slices.Equal(args[:8], []string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", shell, "dev"}) {
+			if !slices.Equal(args[:15], []string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--http-proxy=false", "--env=BASH_ENV=", "--env=ENV=", "--workdir=/", "--image-volume=ignore", "--no-healthcheck", "--stop-signal=SIGTERM", "--entrypoint", shell, "dev"}) {
 				t.Fatal(args)
 			}
 			calls++
