@@ -145,7 +145,7 @@ jobs:
           key: shellcheck-v1-${{ steps.shellcheck-inputs.outputs.key }}
 
       - name: Run lint gate
-        run: bash tests/run lint
+        run: tests/run lint
 
       # Save only a successful full check; the cache key covers every input.
       - name: Save successful ShellCheck
@@ -227,7 +227,7 @@ jobs:
           command -v bash
           bash --version
           SCRIPT
-          bash tests/run portable
+          tests/run portable
 
       - name: Upload portable logs
         if: always()
@@ -265,7 +265,7 @@ jobs:
         run: bash tests/ci/capture-step.sh runtime setup-host bash tests/ci/setup-linux.sh
 
       - name: Run runtime gate
-        run: bash tests/run runtime
+        run: tests/run runtime
 
       - name: Record runtime versions
         id: versions
@@ -318,7 +318,7 @@ jobs:
       - name: Run relay gate
         env:
           JAILBOX_RELAY_SHARD: ${{ matrix.shard }}/2
-        run: bash tests/run relay
+        run: tests/run relay
 
       - name: Upload relay logs
         if: always()
@@ -359,7 +359,7 @@ jobs:
         env:
           JAILBOX_LIFECYCLE_SHARD: ${{ matrix.shard }}/8
           JAILBOX_LIFECYCLE_JOBS: ${{ inputs.lifecycle_jobs }}
-        run: bash tests/run matrix
+        run: tests/run matrix
 
       - name: Upload matrix logs
         if: always()

@@ -58,25 +58,16 @@ test_timestamp_stream() {
 # Re-enter the script with its normal shell options and traps. The pipeline
 # joins the formatter before returning and preserves failures with pipefail.
 test_log_entrypoint() {
-    local capture=""
-    if [[ "$1" = --capture ]]; then
-        capture=$2
-        shift 2
-    fi
     local script="$1"
     shift
     [[ ${JAILBOX_TEST_LOG_ACTIVE:-false} != true && ${JAILBOX_TEST_LOG_SCRIPT:-} != "$script" ]] || return 0
     local result=0
     export JAILBOX_TEST_LOG_ROOT="$TEST_LOG_REPOSITORY_ROOT"
-    local terminal=false short=false
-    local -a copy=(cat)
-    if [[ -n "$capture" ]]; then copy=(tee "$capture"); fi
-    [[ "$script" != */tests/run ]] || short=true
+    local terminal=false
     [[ ! -t 1 || ${TERM:-dumb} = dumb ]] || terminal=true
     JAILBOX_TEST_LOG_ACTIVE=true JAILBOX_TEST_PROGRESS_TERMINAL=$terminal JAILBOX_TEST_LOG_SCRIPT="$script" bash "$script" "$@" 2>&1 |
         JAILBOX_TEST_FORMAT_COMMANDS=true test_timestamp_stream |
-        "${copy[@]}" |
-        JAILBOX_TEST_CONSOLE_SHORT=$short test_display_stream || result=$?
+        test_display_stream || result=$?
     exit "$result"
 }
 
@@ -118,9 +109,6 @@ test_display_stream() {
     local fixed_width=${1:-} width line message status="" interactive=false
     if [[ -n "$fixed_width" || ( -t 1 && ${TERM:-dumb} != dumb ) ]]; then interactive=true; fi
     while IFS= read -r line || [[ -n "$line" ]]; do
-        if [[ ${JAILBOX_TEST_CONSOLE_SHORT:-false} = true && "$line" =~ ^\[([0-9-]+)T([0-9:]+)Z\] ]]; then
-            line="[${BASH_REMATCH[2]}] ${line#*] }"
-        fi
         message=${line#\[*\] }
         if [[ "$message" = 'Progress complete: '* ]]; then
             [[ -z "$status" ]] || printf '\r\033[2K'
@@ -229,12 +217,4 @@ test_phase_begin() {
     TEST_PHASE_NAME=$1
     TEST_PHASE_STARTED=$SECONDS
     printf 'Phase started: %s\n' "$TEST_PHASE_NAME"
-}
-
-# Tell CI that a test failed after setup. The step's exit status still
-# determines whether the gate passed.
-test_ci_record_failure() {
-    if [[ ${GITHUB_ACTIONS:-false} == true && -n ${GITHUB_OUTPUT:-} ]]; then
-        printf 'test_failed=true\n' >> "$GITHUB_OUTPUT"
-    fi
 }

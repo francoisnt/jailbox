@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT"
-for script in src/jailbox src/install.sh tests/run; do
+for script in src/jailbox src/install.sh; do
     bash -n "$script"
 done
 scripts=$(find src/host scripts tests -type f -name '*.sh' -print | LC_ALL=C sort)

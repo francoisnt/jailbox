@@ -10,8 +10,7 @@ if (($# < 2)); then
 fi
 gate=$1 step=$2
 shift 2
-# shellcheck source=tests/lib/gates.sh
-source "$ROOT_DIR/tests/lib/gates.sh" || exit 2
+read -r -a ALL_GATES < "$ROOT_DIR/tests/lib/gates.txt" || exit 2
 for known_gate in "${ALL_GATES[@]}"; do
     [[ "$gate" != "$known_gate" ]] || break
 done

@@ -13,18 +13,18 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 | Contract | Regression evidence |
 |---|---|
 | Strict file grammar, controls/NUL, anchors, deduplication, inherited-policy removal, unrelated environment preservation, value-free notices | `policy_test.go`, value-free names/order in [Go lifecycle tests](../src/host/core/internal/commands/); public launch/headless/file-validation NUL refusals in `frontend-cli.sh` |
-| Real public file validation without engine/SSH/editor prerequisites; file-only keys and selected-file failures | `frontend-cli.sh`, `validate-command.sh`; failed child validation in `frontend-editor.sh` |
-| Identical up/connection-info environments, command order, current validation after successful up, failure status and prevention of editor launch | `launch_test.go`, `frontend-editor.sh` with `fixtures/editor-client/core.sh` |
+| Real public file validation without engine/SSH/editor prerequisites; file-only keys and selected-file failures | `frontend-cli.sh`, `validate-command.sh`; failed child validation in `frontend-editor.py` |
+| Identical up/connection-info environments, command order, current validation after successful up, failure status and prevention of editor launch | `launch_test.go`, `frontend-editor.py` with `fixtures/editor-client/core.sh` |
 | Both editors' exact bootstrap sets reach the digest gate and rendered filter; machine/frontend/headless equivalent reuse; actual policy changes refuse without mutation | `frontend-cli.sh` with the existing convergence engine/transport fixture; Go network tests and [Go digest tests](../src/host/core/internal/configuration/) retain core set semantics |
 | Default/selected anchors reach digest and read-only mount arguments; external selection adds no anchor; prelisted anchors allow equivalent selection | `frontend-cli.sh`; actual mount immutability remains in runtime `e2e/headless.sh` |
-| File-only editor selection, automatic Codium/Code fallback, ignored inherited editor variables, complete preflight refusals, inventory failures, versions differing from pins | `frontend-editor.sh` |
-| Required connection values/order, NUL framing, duplicates, truncation, malformed input, opaque trailing fields | `editor_test.go`; launch refusal after malformed records in `frontend-editor.sh` |
-| Independent JSON round trips for spaces, quotes, backslashes and Unicode; personal proxy preservation; no terminal proxy block | `editor_test.go`, `lib/editor/check-settings.py`, `frontend-editor.sh` |
-| Safe settings preparation/publication/cleanup; concurrent edits; prior data preserved; no editor after publication failure | `editor_test.go`, `frontend-editor.sh`; fixtures cover both umasks |
-| Profile relocation and empty/unset fallback; invalid paths refuse before core calls | `frontend-editor.sh` |
-| Terminal Ctrl-C during setup finishes rollback, direct signals keep their exit status | `frontend-editor.sh` with a pseudo-terminal and the core launch traps |
+| File-only editor selection, automatic Codium/Code fallback, ignored inherited editor variables, complete preflight refusals, inventory failures, versions differing from pins | `frontend-editor.py` |
+| Required connection values/order, NUL framing, duplicates, truncation, malformed input, opaque trailing fields | `editor_test.go`; launch refusal after malformed records in `frontend-editor.py` |
+| Independent JSON round trips for spaces, quotes, backslashes and Unicode; personal proxy preservation; no terminal proxy block | `editor_test.go`, `lib/editor/check-settings.py`, `frontend-editor.py` |
+| Safe settings preparation/publication/cleanup; concurrent edits; prior data preserved; no editor after publication failure | `editor_test.go`, `frontend-editor.py`; fixtures cover both umasks |
+| Profile relocation and empty/unset fallback; invalid paths refuse before core calls | `frontend-editor.py` |
+| Terminal Ctrl-C during setup finishes rollback, direct signals keep their exit status | `frontend-editor.py` with a pseudo-terminal and the core launch traps |
 | Stop retains grants. Confirmed reset and cleanup revoke mount, setup, Git program and direct push approvals | `host-permissions.py` |
-| Failed first settings write retries with defaults. Existing profiles preserve deletions | `frontend-editor.sh`, `editor_test.go` |
+| Failed first settings write retries with defaults. Existing profiles preserve deletions | `frontend-editor.py`, `editor_test.go` |
 | Init suggestions, stable ordering, one live assignment, applying multiple suggestions, no-overwrite and safe publication | `policy_test.go`; no runtime prerequisites in `init-config.sh`; running/stopped/network/home inventories preserved in `frontend-cli.sh` |
 | Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.sh`, `src/internal/configapi/api_test.go`, `validate-command.sh`, `exec.sh`, `shell.sh` |
 | Private functions/globals/state paths and engine access forbidden across the boundary | `frontend-boundary.sh`, `scripts/check-frontend-boundary.py` |
@@ -82,8 +82,8 @@ is not implemented by jailbox and needs no duplicate consumer fixture here.
 |---|---|
 | Version framing, invalid stamps, source and installed version identity | `version.sh`, `portable/smoke.sh` |
 | Schema framing, new declarations, invalid declarations and dependency isolation | `machine-inventory.sh`, `src/internal/configapi/api_test.go` |
-| File-to-environment composition, identical up/connection-info inputs, command order and failed producers with plausible stdout | `policy_test.go`, `frontend-editor.sh`, `frontend-cli.sh` |
-| Required connection framing and semantics, missing/duplicate/truncated records, opaque future values | `editor_test.go`; `frontend-editor.sh` proves a future field preserves launch arguments/settings and duplicate or invalid required values prevent launch and settings publication |
+| File-to-environment composition, identical up/connection-info inputs, command order and failed producers with plausible stdout | `policy_test.go`, `frontend-editor.py`, `frontend-cli.sh` |
+| Required connection framing and semantics, missing/duplicate/truncated records, opaque future values | `editor_test.go`; `frontend-editor.py` proves a future field preserves launch arguments/settings and duplicate or invalid required values prevent launch and settings publication |
 | Real public CLI composition, filtered exec/shell attachment and changed-policy refusal | `e2e/headless.sh`, `lib/frontend-attachment.sh` |
 | Real editor attachment, settings, reopen and policy switching | `e2e/editor-smoke.sh` |
 

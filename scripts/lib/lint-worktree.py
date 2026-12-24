@@ -29,7 +29,7 @@ def options(name):
     host = name.startswith("src/host/") and name.endswith(".sh")
     bash = (
         host
-        or name in ("src/jailbox", "src/install.sh", "tests/run")
+        or name in ("src/jailbox", "src/install.sh")
         or (name.startswith(("scripts/", "tests/")) and name.endswith(".sh"))
     )
     container = name.startswith("src/container/")

@@ -35,6 +35,7 @@ rm scripts/deleted.sh
 printf '# changed entrypoint\n' >> src/jailbox
 printf '#!/bin/bash\nvalue=unused\n' > src/host/new.sh
 printf '#!/bin/sh\ntrue\n' > src/container/runtime/bin/portable
+cp "$ROOT/tests/run" tests/run
 printf '#!/bin/bash\ntrue\n' > tests/untracked.sh
 printf '#!/bin/bash\necho $unquoted\n' > ignored.sh
 printf 'documentation\n' > README.md
@@ -43,7 +44,7 @@ for file in scripts/staged.sh scripts/unstaged.sh 'scripts/new name.sh' src/jail
     src/host/new.sh src/container/runtime/bin/portable tests/untracked.sh; do
     grep -Fq "$file" "$LINT_INVOCATIONS"
 done
-if grep -Eq 'unchanged|deleted|old.sh|ignored|README' "$LINT_INVOCATIONS"; then exit 1; fi
+if grep -Eq 'unchanged|deleted|old.sh|ignored|README|tests\/run' "$LINT_INVOCATIONS"; then exit 1; fi
 grep -Fq -- '--shell=sh -- src/container/runtime/bin/portable' "$LINT_INVOCATIONS"
 grep -Fq -- '--exclude=SC2034,SC2329 -- src/host/new.sh' "$LINT_INVOCATIONS"
 grep -Fq -- '--check-sourced --external-sources --shell=bash -- src/jailbox' "$LINT_INVOCATIONS"

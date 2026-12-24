@@ -148,10 +148,13 @@ native Go unit tests, builds for all supported core and container targets,
 Windows shared-package compilation,
 syntax, worktree ShellCheck, Ruff, generated-file checks, and the fast product and
 harness suites. Add affected suites explicitly, for example
-`tests/run dev attachment exec` (names may include `.sh`). The extra suites run
+`tests/run dev attachment exec` (names may include `.sh` or `.py`). The extra suites run
 once alongside the defaults, under the same resource limits and scheduling
 as portable. All suite directories are discovered automatically; only the
 explicit entries in `tests/lib/dev-exclude.txt` are omitted by default.
+Use the current filename in that list. A command naming a former `.sh`
+suite still works after the suite moves to Python. Go tests run fresh on
+every invocation because they can depend on tools and files outside Go's cache.
 
 Development checks report **partial coverage**. They omit full ShellCheck,
 distribution checks, and expensive CLI/infrastructure suites. Run affected
@@ -203,9 +206,9 @@ behaviors were verified and which remain untested. A manual smoke result must
 not be described as a passing full runtime, matrix, editor, or relay gate. Keep the
 README coverage statement consistent with that evidence.
 
-All six gates require Python 3: lint uses it for its cache key; portable, runtime, and matrix use it for
-bounded pseudoterminal tests, editor uses it to package the proof extension,
-and relay uses it to run the Git server fixtures and cases.
+Run `tests/run` directly. The runner uses Python 3 for every gate.
+The gates also use Python for the lint cache key, bounded pseudoterminal
+tests, proof extension packaging and Git server fixtures.
 CI installs Python for those tools. The gates also use the latest Go release of
 the `src/go.mod` series for formatting, analysis, tests, and helper builds. Runtime binaries ship
 with each release.
@@ -264,9 +267,8 @@ to check every Python file on each run without a cache, in both lint and dev;
 both also require Ruff's formatting with 100-character lines. Run
 `ruff format` to fix formatting. ShellCheck and Ruff are static
 analysis, so CI runs the lint gate once on Linux rather than in every portable
-environment, and keeps the success record between runs. Mocked runner tests load the real
-runner at execution time but leave its static analysis to its own lint entry;
-extended analysis remains enabled.
+environment, and keeps the success record between runs. Ruff also checks
+the extensionless Python runner `tests/run`.
 
 Portable runs generated-file checks, pooled suites, exclusive suites, and
 distribution in that order. Product tests in `tests/unit/` run in a bounded
@@ -277,8 +279,9 @@ effects. Tests of runners, fixtures, observers, and scheduling belong in
 safely share the pool belong in `tests/harness/exclusive/`; these run individually
 after the pool drains. Each exclusive suite must explain its concrete constraint
 in a comment. Bounded child workers alone do not require exclusive execution.
-All three directories discover new suites automatically, without a scheduling list.
-Suite basenames must be unique across all three directories so development commands
+The runner discovers `.py` and `.sh` files directly in these directories and
+runs them with isolated Python 3 or Bash. Keep helpers in `tests/lib/`.
+Names without extensions must be unique across all three directories so development commands
 remain unambiguous. Distribution remains sequential because it writes fixed
 release-artifact paths. A failed suite stops new
 scheduling, joins active suites, and prevents subsequent gate phases. Nested

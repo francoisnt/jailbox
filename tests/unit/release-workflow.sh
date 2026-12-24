@@ -5,8 +5,7 @@ workflow=${1:-"$ROOT/.github/workflows/release.yml"}
 canary=${2:-"$ROOT/.github/workflows/release-check.yml"}
 gates=${3:-"$ROOT/.github/workflows/test-gates.yml"}
 pr_checks="$ROOT/.github/workflows/pr-checks.yml"
-# shellcheck source=tests/lib/gates.sh
-source "$ROOT/tests/lib/gates.sh"
+read -r -a ALL_GATES < "$ROOT/tests/lib/gates.txt"
 
 job() { awk -v job="  $2:" '$0 == job {found=1; next} found && /^  [[:alnum:]_-]+:/ {exit} found' "$1"; }
 
@@ -52,7 +51,7 @@ if grep -Fq 'run_macos:' <<< "$release_test_gates"; then exit 1; fi
 
 # ShellCheck runs once in its own gate; portable environments do not repeat it.
 lint_job=$(job "$gates" lint)
-grep -Fxq '        run: bash tests/run lint' <<< "$lint_job"
+grep -Fxq '        run: tests/run lint' <<< "$lint_job"
 grep -Fq 'path: testlog/shellcheck-cache/success' <<< "$lint_job"
 portable_job=$(job "$gates" portable)
 # shellcheck disable=SC2016 # Match the GitHub Actions expression literally.
@@ -65,7 +64,7 @@ grep -Fxq '    needs: go-version' <<< "$relay_job"
 if grep -Eq '^    if:' <<< "$relay_job"; then exit 1; fi
 [[ $(grep -cE '^        if:' <<< "$relay_job") = 1 ]]
 grep -Fxq '        run: bash tests/ci/capture-step.sh relay setup-host bash tests/ci/setup-linux.sh' <<< "$relay_job"
-grep -Fxq '        run: bash tests/run relay' <<< "$relay_job"
+grep -Fxq '        run: tests/run relay' <<< "$relay_job"
 # Both shards must run; tests/e2e/relay.py rejects any other shard count.
 grep -Fxq '        shard: [1, 2]' <<< "$relay_job"
 # shellcheck disable=SC2016 # Literal GitHub Actions expression.

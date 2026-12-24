@@ -33,7 +33,7 @@ case "${1-}" in
         ;;
     test)
         (($# == 1)) || { echo 'usage: editor-gate.sh test' >&2; exit 2; }
-        bash "$ROOT_DIR/tests/run" editor
+        "$ROOT_DIR/tests/run" editor
         ;;
     *)
         echo 'usage: editor-gate.sh setup [UPDATE...] | test' >&2

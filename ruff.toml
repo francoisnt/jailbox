@@ -2,7 +2,7 @@
 # Markdown, in the lint and dev gates. Only rules that find real bugs are
 # enabled: Pyflakes (undefined names, unused imports and variables) and
 # syntax errors.
-extend-include = ["tests/fixtures/release/codex"]
+extend-include = ["tests/run", "tests/fixtures/release/codex"]
 line-length = 100
 
 [lint]

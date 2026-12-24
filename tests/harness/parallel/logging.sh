@@ -183,14 +183,6 @@ GITHUB_ACTIONS=true test_log_group $'suite%\nbreak' "$FIXTURE/detail" |
 grep -q '^\[.*\] ::error::diagnostic' "$FIXTURE/output"
 pass
 
-TEST_CASE='compact console retains progress timestamps in CI and terminal'
-printf '[2000-01-02T03:04:05Z] Progress: Portable: 1/2 complete\n' > "$FIXTURE/input"
-JAILBOX_TEST_CONSOLE_SHORT=true test_display_stream < "$FIXTURE/input" > "$FIXTURE/output"
-grep -Fxq '[03:04:05] Progress: Portable: 1/2 complete' "$FIXTURE/output"
-JAILBOX_TEST_CONSOLE_SHORT=true test_display_stream 100 < "$FIXTURE/input" > "$FIXTURE/output"
-grep -Fq '[03:04:05] Portable: 1/2 complete' "$FIXTURE/output"
-pass
-
 TEST_CASE='diagnostic paths are relative without changing sibling paths or arguments'
 log_root="$FIXTURE/checkout [*]"
 printf '%s\n' "$log_root/testlog/run one" "Working directory: $log_root" \

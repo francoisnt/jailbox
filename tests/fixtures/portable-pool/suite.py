@@ -13,7 +13,8 @@ assert os.environ.get("JAILBOX_TEST_PROGRESS_TERMINAL") == "false", (
     "captured suite inherited terminal cadence"
 )
 root = Path(os.environ["PORTABLE_FIXTURE"])
-name = Path(sys.argv[1]).stem
+assert os.environ["JAILBOX_TEST_JOB_LIMIT"] == "1"
+name = Path(sys.argv[-1]).stem
 mode = os.environ.get("PORTABLE_FIXTURE_MODE", "pass")
 
 

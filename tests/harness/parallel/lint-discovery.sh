@@ -12,12 +12,13 @@ cp "$ROOT/scripts/lib/container-shells.sh" "$tmp/scripts/lib/"
 cp "$ROOT/scripts/lib/process-pool.sh" "$tmp/scripts/lib/"
 cp "$ROOT/scripts/lib/worker-resources.sh" "$tmp/scripts/lib/"
 cp "$ROOT/scripts/lib/lint-cache-key.py" "$tmp/scripts/lib/"
-cp "$ROOT/tests/lib/"{logging.sh,run-suite.py} "$tmp/tests/lib/"
+cp "$ROOT/tests/lib/"{logging.sh,run-suite.py,runner_log.py} "$tmp/tests/lib/"
 # shellcheck source=scripts/lib/container-shells.sh
 source "$ROOT/scripts/lib/container-shells.sh"
-for script in src/jailbox src/install.sh tests/run; do
+for script in src/jailbox src/install.sh; do
     printf '#!/bin/bash\ntrue\n' > "$tmp/$script"
 done
+cp "$ROOT/tests/run" "$tmp/tests/run"
 # Discovery and dialect routing do not require repeatedly analyzing miniature
 # repositories. Record one complete driver run, including files beyond batch 1.
 mkdir "$tmp/bin"
@@ -33,6 +34,7 @@ for index in {1..9}; do
 done
 printf '#!/bin/sh\ntrue\n' > "$tmp/src/container/fixtures/portable.sh"
 PATH="$tmp/bin:$PATH" bash "$tmp/scripts/lint.sh" > "$tmp/output" 2>&1
+if grep -Fq tests/run "$LINT_INVOCATIONS"; then fail "Python runner sent to ShellCheck"; fi
 for script in tests/harness/parallel/future.sh tests/harness/exclusive/future.sh src/host/core/future.sh src/host/frontend/future.sh \
     src/container/fixtures/future.sh src/container/fixtures/extensionless tests/future-9.sh; do
     grep -Eq -- "--shell=bash .*${script//./\\.}($| )" "$LINT_INVOCATIONS" || fail "missed Bash source $script"

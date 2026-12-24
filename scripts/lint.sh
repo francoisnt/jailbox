@@ -33,8 +33,8 @@ fi
 
 # Standalone bash scripts. Discover repository tooling and tests so adding a
 # new suite cannot silently leave it outside ShellCheck coverage.
-bash_scripts=(src/install.sh tests/run)
-files=$(find scripts tests -type f -name '*.sh' ! -path 'tests/run' -print | LC_ALL=C sort)
+bash_scripts=(src/install.sh)
+files=$(find scripts tests -type f -name '*.sh' -print | LC_ALL=C sort)
 while IFS= read -r script; do
     bash_scripts+=("$script")
 done <<< "$files"

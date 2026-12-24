@@ -5,18 +5,15 @@ import os
 import signal
 import subprocess
 import sys
-import re
 import selectors
 import time
-from datetime import datetime, timezone
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+from runner_log import LOG_ROOT, timestamp
 
 
 interruption = 0
-log_root = os.fsencode(
-    os.environ.get("JAILBOX_TEST_LOG_ROOT", str(Path(__file__).resolve().parents[2]))
-)
-root_reference = re.compile(re.escape(log_root) + rb"(?=$|[ \"':)\t])")
 trace_directory = os.environ.get("JAILBOX_TEST_SUPERVISOR_TRACE")
 
 
@@ -37,11 +34,7 @@ def interrupted(signum, _frame):
 
 
 def write_line(line):
-    line = line.replace(log_root + b"/", b"")
-    line = root_reference.sub(b".", line)
-    if not re.match(rb"^\s*\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]", line):
-        line = datetime.now(timezone.utc).strftime("[%Y-%m-%dT%H:%M:%SZ] ").encode() + line
-    sys.stdout.buffer.write(line + b"\n")
+    sys.stdout.buffer.write(timestamp(line) + b"\n")
     sys.stdout.buffer.flush()
 
 
@@ -53,7 +46,7 @@ def main():
     environment = dict(
         os.environ,
         JAILBOX_TEST_PROGRESS_TERMINAL="false",
-        JAILBOX_TEST_LOG_ROOT=os.fsdecode(log_root),
+        JAILBOX_TEST_LOG_ROOT=os.fsdecode(LOG_ROOT),
     )
     child = subprocess.Popen(
         sys.argv[1:],

@@ -10,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def check(project):
-    assert "JAILBOX_CONFIG_UNKNOWN" not in os.environ
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "JAILBOX_CONFIG_"))}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
@@ -56,7 +55,16 @@ def check(project):
     )
     run(core, "validate", settings=settings | {"JAILBOX_CONFIG_WRITABLE_PATHS_0": "dir,comma"})
     default.unlink()
-    run(core, "validate", settings=settings)
+    # A shell-local setting must stay outside the machine environment.
+    run(
+        "bash",
+        "-c",
+        'JAILBOX_CONFIG_UNKNOWN=ignored; exec "$@"',
+        "bash",
+        core,
+        "validate",
+        settings=settings,
+    )
     frontend = ROOT / "src/libexec/jailbox"
     for row in (
         "WRITABLE_PATHS=open,open",

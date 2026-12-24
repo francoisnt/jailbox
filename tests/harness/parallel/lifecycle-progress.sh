@@ -35,11 +35,9 @@ export JAILBOX_TEST_JOB_LIMIT=1
 export GITHUB_ACTIONS=false
 mkdir -p "$tmp/tree/tests/lib" "$tmp/tree/tests/integration" "$tmp/tree/tests/e2e" "$tmp/bin"
 cp "$ROOT/tests/run" "$tmp/tree/tests/run"
-cp "$ROOT/tests/lib/logging.sh" "$tmp/tree/tests/lib/"
-cp "$ROOT/tests/lib/gates.sh" "$tmp/tree/tests/lib/"
-cp "$ROOT/tests/lib/portable-pool.sh" "$ROOT/tests/lib/run-suite.py" "$tmp/tree/tests/lib/"
+cp "$ROOT/tests/lib/"{gates.py,gates.txt,portable.py,workers.py,runner_log.py,run-suite.py} "$tmp/tree/tests/lib/"
 mkdir -p "$tmp/tree/scripts/lib"
-cp "$ROOT/scripts/lib/"{process-pool,worker-resources}.sh "$tmp/tree/scripts/lib/"
+cp "$ROOT/scripts/lib/worker-resources.sh" "$tmp/tree/scripts/lib/"
 mkdir -p "$tmp/tree/src"
 cat > "$tmp/tree/scripts/build-programs.sh" <<'BUILD'
 #!/bin/bash
@@ -92,43 +90,44 @@ sys.exit(int(os.environ.get("FIXTURE_FAILED_SUITE") == suite))
 PYTHON
 export SUITE_TRACE="$tmp/suites"
 for option in --help -h; do
-    bash "$tmp/tree/tests/run" "$option" > "$tmp/help"
+    "$tmp/tree/tests/run" "$option" > "$tmp/help"
     grep -Fxq 'Usage: run [dev [SUITE ...]|GATE ...]' "$tmp/help" || fail 'help usage missing'
     grep -Eq '^  relay +Prepare test images' "$tmp/help" || fail 'relay help missing'
     if grep -q '^\[' "$tmp/help"; then fail 'help contains timestamps'; fi
     [[ ! -s "$SUITE_TRACE" ]] || fail 'help executed a suite'
 done
 pass 'help prints without timestamps or test execution'
-PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime > "$tmp/output"
+PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" runtime > "$tmp/output"
 [[ $(wc -l < "$SUITE_TRACE") -eq 5 ]] || fail 'default runtime build and suite count'
 if grep -q lifecycle "$SUITE_TRACE"; then fail 'matrix assertions overlap runtime'; fi
 : > "$SUITE_TRACE"
-PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" matrix > "$tmp/output"
+PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" matrix > "$tmp/output"
 printf 'scripts/build-programs|--local\nintegration/wrapper-images|--prepare-only debian\nintegration/lifecycle-state|\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'matrix must prepare only its images and run its own assertions'
 : > "$SUITE_TRACE"
-PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" relay > "$tmp/output"
+PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" relay > "$tmp/output"
 printf 'scripts/build-programs|--local\ne2e/relay|--prepare-only\ne2e/relay|\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'relay must prepare its own images and run its own assertions'
 : > "$SUITE_TRACE"
-if PATH="$tmp/bin:$PATH" FIXTURE_FAILED_SUITE=e2e/relay bash "$tmp/tree/tests/run" relay > "$tmp/output" 2>&1; then
+if PATH="$tmp/bin:$PATH" FIXTURE_FAILED_SUITE=e2e/relay "$tmp/tree/tests/run" relay runtime > "$tmp/output" 2>&1; then
     fail 'relay accepted failed image preparation'
 fi
 printf 'scripts/build-programs|--local\ne2e/relay|--prepare-only\n' > "$tmp/expected"
-cmp "$tmp/expected" "$SUITE_TRACE" || fail 'relay ran after failed image preparation'
+cmp "$tmp/expected" "$SUITE_TRACE" || fail 'a suite ran after failed relay image preparation'
+if grep -Fq 'jailbox test gate: runtime' "$tmp/output"; then fail 'runtime started after relay failed'; fi
 : > "$SUITE_TRACE"
-if PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime-full > "$tmp/output" 2>&1; then fail 'removed runtime-full alias accepted'; fi
+if PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" runtime-full > "$tmp/output" 2>&1; then fail 'removed runtime-full alias accepted'; fi
 grep -Eq 'unknown test gate: runtime-full .*relay' "$tmp/output" || fail 'gate error omitted relay'
 [[ ! -s "$SUITE_TRACE" ]] || fail 'suite ran before option validation'
 pass 'runtime and matrix own separate assertions; matrix prepares its own images'
-if PATH="$tmp/bin:$PATH" FIXTURE_BUILD_STATUS=42 bash "$tmp/tree/tests/run" runtime > "$tmp/output" 2>&1; then
+if PATH="$tmp/bin:$PATH" FIXTURE_BUILD_STATUS=42 "$tmp/tree/tests/run" runtime > "$tmp/output" 2>&1; then
     fail 'runtime accepted a failed helper build'
 fi
 [[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|--local' ]] || fail 'runtime ran after a failed helper build'
 : > "$SUITE_TRACE"
 if PATH="$tmp/bin:$PATH" FIXTURE_BUILD_STATUS=42 GITHUB_ACTIONS=true \
     JAILBOX_TEST_LOG_ACTIVE=false JAILBOX_TEST_LOG_SCRIPT='' \
-    bash "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then
+    "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then
     fail 'portable accepted a failed helper build'
 fi
 [[ $(cat "$SUITE_TRACE") = 'scripts/build-programs|--local' ]] || fail 'portable ran after a failed helper build'
@@ -137,7 +136,7 @@ logs=("$tmp/tree"/testlog/*/portable/gate.log)
 grep -Eq 'FAIL +portable/build-programs' "${logs[0]}" || fail 'gate log lost early failure'
 : > "$SUITE_TRACE"
 GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$tmp/summary" JAILBOX_TEST_LOG_ACTIVE=false JAILBOX_TEST_LOG_SCRIPT='' \
-    PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" runtime > "$tmp/ci-output"
+    PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" runtime > "$tmp/ci-output"
 grep -Eq '^\| runtime \| 5 \| 0 \| [0-9]+s \|$' "$tmp/summary"
 grep -Eq '^\[[0-9:]+\] jailbox tests .* UTC$' "$tmp/ci-output"
 pass 'CI gate summary and compact UTC console timestamps'
@@ -173,7 +172,7 @@ for failed_suite in build images editor-smoke; do
     esac
     if env "$failure" GITHUB_ACTIONS=true GITHUB_OUTPUT="$tmp/gate-output" \
         PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code \
-        bash "$tmp/tree/tests/run" editor > "$tmp/output" 2>&1; then
+        "$tmp/tree/tests/run" editor > "$tmp/output" 2>&1; then
         fail "editor gate accepted a failure in $failed_suite"
     fi
     if [[ $failed_suite == build ]]; then
@@ -185,7 +184,7 @@ done
 pass 'editor gate failures include image builds and exclude helper preparation'
 : > "$SUITE_TRACE"
 
-PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code bash "$tmp/tree/tests/run" > "$tmp/output"
+PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code "$tmp/tree/tests/run" > "$tmp/output"
 cat > "$tmp/expected" <<'EXPECTED'
 scripts/check-go|
 scripts/lint|
@@ -217,39 +216,31 @@ e2e/relay|
 EXPECTED
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'default gate order or suite ownership'
 : > "$SUITE_TRACE"
-cat > "$tmp/missing-setsid" <<'ENVIRONMENT'
-command() {
-    if [[ "$*" = '-v setsid' ]]; then return 1; fi
-    builtin command "$@"
-}
-ENVIRONMENT
-if PATH="$tmp/bin:$PATH" DISPLAY=:fixture JAILBOX_EDITOR=code BASH_ENV="$tmp/missing-setsid" \
-    bash "$tmp/tree/tests/run" > "$tmp/output" 2>&1; then fail 'missing matrix prerequisite accepted'; fi
-grep -Fq 'setsid is required for the matrix gate' "$tmp/output" || fail 'missing prerequisite diagnosis'
-[[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before matrix prerequisite validation'
-cat > "$tmp/missing-relay-tool" <<'ENVIRONMENT'
-command() {
-    if [[ "$*" = "-v $FIXTURE_MISSING_TOOL" ]]; then return 1; fi
-    builtin command "$@"
-}
-ENVIRONMENT
-for tool in podman git ssh ssh-agent ssh-add ssh-keygen openssl; do
-    if PATH="$tmp/bin:$PATH" FIXTURE_MISSING_TOOL="$tool" BASH_ENV="$tmp/missing-relay-tool" \
-        bash "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then fail "missing relay prerequisite $tool accepted"; fi
-    grep -Fq "$tool is required for the relay gate" "$tmp/output" || fail 'missing relay prerequisite diagnosis'
-    [[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before relay prerequisite validation'
+# Restrict PATH to the fixture tools so a real installation cannot hide omissions.
+ln -s "$(command -v python3)" "$tmp/bin/python3"
+for tool in setsid podman git ssh ssh-agent ssh-add ssh-keygen openssl; do
+    selection=(lint relay)
+    gate=relay
+    if [[ $tool = setsid ]]; then selection=(); gate=matrix; fi
+    mv "$tmp/bin/$tool" "$tmp/missing"
+    if PATH="$tmp/bin" DISPLAY=:fixture JAILBOX_EDITOR=code "$tmp/tree/tests/run" "${selection[@]}" > "$tmp/output" 2>&1; then
+        fail "missing $gate prerequisite $tool accepted"
+    fi
+    mv "$tmp/missing" "$tmp/bin/$tool"
+    grep -Fq "$tool is required for the $gate gate" "$tmp/output" || fail "missing $gate prerequisite diagnosis"
+    [[ ! -s "$SUITE_TRACE" ]] || fail "gate ran before $gate prerequisite validation"
 done
-if PATH="$tmp/bin:$PATH" FIXTURE_HOST_OS=Darwin bash "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
+if PATH="$tmp/bin:$PATH" FIXTURE_HOST_OS=Darwin "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
     fail 'non-Linux relay host accepted'
 fi
 grep -Fq 'Linux is required for the relay gate' "$tmp/output" || fail 'missing relay OS diagnosis'
 [[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before relay OS validation'
-if PATH="$tmp/bin:$PATH" FIXTURE_GIT_VERSION='git version 2.33.9' bash "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
+if PATH="$tmp/bin:$PATH" FIXTURE_GIT_VERSION='git version 2.33.9' "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
     fail 'unsupported relay Git version accepted'
 fi
 grep -Fq 'host Git 2.34 or newer is required for the relay gate' "$tmp/output" || fail 'missing relay Git version diagnosis'
 [[ ! -s "$SUITE_TRACE" ]] || fail 'gate ran before relay Git version validation'
-if PATH="$tmp/bin:$PATH" FIXTURE_GIT_STATUS=42 bash "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
+if PATH="$tmp/bin:$PATH" FIXTURE_GIT_STATUS=42 "$tmp/tree/tests/run" lint relay > "$tmp/output" 2>&1; then
     fail 'failed relay Git version probe accepted'
 fi
 grep -Fq 'could not determine host Git version for the relay gate' "$tmp/output" || fail 'missing relay Git probe diagnosis'
@@ -260,7 +251,7 @@ pass 'all six gates run once in order and prerequisites fail before any suite'
 for host_os in Linux Darwin; do
     : > "$SUITE_TRACE"
     GITHUB_ACTIONS=true FIXTURE_HOST_OS="$host_os" PATH="$tmp/bin:$PATH" \
-        bash "$tmp/tree/tests/run" portable > "$tmp/output"
+        "$tmp/tree/tests/run" portable > "$tmp/output"
     if [[ "$host_os" = Linux && ${BASH_VERSINFO[0]} -ge 5 ]]; then
         grep -Fxq 'tests/ci/check-minimum-git|' "$SUITE_TRACE" || fail 'Linux CI omitted minimum Git'
     elif grep -Fxq 'tests/ci/check-minimum-git|' "$SUITE_TRACE"; then
@@ -271,54 +262,57 @@ pass 'minimum Git runs only in the current-Bash Linux CI job'
 
 # Development selection uses real discovery/pool/supervision in this small tree.
 sed 's@tests/portable/smoke@tests/portable/syntax@g' "$tmp/tree/tests/portable/smoke.sh" > "$tmp/tree/tests/portable/syntax.sh"
-printf 'slow.sh\nharness-slow.sh\n' > "$tmp/tree/tests/lib/dev-exclude.txt"
+printf 'slow.sh\nharness-slow.py\n' > "$tmp/tree/tests/lib/dev-exclude.txt"
 for suite in fast slow new harness-fast harness-slow; do
     group=unit
     [[ $suite != harness-* ]] || group=harness/parallel
-    [[ $suite != harness-slow ]] || group=harness/exclusive
+    if [[ $suite = harness-slow ]]; then
+        printf 'import os\nwith open(os.environ["SUITE_TRACE"], "a") as trace: print("harness-slow", file=trace)\n' > "$tmp/tree/tests/harness/exclusive/harness-slow.py"
+        continue
+    fi
     # shellcheck disable=SC2016 # The fixture expands its own environment.
     printf '#!/bin/bash\nprintf "%%s\\n" "%s" >> "$SUITE_TRACE"\n' "$suite" > "$tmp/tree/tests/$group/$suite.sh"
 done
 : > "$SUITE_TRACE"
-PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev > "$tmp/output"
+PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" dev > "$tmp/output"
 printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/lib/public_api|--check\nscripts/build-programs|--matrix-core\nscripts/build-programs|--wrapper-tests\nfast\nnew\nharness-fast\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev defaults, discovery, or phase ownership'
 grep -Fq 'Development checks passed — partial coverage' "$tmp/output"
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 12 ]] || fail 'wrong dev result labels'
 : > "$SUITE_TRACE"
-PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev slow slow.sh fast harness-slow > "$tmp/output"
+PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" dev slow slow.sh fast harness-slow harness-slow.py harness-slow.sh > "$tmp/output"
 printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\ntests/portable/syntax|\nscripts/lint|--worktree\nruff|check --no-cache .\nruff|format --no-cache --check .\nscripts/gen-tested-matrix|--check\nscripts/lib/public_api|--check\nscripts/build-programs|--matrix-core\nscripts/build-programs|--wrapper-tests\nfast\nnew\nslow\nharness-fast\nharness-slow\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'explicit additions were omitted or duplicated'
 [[ $(grep -Ec 'PASS +dev/' "$tmp/output") = 14 ]] || fail 'wrong explicit-suite result labels'
 : > "$SUITE_TRACE"
-if PATH="$tmp/bin:$PATH" FIXTURE_HOST_OS=Darwin FIXTURE_CROSS_VET_STATUS=42 bash "$tmp/tree/tests/run" dev > "$tmp/output" 2>&1; then
+if PATH="$tmp/bin:$PATH" FIXTURE_HOST_OS=Darwin FIXTURE_CROSS_VET_STATUS=42 "$tmp/tree/tests/run" dev > "$tmp/output" 2>&1; then
     fail 'dev accepted a failed cross-platform Go vet'
 fi
 grep -Eq 'FAIL +dev/go-cross-vet' "$tmp/output"
 printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|linux|vet -mod=readonly ./...\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev missed Linux vet on macOS or continued after failure'
 : > "$SUITE_TRACE"
-if PATH="$tmp/bin:$PATH" FIXTURE_WINDOWS_BUILD_STATUS=42 bash "$tmp/tree/tests/run" dev > "$tmp/output" 2>&1; then
+if PATH="$tmp/bin:$PATH" FIXTURE_WINDOWS_BUILD_STATUS=42 "$tmp/tree/tests/run" dev > "$tmp/output" 2>&1; then
     fail 'dev accepted a failed Windows frontend and shared-package build'
 fi
 grep -Eq 'FAIL +dev/windows-shared-build' "$tmp/output"
 printf 'scripts/build-programs|--check-platforms\nscripts/check-go|\ngo|test -mod=readonly -count=1 ./...\ngo|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault\ngo|darwin|vet -mod=readonly ./...\ngo|build -mod=readonly ./internal/... ./host/frontend/...\n' > "$tmp/expected"
 cmp "$tmp/expected" "$SUITE_TRACE" || fail 'dev continued after a failed Windows frontend and shared-package build'
 : > "$SUITE_TRACE"
-if bash "$tmp/tree/tests/run" dev missing > "$tmp/output" 2>&1; then fail 'unknown dev suite accepted'; fi
+if "$tmp/tree/tests/run" dev missing > "$tmp/output" 2>&1; then fail 'unknown dev suite accepted'; fi
 [[ ! -s "$SUITE_TRACE" ]] || fail 'dev started before validating selection'
 # A failed selected suite must fail dev and never print a success summary.
 printf '#!/bin/bash\nexit 42\n' > "$tmp/tree/tests/unit/slow.sh"
-if PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" dev slow > "$tmp/output" 2>&1; then fail 'dev swallowed suite failure'; fi
+if PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" dev slow > "$tmp/output" 2>&1; then fail 'dev swallowed suite failure'; fi
 if grep -q 'Development checks passed' "$tmp/output"; then fail 'dev reported false success'; fi
 # Full portable ignores dev exclusions and still discovers both groups.
-if PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then fail 'portable omitted excluded suite'; fi
+if PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then fail 'portable omitted excluded suite'; fi
 grep -Eq 'FAIL +portable/unit/slow' "$tmp/output"
 # Harness failures also fail the gate before distribution starts.
 printf '#!/bin/bash\nexit 0\n' > "$tmp/tree/tests/unit/slow.sh"
-printf '#!/bin/bash\nexit 42\n' > "$tmp/tree/tests/harness/exclusive/harness-slow.sh"
+printf 'raise SystemExit(42)\n' > "$tmp/tree/tests/harness/exclusive/harness-slow.py"
 : > "$SUITE_TRACE"
-if PATH="$tmp/bin:$PATH" bash "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then fail 'portable omitted excluded harness suite'; fi
+if PATH="$tmp/bin:$PATH" "$tmp/tree/tests/run" portable > "$tmp/output" 2>&1; then fail 'portable omitted excluded harness suite'; fi
 grep -Eq 'FAIL +portable/harness/exclusive/harness-slow' "$tmp/output"
 if grep -Fq 'tests/portable/smoke' "$SUITE_TRACE"; then fail 'distribution ran after harness failure'; fi
 pass 'dev discovery, explicit additions, failure propagation, and full portable membership'

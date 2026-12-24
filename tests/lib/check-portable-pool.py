@@ -13,7 +13,7 @@ import tempfile
 import time
 
 root = Path(__file__).resolve().parents[2]
-runner = root / "tests/fixtures/portable-pool/runner.sh"
+runner = root / "tests/fixtures/portable-pool/runner.py"
 
 
 def prepare(directory):
@@ -26,7 +26,7 @@ def prepare(directory):
         "run",
     ):
         (tree / sub).mkdir(parents=True)
-    shutil.copy(root / "tests/lib/run-suite.py", tree / "tests/lib/run-suite.py")
+
     for name in ("a", "b", "c-exclusive", "d", "z-new"):
         group = (
             "harness/exclusive"
@@ -35,6 +35,11 @@ def prepare(directory):
             if name == "d"
             else "unit"
         )
+        if name in ("b", "z-new"):
+            shutil.copy(
+                root / "tests/fixtures/portable-pool/suite.py", tree / f"tests/{group}/{name}.py"
+            )
+            continue
         (tree / f"tests/{group}/{name}.sh").write_text(
             '#!/bin/bash\nexec python3 "$PORTABLE_FIXTURE_WORKER" "$0"\n'
         )
@@ -98,7 +103,7 @@ for workers in (1, 3):
         batches += [("c-exclusive",), ("z-new",)]
         with (tree / "output").open("wb") as output:
             process = subprocess.Popen(
-                ["bash", str(runner), str(root), directory, str(workers)],
+                [sys.executable, "-I", "-B", str(runner), directory, str(workers)],
                 env=env,
                 stdout=output,
                 stderr=subprocess.STDOUT,
@@ -158,7 +163,7 @@ for workers in (1, 3):
             assert lines and all(
                 re.match(r"^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] ", line) for line in lines
             )
-            assert lines[-1].endswith("cleanup for " + log.name.removesuffix(".sh.log"))
+            assert lines[-1].endswith("cleanup for " + Path(log.stem).stem)
 
 # Two active workers and a queued parallel suite: observe failure while the
 # other worker remains alive, then let it finish. No scheduling race determines
@@ -168,7 +173,7 @@ with tempfile.TemporaryDirectory() as directory:
     tree = Path(directory)
     with (tree / "output").open("wb") as output:
         process = subprocess.Popen(
-            ["bash", str(runner), str(root), directory, "2"],
+            [sys.executable, "-I", "-B", str(runner), directory, "2"],
             env=env,
             stdout=output,
             stderr=subprocess.STDOUT,
@@ -188,6 +193,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert {p.stem for p in tree.glob("*.start")} == {"a", "b"}
             assert {p.stem for p in tree.glob("*.end")} == {"a", "b"}
             assert (tree / "run/summary").read_text().strip() == "1|1"
+            assert "unit/a.sh|7|" in (tree / "run/timings").read_text()
             assert "diagnostic for a" in (tree / "output").read_text()
         finally:
             (tree / "release-b").touch()
@@ -197,7 +203,7 @@ with tempfile.TemporaryDirectory() as directory:
 with tempfile.TemporaryDirectory() as directory:
     env = dict(prepare(directory), PORTABLE_FIXTURE_MODE="parallel-fail")
     result = subprocess.run(
-        ["bash", str(runner), str(root), directory, "3"],
+        [sys.executable, "-I", "-B", str(runner), directory, "3"],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -212,7 +218,7 @@ with tempfile.TemporaryDirectory() as directory:
 with tempfile.TemporaryDirectory() as directory:
     env = dict(prepare(directory), PORTABLE_FIXTURE_MODE="harness-fail")
     result = subprocess.run(
-        ["bash", str(runner), str(root), directory, "3"],
+        [sys.executable, "-I", "-B", str(runner), directory, "3"],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -225,18 +231,20 @@ with tempfile.TemporaryDirectory() as directory:
     assert b"Rerun: tests/run dev c-exclusive" in result.stdout
 
 # Ambiguous dev names and missing discovery directories must fail before work.
-for invalid in ("duplicate", "missing-directory", "unclassified"):
+for invalid in ("duplicate", "mixed-duplicate", "missing-directory", "unclassified"):
     with tempfile.TemporaryDirectory() as directory:
         env = prepare(directory)
         tree = Path(directory)
         if invalid == "duplicate":
             shutil.copy(tree / "tests/unit/a.sh", tree / "tests/harness/parallel/a.sh")
+        elif invalid == "mixed-duplicate":
+            (tree / "tests/harness/parallel/a.py").touch()
         elif invalid == "unclassified":
             shutil.copy(tree / "tests/unit/a.sh", tree / "tests/harness/stray.sh")
         else:
             shutil.rmtree(tree / "tests/harness/exclusive")
         result = subprocess.run(
-            ["bash", str(runner), str(root), directory, "3"],
+            [sys.executable, "-I", "-B", str(runner), directory, "3"],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -246,6 +254,8 @@ for invalid in ("duplicate", "missing-directory", "unclassified"):
         assert not list(tree.glob("*.start"))
         if invalid == "duplicate":
             assert b"Duplicate portable suite name: a.sh" in result.stdout
+        if invalid == "mixed-duplicate":
+            assert b"Duplicate portable suite name:" in result.stdout
 
 for mode, group, names in (
     ("cancel", "unit", ("a", "b")),
@@ -259,7 +269,7 @@ for mode, group, names in (
         events = []
         with (Path(directory) / "output").open("wb") as log:
             process = subprocess.Popen(
-                ["bash", str(runner), str(root), directory, "2"],
+                [sys.executable, "-I", "-B", str(runner), directory, "2"],
                 env=env,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -286,19 +296,17 @@ for mode, group, names in (
                 assert all(" joined " in trace.read_text().splitlines()[-1] for trace in traces), (
                     "supervisor outlived coordinator"
                 )
-                assert all(
-                    (Path(directory) / f"{name}.end").exists()
-                    and "cleanup for " + name
-                    in (Path(directory) / f"run/{group}/{name}.sh.log").read_text()
-                    for name in names
-                ), "suite cleanup or log capture did not finish"
-                events.append(f"{time.monotonic():.6f} cleanup markers observed")
-                assert not (Path(directory) / "z-new.start").exists()
                 for name in names:
-                    transcript = (Path(directory) / f"run/{group}/{name}.sh.log").read_text()
+                    assert (Path(directory) / f"{name}.end").exists(), (
+                        "suite cleanup did not finish"
+                    )
+                    (transcript_path,) = (Path(directory) / "run" / group).glob(f"{name}.*.log")
+                    transcript = transcript_path.read_text()
                     assert "cleanup for " + name in transcript, (
                         f"missing cleanup output: {name}: {transcript!r}"
                     )
+                events.append(f"{time.monotonic():.6f} cleanup markers observed")
+                assert not (Path(directory) / "z-new.start").exists()
                 for marker in Path(directory).glob("*.child"):
                     try:
                         os.kill(int(marker.read_text()), 0)

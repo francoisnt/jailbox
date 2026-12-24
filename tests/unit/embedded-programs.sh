@@ -5,7 +5,6 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
-python3 "$ROOT/tests/unit/container-start.py"
 mkdir -m 700 "$tmp/home"
 # Execute a real wrapper stage that returns on build failure. Its EXIT cleanup
 # runs after function locals disappear and must retain the container identity.

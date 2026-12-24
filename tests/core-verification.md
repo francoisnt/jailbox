@@ -16,7 +16,7 @@ Machine tests call `src/jailcore` directly. The frontend suites separately cover
 
 | Former fixture checks | Where failures are caught |
 | --- | --- |
-| Configuration, selected build input and mount order | [Configuration tests](../src/host/core/internal/configuration/) cover invalid inputs, symlink substitution, suppressed lanes and automatic file protection. `review-paths.sh` checks frontend composition and public validation. `attachment.sh` checks labels after relocation. |
+| Configuration, selected build input and mount order | [Configuration tests](../src/host/core/internal/configuration/) cover invalid inputs, symlink substitution, suppressed lanes and automatic file protection. `review-paths.py` checks frontend composition and public validation. `attachment.sh` checks labels after relocation. |
 | Publication and launch rules | [Launch rules](../src/host/core/internal/pathpolicy/launch_test.go) check absent paths, warnings, launch metadata, permissions and refusal to overwrite. `TestSelectedAnchors` checks the exact publication rules with and without review. |
 | SSH and proxy observations | [Session tests](../src/host/core/internal/resources/session_test.go) check framing, refusal and transport failures. [Container tests](../src/container/internal/readiness/) cover account, mount, marker cleanup, process, proxy and route checks. `validation-batches.sh` runs the runtime decoy assertions with simulated SSH. |
 | Wrapper setup and startup | [Wrapper tests](../src/container/internal/wrapper/) cover account collisions and exhaustion, package failures, installation modes, keys and daemon launch. `container-start.py` runs the launcher with sh and Bash. Runtime exercises each positive image and rejects a conflicting account. |

@@ -6,9 +6,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/tests/ci" "$tmp/tests/lib"
 cp "$ROOT/tests/ci/capture-step.sh" "$tmp/tests/ci/"
 cp "$ROOT/tests/lib/logging.sh" "$tmp/tests/lib/"
-cp "$ROOT/tests/lib/gates.sh" "$tmp/tests/lib/"
-# shellcheck source=tests/lib/gates.sh
-source "$ROOT/tests/lib/gates.sh"
+cp "$ROOT/tests/lib/gates.txt" "$tmp/tests/lib/"
+read -r -a ALL_GATES < "$ROOT/tests/lib/gates.txt"
 capture="$tmp/tests/ci/capture-step.sh"
 
 for gate in "${ALL_GATES[@]}"; do
