@@ -1,14 +1,10 @@
-#!/usr/bin/env python3
 """Rules for the compatibility history: its record format and the published-release editor check."""
 
-import argparse
 import csv
 import datetime as dt
-import json
 import os
 from pathlib import Path
 import re
-import sys
 import tempfile
 
 # Pin keys, update text, and data-only reading of versions.env.
@@ -37,10 +33,14 @@ EDITOR_KEYS = updates.EDITOR_KEYS
 
 def read_rows(path):
     with open(path, newline="", encoding="utf-8") as stream:
-        reader = csv.DictReader(stream, strict=True)
-        if reader.fieldnames != RELEASE_FIELDS:
-            raise ValueError(f"invalid header in {path}")
-        rows = list(reader)
+        return parse_rows(stream)
+
+
+def parse_rows(stream):
+    reader = csv.DictReader(stream, strict=True)
+    if reader.fieldnames != RELEASE_FIELDS:
+        raise ValueError("invalid compatibility history header")
+    rows = list(reader)
     for row in rows:
         validate(row)
     return rows
@@ -121,7 +121,7 @@ def append(path, row):
     rows = read_rows(path)
     # Keep the first record of an identical result on this exact revision.
     if recorded(rows, row):
-        return
+        return False
     rows.append(row)
     fd, temporary = tempfile.mkstemp(dir=Path(path).parent, prefix=".compatibility-")
     try:
@@ -131,6 +131,7 @@ def append(path, row):
             writer.writerows(rows)
         os.chmod(temporary, 0o644)
         os.replace(temporary, path)
+        return True
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -159,32 +160,31 @@ def editor_outcomes(env):
     return outcomes
 
 
-def command_check_row(args):
-    go_unsupported = os.environ["RELEASE_GO_VERSION"] == "unsupported"
+def check_row(tag, commit, pins, env):
+    go_unsupported = env["RELEASE_GO_VERSION"] == "unsupported"
     if go_unsupported:
         result = "fail"
-        versions = tested_versions(updates.read_env(args.pins), {})
+        versions = tested_versions(pins, {})
         for key in EDITOR_KEYS + ["CODIUM_COMMIT"]:
             versions[key] = ""
     else:
-        editors = os.environ["RELEASE_EDITORS"]
-        result = classify_check(editor_outcomes(os.environ))
-        versions = tested_versions(
-            updates.read_env(args.pins), updates.parse_update(editors, partial=True)
-        )
+        editors = env["RELEASE_EDITORS"]
+        values = updates.parse_update(editors, partial=True)
+        result = classify_check(editor_outcomes(env)) if "CODIUM_COMMIT" in values else "error"
+        versions = tested_versions(pins, values)
     row = {
-        "target": args.tag,
+        "target": tag,
         "kind": "editor-check",
-        "commit": args.commit,
+        "commit": commit,
         "tested_at": now(),
         "result": result,
         **versions,
         "RUNTIME_BASH_VERSION": "",
         "RUNTIME_PODMAN_VERSION": "",
-        "run_url": os.environ["RUN_URL"],
+        "run_url": env["RUN_URL"],
     }
     validate(row)
-    print(json.dumps(row))
+    return row
 
 
 def release_row(tag, commit, pins, env):
@@ -202,77 +202,3 @@ def release_row(tag, commit, pins, env):
     }
     validate(row)
     return row
-
-
-def command_release_row(args):
-    print(json.dumps(release_row(args.tag, args.commit, updates.read_env(args.pins), os.environ)))
-
-
-def command_append(args):
-    append(args.path, json.loads(sys.stdin.read()))
-
-
-def command_recorded(args):
-    row = json.loads(Path(args.row).read_text(encoding="utf-8"))
-    print("true" if recorded(read_rows(args.history), row) else "false")
-
-
-def command_release_target(args):
-    releases = read_rows(args.history)
-    tag = release_target(releases)
-    if tag and not unsupported_release_recorded(releases, tag):
-        print(tag)
-
-
-def command_release_editors(args):
-    from dependency_sources import codium_commit, editor_versions
-
-    editors = editor_versions()
-    if release_check_done(read_rows(args.history), args.tag, editors):
-        return
-    pinned, commit = updates.codium_pin(updates.read_env(args.pins))
-    version = editors["CODIUM_VERSION"]
-    # A missing build commit makes the check retryable. Reuse a matching checkout pin.
-    try:
-        editors["CODIUM_COMMIT"] = commit if version == pinned else codium_commit(version)
-    except ValueError as error:
-        print(f"Error: {error}", file=sys.stderr)
-    print(f"release_editors={updates.format_update(editors)}")
-    print("release_editors_complete=" + ("true" if "CODIUM_COMMIT" in editors else "false"))
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    target = commands.add_parser("release-target")
-    target.add_argument("history")
-    target.set_defaults(handler=command_release_target)
-    editors = commands.add_parser("release-editors")
-    editors.add_argument("history")
-    editors.add_argument("tag")
-    editors.add_argument("pins")
-    editors.set_defaults(handler=command_release_editors)
-    check = commands.add_parser("check-row")
-    for name in ("tag", "commit", "pins"):
-        check.add_argument(name)
-    check.set_defaults(handler=command_check_row)
-    release = commands.add_parser("release-row")
-    for name in ("tag", "commit", "pins"):
-        release.add_argument(name)
-    release.set_defaults(handler=command_release_row)
-    add = commands.add_parser("append")
-    add.add_argument("path")
-    add.set_defaults(handler=command_append)
-    seen = commands.add_parser("recorded")
-    seen.add_argument("history")
-    seen.add_argument("row")
-    seen.set_defaults(handler=command_recorded)
-    args = parser.parse_args(argv)
-    try:
-        args.handler(args)
-    except (ValueError, KeyError, OSError, csv.Error) as error:
-        raise SystemExit(f"Error: {error}")
-
-
-if __name__ == "__main__":
-    main()

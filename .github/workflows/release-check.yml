@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - name: Plan the release check
         id: plan
-        run: bash scripts/plan-release-check.sh >> "$GITHUB_OUTPUT"
+        run: python3 scripts/plan-release-check.py >> "$GITHUB_OUTPUT"
 
   # Test the newest release with the newest editors, using that release's own
   # editor gate script. Its third-party editors run without write access.
@@ -68,9 +68,7 @@ jobs:
         if: needs.resolve.outputs.release_editors_complete == 'true'
         env:
           EDITORS: ${{ needs.resolve.outputs.release_editors }}
-        run: |
-          read -ra updates <<< "$EDITORS"
-          bash tests/ci/editor-gate.sh setup "${updates[@]}"
+        run: python3 tests/ci/editor-gate.py setup "$EDITORS"
 
       - name: Run editor gate
         id: tests
@@ -79,7 +77,7 @@ jobs:
         env:
           JAILBOX_EDITOR: ${{ env.EDITOR_CLI }}
           JAILBOX_EDITOR_TIMEOUT: "60"
-        run: bash tests/ci/editor-gate.sh test
+        run: python3 tests/ci/editor-gate.py test
 
       - name: Rerun editor gate
         id: retest
@@ -88,20 +86,14 @@ jobs:
         env:
           JAILBOX_EDITOR: ${{ env.EDITOR_CLI }}
           JAILBOX_EDITOR_TIMEOUT: "60"
-        run: bash tests/ci/editor-gate.sh test
+        run: python3 tests/ci/editor-gate.py test
 
       - name: Classify outcome
         id: outcome
         if: always()
         env:
-          TESTS: ${{ steps.tests.outcome }}
-          RETEST_FAILED: ${{ steps.retest.outcome == 'failure' && steps.retest.outputs.test_failed == 'true' }}
-        run: |
-          if [[ "$TESTS" == success ]]; then outcome=pass
-          elif [[ "$RETEST_FAILED" == true ]]; then outcome=test-fail
-          else outcome=error
-          fi
-          printf 'outcome=%s\n' "$outcome" | tee -a "$GITHUB_OUTPUT"
+          OUTCOME: ${{ steps.tests.outcome == 'success' && 'pass' || steps.retest.outcome == 'failure' && steps.retest.outputs.test_failed == 'true' && 'test-fail' || 'error' }}
+        run: echo "outcome=$OUTCOME" >> "$GITHUB_OUTPUT"
 
       - name: Upload editor logs
         if: always()
@@ -148,4 +140,4 @@ jobs:
           CODE_OUTCOME: ${{ needs.release-check-code.outputs.outcome }}
           CODIUM_OUTCOME: ${{ needs.release-check-codium.outputs.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
-        run: bash scripts/report-release-check.sh
+        run: python3 scripts/report-release-check.py

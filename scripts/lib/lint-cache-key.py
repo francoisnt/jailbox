@@ -91,5 +91,8 @@ if __name__ == "__main__":
         key = fingerprint()
     except OSError:
         key = None
-    if key:
+    if sys.argv[1:] == ["--github-output"]:
+        with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+            print("key=" + (key or ""), file=stream)
+    elif key:
         print(key)

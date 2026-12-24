@@ -87,7 +87,7 @@ class Dispatch(unittest.TestCase):
             "scripts/lib/worker-resources.sh",
             *(
                 "tests/lib/" + name
-                for name in "gates.py gates.txt portable.py workers.py runner_log.py run-suite.py".split()
+                for name in "gates.py portable.py workers.py runner_log.py run-suite.py".split()
             ),
         ):
             shutil.copy(ROOT / name, self.tree / name)
@@ -112,7 +112,7 @@ class Dispatch(unittest.TestCase):
             "scripts/check-go.sh",
             "scripts/gen-tested-matrix.sh",
             "tests/e2e/editor-smoke.py",
-            "tests/ci/check-minimum-git.sh",
+            "tests/ci/check_minimum_git.py",
             "tests/integration/wrapper-images.py",
             "tests/e2e/headless.py",
         ):
@@ -198,7 +198,7 @@ class Dispatch(unittest.TestCase):
         for host in ("Linux", "Darwin"):
             self.invoke("portable", FIXTURE_HOST_OS=host)
             self.assertEqual(
-                "tests/ci/check-minimum-git|" in self.calls, host == "Linux" and major >= 5
+                "tests/ci/check_minimum_git|" in self.calls, host == "Linux" and major >= 5
             )
 
     def test_prerequisites(self):

@@ -133,11 +133,13 @@ class ReleaseNotesTests(unittest.TestCase):
             self.env.pop(name, None)
         self.git("init", "-q", "--initial-branch=master")
         for name in (
-            "scripts/release.sh",
-            "scripts/select-release-request.sh",
+            "scripts/release.py",
+            "scripts/select-release-request.py",
             "src/go.mod",
-            "scripts/record-compatibility.sh",
-            "scripts/lib/compatibility-history.sh",
+            "scripts/record-compatibility.py",
+            "scripts/lib/compatibility_branch.py",
+            "scripts/lib/release_git.py",
+            "scripts/lib/release_selection.py",
             "scripts/lib/compatibility_history.py",
             "scripts/lib/dependency_updates.py",
             "scripts/lib/public_api.py",
@@ -249,14 +251,13 @@ class ReleaseNotesTests(unittest.TestCase):
         self.put("versions.env", 'BASE_IMAGE_DEBIAN="debian:99"\n')
         draft = self.run_cmd(
             "python3",
-            "scripts/lib/release_notes.py",
-            "draft",
-            self.base,
-            target,
+            "scripts/release.py",
+            "--dry-run",
+            "--yes",
             CODEX_EXPECT_INTERFACE_CHANGE="- Added `REPLACEMENT`",
             CODEX_EXPECT_DEPENDENCY_CHANGE="`debian:12` → `debian:13`",
         )
-        self.assertEqual(base64.b64decode(draft.stdout), HIGHLIGHTS)
+        self.assertIn(HIGHLIGHTS.decode(), draft.stdout)
         rendered = self.render(target, "--verified", **OBSERVED)
         self.assertEqual(rendered, self.render(target, "--verified", **OBSERVED))
         self.assertIn("**Breaking** — removed `ORIGINAL`", rendered)
@@ -325,7 +326,7 @@ class ReleaseNotesTests(unittest.TestCase):
         fallback = self.bin / "go"
         fallback.write_text("#!/bin/sh\nexit 91\n")
         fallback.chmod(0o755)
-        select = ["bash", "scripts/release.sh", "--print-version"]
+        select = ["python3", "scripts/release.py", "--print-version"]
         self.assertNotEqual(self.run_cmd(*select, check=False).returncode, 0)
         selected = self.work / "selected"
         selected.mkdir()
@@ -357,7 +358,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.env.update(CODEX_BUMP="major", CODEX_REASON="Older inputs fail.")
         for answer, expected in (("\n", "v1.2.4"), ("minor\n", "v1.3.0")):
             preview = self.run_cmd(
-                "bash", "scripts/release.sh", "--dry-run", input_text=answer
+                "python3", "scripts/release.py", "--dry-run", input_text=answer
             ).stdout
             prompt = preview.index("request a higher bump")
             self.assertIn("Automatic bump: patch", preview[:prompt])
@@ -366,12 +367,14 @@ class ReleaseNotesTests(unittest.TestCase):
             self.assertIn("Selected version: " + expected, preview)
             args = ["--bump", answer.strip()] if answer.strip() else []
             self.assertEqual(
-                self.run_cmd("bash", "scripts/release.sh", "--print-version", *args).stdout.strip(),
+                self.run_cmd(
+                    "python3", "scripts/release.py", "--print-version", *args
+                ).stdout.strip(),
                 expected,
             )
             selected = self.run_cmd(
-                "bash",
-                "scripts/select-release-request.sh",
+                "python3",
+                "scripts/select-release-request.py",
                 RELEASE_EVENT="workflow_dispatch",
                 BUMP=answer.strip() or "auto",
             )
@@ -379,7 +382,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual((self.work / "calls").read_text(), "draft\ndraft\n")
         for bad in ("unknown", ""):
             preview = self.run_cmd(
-                "bash", "scripts/release.sh", "--dry-run", "--yes", CODEX_BUMP=bad
+                "python3", "scripts/release.py", "--dry-run", "--yes", CODEX_BUMP=bad
             ).stdout
             self.assertNotIn("Older inputs fail.", preview)
             self.assertIn(HIGHLIGHTS.decode(), preview)
@@ -402,7 +405,7 @@ class ReleaseNotesTests(unittest.TestCase):
         ):
             self.assertIn("**Breaking** — " + change, body)
         self.assertEqual(
-            self.run_cmd("bash", "scripts/release.sh", "--print-version").stdout, "v2.0.0\n"
+            self.run_cmd("python3", "scripts/release.py", "--print-version").stdout, "v2.0.0\n"
         )
 
     def test_combined_cli_transition(self):
@@ -415,7 +418,7 @@ class ReleaseNotesTests(unittest.TestCase):
         (self.repo / "src/public-api.sh").unlink()
         shutil.copytree(ROOT / "src/internal/configapi", self.repo / "src/internal/configapi")
         self.commit("Split CLI")
-        preview = self.run_cmd("bash", "scripts/release.sh", "--dry-run", "--yes").stdout
+        preview = self.run_cmd("python3", "scripts/release.py", "--dry-run", "--yes").stdout
         self.assertIn("Selected version: v0.6.0", preview)
         for command in ("up", "exec", "shell", "validate", "--clean"):
             self.assertIn(f"replace `jailbox {command}` with `jailcore {command}`", preview)
@@ -429,7 +432,7 @@ class ReleaseNotesTests(unittest.TestCase):
         target = self.commit("Missing declarations")
         self.put(self.api, original)
         for cmd in (
-            ["bash", "scripts/release.sh", "--print-version"],
+            ["python3", "scripts/release.py", "--print-version"],
             [
                 "python3",
                 "scripts/lib/release_notes.py",
@@ -457,7 +460,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("added `alpine:3.24`", self.render(target))
         self.git("tag", "-d", "v1.2.3", "v0.9.0")
         preview = self.run_cmd(
-            "bash", "scripts/release.sh", "--dry-run", "--yes", CODEX_TEST_MODE="fail"
+            "python3", "scripts/release.py", "--dry-run", "--yes", CODEX_TEST_MODE="fail"
         ).stdout
         self.assertIn("Selected version: v0.1.0", preview)
         self.assertIn("Initial public release", preview)
@@ -502,7 +505,7 @@ class ReleaseNotesTests(unittest.TestCase):
         preview = self.run_cmd(
             "bash",
             "-c",
-            "cd src && bash ../scripts/release.sh --dry-run",
+            "cd src && python3 ../scripts/release.py --dry-run",
             input_text="minor\n",
             GIT_TRACE=str(trace),
             **wrapper_env,
@@ -520,7 +523,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("git push", trace.read_text())
 
         result = self.run_cmd(
-            "bash", "scripts/release.sh", "--yes", "--bump", "minor", **wrapper_env
+            "python3", "scripts/release.py", "--yes", "--bump", "minor", **wrapper_env
         )
         self.assertIn(HIGHLIGHTS.decode(), result.stdout)
         self.assertIn("Requested minimum bump minor", result.stdout)
@@ -541,7 +544,7 @@ class ReleaseNotesTests(unittest.TestCase):
         tag = ref.removeprefix("refs/tags/")
         self.git("fetch", "--tags", "origin")
         selected = self.run_cmd(
-            "bash", "scripts/select-release-request.sh", REQUEST_TAG=tag, **WORKFLOW_ENV
+            "python3", "scripts/select-release-request.py", REQUEST_TAG=tag, **WORKFLOW_ENV
         )
         outputs = dict(
             line.split("=", 1) for line in (self.repo / "outputs").read_text().splitlines()
@@ -557,8 +560,8 @@ class ReleaseNotesTests(unittest.TestCase):
         )
 
         direct = self.run_cmd(
-            "bash",
-            "scripts/select-release-request.sh",
+            "python3",
+            "scripts/select-release-request.py",
             RELEASE_EVENT="workflow_dispatch",
             GITHUB_OUTPUT="direct",
         )
@@ -570,8 +573,8 @@ class ReleaseNotesTests(unittest.TestCase):
         # The unchanged request no longer matches after another version ships.
         self.git("tag", "v1.2.4", self.base)
         mismatch = self.run_cmd(
-            "bash",
-            "scripts/select-release-request.sh",
+            "python3",
+            "scripts/select-release-request.py",
             REQUEST_TAG=tag,
             **dict(WORKFLOW_ENV, GITHUB_OUTPUT="mismatch"),
         )
@@ -582,16 +585,16 @@ class ReleaseNotesTests(unittest.TestCase):
         self.git("tag", "-fa", tag, "-m", "Replacement annotation", target)
         self.git("push", "--force", "origin", ref)
         replaced = self.run_cmd(
-            "bash",
-            "scripts/select-release-request.sh",
+            "python3",
+            "scripts/select-release-request.py",
             REQUEST_TAG=tag,
             **dict(WORKFLOW_ENV, GITHUB_OUTPUT="replaced"),
         )
         self.assertIn("invalid for this release", replaced.stderr)
         self.assertIn("highlights=\n", (self.repo / "replaced").read_text())
         self.run_cmd(
-            "bash",
-            "scripts/select-release-request.sh",
+            "python3",
+            "scripts/select-release-request.py",
             "--cleanup",
             REQUEST_TAG=tag,
             RELEASE_EVENT="push",
@@ -602,7 +605,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.put("src/jailbox", "update\n")
         target = self.commit("Git fallback")
         self.git("remote", "add", "origin", str(self.work / "missing.git"))
-        preview = self.run_cmd("bash", "scripts/release.sh", "--dry-run", "--yes")
+        preview = self.run_cmd("python3", "scripts/release.py", "--dry-run", "--yes")
         self.assertIn("using local tags only", preview.stderr)
         self.assertIn(
             f"Drafting release highlights with Codex ({notes.CODEX_TIMEOUT}-second limit).",
@@ -618,7 +621,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("Tool result omitted from terminal", preview.stderr)
         self.assertNotIn("Upgrade with **this command**", preview.stderr)
         fallback = self.run_cmd(
-            "bash", "scripts/release.sh", "--dry-run", "--yes", CODEX_TEST_MODE="fail"
+            "python3", "scripts/release.py", "--dry-run", "--yes", CODEX_TEST_MODE="fail"
         )
         self.assertIn("Git fallback", fallback.stdout)
         self.assertIn("using Git highlights", fallback.stderr)
@@ -639,7 +642,18 @@ class ReleaseNotesTests(unittest.TestCase):
                     patch.dict(os.environ, CODEX_TEST_MODE=mode),
                 ):
                     (self.work / "draft.md").write_bytes(text)
-                    self.assertEqual(notes.draft_highlights(self.base, target), "")
+                    self.assertEqual(
+                        notes.draft_highlights(
+                            SimpleNamespace(
+                                previous=self.base,
+                                target=target,
+                                tag="v1.2.3",
+                                automatic="patch",
+                                changes="",
+                            )
+                        ),
+                        ("", ""),
+                    )
         self.assertIn("Git fallback", self.render(target, RELEASE_HIGHLIGHTS="invalid base64"))
 
     def test_interrupting_draft_cancels_release(self):
@@ -648,7 +662,7 @@ class ReleaseNotesTests(unittest.TestCase):
         env = dict(self.env, CODEX_TEST_MODE="timeout", CODEX_FIXTURE_PIDS=str(pids))
         child_stopped = False
         with subprocess.Popen(
-            ["bash", "scripts/release.sh", "--yes"],
+            ["python3", "scripts/release.py", "--yes"],
             cwd=self.repo,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -664,7 +678,7 @@ class ReleaseNotesTests(unittest.TestCase):
                     self.assertLess(time.monotonic(), deadline, "Codex did not start")
                     time.sleep(0.02)
                 draft_pid, codex_pid = map(int, pids.read_text().split())
-                # Signal the drafting helper to exercise the shell's status handling too.
+                # Interrupt the release process while it waits for Codex.
                 os.kill(draft_pid, signal.SIGINT)
                 stdout, stderr = process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 130, stdout + stderr)
@@ -730,8 +744,8 @@ class ReleaseNotesTests(unittest.TestCase):
             self.assertNotIn(OBSERVED["TEST_RUN_URL"], github.releases[2]["body"])
 
         failed = self.run_cmd(
-            "bash",
-            "scripts/record-compatibility.sh",
+            "python3",
+            "scripts/record-compatibility.py",
             version,
             check=False,
             TESTED_COMMIT=self.base,

@@ -1,9 +1,9 @@
 name: Release
 
 # Releases are initiated manually: either from the Actions UI
-# (workflow_dispatch) or by scripts/release.sh pushing an ephemeral
+# (workflow_dispatch) or by scripts/release.py pushing an ephemeral
 # release-request tag — plain git, no gh dependency. The version is selected
-# in CI with the same policy as scripts/release.sh. Dependency pins must be
+# in CI with the same policy as scripts/release.py. Dependency pins must be
 # current. Each release runs all six gates on the commit being packaged.
 # GitHub creates the version tag when the completed draft is published.
 on:
@@ -59,30 +59,14 @@ jobs:
       - name: Require a release from the default branch
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
-              echo "Start a manual release from $DEFAULT_BRANCH." >&2
-              exit 1
-            fi
-          else
-            git fetch origin "$DEFAULT_BRANCH"
-            head=$(git rev-parse HEAD)
-            default_head=$(git rev-parse "origin/$DEFAULT_BRANCH")
-            if [[ "$head" != "$default_head" ]]; then
-              echo "release-request must point at the head of $DEFAULT_BRANCH" >&2
-              exit 1
-            fi
-          fi
+        run: python3 scripts/select-release-request.py --check-branch
 
       # Compare both revisions with the same toolchain used for gates and publication.
       - name: Require current dependency pins
         run: python3 scripts/plan-updates.py --check
       - name: Resolve the Go release
         id: resolve
-        run: |
-          version=$(bash scripts/go-version.sh)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        run: python3 scripts/go-version.py --github-output
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -97,7 +81,7 @@ jobs:
           REQUEST_TAG: ${{ github.ref_name }}
           FIRST_MAJOR: ${{ inputs.first_major }}
           BUMP: ${{ inputs.bump }}
-        run: bash scripts/select-release-request.sh
+        run: python3 scripts/select-release-request.py
 
   test-gates:
     needs: select-version
@@ -160,17 +144,12 @@ jobs:
           path: dist
       - name: Install macOS host prerequisites
         if: runner.os == 'macOS'
-        run: |
-          for formula in bash coreutils; do
-            brew list "$formula" >/dev/null || brew install "$formula"
-          done
-          printf '%s/bin\n' "$(brew --prefix bash)" >> "$GITHUB_PATH"
-          printf '%s/libexec/gnubin\n' "$(brew --prefix coreutils)" >> "$GITHUB_PATH"
+        run: python3 tests/ci/runner_tools.py mac-install
       - name: Test native install
         env:
           VERSION: ${{ needs.select-version.outputs.version }}
           PLATFORM: ${{ matrix.platform }}
-        run: bash tests/portable/release-install.sh dist "$VERSION" "$PLATFORM"
+        run: python3 tests/portable/release_install.py dist "$VERSION" "$PLATFORM"
 
   publish:
     runs-on: ubuntu-24.04
@@ -242,7 +221,7 @@ jobs:
           RELEASE_EVENT: ${{ github.event_name }}
           REQUEST_TAG: ${{ github.ref_name }}
           REQUEST_AFTER: ${{ github.event.after }}
-        run: bash scripts/select-release-request.sh --cleanup
+        run: python3 scripts/select-release-request.py --cleanup
 
   record-compatibility:
     needs: [select-version, publish]
@@ -262,4 +241,4 @@ jobs:
           RUNTIME_PODMAN_VERSION: ${{ needs.publish.outputs.podman_version }}
           TESTED_AT: ${{ needs.publish.outputs.tested_at }}
           TEST_RUN_URL: ${{ needs.publish.outputs.run_url }}
-        run: bash scripts/record-compatibility.sh "$TARGET"
+        run: python3 scripts/record-compatibility.py "$TARGET"

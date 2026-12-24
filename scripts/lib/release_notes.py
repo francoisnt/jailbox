@@ -43,6 +43,8 @@ SHIPPED_PATHS = (
     "scripts/build-programs.sh",
     "scripts/go-series.sh",
     "scripts/go-version.sh",
+    "scripts/go-version.py",
+    "scripts/lib/go_versions.py",
     "jailbox",
     "install.sh",
     "host",
@@ -306,11 +308,12 @@ def archived_plan_context(previous, target):
     return "\n\n".join(excerpts)
 
 
-def draft_highlights(previous, target, preview=None):
+def draft_highlights(release):
+    previous, target = release.previous, release.target
     codex = shutil.which("codex")
     if codex is None:
         warn("Codex CLI is unavailable")
-        return ""
+        return "", ""
     revision = f"{previous}..{target}" if previous else target
     # Supply the commit bodies up front so Codex can draft directly.
     # Limit the added context for long release histories while retaining all titles.
@@ -324,8 +327,8 @@ def draft_highlights(previous, target, preview=None):
             entry += f"\n{summary}"
         summaries.append(entry)
     commits = "\n\n".join(summaries)
-    interface = interface_changes(previous, target, preview[0] if preview else None) or "None"
-    minimum = f"Previous version {preview[2]}, automatic minimum {preview[1]}." if preview else ""
+    interface = release.changes or "None"
+    minimum = f"Previous version {release.tag or 'initial'}, automatic minimum {release.automatic}."
     dependencies = "\n".join(dependency_changes(previous, pins_at(target))) or "None"
     prompt = f"""Write the Highlights section for users upgrading jailbox.
 Put required upgrade actions first. Say who needs to act, in what situation, and
@@ -425,24 +428,22 @@ Newly archived plan excerpts:
             if not isinstance(reply, dict) or not isinstance(reply.get("highlights"), str):
                 raise ValueError("missing highlights")
             raw = reply["highlights"].encode("utf-8")
-            validate_highlights(raw)
-            encoded = base64.b64encode(raw).decode("ascii")
+            highlights = validate_highlights(raw)
             bump, reason = reply.get("bump"), reply.get("reason")
             if (
-                preview
-                and bump in ("patch", "minor", "major")
+                bump in ("patch", "minor", "major")
                 and isinstance(reason, str)
                 and reason.strip()
                 and len(reason) <= 500
                 and reason.isprintable()
             ):
-                return f"{encoded}\nCodex recommends {bump} — {reason}"
-            return encoded
+                return highlights, f"Codex recommends {bump} — {reason}"
+            return highlights, ""
     except subprocess.TimeoutExpired:
         warn("Codex timed out")
     except (OSError, ValueError) as error:
         warn(f"Codex draft unavailable ({error.strerror if isinstance(error, OSError) else error})")
-    return ""
+    return "", ""
 
 
 def request_highlights(tag, previous_tag, previous, target):
@@ -477,7 +478,7 @@ def markdown_text(text):
 
 def interface_changes(previous, target, preview=None):
     if preview is not None:
-        return preview.partition("\n")[2]
+        return preview
     return compare(ROOT, previous, target)[1]
 
 
@@ -517,15 +518,9 @@ def verification(row):
     ]
 
 
-def render(version, previous_tag, previous, target, encoded, verified, preview=None):
+def render(version, previous_tag, previous, target, highlights, verified, preview=None):
     pins = pins_at(target)
     row = release_row(version, target, pins, os.environ) if verified else None
-    highlights = ""
-    if encoded:
-        try:
-            highlights = decode_highlights(encoded)
-        except ValueError:
-            warn("supplied release highlights are invalid")
     if not highlights:
         highlights = "\n".join(
             f"- {markdown_text(subject)}" for _, subject, _ in release_commits(previous, target)
@@ -549,49 +544,40 @@ def render(version, previous_tag, previous, target, encoded, verified, preview=N
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    draft = commands.add_parser("draft")
-    draft.add_argument("--preview", nargs=3)
-    request = commands.add_parser("request")
-    request.add_argument("tag")
     notes = commands.add_parser("render")
     notes.add_argument("version")
-    mode = notes.add_mutually_exclusive_group()
-    mode.add_argument("--verified", action="store_true")
-    mode.add_argument("--preview")
-    for command in (request, notes):
-        command.add_argument("previous_tag")
-    for command in (draft, request, notes):
-        command.add_argument("previous")
-        command.add_argument("target")
+    notes.add_argument("--verified", action="store_true")
+    notes.add_argument("previous_tag")
+    notes.add_argument("previous")
+    notes.add_argument("target")
     args = parser.parse_args()
 
     if not SHA.fullmatch(args.target) or (args.previous and not SHA.fullmatch(args.previous)):
         parser.error("expected full Git commit IDs")
-    if args.command != "draft" and (
-        bool(args.previous_tag) != bool(args.previous)
-        or (args.previous_tag and not TAG.fullmatch(args.previous_tag))
+    if bool(args.previous_tag) != bool(args.previous) or (
+        args.previous_tag and not TAG.fullmatch(args.previous_tag)
     ):
         parser.error("expected a previous tag and commit, or neither")
 
     try:
-        if args.command == "draft":
-            print(draft_highlights(args.previous, args.target, args.preview))
-        elif args.command == "request":
-            print(request_highlights(args.tag, args.previous_tag, args.previous, args.target))
-        else:
-            if not TAG.fullmatch(args.version):
-                parser.error("invalid release version")
-            sys.stdout.write(
-                render(
-                    args.version,
-                    args.previous_tag,
-                    args.previous,
-                    args.target,
-                    os.environ.get("RELEASE_HIGHLIGHTS", ""),
-                    args.verified,
-                    args.preview,
-                )
+        if not TAG.fullmatch(args.version):
+            parser.error("invalid release version")
+        highlights = ""
+        if encoded := os.environ.get("RELEASE_HIGHLIGHTS"):
+            try:
+                highlights = decode_highlights(encoded)
+            except ValueError:
+                warn("supplied release highlights are invalid")
+        sys.stdout.write(
+            render(
+                args.version,
+                args.previous_tag,
+                args.previous,
+                args.target,
+                highlights,
+                args.verified,
             )
+        )
     except KeyboardInterrupt:
         print("Release cancelled.", file=sys.stderr)
         raise SystemExit(130)

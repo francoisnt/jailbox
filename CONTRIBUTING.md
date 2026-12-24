@@ -135,7 +135,11 @@ gates on the commit. Alpine is the base of the egress proxy and Debian is the
 default for `jailbox init`. Fedora provides test coverage.
 
 The daily published-release editor check tests the newest release with the
-newest editors. It and each release record their results in `releases.csv`
+newest editors. Releases through `v0.5.2` predate this check. Each newer tag
+must provide `tests/ci/editor-gate.py`. Setup and test run separately for VS Code
+and VSCodium. Only a failing test triggers a second run. A setup error or a
+successful retry leaves that combination eligible for the next daily check.
+The check and each release record their results in `releases.csv`
 on the data-only `compatibility` branch, never on `master`, so that branch
 must accept pushes from GitHub Actions. The check opens an issue for a
 repeated test failure or an unsupported Go series. Releases build and test with their committed pins. A release stops if a
@@ -188,8 +192,12 @@ and policy tests.
 The installed Go programs run without Bash. The installer supports Bash 3.2, including the macOS system shell. The checkout build scripts (`scripts/build-programs.sh` and `scripts/go-series.sh`) also support Bash 3.2. Checkout installation needs neither Go nor Python on the host. Other Bash tooling and shell fixtures require Bash 4.4 or newer (`brew install bash` on macOS).
 
 The macOS portable gate also needs GNU coreutils and findutils. Run
-`bash tests/ci/setup-portable.sh` to install the test dependencies; for local
+`python3 tests/ci/setup.py portable` to install the test dependencies; for local
 runs, put their Homebrew `libexec/gnubin` directories on `PATH`.
+For a local Mac with virtualization available, `python3 tests/ci/setup.py macos`
+also prepares a Podman machine. Add `--with-editors` to install the current
+Homebrew editors and extensions. Linux CI uses `python3 tests/ci/setup.py linux`
+and installs the pinned versions when the editor gate requests them.
 
 Releases run the portable gate and native installation checks on macOS. Pushes
 to `dev` and pull requests skip macOS. To check a branch there, start the Test
@@ -212,9 +220,14 @@ README coverage statement consistent with that evidence.
 Run `tests/run` directly. The runner uses Python 3 for every gate.
 The gates also use Python for the lint cache key, bounded pseudoterminal
 tests, proof extension packaging and Git server fixtures.
-CI installs Python for those tools. The gates also use the latest Go release of
+CI setup uses the runner’s Python 3. The gates also use the latest Go release of
 the `src/go.mod` series for formatting, analysis, tests, and helper builds. Runtime binaries ship
 with each release.
+
+On Linux with current Bash, portable verifies the Git 2.34.0 source checksum,
+builds Git in a temporary directory and runs the relay and review tests with
+the Go test cache disabled. Its log separates download, compilation and each
+test run. The Bash 4.4 job still runs the portable gate with the runner’s Git.
 Lint, portable suites, runtime stages, editor stages, and the lifecycle
 matrix share resource detection. Portable, matrix, runtime and editor use the same Python worker pool. Worker counts adapt to available CPUs and memory,
 including Linux affinity/cgroup limits and macOS available-page estimates.
@@ -510,7 +523,7 @@ that buffer their own output can delay individual lines.
 
 ## Releases
 
-Releases are initiated manually and gated in CI: `scripts/release.sh`
+Releases are initiated manually and gated in CI: `scripts/release.py`
 previews the automatic version and allows a higher bump interactively or with
 `--bump patch|minor|major`. It pushes an ephemeral request tag carrying that
 minimum and the optional highlights. The Release workflow re-selects the
@@ -541,7 +554,7 @@ changing that syntax. A value label alone cannot establish what callers can pass
 minimum when those changes require it. Advice stays local and never sets the
 version or enters the published notes. CI and `--print-version` skip Codex.
 
-Run `just release` or `bash scripts/release.sh` to see the automatic selection,
+Run `just release` or `python3 scripts/release.py` to see the automatic selection,
 optionally raise the bump, and confirm dispatch. Use `--bump minor` or
 `--bump major` to specify a minimum explicitly. `--bump patch` is also accepted.
 The higher of the automatic and requested bumps wins locally and in CI.

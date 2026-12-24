@@ -282,7 +282,7 @@ exec bash "$(dirname "$0")/real.sh" "$@"
         self.listing.write_text(
             '[{"version":"go1.29.0","stable":true},{"version":"go1.28.2","stable":true}]'
         )
-        self.script("go-version", status=3)
+        self.assertIn(b"no longer supported", self.script("go-version", status=1).stderr)
         self.script("go-version", GO_RELEASE_LISTING="/nonexistent", status=1)
         self.archive("unknown")
         with patch.dict(os.environ, self.env), self.assertRaisesRegex(ValueError, "CODIUM_COMMIT"):

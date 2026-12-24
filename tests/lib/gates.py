@@ -13,6 +13,8 @@ from portable import catalog, run_suites
 from runner_log import LOG_ROOT, ROOT, Log, Results, run_directory
 from workers import Cancellation, Cancelled
 
+GATES = ("lint", "portable", "runtime", "matrix", "editor", "relay")
+
 USAGE = """Usage: run [dev [SUITE ...]|GATE ...]
 
 Runs every gate in order when no gate is named.
@@ -39,14 +41,10 @@ Test gates:
 def select(args):
     if args[:1] == ["dev"]:
         return ["dev"], catalog(ROOT / "tests", "dev", args[1:])
-    # 11.5.1.6 moves the last Bash CI reader and replaces gates.txt with a Python list.
-    gates = (ROOT / "tests/lib/gates.txt").read_text().split()
-    if not gates:
-        raise ValueError("empty gate list")
     selected = []
-    for gate in args or gates:
-        if gate not in gates:
-            raise ValueError(f"unknown test gate: {gate} (expected one of: {' '.join(gates)})")
+    for gate in args or GATES:
+        if gate not in GATES:
+            raise ValueError(f"unknown test gate: {gate} (expected one of: {' '.join(GATES)})")
         if gate in selected:
             raise ValueError(f"duplicate test gate: {gate}")
         selected.append(gate)
@@ -139,6 +137,14 @@ def append(variable, text):
             print(text, file=stream)
 
 
+def minimum_git_job():
+    return (
+        ci()
+        and host_os() == "Linux"
+        and int(subprocess.check_output(["bash", "-c", 'echo "${BASH_VERSINFO[0]}"'])) >= 5
+    )
+
+
 def run_gate(results, directory, editor, suites, cancellation):
     gate, log = results.gate, results.log
     scripts = ROOT / "scripts"
@@ -187,12 +193,8 @@ def run_gate(results, directory, editor, suites, cancellation):
             if not target:
                 raise ValueError("unsupported host for cross-platform Go vet")
             go("go-cross-vet", ["go", "vet", "-mod=readonly", "./..."], GOOS=target)
-        elif (
-            ci()
-            and host_os() == "Linux"
-            and int(subprocess.check_output(["bash", "-c", 'echo "${BASH_VERSINFO[0]}"'])) >= 5
-        ):
-            suite("minimum-git", ["bash", tests / "ci/check-minimum-git.sh"])
+        elif minimum_git_job():
+            suite("minimum-git", ["python3", tests / "ci/check_minimum_git.py"])
         go(
             "windows-shared-build",
             ["go", "build", "-mod=readonly", "./internal/...", "./host/frontend/..."],

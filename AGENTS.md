@@ -295,7 +295,7 @@ remain relative to the executable. Keep both layouts covered by tests.
   `scripts/go-series.sh`. Leave the directive and any `toolchain` line in
   whatever form Go's tools write. CI, releases, and the root `Containerfile`
   use the latest patch release of that series. Each controlled CI build uses
-  one exact Go release from `scripts/go-version.sh`; a release uses that same
+  one exact Go release from `scripts/go-version.py`; a release uses that same
   version for its gates and package.
   Build through `scripts/build-programs.sh` with cgo disabled. Checkout builds
   on the host use Podman with the Go image referenced by the root
@@ -529,7 +529,7 @@ new test scripts cannot silently escape ShellCheck.
 - Releases use all six gates, always with the
   full matrix: lint, portable (including macOS), runtime, matrix, editor, relay. The daily check
   of the newest release runs only the editor gate, from that release's
-  `tests/ci/editor-gate.sh`.
+  `tests/ci/editor-gate.py`.
   Run fresh gates on the exact release commit with the Go version used to
   build the package.
   Always build and validate the versioned release package before publication.

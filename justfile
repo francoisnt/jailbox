@@ -5,4 +5,4 @@ update:
 # Select a version and start the release workflow.
 [positional-arguments]
 release *args:
-    @bash scripts/release.sh "$@"
+    @python3 scripts/release.py "$@"

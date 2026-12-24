@@ -70,6 +70,14 @@ class Discovery(Lint):
         self.assertIn("host modules: passed", (folder / "timings.log").read_text())
         self.assertIn("cached identical inputs", self.lint())
         baseline = self.key()
+        output = self.root / "github-output"
+        self.command(
+            sys.executable,
+            "scripts/lib/lint-cache-key.py",
+            "--github-output",
+            env={"GITHUB_OUTPUT": str(output)},
+        )
+        self.assertEqual(output.read_text(), f"key={baseline}\n")
         self.put("README.md", "documentation only")
         self.assertEqual(self.key(), baseline)
         path = self.put("tests/cache-source.sh", BASH)

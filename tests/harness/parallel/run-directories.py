@@ -50,7 +50,6 @@ with (
 ):
     root = Path(tmp)
     (root / "tests/lib").mkdir(parents=True)
-    shutil.copy(lib / "gates.txt", root / "tests/lib")
     for selection in (["relay"], ["runtime", "matrix"], []):
         before = set((root / "testlog").glob("*"))
         with patch.dict(os.environ, GITHUB_ACTIONS="false"):
@@ -74,7 +73,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "scripts").mkdir()
     runner = root / "tests/run"
     shutil.copy(lib.parent / "run", runner)
-    for module in ("gates.py", "gates.txt", "runner_log.py", "portable.py", "workers.py"):
+    for module in ("gates.py", "runner_log.py", "portable.py", "workers.py"):
         shutil.copy(lib / module, root / "tests/lib")
     tools = root / "bin"
     tools.mkdir()

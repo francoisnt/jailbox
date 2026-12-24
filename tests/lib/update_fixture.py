@@ -1,7 +1,6 @@
 """Dependency pin repository and matching offline release services."""
 
 import json
-import sys
 import tarfile
 from tool_case import Tools
 
@@ -39,15 +38,17 @@ class Updates(Tools):
             "scripts/plan-updates.py",
             "scripts/gen-tested-matrix.sh",
             "scripts/go-series.sh",
-            "scripts/go-version.sh",
-            "scripts/plan-release-check.sh",
-            "scripts/record-compatibility.sh",
-            "scripts/report-release-check.sh",
+            "scripts/go-version.py",
+            "scripts/lib/go_versions.py",
+            "scripts/plan-release-check.py",
+            "scripts/record-compatibility.py",
+            "scripts/report-release-check.py",
             "scripts/lib/apply_updates.py",
             "scripts/lib/dependency_updates.py",
             "scripts/lib/dependency_sources.py",
             "scripts/lib/compatibility_history.py",
-            "scripts/lib/compatibility-history.sh",
+            "scripts/lib/compatibility_branch.py",
+            "scripts/lib/release_git.py",
         )
         self.pins = self.put("versions.env", PINS)
         self.mod = self.put("src/go.mod", "module example\n\ngo 1.27\n")
@@ -68,12 +69,6 @@ class Updates(Tools):
         self.git("init", "-q", "-b", "master")
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
-
-    def script(self, name, *args, status=0, **env):
-        script = self.project / "scripts" / (name + ".py")
-        if script.exists():
-            return self.command(sys.executable, script, *args, status=status, env=env)
-        return super().script(name, *args, status=status, **env)
 
     def archive(self, commit):
         product = self.root / "product.json"

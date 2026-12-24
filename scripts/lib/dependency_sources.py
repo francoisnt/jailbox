@@ -10,6 +10,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 import zlib
 
+from go_versions import module_series, newest_series
 from dependency_updates import EDITOR_VERSION, IMAGE_VERSIONS, pending_updates, read_env, validate
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -106,19 +107,11 @@ def stable_image(image):
     return f"{image}:{candidates[0]}"
 
 
-def go_series(script, *args):
-    try:
-        series = subprocess.check_output(["bash", script, *args], cwd=ROOT, text=True)
-        return validate("GO_SERIES", series.rstrip("\n"))
-    except (OSError, subprocess.CalledProcessError, ValueError) as error:
-        raise ValueError(f"could not determine the Go series using {script}") from error
-
-
 def newest_versions():
     newest = editor_versions()
     for image in IMAGE_VERSIONS:
         newest[f"BASE_IMAGE_{image.upper()}"] = stable_image(image)
-    newest["GO_SERIES"] = go_series("scripts/go-version.sh", "--newest-series")
+    newest["GO_SERIES"] = newest_series()
     return newest
 
 
@@ -157,7 +150,7 @@ def codium_commit(version):
 def available_updates():
     newest = newest_versions()
     pins = read_env(ROOT / "versions.env")
-    pins["GO_SERIES"] = go_series("scripts/go-series.sh")
+    pins["GO_SERIES"] = module_series()
     return pending_updates(newest, pins), pins
 
 

@@ -102,14 +102,7 @@ def main():
     group.add_argument("--write", action="store_true")
     group.add_argument("--check", action="store_true")
     group.add_argument("--list", choices=["lifecycle", "frontend", "config"])
-    group.add_argument("--compare", nargs=2)
     args = parser.parse_args()
-    if args.compare:
-        level, notes = compare(ROOT, *args.compare)
-        print(level)
-        if notes:
-            print(notes)
-        return
     api = surface()
     if args.list == "config":
         for k in api["Keys"]:

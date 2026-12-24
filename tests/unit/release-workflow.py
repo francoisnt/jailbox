@@ -7,7 +7,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
-GATES = (ROOT / "tests/lib/gates.txt").read_text().split()
+sys.path.insert(0, str(ROOT / "tests/lib"))
+from gates import GATES
 
 
 def job(document, name):
@@ -31,7 +32,7 @@ def publication(release, pr, gates):
         '      - "release-request"',
         '      - "release-request-*"',
         "            dist/install.sh",
-        "        run: bash scripts/select-release-request.sh --cleanup",
+        "        run: python3 scripts/select-release-request.py --cleanup",
     )
     for variable, value in [
         ("RELEASE_EVENT", "github.event_name"),
@@ -106,6 +107,15 @@ def publication(release, pr, gates):
 
 
 def gate_jobs(gates, pr):
+    for name in GATES:
+        step = "python3 tests/ci/editor-gate.py test" if name == "editor" else f"tests/run {name}"
+        assert step in job(gates, name)
+    lines(
+        job(gates, "editor"),
+        "        run: python3 tests/ci/editor-gate.py setup",
+        "          - code",
+        "          - codium",
+    )
     lint = job(gates, "lint")
     lines(lint, "        run: tests/run lint")
     assert "path: testlog/shellcheck-cache/success" in lint
@@ -114,13 +124,14 @@ def gate_jobs(gates, pr):
         portable,
         """        os: ${{ fromJSON(inputs.run_macos && '["ubuntu-24.04", "macos-latest"]' || '["ubuntu-24.04"]') }}""",
     )
+    lines(portable, '        bash: [current, "4.4"]')
     assert "shellcheck-cache" not in portable
     relay = job(gates, "relay")
     lines(
         relay,
         "    runs-on: ubuntu-24.04",
         "    needs: go-version",
-        "        run: bash tests/ci/capture-step.sh relay setup-host bash tests/ci/setup-linux.sh",
+        "        run: python3 tests/ci/ci_step.py relay setup-host python3 tests/ci/setup.py linux",
         "        run: tests/run relay",
         "        shard: [1, 2]",
         "          JAILBOX_RELAY_SHARD: ${{ matrix.shard }}/2",
@@ -156,14 +167,15 @@ def toolchains(release, gates):
         lines(job(gates, name), "    needs: go-version", "          " + resolved)
     assert gates.count(resolved) == len(GATES) + 1
     assert gates.splitlines().count("    needs: go-version") == len(GATES)
-    assert 'version=$(bash scripts/go-version.sh "$REQUESTED")' in gates
+    resolve = "        run: python3 scripts/go-version.py --github-output"
+    lines(job(gates, "go-version"), "          REQUESTED: ${{ inputs.go_version }}", resolve)
     coverage = job(gates, "matrix-coverage")
     lines(coverage, "          " + resolved)
     selected = output("select-version", "go_version")
     lines(job(release, "test-gates"), "      go_version: " + selected)
     for name in ("package", "publish"):
         lines(job(release, name), "          go-version: " + selected)
-    assert "version=$(bash scripts/go-version.sh)" in release
+    lines(job(release, "select-version"), resolve)
     series = subprocess.check_output(["bash", ROOT / "scripts/go-series.sh"], text=True).strip()
     assert f"golang:{series}-trixie " in (ROOT / "Containerfile").read_text()
     select = job(release, "select-version")
@@ -173,8 +185,17 @@ def toolchains(release, gates):
         "          go-version: ${{ steps.resolve.outputs.version }}",
         "        run: python3 scripts/plan-updates.py --check",
     )
+    assert (
+        select.index("--check-branch")
+        < select.index("plan-updates.py --check")
+        < select.index(resolve)
+    )
+    lines(
+        job(release, "install"),
+        '        run: python3 tests/portable/release_install.py dist "$VERSION" "$PLATFORM"',
+    )
     for consumer, step in [
-        (select, "run: bash scripts/select-release-request.sh"),
+        (select, "run: python3 scripts/select-release-request.py\n"),
         (job(release, "publish"), "python3 scripts/lib/release_notes.py render"),
         (coverage, "run: python3 tests/ci/check-matrix-coverage.py"),
     ]:
@@ -193,10 +214,10 @@ def daily(check):
     )
     lines(
         check,
-        '        run: bash scripts/plan-release-check.sh >> "$GITHUB_OUTPUT"',
-        "        run: bash scripts/report-release-check.sh",
+        '        run: python3 scripts/plan-release-check.py >> "$GITHUB_OUTPUT"',
+        "        run: python3 scripts/report-release-check.py",
     )
-    assert "bash tests/ci/editor-gate.sh setup" in check
+    assert "python3 tests/ci/editor-gate.py setup" in check
     for editor, anchor in [("code", "&"), ("codium", "*")]:
         name = "release-check-" + editor
         lines(
@@ -207,7 +228,20 @@ def daily(check):
         )
         lines(check, "          " + editor.upper() + "_OUTCOME: " + output(name, "outcome"))
     lines(job(check, "report"), "    needs: [resolve, release-check-code, release-check-codium]")
-    assert r"""printf 'outcome=%s\n' "$outcome" | tee -a "$GITHUB_OUTPUT" """.rstrip() in check
+    steps = job(check, "release-check-code")
+    lines(
+        steps,
+        "          ref: refs/tags/" + output("resolve", "release_tag"),
+        "          persist-credentials: false",
+        "        if: needs.resolve.outputs.release_editors_complete == 'true'",
+        '        run: python3 tests/ci/editor-gate.py setup "$EDITORS"',
+        "        if: steps.setup.outcome == 'success'",
+        "        if: steps.tests.outcome == 'failure' && steps.tests.outputs.test_failed == 'true'",
+        "          OUTCOME: ${{ steps.tests.outcome == 'success' && 'pass' || steps.retest.outcome == 'failure' && steps.retest.outputs.test_failed == 'true' && 'test-fail' || 'error' }}",
+        '        run: echo "outcome=$OUTCOME" >> "$GITHUB_OUTPUT"',
+    )
+    assert steps.count("run: python3 tests/ci/editor-gate.py test") == 2
+    assert steps.count("continue-on-error: true") == 2
     assert check.count("contents: write") == 1
 
 

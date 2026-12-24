@@ -10,13 +10,15 @@ from tool_case import Tools, ROOT
 class Release(Tools):
     def setUp(self):
         super().setUp()
-        self.copy("scripts/release.sh", "scripts/select-release-request.sh", "src/go.mod")
+        for key in ("GITHUB_OUTPUT", "RELEASE_BRANCH", "REQUEST_TAG", "FIRST_MAJOR", "BUMP"):
+            self.env.pop(key, None)
+        self.copy("scripts/release.py", "scripts/select-release-request.py", "src/go.mod")
         for folder in ("scripts/lib", "src/internal/configapi", "src/internal/cmd/apidiff"):
             shutil.copytree(
                 ROOT / folder, self.project / folder, ignore=shutil.ignore_patterns("__pycache__")
             )
         self.api = self.project / "src/internal/configapi/api.go"
-        self.git("init", "-q")
+        self.git("init", "-q", "-b", "master")
         self.git("add", "scripts", "src")
         self.git("commit", "-qm", "baseline")
 
@@ -41,6 +43,7 @@ class Release(Tools):
         self.version("v0.8.3", "--yes")
         for args in (
             "--bump invalid",
+            "--bump patch --bump major",
             "--bump",
             "--bump minor --first-major",
             "--first-major --bump major",
@@ -96,42 +99,62 @@ class Release(Tools):
         select(None, RELEASE_EVENT="workflow_dispatch", BUMP="invalid")
         select("v0.8.3", RELEASE_EVENT="workflow_dispatch", BUMP="auto")
 
-    def test_prompt(self):
+    def publish_fixture(self):
         self.git("tag", "v1.2.3")
-        # Exercise actual Bash variable changes and capture dispatch locally.
+        self.git("init", "--bare", "-q", "-b", "master", self.root / "origin")
+        self.git("remote", "add", "origin", self.root / "origin")
+        self.git("push", "-qu", "--tags", "origin", "master")
+        (self.bin / "codex").symlink_to(shutil.which("false"))
+        self.env.update(PATH=self.path, RELEASE_BRANCH="master")
+
+    def test_prompt(self):
+        self.publish_fixture()
         result = self.command(
-            "bash",
-            "-c",
-            r"""
-source scripts/release.sh
-git() {
-    if [[ $1 == push ]]; then printf '%s\n' "$3" >> "$PUSH_LOG"
-    else command git "$@"; fi
-}
-select_release_version
-REQUESTED_BUMP=minor
-select_release_version
-choose_bump <<< ''
-choose_bump <<< major
-[[ "$SELECTED_VERSION" == v2.0.0 ]]
-confirm_release <<< y
-dispatch_release
-REQUESTED_BUMP=""
-dispatch_release
-YES=true
-choose_bump </dev/null
-""",
-            env={"PUSH_LOG": str(self.root / "push")},
+            sys.executable, "scripts/release.py", "--bump", "minor", data=b"major\ny\n"
         )
         for text in (
             b"Automatic bump: patch.",
             b"Requested minimum bump: minor.",
             b"Selected version after applying the minimum: v1.3.0.",
+            b"Selected version: v2.0.0",
         ):
             self.assertIn(text, result.stdout)
-        major, auto = (self.root / "push").read_text().splitlines()
-        self.assertRegex(major, r"^([0-9a-f]{40}):refs/tags/release-request-bump-major-\1$")
-        self.assertRegex(auto, r"^([0-9a-f]{40}):refs/tags/release-request-\1$")
+        self.script("release", "--yes")
+        requests = self.git(
+            "ls-remote", "--refs", "origin", "refs/tags/release-request-*"
+        ).splitlines()
+        self.assertEqual(len(requests), 2)
+        for suffix in ("-bump-major", ""):
+            self.assertRegex(
+                "\n".join(requests),
+                rf"(?m)^([0-9a-f]{{40}})\trefs/tags/release-request{suffix}-\1$",
+            )
+        for request in requests:
+            tag = request.split("/")[-1]
+            self.script(
+                "select-release-request", "--cleanup", RELEASE_EVENT="push", REQUEST_TAG=tag
+            )
+        self.assertFalse(self.git("ls-remote", "--refs", "origin", "refs/tags/release-request-*"))
+
+    def test_default_branch(self):
+        self.publish_fixture()
+
+        def check(event, ref, status=0):
+            self.script(
+                "select-release-request",
+                "--check-branch",
+                DEFAULT_BRANCH="master",
+                GITHUB_EVENT_NAME=event,
+                GITHUB_REF=ref,
+                status=status,
+            )
+
+        check("workflow_dispatch", "refs/heads/dev", None)
+        check("workflow_dispatch", "refs/heads/master")
+        check("push", "refs/tags/release-request")
+        self.git("commit", "--allow-empty", "-qm", "ahead")
+        check("push", "refs/tags/release-request", None)
+        self.script("release", "--yes", status=None)
 
     def test_invalid(self):
         for tag in ("v09.2.3", "v9.02.3", "v9.2.03"):
@@ -141,45 +164,24 @@ choose_bump </dev/null
             self.git("tag", "-d", tag)
 
     def test_failed_inspections(self):
+        self.publish_fixture()
+        wrapper = self.install("git", "release/fail-git.py")
         for partial in ("", "v0.8.2"):
-            for check in (
-                "ensure_clean_tree",
-                "ensure_no_local_only_version_tags",
-                "has_v1_or_later_tag",
-            ):
-                result = self.command(
-                    "bash",
-                    "-c",
-                    """source scripts/release.sh
-git() { printf '%s' "$PARTIAL"; return 42; }
-"$1" || exit $?""",
-                    "bash",
-                    check,
-                    env={"PARTIAL": partial},
-                    status=2 if check == "has_v1_or_later_tag" else None,
+            for operation in ("status", "tag", "ls-remote", "rev-parse", "selected"):
+                result = self.script(
+                    "release",
+                    "--yes",
+                    "--bump",
+                    "minor",
+                    status=None,
+                    REAL_GIT=shutil.which("git"),
+                    FAIL_GIT=operation,
+                    PARTIAL=partial,
                 )
                 self.assertFalse(result.stdout)
-                if check != "has_v1_or_later_tag":
-                    self.assertTrue(result.stderr)
-        for command in (
-            "main --print-version",
-            "FIRST_MAJOR=true; select_version v0.0.0 initial",
-            "select_version v0.0.0 initial",
-        ):
-            result = self.command(
-                "bash",
-                "-c",
-                """source scripts/release.sh
-git() {
-    case "$1" in tag|rev-parse|for-each-ref) return 42 ;; esac
-    command git "$@"
-}
-"""
-                + command,
-                status=None,
-            )
-            self.assertFalse(result.stdout)
-            self.assertTrue(result.stderr)
+                self.assertTrue(result.stderr)
+        wrapper.unlink()
+        self.assertFalse(self.git("ls-remote", "--refs", "origin", "refs/tags/release-request-*"))
 
 
 if __name__ == "__main__":

@@ -2,7 +2,6 @@
 """Rules for the compatibility history and recording results in it; all Git remotes are local."""
 
 import csv
-import json
 import os
 from pathlib import Path
 import shutil
@@ -10,10 +9,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
-import compatibility_history as rules  # noqa: E402
+import compatibility_history as rules
+import compatibility_branch as branch
+import release_git
 
 SHA = "a" * 40
 PINS = {
@@ -175,7 +177,7 @@ class RecorderTests(unittest.TestCase):
 
             def record(*args, **changes):
                 return subprocess.run(
-                    ["bash", "scripts/record-compatibility.sh", *args],
+                    ["python3", "scripts/record-compatibility.py", *args],
                     cwd=repo,
                     env=dict(env, **changes),
                     capture_output=True,
@@ -213,9 +215,10 @@ class RecorderTests(unittest.TestCase):
             git("rm", "-rqf", ".")
             (repo / "scripts/lib").mkdir(parents=True)
             for name in [
-                "scripts/record-compatibility.sh",
+                "scripts/record-compatibility.py",
                 "scripts/lib/dependency_updates.py",
-                "scripts/lib/compatibility-history.sh",
+                "scripts/lib/compatibility_branch.py",
+                "scripts/lib/release_git.py",
                 "scripts/lib/compatibility_history.py",
             ]:
                 (repo / name).write_bytes((ROOT / name).read_bytes())
@@ -285,14 +288,12 @@ class RecorderTests(unittest.TestCase):
                 result="error",
                 run_url="https://example.invalid/run/2",
             )
-            row_file = root / "editor-check"
-            row_file.write_text(json.dumps(row))
-            result = record("--editor-check", str(row_file))
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with patch.object(release_git, "ROOT", repo), patch.dict(os.environ, env):
+                branch.record(row)
+                with self.assertRaises(ValueError):
+                    branch.record(dict(row, kind="release"))
             self.assertEqual(history("releases.csv")[-1]["result"], "error")
             self.assertEqual(git("show", "origin/compatibility:master.csv"), "historical results")
-            row_file.write_text(json.dumps(dict(row, kind="release")))
-            self.assertNotEqual(record("--editor-check", str(row_file)).returncode, 0)
 
             # A policy/hook rejection must fail once, without claiming a race.
             hook = repo / ".git/hooks/pre-push"
@@ -350,14 +351,7 @@ class RecorderTests(unittest.TestCase):
             subprocess.run(
                 ["git", "clone", str(remote), str(repo)], check=True, env=env, capture_output=True
             )
-            (repo / "scripts/lib").mkdir(parents=True)
-            for name in [
-                "scripts/record-compatibility.sh",
-                "scripts/lib/dependency_updates.py",
-                "scripts/lib/compatibility-history.sh",
-                "scripts/lib/compatibility_history.py",
-            ]:
-                (repo / name).write_bytes((ROOT / name).read_bytes())
+            (repo / "README.md").write_text("fixture\n")
             subprocess.run(["git", "add", "."], cwd=repo, check=True, env=env)
             subprocess.run(["git", "commit", "-qm", "fixture"], cwd=repo, check=True, env=env)
             subprocess.run(
@@ -376,16 +370,12 @@ class RecorderTests(unittest.TestCase):
                 result="error",
                 run_url="https://example.invalid/run/2",
             )
-            (root / "row").write_text(json.dumps(row))
-            result = subprocess.run(
-                ["bash", "scripts/record-compatibility.sh", "--editor-check", str(root / "row")],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("could not fetch the compatibility branch", result.stderr)
+            with (
+                patch.object(release_git, "ROOT", repo),
+                patch.dict(os.environ, env),
+                self.assertRaisesRegex(ValueError, "could not fetch the compatibility branch"),
+            ):
+                branch.record(row)
             heads = subprocess.check_output(
                 ["git", "--git-dir", str(remote), "for-each-ref", "--format=%(refname)"],
                 env=env,
