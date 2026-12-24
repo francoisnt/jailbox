@@ -84,6 +84,18 @@ def docs(api, write):
         raise ValueError("stale command reference, run python3 scripts/lib/public_api.py --write")
 
 
+def command_names(api, category):
+    lifecycle = category == "lifecycle"
+    names = [
+        c["Name"]
+        for c in api["Jailcore" if lifecycle else "Jailbox"]
+        if c["Lifecycle"] == lifecycle and not c["Value"]
+    ]
+    if not names:
+        raise ValueError("empty command list")
+    return names
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
@@ -104,14 +116,7 @@ def main():
             if k["Namespace"] == "machine":
                 print(k["Type"], k["Name"] + "=" + k["Default"])
     elif args.list:
-        lifecycle = args.list == "lifecycle"
-        names = [
-            c["Name"]
-            for c in api["Jailcore" if lifecycle else "Jailbox"]
-            if c["Lifecycle"] == lifecycle and not c["Value"]
-        ]
-        if not names:
-            raise ValueError("empty command list")
+        names = command_names(api, args.list)
         print(*names, sep="\n")
     else:
         docs(api, args.write)

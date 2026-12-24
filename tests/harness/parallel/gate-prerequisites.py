@@ -34,7 +34,7 @@ class Prerequisites(unittest.TestCase):
             "lint": "shellcheck ruff",
             "portable": "shellcheck",
             "runtime": "podman",
-            "matrix": "podman setsid ssh ssh-keygen git",
+            "matrix": "podman ssh ssh-keygen git",
             "relay": "podman git ssh ssh-agent ssh-add ssh-keygen openssl",
         }.items():
             self.check_tools(gate, {"python3", "go", *tools.split()})

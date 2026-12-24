@@ -4,7 +4,7 @@ attachment.sh
 convergence.sh
 exec.sh
 frontend-cli.sh
-lifecycle-pool.sh
+lifecycle-pool.py
 lifecycle.sh
 lint-discovery.sh
 machine-inventory.sh

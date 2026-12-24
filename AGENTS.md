@@ -113,7 +113,7 @@ This includes bare launch and `--no-editor`, which delegate lifecycle work to
 separately from the core lifecycle matrix.
 Derive lifecycle test membership directly from that public category.
 Lifecycle commands also require validated test contracts and fault scenarios
-in `tests/lib/lifecycle-contracts.sh` before the matrix schedules them.
+in `tests/lib/lifecycle/contracts.py` before the matrix schedules them.
 
 Keep host orchestration in `src/host/`, container behavior in `src/container/`,
 maintenance scripts in `scripts/`, and test code in `tests/`.
@@ -206,6 +206,10 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Small fixes to existing Bash tests and tools can stay in place. Move them
   to the appropriate language when substantially reworking them. Preserve
   coverage and avoid unrelated rewrites.
+- When migrating Bash to Python, preserve behavior and outcomes. Never translate
+  line by line. Design idiomatic Python with structured values, explicit results,
+  exceptions for failures and context managers for cleanup. Prefer the standard
+  library for data processing. Keep shell conventions at process boundaries.
 - When replacing Bash, identify the behavior callers rely on, including
   failure handling and cleanup. Use the simplest design in the target
   language that preserves those outcomes. Drop obsolete shell workarounds.
@@ -419,7 +423,7 @@ manual Mac coverage; distinguish a smoke check from a full gate.
   security assertions and the headless CLI system test. Requires Linux and
   Podman.
 - `matrix`: required Debian image preparation and the full lifecycle state and
-  interruption matrix. Requires Linux, Podman and setsid.
+  interruption matrix. Requires Linux and Podman.
 - `editor`: preparation of the positive wrapper images required by the selected
   editor, followed by real VS Code or VSCodium Remote SSH behavior. The runtime
   gate exclusively owns the editor-independent wrapper/container security

@@ -36,6 +36,11 @@ def wait_for(observe, failure, timeout=20):
 
 class Reconnection:
     def __init__(self, work, cli, project, prefix, state, env=None):
+        self.register = None
+        if env is None and os.environ.get("LIFECYCLE_POOL_LEDGER"):
+            from lifecycle.processes import registration
+
+            self.register = registration(Path(os.environ["LIFECYCLE_POOL_LEDGER"]))
         self.work = work
         self.cli = cli
         self.project = project
@@ -64,6 +69,7 @@ class Reconnection:
         result = subprocess.run(
             args,
             cwd=self.project,
+            preexec_fn=self.register,
             env=self.env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -97,6 +103,7 @@ class Reconnection:
             subprocess.Popen(
                 (self.cli, "exec", *args),
                 cwd=self.project,
+                preexec_fn=self.register,
                 env=self.env,
                 stdin=subprocess.DEVNULL,
                 stdout=output,

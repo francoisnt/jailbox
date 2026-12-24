@@ -1,6 +1,6 @@
-resource stop jailbox-project-abc
-resource remove container jailbox-project-abc
-resource stop jailbox-project-abc-proxy
-resource remove container jailbox-project-abc-proxy
-resource remove network jailbox-project-abc-net-internal
-resource remove network jailbox-project-abc-net-external
+resource stop jailbox-project-abcdef012345
+resource remove container jailbox-project-abcdef012345
+resource stop jailbox-project-abcdef012345-proxy
+resource remove container jailbox-project-abcdef012345-proxy
+resource remove network jailbox-project-abcdef012345-net-internal
+resource remove network jailbox-project-abcdef012345-net-external

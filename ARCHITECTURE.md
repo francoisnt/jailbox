@@ -632,9 +632,9 @@ run relevant cases under both `0022` and `0002` umasks.
 - [Frontend contract evidence](tests/frontend-verification.md), including
   reused portable coverage and the real runtime/editor integration cases.
 - [Gate runner](tests/run) and [contributor test guide](CONTRIBUTING.md#linting-and-tests).
-- [Lifecycle contracts](tests/lib/lifecycle-contracts.sh),
-  [constructed cases](tests/lib/lifecycle-matrix.sh), and
-  [fault machinery](tests/lib/lifecycle-runtime-faults.sh).
+- [Lifecycle contracts](tests/lib/lifecycle/contracts.py),
+  [constructed cases](tests/lib/lifecycle/rows.py), and
+  [fault machinery](tests/lib/lifecycle/faults.py).
 - [Container security/image tests](tests/integration/wrapper-images.sh),
   [headless workflow](tests/e2e/headless.sh), and
   [real editor workflow](tests/e2e/editor-smoke.sh).

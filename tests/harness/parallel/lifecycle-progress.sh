@@ -1,32 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-# shellcheck source=tests/lib/lifecycle-jobs.sh
-source "$ROOT/tests/lib/lifecycle-jobs.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 pass() { printf 'PASS %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
-mkdir -p "$tmp/worker-1" "$tmp/worker-2"
-# A small manifest exercises the progress display independently of matrix size.
-printf '%s\n' absent.up absent.stop trace.up.false trace.stop.false failed-new-container-cleanup > "$tmp/expected-fixed"
-: > "$tmp/worker-1/cases"
-: > "$tmp/worker-2/cases"
-: > "$tmp/worker-1/expected-faults"
-: > "$tmp/worker-2/expected-faults"
-[[ $(lifecycle_case_label "$tmp" absent.up) = 'CASE [matrix 1/2] absent.up' ]] || fail 'matrix numbering'
-[[ $(lifecycle_case_label "$tmp" trace.up.false) = 'CASE [discovery 1/2] trace.up.false' ]] || fail 'discovery numbering'
-[[ $(lifecycle_case_label "$tmp" failed-new-container-cleanup) = 'CASE [targeted failures 1/1] failed-new-container-cleanup' ]] || fail 'targeted numbering'
-lifecycle_progress "$tmp" | grep -Fq '0/5 known completed' || fail 'initial provisional total'
-printf '%s\n' 'interrupt.up.false.1.before' 'interrupt.up.false.1.barrier' > "$tmp/worker-2/expected-faults"
-[[ $(lifecycle_case_label "$tmp" interrupt.up.false.1.barrier) = 'CASE [interruptions up/false 2/2] interrupt.up.false.1.barrier' ]] || fail 'trace-local numbering'
-printf '%s\n' 'absent.up|2' 'interrupt.up.false.1.before|3' > "$tmp/worker-2/cases"
-lifecycle_progress "$tmp" | grep -Fq '2/7 known completed | matrix 1/2 | discovery 0/2 | interruptions 1/2 known (discovering) | targeted 0/1' || fail 'cross-worker progress'
-awk '/^trace\./ {print $0 "|1"}' "$tmp/expected-fixed" > "$tmp/worker-1/cases"
-lifecycle_progress "$tmp" | grep -Fq '4/7 completed | matrix 1/2 | discovery 2/2 | interruptions 1/2 | targeted 0/1' || fail 'final discovered total'
-if lifecycle_case_label "$tmp" nonexistent >/dev/null; then fail 'unknown case accepted'; fi
-pass 'numbered case types and dynamic completion totals across workers'
-
 # Exercise the real gate dispatcher with stand-ins for expensive suites.
 # Scheduling is tested separately; keep this dispatch trace deterministic.
 export JAILBOX_TEST_JOB_LIMIT=1
@@ -60,7 +38,6 @@ GO
 chmod 755 "$tmp/bin/go"
 printf '#!/bin/bash\nexit 0\n' > "$tmp/bin/podman"
 chmod +x "$tmp/bin/podman"
-cp "$tmp/bin/podman" "$tmp/bin/setsid"
 for tool in ssh ssh-agent ssh-add ssh-keygen openssl; do
     cp "$tmp/bin/podman" "$tmp/bin/$tool"
 done
@@ -75,7 +52,7 @@ chmod 755 "$tmp/bin/git"
 # shellcheck disable=SC2016 # The fixture expands its own environment.
 printf '#!/bin/bash\nprintf "%%s\\n" "${FIXTURE_HOST_OS:-Linux}"\n' > "$tmp/bin/uname"
 chmod 755 "$tmp/bin/uname"
-for suite in integration/build-checkout integration/wrapper-images integration/lifecycle-state e2e/headless e2e/relay; do
+for suite in integration/build-checkout integration/wrapper-images e2e/headless e2e/relay; do
     # shellcheck disable=SC2016 # Generated fixture expands its own environment.
     printf '#!/bin/bash\nprintf "%%s|%%s\\n" "%s" "$*" >> "$SUITE_TRACE"\n[[ ${FIXTURE_FAILED_SUITE:-} != "%s" ]]\n' \
         "$suite" "$suite" > "$tmp/tree/tests/$suite.sh"
@@ -88,6 +65,7 @@ with open(os.environ["SUITE_TRACE"], "a") as trace:
     print(suite + "|" + " ".join(sys.argv[1:]), file=trace)
 sys.exit(int(os.environ.get("FIXTURE_FAILED_SUITE") == suite))
 PYTHON
+sed 's|suite = Path(__file__).stem|suite = "integration/lifecycle-state"|' "$tmp/tree/tests/lib/image_sessions.py" > "$tmp/tree/tests/integration/lifecycle-state.py"
 export SUITE_TRACE="$tmp/suites"
 for option in --help -h; do
     "$tmp/tree/tests/run" "$option" > "$tmp/help"
@@ -218,10 +196,11 @@ cmp "$tmp/expected" "$SUITE_TRACE" || fail 'default gate order or suite ownershi
 : > "$SUITE_TRACE"
 # Restrict PATH to the fixture tools so a real installation cannot hide omissions.
 ln -s "$(command -v python3)" "$tmp/bin/python3"
-for tool in setsid podman git ssh ssh-agent ssh-add ssh-keygen openssl; do
+for check in matrix-ssh podman git ssh ssh-agent ssh-add ssh-keygen openssl; do
     selection=(lint relay)
     gate=relay
-    if [[ $tool = setsid ]]; then selection=(); gate=matrix; fi
+    tool=$check
+    if [[ $tool = matrix-ssh ]]; then tool=ssh; selection=(); gate=matrix; fi
     mv "$tmp/bin/$tool" "$tmp/missing"
     if PATH="$tmp/bin" DISPLAY=:fixture JAILBOX_EDITOR=code "$tmp/tree/tests/run" "${selection[@]}" > "$tmp/output" 2>&1; then
         fail "missing $gate prerequisite $tool accepted"

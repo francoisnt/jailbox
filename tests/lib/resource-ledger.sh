@@ -199,14 +199,14 @@ ledger_file_state() {
 }
 
 ledger_begin_run() {
-    local tag="$1" start boot
+    local tag="$1" start boot runner="${2:-$$}"
 
     LEDGER_DIR="${JAILBOX_TEST_LEDGER_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/jailbox-test-ledger}"
     mkdir -p "$LEDGER_DIR" || return 1
-    start=$(ledger_process_start "$$") || start=""
+    start=$(ledger_process_start "$runner") || start=""
     boot=$(ledger_boot_id)
-    LEDGER_FILE="$LEDGER_DIR/$tag-$(date +%Y%m%d-%H%M%S)-$$.ledger"
-    printf 'run %s %s %s\n' "$$" "${start:-unknown}" "${boot:-unknown}" > "$LEDGER_FILE"
+    LEDGER_FILE="$LEDGER_DIR/$tag-$(date +%Y%m%d-%H%M%S)-$runner.ledger"
+    printf 'run %s %s %s\n' "$runner" "${start:-unknown}" "${boot:-unknown}" > "$LEDGER_FILE"
 }
 
 # A background worker that owns some of this run's resources. Forked workers

@@ -9,7 +9,7 @@ import tempfile
 import time
 
 from runner_log import Results
-from workers import run_workers
+from workers import run_workers, worker_budget
 
 GROUPS = ("unit", "harness/parallel", "harness/exclusive")
 
@@ -55,21 +55,7 @@ def catalog(tests, gate, names=()):
 
 
 def worker_limit(root):
-    # Share sizing with the Bash pools until lint migrates in 11.5.1.7.
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            'source "$1" && worker_tool_budget portable',
-            "bash",
-            root / "scripts/lib/worker-resources.sh",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or "could not determine portable worker limit")
-    return int(result.stdout)
+    return int(worker_budget(root, "portable"))
 
 
 def suite_pool(tests, suites, run, workers, results, cancellation, env):

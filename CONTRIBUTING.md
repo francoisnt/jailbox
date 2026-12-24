@@ -62,7 +62,7 @@ generated from `versions.env` by `bash scripts/gen-tested-matrix.sh --write`.
 Mark lifecycle commands in `Public.Jailcore`. The matrix reads this membership
 from the printed declarations independently of the shard logs.
 Each lifecycle command also needs a test contract and fault scenarios in
-`tests/lib/lifecycle-contracts.sh`. Contracts define state outcomes, recovery,
+`tests/lib/lifecycle/contracts.py`. Contracts define state outcomes, recovery,
 and independent required operations; share one only for equivalent behavior.
 Scheduling fails for missing mappings or unsupported scenarios. Individual
 interruption points continue to come from healthy execution traces.
@@ -213,8 +213,7 @@ CI installs Python for those tools. The gates also use the latest Go release of
 the `src/go.mod` series for formatting, analysis, tests, and helper builds. Runtime binaries ship
 with each release.
 Lint, portable suites, runtime stages, editor stages, and the lifecycle
-matrix share a Bash process pool
-and resource detection. Worker counts adapt to available CPUs and memory,
+matrix share resource detection. Portable and matrix use the same Python worker pool. Worker counts adapt to available CPUs and memory,
 including Linux affinity/cgroup limits and macOS available-page estimates.
 Unknown resource data selects one worker; all pools have a ceiling of 16.
 Lint budgets one CPU and 1.5 GiB per worker, with 512 MiB reserved; portable units
@@ -361,25 +360,24 @@ The full lifecycle matrix runs on `dev` pushes, PRs, and releases. Each run uses
 eight shards on separate machines. `JAILBOX_LIFECYCLE_SHARD=INDEX/COUNT` runs
 one share; jobs are spread by recorded job time, every job belongs to exactly
 one shard, and each shard checks its own cases are complete. The longest
-interruption sweeps (`LIFECYCLE_FAULT_PIECES` in `tests/lib/lifecycle-contracts.sh`)
+interruption sweeps (`PIECES` in `tests/lib/lifecycle/contracts.py`)
 run as pieces that may land on different shards: each records its own trace and
 takes one contiguous share of the selected steps. The pieces must record the
-same operations in the same order (ignoring per-worker paths, hashes, subnets
-and ports). Focused sweeps interrupt only some steps; `LIFECYCLE_FAULT_COVERED_BY`
+same operations in the same order (ignoring the project ID in worker resource names). Focused sweeps interrupt only some steps; `COVERED_BY`
 names the sweep that interrupts the rest, and every skipped step must appear in
 order in that sweep's trace. A complete local run checks both. In CI each shard
 checks its own pieces, and a final `matrix coverage` job
-(`tests/ci/check-matrix-coverage.sh`) uses every shard's logs to check that
-together they ran exactly the full job catalog and fixed case list, then
-checks pieces and focused sweeps across shards.
+(`tests/ci/check-matrix-coverage.py`) uses every shard's logs to check that
+they completed the full job catalog and fixed cases from the tested checkout.
+It derives interruption cases from the healthy traces, checks their completion
+and compares split and focused sweeps across shards.
 Run it locally with `tests/run matrix`; it prepares only the required Debian
 images before running
-`tests/integration/lifecycle-state.sh`, a Linux constructed-state matrix using
-the Debian test image and `setsid` for isolated command groups. It covers
-damaged resources, refusal non-mutation, interrupted launch/cleanup, dependency-safe rollback, and actual recovery. Cases live in
-`tests/lib/lifecycle-matrix.sh`; mutation-boundary cases extend the same runner
-through `tests/lib/lifecycle-runtime-faults.sh`. The runner's `matrix_observe`
-hook asserts status bytes, connection-info outcomes, exec execution/refusal
+`tests/integration/lifecycle-state.py`, a Linux constructed-state matrix using
+the Debian test image and isolated process groups. It covers
+damaged resources, refusal non-mutation, interrupted launch/cleanup, dependency-safe rollback, and actual recovery. The row runner lives in
+`tests/lib/lifecycle/rows.py` and interruption checks in `tests/lib/lifecycle/faults.py`.
+The shared observer checks status bytes, connection-info outcomes, exec execution/refusal
 with binary stdin, and shell attachment/refusal with valid local TTYs for
 constructed-state and targeted-failure fixtures. Discovered interruption sweeps
 use status and full connection-info validation, retaining every recovery,
@@ -394,12 +392,12 @@ The [core coverage inventory](tests/core-verification.md) maps the assertions
 and their negative controls. Fault expectations come from independent surviving-resource and
 live-service observations, never the attachment command's verdict.
 
-The `running.up` case also checks eight health variants: writable root, retained capabilities, missing
+The `running.up` case also checks 13 health variants including writable root, retained capabilities, missing
 no-new-privileges, writable protected mount, unexpected socket-path mount,
 unresponsive SSH, unresponsive proxy, and an advisory upstream outage.
 It executes stop/up recovery for required health failures and checks persistent
 home retention. Full resource/filesystem/image comparisons are bounded to
-36 observation points, independent of interruption count; every connection,
+46 observation points, independent of interruption count; every connection,
 exec, and shell observer also rejects mutation attempts. The bounded snapshots
 include exec and shell, and `running.up` additionally verifies argv, working
 directory, exit statuses, and independent concurrent attachments.
@@ -414,9 +412,8 @@ and key-content representatives supply the final relaunch proof. Group contracts
 must match and their representative must be selected. `recovery-coverage` logs
 these assignments. The full matrix runs standalone cleanup for missing SSH
 files, symlinks, directories, FIFOs, and a directory with an unsafe mode.
-Sharing relaunch proof changes the 150-case workload.
-Establish a new 150-case baseline or compare exactly shared
-work; identical case names do not make old timings comparable. Samples remain partial coverage, never replacements
+The 150-case sample includes 14 standalone SSH cleanup cases absent from the full run.
+Compare identical work or establish a fresh baseline. Measure fault groups separately. Samples remain partial coverage, never replacements
 for the six gates.
 
 Case labels separate constructed state/command cases, discovery traces,
@@ -436,7 +433,8 @@ conservative scheduling estimates, not measured per-worker consumption or
 memory reservations. Unknown memory or cgroup layouts fall back to one worker.
 The startup log reports the selection and detected resources. The pool stays
 fixed for the run. Each worker owns
-its project, derived SSH port, resources, state directory, logs, and ledger.
+its project, derived SSH port, resources, state directory and logs. A pool ledger
+records each project's resources and all worker and command owners.
 It reconstructs the state independently for each selected command in a claimed
 row. Each interruption group discovers and tests its trace on the same worker.
 Fixture reset removes mutable resources directly and retains derived
@@ -467,7 +465,7 @@ and run the opt-in 50-case sample with a fixed worker count:
 
 ```bash
 tests/integration/wrapper-images.sh --prepare-only debian
-JAILBOX_LIFECYCLE_JOBS=8 tests/integration/lifecycle-state.sh --sample-50
+JAILBOX_LIFECYCLE_JOBS=8 python3 tests/integration/lifecycle-state.py --sample-50
 ```
 
 The sample selects the first 50 original constructed state/command cases in declaration

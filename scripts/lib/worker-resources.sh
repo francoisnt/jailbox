@@ -116,3 +116,7 @@ worker_tool_budget() {
     workers=$(worker_budget "$cpus" "$memory" "$cpu_cost" "$cost" "$reserve" "$limit") || return 1
     printf '%s\n' "$workers"
 }
+
+lifecycle_worker_budget() {
+    worker_budget "$1" "$2" 2 2097152 1048576 16
+}

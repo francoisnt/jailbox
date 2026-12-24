@@ -1,8 +1,5 @@
 """Change one setting in the real development container arguments."""
 
-from pathlib import Path
-import sys
-
 REMOTE = "/home/jailbox/project"
 
 
@@ -47,9 +44,3 @@ def damaged(args, variant, project, socket_source):
     index = args.index(old)
     args[index : index + 1] = [] if new is None else [new]
     return args
-
-
-if __name__ == "__main__":
-    variant, project, socket_source, *args = sys.argv[1:]
-    # The matrix fixture uses newline-free arguments.
-    print(*damaged(args, variant, Path(project), Path(socket_source)), sep="\n")

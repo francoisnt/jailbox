@@ -34,7 +34,7 @@ The matrix records each persistent operation by name in a separate tagged
 build. The shared state directory is created once. Its failure stops all
 dependent file creation. Publication and cleanup still have separate faults.
 
-The tagged core records private clone creation, review remote registration and home setup at the Go calls that perform them. The matrix invokes Git, SSH and Podman directly. [Fault tests](../src/host/core/internal/fault/operations_test.go) exercise failure timing. [Matrix harness tests](harness/parallel/lifecycle-matrix.sh) omit required operations from synthetic traces and require rejection independently of worker logs. Only the eight real shards and their combined coverage job verify the complete run. Release validation rejects test tags and hook markers.
+The tagged core records private clone creation, review remote registration and home setup at the Go calls that perform them. The matrix invokes Git, SSH and Podman directly. [Fault tests](../src/host/core/internal/fault/operations_test.go) exercise failure timing. [Matrix harness tests](harness/parallel/lifecycle-matrix.py) omit required operations from synthetic traces and require rejection independently of worker logs. Only the eight real shards and their combined coverage job verify the complete run. Release validation rejects test tags and hook markers.
 
 [Compatibility tests](../src/host/core/internal/compatibility/) check recorded
 mounts, network membership, published ports and labels. The attachment and
@@ -77,17 +77,17 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Persistent/ephemeral/legacy/empty/corrupt/newline home metadata, ownership, data retention and recovery precedence | [Go lifecycle tests](../src/host/core/internal/commands/), `lifecycle.sh`, all home and combined-defect matrix rows; marker assertions before/after interrupted recovery |
 | SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `TestCredentialDamage`, `project-state.sh`, Go credential tests and the live host-key mismatch check, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
 | A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime-restart.sh` with simulated Podman, real mount checks in runtime |
-| Developer-owned Git settings | `lifecycle-git.sh` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects the old mount. |
+| Developer-owned Git settings | `lifecycle-git.py` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects the old mount. |
 | Runtime files, safe publication, cleanup ownership and failure propagation | `TestContainerArguments`, `test-cleanup.sh`, existing fault-role requirements and interrupted cleanup assertions |
 | Effective filter equivalence, configuration file safety and live SSH proxy delivery | Go network tests, `TestResumeReceipt`, `TestSessionEnvironment`, runtime egress, editor task inheritance |
 | Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `TestBuildSelectionChanged`, `convergence.sh`, runtime mounts and lifecycle cleanup |
-| Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.sh`, `attachment.sh` |
+| Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.py`, `attachment.sh` |
 | Exec and shell delegate to the same attachment boundary and refuse before execution | `exec.sh`, `shell.sh`; all constructed-state and targeted-failure matrix exec/shell observations |
 | Exec binary stdin and shell PTY behavior previously repeated at every interruption | Constructed-state/targeted matrix observations retained; `running.up` transport and concurrent exec tests; headless argv/stdin/exit/terminal/signal coverage. Interruption sweeps retain connection-info's full shared validation instead of repeating it through both transports. |
 | Healthy creation/reuse/resume; persistent and ephemeral stop/relaunch, reset/relaunch and clean/relaunch | Existing constructed-state matrix command cases and every interrupted recovery sequence |
-| Interrupted launch/stop/reset/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, persistent home reset with setup, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle-contracts.sh`, fixture snapshots/marker assertions and real recovery remain unchanged |
-| Observer effectiveness and missing coverage | `lifecycle-observer.sh`, `lifecycle-recovery.sh`, `connection-observer.sh`, `exec-observer.sh`, `shell-observer.sh`, `lifecycle-matrix.sh`, `lifecycle-pool.sh`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
-| Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Go tests in `src/internal/configapi/` and `src/internal/cmd/apidiff/`, `release-notes.sh`, `lifecycle-pool.sh`, portable dispatch/boundary/distribution suites, `bundle-install.sh` |
+| Interrupted launch/stop/reset/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, persistent home reset with setup, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle/contracts.py`, fixture snapshots/marker assertions and real recovery remain unchanged |
+| Observer effectiveness and missing coverage | `lifecycle-observer.py`, `lifecycle-recovery.py`, `connection-observer.py`, `exec-observer.py`, `shell-observer.sh`, `lifecycle-matrix.py`, `lifecycle-pool.py`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
+| Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Go tests in `src/internal/configapi/` and `src/internal/cmd/apidiff/`, `release-notes.sh`, `lifecycle-pool.py`, portable dispatch/boundary/distribution suites, `bundle-install.sh` |
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
 | The Git relay reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.lifecycle` |
 
@@ -145,8 +145,8 @@ The 50-case sample contains no grouped SSH rows. Its running and stopped rows
 now exercise directory and file-only writable policies, and running.up includes
 writable-permission and undeclared-overlay health variants. Both samples need
 a new performance baseline for this workload.
-The 150-case sample includes them and now has a changed workload: establish a
-new baseline or compare exactly shared work, not just identical case names.
+The 150-case sample includes 14 standalone SSH cleanup cases absent from full runs.
+Compare only shared work and measure fault groups separately.
 
 ## Measurement and acceptance
 

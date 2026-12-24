@@ -1,10 +1,40 @@
 """Run foreground commands and bounded groups of supervised workers."""
 
 from collections import deque
+from contextlib import contextmanager
 import os
 import signal
 import subprocess
 import time
+
+
+def worker_budget(root, gate):
+    # 11.5.1.7 replaces this bridge with shared Python sizing.
+    command = {
+        "portable": "worker_tool_budget portable",
+        "matrix": 'resources=$(worker_host_resources) && IFS="|" read -r cpu mem <<< "$resources" && echo "$cpu $mem" && lifecycle_worker_budget "$cpu" "$mem"',
+    }[gate]
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1" && ' + command,
+            "bash",
+            root / "scripts/lib/worker-resources.sh",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"could not determine {gate} worker limit")
+    return result.stdout
+
+
+def signal_group(child, signum):
+    try:
+        os.killpg(child.pid, signum)
+    except ProcessLookupError:
+        pass
 
 
 class Cancelled(SystemExit):
@@ -29,41 +59,38 @@ class Cancellation:
 
     def forward(self):
         if self.foreground:
-            try:
-                os.killpg(self.foreground.pid, self.signum)
-            except ProcessLookupError:
-                pass
+            child, stop = self.foreground
+            signal_group(child, stop or self.signum)
 
     def check(self):
         if self.signum:
             raise Cancelled(128 + self.signum)
 
-    def run(self, log, command, **options):
+    @contextmanager
+    def start(self, command, *, stop=None, **options):
         self.check()
-        child = subprocess.Popen(
-            command,
-            start_new_session=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            **options,
-        )
-        self.foreground = child
+        previous = self.foreground
+        child = subprocess.Popen(command, start_new_session=True, **options)
         try:
+            self.foreground = child, stop
             if self.signum:
                 self.forward()
+            yield child
+        finally:
+            self.foreground = previous
+            if child.poll() is None:
+                signal_group(child, stop or signal.SIGTERM)
+            child.wait()
+        self.check()
+
+    def run(self, log, command, **options):
+        with self.start(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options
+        ) as child:
             with child.stdout:
                 for line in child.stdout:
                     log.line(line.removesuffix(b"\n"))
             status = child.wait()
-        finally:
-            if child.poll() is None:
-                try:
-                    os.killpg(child.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                child.wait()
-            self.foreground = None
-        self.check()
         if status:
             raise subprocess.CalledProcessError(status, command)
 

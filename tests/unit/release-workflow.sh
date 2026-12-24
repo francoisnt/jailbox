@@ -84,7 +84,7 @@ coverage_job=$(job "$gates" matrix-coverage)
 grep -Fxq '    needs: [go-version, matrix]' <<< "$coverage_job"
 if grep -Fq 'if:' <<< "$coverage_job"; then exit 1; fi
 grep -Fxq '          pattern: matrix-logs-*' <<< "$coverage_job"
-grep -Fxq '        run: bash tests/ci/check-matrix-coverage.sh 8 matrix-logs' <<< "$coverage_job"
+grep -Fxq '        run: python3 tests/ci/check-matrix-coverage.py 8 matrix-logs' <<< "$coverage_job"
 grep -Fxq '            dist/install.sh' "$workflow"
 for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
     grep -Fxq "            platform: $platform" "$workflow"
@@ -124,7 +124,7 @@ grep -Fxq '      go_version: ${{ steps.resolve.outputs.version }}' <<< "$release
 grep -Fxq '          go-version: ${{ steps.resolve.outputs.version }}' <<< "$release_go"
 for consumer in "$release_go" "$publish_job" "$coverage_job"; do
     awk '/uses: actions\/setup-go@/ {setup=1}
-         /run: bash scripts\/select-release-request.sh|python3 scripts\/lib\/release_notes.py render|run: bash tests\/ci\/check-matrix-coverage.sh/ {if (!setup) exit 1; found=1}
+         /run: bash scripts\/select-release-request.sh|python3 scripts\/lib\/release_notes.py render|run: python3 tests\/ci\/check-matrix-coverage.py/ {if (!setup) exit 1; found=1}
          END {if (!found) exit 1}' <<< "$consumer"
 done
 grep -Fxq '        run: bash scripts/plan-updates.sh --check' <<< "$release_go"

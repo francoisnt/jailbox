@@ -398,7 +398,7 @@ jobs:
           path: matrix-logs
 
       - name: Check coverage across shards
-        run: bash tests/ci/check-matrix-coverage.sh 8 matrix-logs
+        run: python3 tests/ci/check-matrix-coverage.py 8 matrix-logs
 
   editor:
     needs: go-version

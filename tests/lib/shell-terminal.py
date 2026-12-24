@@ -35,7 +35,15 @@ class Terminal:
         self.error = open(str(output) + ".stderr", "wb")
         self.deadline = time.monotonic() + 60
 
+        register = None
+        if os.environ.get("LIFECYCLE_POOL_LEDGER"):
+            from lifecycle.processes import registration
+
+            register = registration(Path(os.environ["LIFECYCLE_POOL_LEDGER"]))
+
         def child_terminal():
+            if register:
+                register()
             os.setsid()
             fcntl.ioctl(self.slave, termios.TIOCSCTTY, 0)
 

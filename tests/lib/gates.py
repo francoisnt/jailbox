@@ -122,7 +122,7 @@ def prerequisites(gates, args):
     if "matrix" in gates:
         if host_os() != "Linux":
             raise ValueError("Linux is required for the matrix gate")
-        require(("podman", "setsid", "ssh", "ssh-keygen", "git"), "the matrix gate")
+        require(("podman", "ssh", "ssh-keygen", "git"), "the matrix gate")
     if "relay" in gates:
         relay_prerequisites()
     if "editor" in gates:
@@ -238,7 +238,7 @@ def run_gate(results, directory, editor, suites, cancellation):
             ["bash", tests / "integration/wrapper-images.sh", "--prepare-only", *stages],
         )
         if gate == "matrix":
-            suite("lifecycle-state", ["bash", tests / "integration/lifecycle-state.sh"])
+            suite("lifecycle-state", ["python3", tests / "integration/lifecycle-state.py"])
         else:
             suite("system/editor", ["bash", tests / "e2e/editor-smoke.sh"])
     elif gate == "relay":
