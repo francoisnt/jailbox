@@ -155,9 +155,7 @@ assert_replaceable_target_dir() {
 # Check bundle shape; recursive copying owns the runtime file inventory.
 validate_source_tree() {
     local path
-    for path in install.sh host/prerequisites.sh; do
-        [ -f "$SOURCE_DIR/$path" ] || die "installer bundle is missing required file: $path"
-    done
+    [ -f "$SOURCE_DIR/install.sh" ] || die "installer bundle is missing required file: install.sh"
     for path in host container; do
         [ -d "$SOURCE_DIR/$path" ] || die "installer bundle is missing required directory: $path"
     done
@@ -292,12 +290,6 @@ install_jailbox() (
     local parent_dir stage published=false review_link_attempted=false core_link_attempted=false
 
     validate_source_tree
-    # Streamed installs reach this check in the downloaded bundle's installer.
-    # Recovery/help remain available even when runtime utilities are missing.
-    # shellcheck source=src/host/prerequisites.sh
-    source "$SOURCE_DIR/host/prerequisites.sh"
-    require_host_realpath || exit 1
-    require_host_sort || exit 1
     # Only source checkouts contain the Go module and the build script.
     # Published bundles and installed dev copies already contain programs.
     if [ -z "$RELEASE_VERSION" ] && [ -f "$SOURCE_DIR/go.mod" ]; then

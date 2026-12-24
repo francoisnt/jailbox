@@ -135,16 +135,11 @@ editor-specific probe or editor selection belongs in core machine commands.
 `README.md` "Project image requirements" documents the shell and package
 manager a dev image must provide. glibc belongs in that list.
 
-## macOS — 12.3, or coreutils
+## macOS
 
-`host/preflight.sh` requires `realpath`, which macOS did not ship before 12.3.
-The same release added `readlink -f`. Either declare macOS 12.3 the minimum, or
-declare coreutils a prerequisite and document it — but pick one, because today
-the dependency is silent.
+Release installation and installed commands use standard macOS utilities and do not require GNU coreutils. Checkout builds need a host `sort` with `-z`. See [CONTRIBUTING.md](../CONTRIBUTING.md) for test prerequisites.
 
-Reconcile `README.md` while doing so: the Requirements section says "**Linux**
-with **Podman**", which contradicts jailbox's macOS support and the Bash plan
-that exists to serve it.
+Release CI covers portable and installation tests. Hosted Mac runners cannot start Podman's Linux VM, so container and editor behavior on macOS remains unverified.
 
 ## OpenSSH — separate host client and container server requirements
 
@@ -168,9 +163,7 @@ See the [OpenSSH 7.8 release notes](https://www.openssh.org/txt/release-7.8).
 ## Deliberately unversioned
 
 - **git.** Optional, already guarded by `command -v` before the gitconfig mount.
-- **`cksum`.** POSIX and required only by the remaining wrapper-cache path.
-- **`sha256sum`, `shasum`.** Core requires one for deterministic identity
-  and the security-sensitive compatibility digest; there is no cksum fallback.
+- **`sha256sum`, `shasum`.** The installer uses one to verify downloads and the checkout build uses one to detect changes. Installed commands compute their own hashes in Go.
 
 Recording these is part of the point: an unversioned dependency should be a
 decision, not an omission.

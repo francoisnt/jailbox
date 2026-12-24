@@ -66,6 +66,7 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Contract / previous assertion | Current evidence |
 |---|---|
 | Machine defaults, environment grammar, compatibility digest and path validation | [Go configuration tests](../src/host/core/internal/configuration/), `validate-command.sh` and `schema-consumer.sh` |
+| Host paths and tools | `TestPhysical` checks resolution and `project-boundary.sh` checks refusal before Podman. `release-install.sh` exercises installed commands with system tools on macOS and a restricted PATH on Linux. `bundle-install.sh` checks that an incompatible sort leaves the installed release intact. |
 | Project identity and SSH state layout | Go project naming tests, `project-state.sh`, `lifecycle.sh` and `machine-inventory.sh` compare against independent fixture names and check failed helper output before Podman |
 | Setup, retention defaults and reporting through both launch interfaces | `home-setup.sh`, connection records and launch summaries, headless and editor workflows |
 | Resource absence, fresh inventory, failed producers with plausible output, exact status framing | [Go inventory tests](../src/host/core/internal/inventory/) cover every presence combination and failure before removal. `machine-inventory.sh`, all matrix status observations |

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -58,40 +57,15 @@ func (m *machine) load(mode string) (*sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if mode == "launch" {
-		if err = require("cksum"); err != nil {
-			return nil, err
-		}
-	}
 	if mode != "validate" {
 		if err = require("podman", "ssh", "ssh-keygen"); err != nil {
 			return nil, err
 		}
 	}
-	if err = utilities(); err != nil {
-		return nil, err
-	}
 	if err = configuration.Boundary(m.project, os.Getenv("HOME"), strings.TrimSuffix(m.dir, "/projects/"+m.id)); err != nil {
 		return nil, err
 	}
 	return &sandbox{machine: m, Config: config, networkName: m.network}, nil
-}
-
-func utilities() error {
-	const advice = " on PATH. On macOS, install GNU coreutils: brew install coreutils\nThen run: export PATH=\"$(brew --prefix coreutils)/libexec/gnubin:$PATH\"\nOn Linux, install the coreutils package using your package manager. Retry from the same shell after correcting PATH."
-	for _, probe := range [][3]string{{"-e", "/", "/"}, {"-m", "/../", "/"}, {"--relative-to=/", "/", "."}} {
-		out, err := exec.Command("realpath", probe[0], "--", probe[1]).Output()
-		if err != nil || string(out) != probe[2]+"\n" {
-			return errors.New("jailbox requires realpath supporting -e, -m, --relative-to, and --" + advice)
-		}
-	}
-	cmd := exec.Command("sort", "-z")
-	cmd.Stdin = strings.NewReader("b\x00a\x00")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	if out, err := cmd.Output(); err != nil || string(out) != "a\x00b\x00" {
-		return errors.New("jailbox requires sort supporting -z (NUL-delimited records)" + advice)
-	}
-	return nil
 }
 
 func (s *sandbox) detect(launch bool) error {

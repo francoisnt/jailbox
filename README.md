@@ -42,7 +42,7 @@ clean up sandboxes without an editor.
 
 ### 1. Check requirements
 
-You need Linux or macOS on amd64 or arm64, Podman (rootless preferred), OpenSSH client tools and GNU coreutils or compatible utilities.
+You need Linux or macOS on amd64 or arm64, Podman (rootless preferred) and OpenSSH client tools. Release installations work without GNU coreutils.
 Installation requires Bash 3.2 or newer and a SHA-256 utility. Git projects also need host Git 2.34 or newer by default. For
 the optional editor workflow, install VS Code or VSCodium and its Remote SSH extension.
 Your project needs a [compatible development image](docs/image-compatibility.md) or Containerfile/Dockerfile. SSH sessions inherit image settings, including Git preferences.
@@ -70,8 +70,9 @@ it there for `git fetch jailbox`. To use a folder already on your `PATH`,
 set `JAILBOX_BIN_DIR`, for example `curl … | JAILBOX_BIN_DIR="$HOME/bin" bash`.
 
 To try a source checkout instead of a release, run `bash src/install.sh` in
-the checkout. It builds missing or outdated programs with Podman; no host Go
-installation is needed. Inside jailbox it uses the development image's Go.
+the checkout. The installer uses `sort -z` on the host to check for changes
+and Podman to build missing or outdated programs. No host Go installation is
+needed. Inside jailbox it uses the development image's Go.
 
 ### 3. Launch your project
 

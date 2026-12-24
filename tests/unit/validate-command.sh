@@ -6,9 +6,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 tmp=$(cd "$tmp" && pwd -P)
 mkdir -p "$tmp/project" "$tmp/bin"
-for tool in realpath sort; do
-    ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
-done
 export XDG_STATE_HOME="$tmp/state"
 # Exercise the logical/physical path difference present in macOS temp paths.
 ln -s project "$tmp/project-alias"

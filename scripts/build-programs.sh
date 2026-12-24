@@ -204,6 +204,12 @@ main() (
         # The sandbox has its own Go installation and must never attempt a
         # nested Podman build. CI calls the explicit local build path.
         if [[ -d /run/jailbox-sshd ]]; then local_build=true; fi
+        # Bash cannot store NULs. Translate the record separators after sorting.
+        local sorted
+        if ! sorted=$(printf 'b\0a\0' | LC_ALL=C sort -z 2>/dev/null | tr '\000' ':') ||
+            [[ "$sorted" != a:b: ]]; then
+            die 'Checkout builds require sort -z. Put a sort that supports NUL-delimited records on PATH or install a jailbox release.'
+        fi
         fingerprint=$(source_fingerprint "$ROOT" "$platform") || die 'could not fingerprint the checkout'
         if [[ "$if_needed" = true && "$check_platforms" = false && -f "$output/.build-fingerprint" ]] &&
             current=$(checkout_receipt "$fingerprint" "$output") &&

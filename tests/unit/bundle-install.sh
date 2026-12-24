@@ -32,6 +32,12 @@ python3 "$ROOT/scripts/lib/public_api.py" --check
 grep -q 'reset .*Save needed home files first.*permanently delete all home contents.*sandbox Git clone' "$tmp/help"
 grep -q 'init .*starter Containerfile' "$tmp/help"
 grep -q -- '--clean .*Save work first.*home.*runtime state.*sandbox Git clone.*uncommitted work.*unpublished commits' "$tmp/help"
+# An incomplete bundle must fail before creating either installation directory.
+mv "$bundle/host" "$tmp/saved-host"
+if "$installer_bash" "$bundle/install.sh" > "$tmp/install.log" 2>&1; then exit 1; fi
+grep -Fq 'installer bundle is missing required directory: host' "$tmp/install.log"
+[[ ! -e "$tmp/share" && ! -e "$tmp/bin" ]]
+mv "$tmp/saved-host" "$bundle/host"
 for mask in 0022 0002; do
     (umask "$mask"; "$installer_bash" "$bundle/install.sh" > "$tmp/install.log" 2>&1)
     [[ -L "$JAILBOX_BIN_DIR/git-remote-jailbox" && $(readlink "$JAILBOX_BIN_DIR/git-remote-jailbox") == "$JAILBOX_INSTALL_DIR/libexec/jailbox-core" ]]
@@ -59,6 +65,18 @@ python3 "$ROOT/tests/lib/image_guide.py" "$ROOT" "$JAILBOX_INSTALL_DIR"
 # and the real container build is exercised separately in runtime.
 rm -rf "$tmp/source/src/libexec"
 mkdir "$tmp/build-tools" "$tmp/failing-build-tools"
+# A checkout needs sort -z even to decide whether to rebuild. Reject
+# unsorted output and a failed sort that printed plausible records.
+for body in 'cat' 'printf "a\\0b\\0"; exit 42'; do
+    printf '#!/bin/sh\n%s\n' "$body" > "$tmp/build-tools/sort"
+    chmod 755 "$tmp/build-tools/sort"
+    if PATH="$tmp/build-tools:$PATH" "$installer_bash" "$tmp/source/src/install.sh" > "$tmp/install.log" 2>&1; then exit 1; fi
+    grep -Fq 'sort -z' "$tmp/install.log"
+    grep -Fq 'PATH' "$tmp/install.log"
+    [[ $("$JAILBOX_BIN_DIR/jailbox" --version) == 'jailbox 9.8.7' && ! -e "$tmp/source/src/libexec" ]]
+    cmp "$bundle/jailcore" "$JAILBOX_BIN_DIR/jailcore"
+done
+rm "$tmp/build-tools/sort"
 cp "$ROOT/tests/fixtures/go-build-podman.sh" "$tmp/build-tools/podman"
 printf '#!/bin/bash\nexit 42\n' > "$tmp/failing-build-tools/go"
 chmod 755 "$tmp/build-tools/podman" "$tmp/failing-build-tools/go"

@@ -13,7 +13,7 @@ glossary. The guide describes the implemented frontend and machine boundary.
 │   ├── jailcore             # Link to the native machine CLI
 │   ├── install.sh           # Installer for the jailbox bundle
 │   ├── internal/            # Shared Go packages and Go maintenance commands
-│   ├── host/                # Host prerequisites, frontend/, and core/
+│   ├── host/                # Host frontend/ and core/
 │   └── container/           # Files copied into wrapper/proxy images
 ├── scripts/                 # Repository tooling (lint, release, tarball)
 ├── tests/                   # Unit, integration, and e2e tests
@@ -26,7 +26,8 @@ by the root `Containerfile`, checked against the series in `src/go.mod`;
 inside jailbox it uses the development image's Go.
 Use `src/jailcore` for environment-driven callers. Rebuild after changing any Go program. The frontend uses HuJSON to preserve editor preferences and comments. Release and source installations link directly to the native frontend and ship its matching standalone core. The build writes to the ignored
 `src/libexec/` directory. `bash src/install.sh` automatically builds a checkout
-if the recorded inputs or outputs have changed. Test and release tooling
+if the recorded inputs or outputs have changed. Checking those inputs requires
+`sort -z` on the build host. Test and release tooling
 selects local Go explicitly (`--local`, `--check-platforms`, or `--release`).
 Releases package the runtime files and
 platform binaries with `README.md`, `LICENSE`, and `docs/`.

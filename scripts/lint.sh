@@ -69,7 +69,8 @@ lint_workers=$(worker_tool_budget lint)
 lint_started=$SECONDS
 lint_completed=0
 lint_last_progress=-15
-lint_total=$((2 + (${#bash_scripts[@]} + 7) / 8))
+lint_total=$((1 + (${#bash_scripts[@]} + 7) / 8))
+[[ -z ${host_scripts[*]-} ]] || lint_total=$((lint_total + 1))
 [[ -z ${container_bash[*]-} ]] || lint_total=$((lint_total + 1))
 [[ -z ${container_sh[*]-} ]] || lint_total=$((lint_total + 1))
 lint_finished=false
@@ -135,7 +136,9 @@ lint_job 'checkout launcher' shellcheck --check-sourced --external-sources --she
 for ((offset=0; offset<${#bash_scripts[@]}; offset+=8)); do
     lint_job "scripts/tests batch $((offset / 8 + 1))" shellcheck --external-sources --shell=bash "$@" "${bash_scripts[@]:offset:8}"
 done
-lint_job 'host modules' shellcheck --external-sources --shell=bash --exclude=SC2034,SC2329 "$@" "${host_scripts[@]}"
+if [[ -n ${host_scripts[*]-} ]]; then
+    lint_job 'host modules' shellcheck --external-sources --shell=bash --exclude=SC2034,SC2329 "$@" "${host_scripts[@]}"
+fi
 if [[ -n ${container_bash[*]-} ]]; then
     lint_job 'container Bash scripts' shellcheck --shell=bash "$@" "${container_bash[@]}"
 fi

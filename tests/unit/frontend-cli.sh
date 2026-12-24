@@ -21,7 +21,7 @@ for editor in code codium; do
     if [[ "$editor" = code ]]; then
         # The public file validator must delegate to core with no runtime prerequisites.
         mkdir -p "$FIXTURE/local-bin"
-        for tool in bash dirname readlink realpath sort tr env; do
+        for tool in bash dirname readlink tr env; do
             ln -sf "$(command -v "$tool")" "$FIXTURE/local-bin/$tool"
         done
         PATH="$FIXTURE/local-bin" frontend --config jailbox.conf validate
@@ -183,22 +183,22 @@ export JAILBOX_CONFIG_PROTECTION_ANCHORS_1=selected.conf JAILBOX_CONFIG_PROTECTI
 launch connection-info > "$FIXTURE/records"
 printf 'PASS: config anchors affect digest and mounts; repetitions require explicit recovery\n'
 
-# The frontend has already sent its approval when core checks its host tools.
-# Switch the workspace at that boundary without changing the approved policy.
-export REAL_REALPATH
-REAL_REALPATH=$(command -v realpath)
-cat > "$FIXTURE/bin/realpath" <<'CHANGE'
+# Change the workspace after approval, just as the frontend delegates up.
+mkdir -p "$FIXTURE/tool/libexec"
+cp "$ROOT/src/libexec/jailbox" "$FIXTURE/tool/libexec/"
+export REAL_CORE="$ROOT/src/jailcore"
+cat > "$FIXTURE/tool/jailcore" <<'CHANGE'
 #!/bin/bash
 set -euo pipefail
-if [[ $1 = -e && ${3:-} = / ]]; then
-    case ${CHANGE_WORKSPACE:-} in
+if [[ $1 = up && -n ${_JAILBOX_LAUNCH_CHECK:-} ]]; then
+    case $CHANGE_WORKSPACE in
         hold) rmdir .git ;;
         off) mkdir .git ;;
     esac
 fi
-exec "$REAL_REALPATH" "$@"
+exec "$REAL_CORE" "$@"
 CHANGE
-chmod 755 "$FIXTURE/bin/realpath"
+chmod 755 "$FIXTURE/tool/jailcore"
 for mode in hold off; do
     launch --clean >/dev/null
     printf 'DEV_IMAGE=localhost/convergence\nGIT_RELAY=%s\n' "$mode" > "$FIXTURE/project/jailbox.conf"
@@ -210,7 +210,7 @@ for mode in hold off; do
         fi
         if [[ $mode = hold ]]; then mkdir "$FIXTURE/project/.git"; fi
         : > "$CONVERGENCE_LOG"
-        if CHANGE_WORKSPACE=$mode frontend --no-editor </dev/null > "$FIXTURE/out" 2>&1; then
+        if (cd "$FIXTURE/project" && CHANGE_WORKSPACE=$mode "$FIXTURE/tool/libexec/jailbox" --no-editor) </dev/null > "$FIXTURE/out" 2>&1; then
             fail "unapproved workspace mounted on $phase with GIT_RELAY=$mode"
         fi
         grep -q 'host permission inputs changed' "$FIXTURE/out"
@@ -218,7 +218,6 @@ for mode in hold off; do
         if [[ $mode = off ]]; then rmdir "$FIXTURE/project/.git"; fi
     done
 done
-rm "$FIXTURE/bin/realpath"
 launch --clean >/dev/null
 # A single grant continues to cover changes to direct-mount path rules.
 mkdir -p "$FIXTURE/project/.git" "$FIXTURE/project/lane/private/open"

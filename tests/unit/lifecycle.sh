@@ -455,15 +455,13 @@ test_launch_reports_missing_podman_first() {
     esac
 }
 
-# cksum is only needed by the wrapper image build. Every command that never
-# builds an image must work without it.
-test_cksum_is_required_only_by_launch() {
+test_commands_without_checksum_tools() {
     local project restricted tool resolved output command
 
     restricted="$FIXTURE/no-cksum-bin"
     mkdir -p "$restricted"
     cp "$FIXTURE/bin/podman" "$restricted/podman"
-    for tool in bash sh dirname basename tr cut sed awk grep cat id mktemp rm find realpath ssh ssh-keygen; do
+    for tool in bash sh dirname basename tr cut sed awk grep cat id mktemp rm find ssh ssh-keygen; do
         resolved=$(command -v "$tool" 2>/dev/null) || continue
         ln -sf "$resolved" "$restricted/$tool"
     done
@@ -496,11 +494,11 @@ test_cksum_is_required_only_by_launch() {
     output=$( (cd "$project" && PATH="$restricted" XDG_STATE_HOME="$FIXTURE/xdg-state" \
         "$JAILBOX_DIR/src/jailcore" up) 2>&1 || true)
     case "$output" in
-        *"required command not found: cksum"*)
-            pass "machine up still requires cksum before building the wrapper image"
+        *"no Containerfile found"*)
+            pass "machine up reaches build selection without cksum"
             ;;
         *)
-            fail "machine up still requires cksum before building the wrapper image (got: $output)"
+            fail "machine up reaches build selection without cksum (got: $output)"
             ;;
     esac
 }
@@ -915,7 +913,7 @@ test_identity_is_stable_across_path_spellings
 test_launch_rejects_legacy_containers
 test_configuration_precedes_convergence
 test_launch_reports_missing_podman_first
-test_cksum_is_required_only_by_launch
+test_commands_without_checksum_tools
 test_uninstall_needs_no_podman_or_hash_tool
 test_stop_documented_in_help
 test_up_documented_in_help

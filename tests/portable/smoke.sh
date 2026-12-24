@@ -48,7 +48,6 @@ check_macos_installer_syntax() {
 
     [[ "$(uname -s)" == "Darwin" ]] || return 0
     /bin/bash -n src/install.sh || return 1
-    /bin/bash -n src/host/prerequisites.sh || return 1
 
 }
 

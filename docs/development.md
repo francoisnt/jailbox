@@ -19,10 +19,7 @@ choose an image, configure access, and troubleshoot your session.
 
 - **Linux or macOS on amd64 or arm64** with **Podman** (rootless preferred)
 - **Bash 3.2 or newer** for the installer. The installed Go commands run without Bash.
-- **GNU coreutils or compatible utilities**, including `realpath` with `-e`,
-  `-m`, and `--relative-to`, and `sort -z`. Installation, launch, validation,
-  and attachment check these capabilities and refuse with setup instructions
-  if they are unavailable.
+- Release installation and installed commands work without GNU coreutils.
 - `podman`, `ssh` and `ssh-keygen`. The installer uses `sha256sum` or `shasum`
   to verify downloads.
 - Git 2.34 or newer on the host when using the default [Git relay](#use-git-in-the-sandbox).
@@ -36,16 +33,6 @@ choose an image, configure access, and troubleshoot your session.
 integration on a Mac remain unverified.** Our hosted Mac CI runners cannot start the Linux VM
 that Podman requires. See [Tested Configurations](#tested-configurations).
 
-On macOS, install coreutils and put its commands first on `PATH` before installing
-or running jailbox:
-
-```bash
-brew install coreutils
-export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
-```
-
-Add that `export` line to your shell startup file to retain it in new terminals.
-On Linux, install your distribution's `coreutils` package if it is missing.
 The installer does not install system packages or edit shell startup files.
 
 Release archives include the host program and the Linux programs for amd64 and
@@ -55,7 +42,10 @@ For filtered networking, the separate proxy image uses the Podman engine's
 architecture. Both image builds check the helper version. If a version check
 fails, rebuild the checkout programs or reinstall the release. Your project
 image needs no Go compiler to run jailbox.
-Checkout builds use Bash. The repository’s Bash test suites require Bash 4.4 or newer.
+
+Building or installing from a checkout requires Bash and a host `sort` that
+supports `-z` to check whether the programs need rebuilding. If your `sort`
+lacks this option, put a compatible version on `PATH` or install a release.
 To install a source checkout, run `bash src/install.sh`. It builds missing or
 outdated programs automatically, using Podman on the host (with a running
 Podman machine on macOS) or the development image's Go inside jailbox. No host

@@ -149,7 +149,7 @@ printf 'PASS: attachment schema, complete preflight, recovery, and non-mutation\
 
 # Missing transport prerequisites are reported before engine discovery.
 mkdir "$FIXTURE/no-keygen"
-for tool in bash dirname basename realpath podman ssh; do
+for tool in bash dirname basename podman ssh; do
     ln -s "$(command -v "$tool")" "$FIXTURE/no-keygen/$tool"
 done
 : > "$CONVERGENCE_LOG"
@@ -203,7 +203,7 @@ printf 'PASS: invalid required inputs cannot publish plausible connection record
 observe allow
 cp "$FIXTURE/records" "$FIXTURE/full-path-records"
 mkdir "$FIXTURE/attach-only"
-for tool in bash dirname basename realpath podman ssh ssh-keygen cat tr cut sed sort id stat wc tail cmp awk sha256sum shasum; do
+for tool in bash dirname basename podman ssh ssh-keygen cat tr cut sed id stat wc tail cmp awk sha256sum shasum; do
     resolved=$(command -v "$tool") || continue
     ln -s "$resolved" "$FIXTURE/attach-only/$tool"
 done
