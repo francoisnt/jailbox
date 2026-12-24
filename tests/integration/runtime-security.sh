@@ -166,7 +166,7 @@ start_runtime_fixture() {
 
 assert_generation_restart() {
     local ctr="$1" config="$2" ssh_dir="$3" runtime_dir="$4"
-    local before after exit_code
+    local before after exit_code key_mode
     before=$(for file in "$runtime_dir"/* "$ssh_dir/key" "$ssh_dir/known_hosts" "$config"; do runtime_file_digest "$file"; done)
     podman stop "$ctr" >/dev/null || { fail 'stop before generation restart'; return 1; }
     start_runtime_fixture "$ctr" "$config" || return 1
@@ -204,16 +204,16 @@ assert_generation_restart() {
     pass 'generated SSH settings reject a different live server key and accept the restored key'
 
     podman stop "$ctr" >/dev/null || { fail 'stop before exposed-key test'; return 1; }
-    chmod 644 "$runtime_dir/ssh_host_ed25519_key"
+    chmod 644 "$key" || return 1
     start_runtime_fixture "$ctr" "$config" || return 1
-    podman wait "$ctr" >/dev/null
-    exit_code=$(podman inspect "$ctr" --format '{{.State.ExitCode}}')
-    if [ "$exit_code" -ne 0 ] && [ "$(runtime_file_metadata "$runtime_dir/ssh_host_ed25519_key" | cut -d: -f1)" = 644 ]; then
+    podman wait "$ctr" >/dev/null || return 1
+    exit_code=$(podman inspect "$ctr" --format '{{.State.ExitCode}}') || return 1
+    if [ "$exit_code" -ne 0 ] && key_mode=$(stat -c '%a' "$key") && [ "$key_mode" = 644 ]; then
         pass 'startup refuses exposed server key without repairing permissions'
     else
         fail 'startup refuses exposed server key without repairing permissions'
     fi
-    chmod 600 "$runtime_dir/ssh_host_ed25519_key"
+    chmod 600 "$key" || return 1
     start_runtime_fixture "$ctr" "$config" || return 1
     wait_for_ssh "$config" || { fail 'restored fixture restarts'; return 1; }
 }
