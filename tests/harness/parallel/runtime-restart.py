@@ -34,7 +34,8 @@ class Restart(Wrapper):
     def test_cleanup(self):
         for case in ("exposed", "mask", "blocked", "image"):
             folder = self.root / f"case-{case}"
-            folder.mkdir()
+            project_root = folder / "tmpfixture_"
+            project_root.mkdir(parents=True)
             removals = []
 
             def simulate(*args, **kw):
@@ -56,13 +57,14 @@ class Restart(Wrapper):
 
             original = self.stage.run
             with (
-                patch("tempfile.tempdir", str(folder)),
+                patch("tempfile.mkdtemp", return_value=str(project_root)),
                 patch.object(self.stage, "run", simulate),
                 self.assertRaises((AssertionError, subprocess.CalledProcessError)) as caught,
             ):
                 lanes(self.stage, "test-image", "1000")
             name = (self.root / "container").read_text()
             image = (self.root / "image").read_text()
+            self.assertRegex(image, r"^jailbox-writable-[a-z0-9]+-dev$")
             expected = [f"rm -f --time 0 {name}"] * (5 if case == "image" else 1) + [
                 f"rm -f --time 0 --ignore {name}"
             ]

@@ -100,15 +100,16 @@ class Editor(Session):
             )
         return env
 
-    def fresh(self):
-        self.run_id = uuid4().hex
+    def fresh(self, purpose):
+        # The proof extension runs its HTTPS control only for the initial -egress task.
+        self.run_id = f"{uuid4().hex}-{purpose}"
         (self.root / RUN).write_text(self.run_id + "\n")
         for name in self.artifacts:
             (self.root / name).unlink(missing_ok=True)
 
     def fixture(self):
         self.tools.mkdir(parents=True)
-        self.fresh()
+        self.fresh(self.name)
         self.env["PATH"] = f"{self.tools}:{self.env['PATH']}"
         (self.root / "README.txt").write_text(f"jailbox editor smoke fixture for {self.name}\n")
         script = self.root / ".vscode/jailbox-validate.sh"
@@ -231,7 +232,7 @@ touch "$HOME/.jailbox-test-home-setup"
         baseline = until(self.connections, 10)
         if mode == "resume":
             self.run("podman", "stop", self.ctr)
-        self.fresh()
+        self.fresh(mode)
         self.run(CLI, *args)
         self.ready(baseline)
         self.validate()

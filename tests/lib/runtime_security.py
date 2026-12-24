@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from uuid import uuid4
 
 from runner_log import ROOT
 from stages import cleanup
@@ -48,8 +49,9 @@ def restart(ctr, config):
 
 def lanes(stage, image, uid):
     # Keep the files and image if a dependent removal fails.
+    # A temporary directory suffix can end in "_", invalid before the image's "-dev".
+    name = f"jailbox-writable-{uuid4().hex}"
     root = Path(tempfile.mkdtemp())
-    name = "jailbox-writable-" + root.name.lower()
     project = root / "project"
     transport = root / "transport"
     lane = project / "lane"

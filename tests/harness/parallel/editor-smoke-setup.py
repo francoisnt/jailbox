@@ -163,6 +163,8 @@ class Setup(Fixture):
 
     def test_reopen(self):
         case = self.case
+        marker = case.root / ".jailbox-editor-run-id"
+        self.assertTrue(marker.read_text().strip().endswith("-egress"))
         for mode in ("resume", "reopen", "launch-error", "close-error"):
             events = []
 
@@ -176,6 +178,7 @@ class Setup(Fixture):
                     events.append("stop")
                     return
                 self.assertEqual(args, (CLI,))
+                self.assertFalse(marker.read_text().strip().endswith("-egress"))
                 self.assertFalse(any((case.root / name).exists() for name in case.artifacts))
                 events.append("launch")
                 if mode == "launch-error":
