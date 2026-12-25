@@ -44,7 +44,7 @@ class Snapshot(unittest.TestCase):
             file.unlink()
             self.assertNotEqual(content, filesystem.snapshot([root], contents_only=True))
 
-    def test_batch(self):
+    def test_fixture_resources(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             f = Fixture(root, root, root / "ledger")
@@ -66,9 +66,18 @@ class Snapshot(unittest.TestCase):
             all_pairs = [(k, n) for k in kinds for n in names]
             fail = ""
 
-            def run(tool, *args):
+            def run(tool, *args, check=True):
                 self.assertEqual(tool, "podman")
                 kind, action, *rest = args
+                if (kind, action) == ("volume", "ls"):
+                    # Another worker removed its volume during enumeration.
+                    raise subprocess.CalledProcessError(125, args, stderr=b"Error: no such volume")
+                if (kind, action) == ("volume", "exists"):
+                    self.assertFalse(check)
+                    (name,) = rest
+                    status = 125 if fail == "volume:exists" else int((kind, name) not in pairs)
+                    return subprocess.CompletedProcess(args, status, b"", b"")
+                self.assertTrue(check)
                 if kind == "unshare":
                     result = subprocess.check_output(args[1:])
                     point = "unshare"
@@ -91,6 +100,11 @@ class Snapshot(unittest.TestCase):
                     result = f"inspection:{kind}:{rest[0]}\n".encode()
                     point = kind + ":inspect"
                 if fail == point:
+                    if point == "volume:inspect":
+                        # A fixture volume disappearing after exists is a failure.
+                        raise subprocess.CalledProcessError(
+                            125, args, stderr=b"Error: no such volume"
+                        )
                     raise subprocess.CalledProcessError(42, args, result)
                 return Mock(stdout=result)
 
@@ -103,12 +117,18 @@ class Snapshot(unittest.TestCase):
                 )
                 f.run.reset_mock()
                 self.assertEqual(snapshot(f), expected)
-                self.assertEqual(sum("ls" in c.args for c in f.run.call_args_list), 3)
-                self.assertEqual(sum("unshare" in c.args for c in f.run.call_args_list), 1)
+                calls = [c.args for c in f.run.call_args_list]
+                self.assertEqual([c[1] for c in calls if c[2] == "ls"], ["container", "network"])
+                self.assertEqual(
+                    [c[3] for c in calls if c[1:3] == ("volume", "exists")], list(names)
+                )
+                self.assertEqual(sum(c[1] == "unshare" for c in calls), 1)
+            fail = "volume:exists"
+            with self.assertRaisesRegex(AssertionError, "could not inspect volume .*exit 125"):
+                snapshot(f)
             for fail in (
                 "container:ls",
                 "network:ls",
-                "volume:ls",
                 "container:inspect",
                 "network:inspect",
                 "volume:inspect",

@@ -38,7 +38,8 @@ def snapshot_required(row, command, phase):
 def snapshot(f):
     roots = [f.fixture / "state", f.project]
     chunks = []
-    # One list per kind, including collisions under unexpected kinds.
+    # Check every fixture name under every kind to catch wrong-kind collisions.
+    names = (f.dev, f.proxy, *f.networks, f.volume)
     for kind, listing, fmt in (
         (
             "container",
@@ -46,22 +47,24 @@ def snapshot(f):
             "{{.Id}} {{.State.Status}} {{json .Config}} {{json .HostConfig}} {{json .Mounts}} {{json .NetworkSettings.Networks}}",
         ),
         ("network", ("--format", "{{.Name}}"), None),
-        (
-            "volume",
-            ("--format", "{{.Name}}"),
-            "{{.Name}} {{.CreatedAt}} {{json .Labels}} {{.Mountpoint}}",
-        ),
     ):
-        names = set(f.podman(kind, "ls", *listing).splitlines())
-        for name in (f.dev, f.proxy, *f.networks, f.volume):
-            if name in names:
+        listed = set(f.podman(kind, "ls", *listing).splitlines())
+        for name in names:
+            if name in listed:
                 chunks.append(f"{kind}:{name}\n".encode())
                 chunks.append(
                     f.run(
                         "podman", kind, "inspect", name, *(("--format", fmt) if fmt else ())
                     ).stdout
                 )
-        if kind == "volume" and f.volume in names:
+    # A different worker can remove a volume while Podman is listing it.
+    fmt = "{{.Name}} {{.CreatedAt}} {{json .Labels}} {{.Mountpoint}}"
+    for name in names:
+        if not f.exists("volume", name):
+            continue
+        chunks.append(f"volume:{name}\n".encode())
+        chunks.append(f.run("podman", "volume", "inspect", name, "--format", fmt).stdout)
+        if name == f.volume:
             roots.append(f.volume_path())
     chunks.append(f.filesystem(*roots))
     return b"".join(chunks)
