@@ -1,5 +1,4 @@
 from pathlib import Path
-import shutil
 import sys
 import subprocess
 from tempfile import TemporaryDirectory
@@ -7,19 +6,11 @@ from tempfile import TemporaryDirectory
 TESTS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TESTS / "lib"))
 from gates import GATES
+from runner_fixture import copy_runner
 
 with TemporaryDirectory() as directory:
     root = Path(directory)
-    for name in (
-        "ci/ci_step.py",
-        "lib/gates.py",
-        "lib/runner_log.py",
-        "lib/portable.py",
-        "lib/workers.py",
-    ):
-        path = root / "tests" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(TESTS / name, path)
+    copy_runner(root, "tests/ci/ci_step.py")
     capture = root / "tests/ci/ci_step.py"
     logs = root / "testlog/ci-setup"
     for gate in GATES:

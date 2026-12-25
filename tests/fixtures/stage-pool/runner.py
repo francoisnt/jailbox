@@ -8,6 +8,13 @@ import stages
 import resource_ledger
 
 
+def wait_for_release(path):
+    # Keep the loop in a separate frame. In CPython 3.13 a signal at the
+    # backward jump can bypass a finally block surrounding the loop itself.
+    while not path.exists():
+        time.sleep(0.05)
+
+
 def fixture(stage):
     root, name = stage.logs, stage.name
     with stage.phase("fixture"):
@@ -16,8 +23,7 @@ def fixture(stage):
             if stage.ledger:
                 assert f"owner {os.getpid()} " in stage.ledger.read_text()
             (root / f"{name}.started").touch()
-            while not (root / f"{name}.release").exists():
-                time.sleep(0.05)
+            wait_for_release(root / f"{name}.release")
             if name == "crash":
                 raise RuntimeError("intentional crash")
             stage.passed = 2 if name == "failed-exit" else 1

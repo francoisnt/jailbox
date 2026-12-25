@@ -9,6 +9,8 @@ from unittest.mock import patch, call
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from tool_case import Tools, ROOT
+from io import BytesIO
+from runner_log import Log, timestamp
 from stages import Pool, Stage, capture
 
 LIB = ROOT / "tests/lib"
@@ -17,38 +19,18 @@ STAMP = rb"(?m)^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\] "
 
 
 class Logging(Tools):
-    def shell(self, script, *args, data=b"", status=0, **env):
-        return self.command(
-            "bash",
-            "-euc",
-            'source "$1"; shift; ' + script,
-            "bash",
-            LIB / "logging.sh",
-            *args,
-            data=data,
-            status=status,
-            env=env,
-        ).stdout
-
     def test_stream(self):
         data = b"  one\\two\n\nlast"
-        output = self.shell("test_timestamp_stream", data=data, TZ="Pacific/Honolulu")
+        output = self.command(
+            sys.executable, LIB / "run-suite.py", "cat", data=data, env={"TZ": "Pacific/Honolulu"}
+        ).stdout
         self.assertEqual(len(re.findall(STAMP, output)), 3)
         self.assertEqual(re.sub(STAMP, b"", output), data + b"\n")
-        replay = (
-            b"[2000-01-02T03:04:05Z] old output\n      [2000-01-02T03:04:06Z] indented output\n"
-        )
-        self.assertEqual(self.shell("test_timestamp_stream", data=replay), replay)
-        entry = ROOT / "tests/fixtures/logging/entrypoint.sh"
-        result = self.command(
-            "bash",
-            entry,
-            ROOT,
-            status=1,
-            data=b"caller input\n",
-            env={"JAILBOX_TEST_LOG_ACTIVE": "false", "JAILBOX_TEST_LOG_SCRIPT": ""},
-        )
-        self.assertEqual(re.sub(STAMP, b"", result.stdout), b"caller input\ncleanup\n")
+        for record in (
+            b"[2000-01-02T03:04:05Z] old output",
+            b"      [2000-01-02T03:04:06Z] indented output",
+        ):
+            self.assertEqual(timestamp(record), record)
 
     def test_capture(self):
         log = self.root / "output"
@@ -81,9 +63,14 @@ class Logging(Tools):
 
     def test_display(self):
         def display(data, width=None):
-            return self.shell(
-                'test_display_stream "$@"', *([str(width)] if width else []), data=data
-            )
+            with patch("sys.stdout") as console, patch("shutil.get_terminal_size") as size:
+                console.buffer = BytesIO()
+                size.return_value.columns = width
+                log = Log()
+                log.terminal = bool(width)
+                for line in data.splitlines():
+                    log.line(line)
+                return re.sub(rb"\[\d\d:\d\d:\d\d\] ", b"", console.buffer.getvalue())
 
         for summary in (
             b"Lifecycle: 2/2 cases completed",
@@ -104,17 +91,17 @@ class Logging(Tools):
                 + summary
                 + b"\nnext suite\n"
             )
-            self.assertEqual(display(data), data.replace(b"Progress complete: ", b""))
-            progress = CLEAR + first + b"1/2 completed"
+            self.assertEqual(
+                display(data), re.sub(STAMP, b"", data).replace(b"Progress complete: ", b"")
+            )
+            progress = b"1/2 completed"
             self.assertEqual(
                 display(data, 100),
                 progress
                 + CLEAR
-                + second
                 + b"CASE one\n"
                 + progress
                 + CLEAR
-                + third
                 + b"2/2 completed"
                 + CLEAR
                 + summary
@@ -124,30 +111,23 @@ class Logging(Tools):
         for width in (20, 80, len(count)):
             self.assertEqual(
                 display(b"Progress: " + count + b"\nCASE running\n", width),
-                CLEAR + count + b"\nCASE running\n",
+                count + b"\nCASE running\n",
             )
-        self.assertTrue(display(b"Progress: working\n", 80).endswith(b"\n"))
         data = b"Progress: working\nShellCheck passed\nProgress complete: Any summary: finished\nnext suite\n"
         self.assertEqual(
             display(data, 100),
-            CLEAR
-            + b"working"
+            b"working"
             + CLEAR
             + b"ShellCheck passed\n"
-            + CLEAR
             + b"working"
             + CLEAR
             + b"Any summary: finished\nnext suite\n",
         )
-        complete = self.shell("test_progress_complete")
+        complete = b"Progress complete: \n"
         self.assertEqual(
             display(b"Progress: working\n" + complete + b"next suite\n", 100),
-            CLEAR + b"working" + CLEAR + b"next suite\n",
+            b"working" + CLEAR + b"next suite\n",
         )
-        result = self.shell(
-            r"""{ test_progress_complete; test_progress_complete 'Any summary\n'; } | test_timestamp_stream | test_timestamp_stream | test_display_stream"""
-        )
-        self.assertEqual(re.sub(STAMP, b"", result), b"Any summary\n")
 
     def test_phases(self):
         stage = Stage("debian", self.root)
@@ -180,13 +160,11 @@ class Logging(Tools):
 
     def test_ci(self):
         detail = self.root / "detail"
-        detail.write_bytes(self.shell("test_timestamp_stream", data=b"::error::diagnostic\n"))
-        output = self.shell(
-            'test_log_group "$1" "$2" | JAILBOX_TEST_FORMAT_COMMANDS=true test_timestamp_stream',
-            "suite%\nbreak",
-            detail,
-            GITHUB_ACTIONS="true",
-        )
+        detail.write_bytes(timestamp(b"::error::diagnostic") + b"\n")
+        capture = BytesIO()
+        with patch.dict(os.environ, GITHUB_ACTIONS="true"), patch("sys.stdout"):
+            Log(capture).group("suite%\nbreak", detail)
+        output = capture.getvalue()
         self.assertEqual(
             re.sub(STAMP, b"", output),
             b"::group::suite%25%0Abreak\n::error::diagnostic\n::endgroup::\n",
@@ -198,9 +176,6 @@ class Logging(Tools):
         env = {"JAILBOX_TEST_LOG_ROOT": root}
         data = f"{root}/testlog/run one\nWorking directory: {root}\n'{root}/dist/file' and {root}/src/file:12\n{root}-sibling/file\n".encode()
         expected = f"testlog/run one\nWorking directory: .\n'dist/file' and src/file:12\n{root}-sibling/file\n".encode()
-        self.assertEqual(
-            re.sub(STAMP, b"", self.shell("test_timestamp_stream", data=data, **env)), expected
-        )
         supervisor = [sys.executable, LIB / "run-suite.py"]
         self.assertEqual(
             re.sub(STAMP, b"", self.command(*supervisor, "cat", data=data, env=env).stdout),
@@ -219,20 +194,11 @@ class Logging(Tools):
         )
 
     def test_cadence(self):
-        for terminal, start, end, status in [
-            ("false", -15, 0, 0),
-            ("false", 0, 14, 1),
-            ("false", 0, 15, 0),
-            ("true", 7, 7, 1),
-            ("true", 7, 8, 0),
-        ]:
-            self.shell(
-                'test_progress_due "$@"',
-                str(start),
-                str(end),
-                status=status,
-                JAILBOX_TEST_PROGRESS_TERMINAL=terminal,
-            )
+        log = Log(nested=True)
+        log.terminal = False
+        for value, expected in [("false", 15), ("true", 1)]:
+            with patch.dict(os.environ, JAILBOX_TEST_PROGRESS_TERMINAL=value):
+                self.assertEqual(log.interval, expected)
 
 
 if __name__ == "__main__":

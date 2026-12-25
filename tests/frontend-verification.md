@@ -19,7 +19,7 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 | Default/selected anchors reach digest and read-only mount arguments; external selection adds no anchor; prelisted anchors allow equivalent selection | `frontend-cli.py`; actual mount immutability remains in runtime `e2e/headless.py` |
 | File-only editor selection, automatic Codium/Code fallback, ignored inherited editor variables, complete preflight refusals, inventory failures, versions differing from pins | `frontend-editor.py` |
 | Required connection values/order, NUL framing, duplicates, truncation, malformed input, opaque trailing fields | `editor_test.go`; launch refusal after malformed records in `frontend-editor.py` |
-| Independent JSON round trips for spaces, quotes, backslashes and Unicode; personal proxy preservation; no terminal proxy block | `editor_test.go`, `lib/editor/check-settings.py`, `frontend-editor.py` |
+| Independent JSON round trips for spaces, quotes, backslashes and Unicode; personal proxy preservation; no terminal proxy block | `editor_test.go`, `lib/editor/proof.py`, `frontend-editor.py` |
 | Safe settings preparation/publication/cleanup; concurrent edits; prior data preserved; no editor after publication failure | `editor_test.go`, `frontend-editor.py`; fixtures cover both umasks |
 | Profile relocation and empty/unset fallback; invalid paths refuse before core calls | `frontend-editor.py` |
 | Terminal Ctrl-C during setup finishes rollback, direct signals keep their exit status | `frontend-editor.py` with a pseudo-terminal and the core launch traps |

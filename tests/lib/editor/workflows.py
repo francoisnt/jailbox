@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from uuid import uuid4
+from editor.proof import check_settings
 from editor.session import Session, until
 from workspace import CLI, CORE, LIB, FIXTURES
 from resource_ledger import record
@@ -222,7 +223,7 @@ touch "$HOME/.jailbox-test-home-setup"
             self.root, CORE, self.logs / f"{self.name}.editor-connection", self.machine()
         )
         for path in (self.settings, self.root / SETTINGS):
-            self.run(sys.executable, EDITOR / "check-settings.py", path, self.config)
+            check_settings(path, self.config, self.root)
         if self.name == "egress":
             assert "allowed_https=yes" in (self.root / RESULT).read_text().splitlines()
             assert proxy and proxy != f"http://10.240.{self.subnet}.2:8888"
@@ -250,7 +251,7 @@ touch "$HOME/.jailbox-test-home-setup"
         self.reopen("reopen")
         self.reopen("resume")
         assert comment in self.settings.read_text().splitlines()
-        self.run(sys.executable, EDITOR / "check-settings.py", self.root / SETTINGS, self.config)
+        check_settings(self.root / SETTINGS, self.config, self.root)
         if self.name != "egress":
             return
         self.close()

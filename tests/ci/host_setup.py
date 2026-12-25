@@ -41,23 +41,9 @@ def brew(*packages):
 def mac_portable():
     if not shutil.which("brew"):
         raise ValueError("Homebrew is required to install portable test dependencies")
-    brew("bash", "coreutils", "findutils", "shellcheck", "python")
-    for formula, suffix in (
-        ("bash", "bin"),
-        ("coreutils", "libexec/gnubin"),
-        ("findutils", "libexec/gnubin"),
-    ):
-        prepend(Path(output("brew", "--prefix", formula)) / suffix)
-    print(shutil.which("bash"))
+    brew("coreutils", "shellcheck", "python")
+    prepend(Path(output("brew", "--prefix", "coreutils")) / "libexec/gnubin")
     run("bash", "--version")
-    if subprocess.run(
-        [
-            "bash",
-            "-c",
-            "(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))",
-        ]
-    ).returncode:
-        raise ValueError("Bash 4.4 or newer is required")
 
 
 def apt(*packages):
@@ -86,7 +72,7 @@ def portable():
         mac_portable()
     elif system == "Linux":
         tools = {
-            "realpath": "coreutils",
+            "sort": "coreutils",
             "shellcheck": "shellcheck",
             "python3": "python3",
             "/usr/sbin/sshd": "openssh-server",
@@ -238,8 +224,7 @@ def setup(host, editors):
     else:
         portable()
     run("python3", "--version")
-    run("realpath", "--version")
-    run("find", ".", "--version")
+    run("sort", "-z", input=b"")
     run("shellcheck", "--version")
     if host != "portable":
         run("timeout", "--version")

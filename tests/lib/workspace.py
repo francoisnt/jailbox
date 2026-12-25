@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import os
-import re
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -10,19 +10,24 @@ from project_identity import prefix
 from runner_log import ROOT
 import resource_ledger as ledger
 
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from dependency_updates import read_env, validate
+from image_stages import IMAGES
+
 CLI = ROOT / "src/jailbox"
 CORE = ROOT / "src/jailcore"
 FIXTURES = ROOT / "tests/fixtures"
 LIB = ROOT / "tests/lib"
-NAMES = ("debian", "alpine", "fedora", "egress")
 
 
 def base_images():
-    pins = (ROOT / "versions.env").read_text()
-    return {
-        k.lower(): v
-        for k, v in re.findall(r'(?m)^BASE_IMAGE_([A-Z]+)="([^"\n]+)"[ \t]*(?:#.*)?$', pins)
-    }
+    pins = read_env(ROOT / "versions.env")
+    images = {}
+    for name in IMAGES:
+        key = f"BASE_IMAGE_{name.upper()}"
+        if key in pins:
+            images[name] = validate(key, pins[key])
+    return images
 
 
 def image(name, kind="test"):

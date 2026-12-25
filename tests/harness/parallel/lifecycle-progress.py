@@ -3,13 +3,15 @@
 from pathlib import Path
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests/lib"))
+from runner_fixture import copy_runner
+
 LOCAL = "scripts/build-programs|--local"
 GO = [
     "go|test -mod=readonly -count=1 ./...",
@@ -70,7 +72,6 @@ class Dispatch(unittest.TestCase):
             GITHUB_OUTPUT=str(self.output),
             GITHUB_STEP_SUMMARY=str(self.summary),
             JAILBOX_TEST_LOG_ACTIVE="false",
-            JAILBOX_TEST_LOG_SCRIPT="",
         )
         for path in (
             "src",
@@ -82,17 +83,10 @@ class Dispatch(unittest.TestCase):
             "tests/harness/exclusive",
         ):
             (self.tree / path).mkdir(parents=True)
-        for name in (
-            "tests/run",
-            "scripts/lib/worker-resources.sh",
-            *(
-                "tests/lib/" + name
-                for name in "gates.py portable.py workers.py runner_log.py run-suite.py".split()
-            ),
-        ):
-            shutil.copy(ROOT / name, self.tree / name)
+        copy_runner(self.tree)
         (self.tools / "python3").symlink_to(sys.executable)
-        for name in "podman ssh ssh-agent ssh-add ssh-keygen openssl shellcheck code".split():
+        tools = "podman ssh ssh-agent ssh-add ssh-keygen openssl shellcheck code codium"
+        for name in tools.split():
             (self.tools / name).symlink_to("/usr/bin/true")
         fixture = (ROOT / "tests/fixtures/gate-tool.py").read_bytes()
         for name in (
@@ -108,9 +102,9 @@ class Dispatch(unittest.TestCase):
             "tests/portable/smoke.py",
             "tests/portable/syntax.py",
             "scripts/build-programs.sh",
-            "scripts/lint.sh",
-            "scripts/check-go.sh",
-            "scripts/gen-tested-matrix.sh",
+            "scripts/lint.py",
+            "scripts/check-go.py",
+            "scripts/gen-tested-matrix.py",
             "tests/e2e/editor-smoke.py",
             "tests/ci/check_minimum_git.py",
             "tests/integration/wrapper-images.py",
@@ -148,6 +142,15 @@ class Dispatch(unittest.TestCase):
             self.assertNotRegex(text, r"(?m)^\[")
         self.invoke("runtime", expected=RUNTIME)
         self.invoke("matrix", expected=MATRIX)
+        self.invoke(
+            "editor",
+            JAILBOX_EDITOR="codium",
+            expected=[
+                LOCAL,
+                "tests/integration/wrapper-images|--prepare-only debian alpine fedora",
+                "tests/e2e/editor-smoke|",
+            ],
+        )
         self.invoke("relay", expected=RELAY)
         text = self.invoke(
             "relay",
@@ -194,12 +197,9 @@ class Dispatch(unittest.TestCase):
         for suite in ("tests/integration/wrapper-images", "tests/e2e/editor-smoke"):
             self.invoke("editor", fail=True, FIXTURE_FAILED_SUITE=suite)
             self.assertIn("test_failed=true", self.output.read_text().splitlines())
-        major = int(subprocess.check_output(["bash", "-c", 'echo "${BASH_VERSINFO[0]}"']))
         for host in ("Linux", "Darwin"):
             self.invoke("portable", FIXTURE_HOST_OS=host)
-            self.assertEqual(
-                "tests/ci/check_minimum_git|" in self.calls, host == "Linux" and major >= 5
-            )
+            self.assertEqual("tests/ci/check_minimum_git|" in self.calls, host == "Linux")
 
     def test_prerequisites(self):
         for gate, names in [
@@ -225,21 +225,19 @@ class Dispatch(unittest.TestCase):
 
     def test_dev(self):
         tests = self.tree / "tests"
-        (tests / "lib/dev-exclude.txt").write_text("slow.sh\nharness-slow.py\n")
+        (tests / "lib/dev-exclude.txt").write_text("slow.py\nharness-slow.py\n")
         for name in (
-            "unit/fast.sh",
-            "unit/slow.sh",
-            "unit/new.sh",
-            "harness/parallel/harness-fast.sh",
+            "unit/fast.py",
+            "unit/slow.py",
+            "unit/new.py",
+            "harness/parallel/harness-fast.py",
             "harness/exclusive/harness-slow.py",
         ):
             path = tests / name
-            if path.suffix == ".py":
-                path.write_text(
-                    'import os\nwith open(os.environ["SUITE_TRACE"],"a") as f: print("harness-slow",file=f)\n'
-                )
-            else:
-                path.write_text(f'echo {path.stem} >> "$SUITE_TRACE"\n')
+            path.write_text(
+                "import os, sys\nfrom pathlib import Path\n"
+                'with open(os.environ["SUITE_TRACE"],"a") as f: print(Path(sys.argv[0]).stem,file=f)\n'
+            )
         text = self.invoke("dev", expected=[*DEV, "fast", "new", "harness-fast"])
         self.assertIn("Development checks passed — partial coverage", text)
         self.assertEqual(len(re.findall("PASS +dev/", text)), 12)
@@ -269,10 +267,10 @@ class Dispatch(unittest.TestCase):
             "FAIL +dev/windows-shared-build",
         )
         self.invoke("dev", "missing", fail=True, expected=[])
-        (tests / "unit/slow.sh").write_text("exit 42\n")
+        (tests / "unit/slow.py").write_text("raise SystemExit(42)\n")
         self.assertNotIn("Development checks passed", self.invoke("dev", "slow", fail=True))
         self.assertRegex(self.invoke("portable", fail=True), "FAIL +portable/unit/slow")
-        (tests / "unit/slow.sh").write_text("exit 0\n")
+        (tests / "unit/slow.py").write_text("raise SystemExit(0)\n")
         (tests / "harness/exclusive/harness-slow.py").write_text("raise SystemExit(42)\n")
         self.assertRegex(
             self.invoke("portable", fail=True), "FAIL +portable/harness/exclusive/harness-slow"

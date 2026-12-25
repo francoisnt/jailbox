@@ -58,7 +58,7 @@ against the table in `docs/development.md`.
 
 The tested-version table in `docs/development.md` and the `FROM` lines of the
 tinyproxy Containerfile and the `jailbox init` Containerfile template are
-generated from `versions.env` by `bash scripts/gen-tested-matrix.sh --write`.
+generated from `versions.env` by `python3 scripts/gen-tested-matrix.py --write`.
 Mark lifecycle commands in `Public.Jailcore`. The matrix reads this membership
 from the printed declarations independently of the shard logs.
 Each lifecycle command also needs a test contract and fault scenarios in
@@ -113,7 +113,7 @@ verified patch and minor updates can qualify for the existing auto-merge policy.
 Dependabot opens PRs for GitHub Actions, Go modules, and the Node test image
 tag. Prepare editor, extension, base-image, and Go series updates locally with
 `just update` from a clean checkout. It looks up and applies every available
-update in one operation. The scripts require Git, Bash 4.4 or newer, curl, and
+update in one operation. The scripts require Git, Bash 3.2 or newer, curl, and
 Python 3. A failed lookup stops the update before any files change.
 The updater checks for staged and unstaged edits to the pins and generated
 files. If regeneration or verification fails, it restores those files from
@@ -173,10 +173,9 @@ of that sequence.
 
 Worktree ShellCheck checks the current contents of staged, unstaged, and
 untracked shell files, skipping deleted files and ignored untracked files.
-Run it separately with `bash scripts/lint.sh --worktree`. A clean worktree has
-no files to check; committed changes are covered by CI. Changed host modules
-are checked individually; full entrypoint/source-context coverage remains in
-CI. This check neither reads nor publishes the full-lint success cache.
+Run it separately with `python3 scripts/lint.py --worktree`. A clean worktree has
+no files to check; committed changes are covered by CI. CI also checks the full
+entrypoint and its sourced files together.
 
 Test ownership follows the behavior being asserted. The editor gate covers
 real editor integration and relies on public core readiness checks. Runtime
@@ -189,11 +188,16 @@ servers. Matrix keeps relay lifecycle and interruption checks, editor keeps
 relay behavior inside both editors, and portable keeps the Go relay transport
 and policy tests.
 
-The installed Go programs run without Bash. The installer supports Bash 3.2, including the macOS system shell. The checkout build scripts (`scripts/build-programs.sh` and `scripts/go-series.sh`) also support Bash 3.2. Checkout installation needs neither Go nor Python on the host. Other Bash tooling and shell fixtures require Bash 4.4 or newer (`brew install bash` on macOS).
+The installed Go programs run without Bash. Bash 3.2 is enough for host
+scripts, including the installer and checkout build. Checkout installation
+needs neither Go nor Python on the host. The Linux checkout check with
+Bash 3.2.39 covered local Go and a simulated Podman build. Real Podman
+installation runs in Linux runtime CI. Release jobs exercise the system
+shell on macOS.
 
-The macOS portable gate also needs GNU coreutils and findutils. Run
-`python3 tests/ci/setup.py portable` to install the test dependencies; for local
-runs, put their Homebrew `libexec/gnubin` directories on `PATH`.
+The macOS portable gate uses Homebrew coreutils for `sort -z`. Run
+`python3 tests/ci/setup.py portable` to install the test dependencies.
+For local runs, put the coreutils `libexec/gnubin` directory on `PATH`.
 For a local Mac with virtualization available, `python3 tests/ci/setup.py macos`
 also prepares a Podman machine. Add `--with-editors` to install the current
 Homebrew editors and extensions. Linux CI uses `python3 tests/ci/setup.py linux`
@@ -218,29 +222,27 @@ not be described as a passing full runtime, matrix, editor, or relay gate. Keep 
 README coverage statement consistent with that evidence.
 
 Run `tests/run` directly. The runner uses Python 3 for every gate.
-The gates also use Python for the lint cache key, bounded pseudoterminal
+The gates also use Python for bounded pseudoterminal
 tests, proof extension packaging and Git server fixtures.
 CI setup uses the runner’s Python 3. The gates also use the latest Go release of
 the `src/go.mod` series for formatting, analysis, tests, and helper builds. Runtime binaries ship
 with each release.
 
-On Linux with current Bash, portable verifies the Git 2.34.0 source checksum,
+In Linux CI, portable verifies the Git 2.34.0 source checksum,
 builds Git in a temporary directory and runs the relay and review tests with
 the Go test cache disabled. Its log separates download, compilation and each
-test run. The Bash 4.4 job still runs the portable gate with the runner’s Git.
-Lint, portable suites, runtime stages, editor stages, and the lifecycle
-matrix share resource detection. Portable, matrix, runtime and editor use the same Python worker pool. Worker counts adapt to available CPUs and memory,
+test run.
+Portable suites, runtime stages, editor stages, and the lifecycle
+matrix share resource detection and a Python worker pool. Worker counts adapt to available CPUs and memory,
 including Linux affinity/cgroup limits and macOS available-page estimates.
 Unknown resource data selects one worker; all pools have a ceiling of 16.
-Lint budgets one CPU and 1.5 GiB per worker, with 512 MiB reserved; portable units
-budget one CPU and 256 MiB per worker with the same reserve. The matrix retains
+Portable suites budget one CPU and 256 MiB per worker with 512 MiB reserved. The matrix retains
 its two-CPU/2-GiB allowance and 1-GiB reserve. Runtime stages use the same
 allowance; editor stages budget two CPUs and 4 GiB with a 1-GiB reserve. Runtime
 and editor allowances are conservative starting estimates pending measurements
 on a Podman host, including build processes, containers, and editor descendants.
 These are scheduling estimates,
-not enforced limits. Two fixed-concurrency ShellCheck samples peaked at
-1.21–1.24 GiB for the entrypoint; sampled complete unit-suite process trees
+not enforced limits. Sampled complete unit-suite process trees
 peaked at 16–35 MiB. Larger or changed workloads may require revisiting these
 allowances.
 
@@ -266,24 +268,42 @@ JAILBOX_EDITOR=codium tests/e2e/editor-smoke.py alpine
 
 This is partial editor coverage, not a passing full editor gate.
 
-The lint gate's driver (`scripts/lint.sh`) shows a single updating terminal
-progress line, occasional progress snapshots
-in redirected output, and grouped diagnostics. Detailed batch timings and output
-remain in the reported `testlog/<date-time>/lint/shellcheck` directory. Source analysis and file
-discovery remain enabled on cache misses; discovery also runs before cache hits.
-Successful default invocations are cached in `testlog/shellcheck-cache` using
-the ShellCheck executable, platform, and contents and names of files under
-`src/`, `scripts/`, and `tests/`, plus the declared root version source. A hit
-records reuse in the run's `cache.log`; a miss performs the full analysis.
-Custom flags, ShellCheck configuration, and external source paths bypass reuse.
-Remove `testlog/shellcheck-cache` to force a fresh check. Ruff is fast enough
-to check every Python file on each run without a cache, in both lint and dev;
+### Where shell still runs
+
+- `src/install.sh`, `src/jailbox`, `scripts/build-programs.sh` and
+  `scripts/go-series.sh` install, locate or build native programs before
+  Python or Go is available on the host. Python calls the same Go series
+  reader so the checkout and CI agree.
+- `src/container/runtime/bin/jailbox-start` uses POSIX sh to start the Go
+  program. The optional `scripts/setup-home.sh` runs the upstream installer
+  in a development home without assuming Python is installed.
+- `tests/lib/sandbox/`, `tests/lib/editor/*.sh` and `tests/e2e/editor-validate.sh`
+  run inside test images. They check shell startup, mounts, proxy settings,
+  editor tasks and remote logs, and install the test extension and cache.
+  Image builds and short SSH probes use the image’s own commands.
+- Shell fixtures in `tests/fixtures/` exercise login profiles, home setup
+  and binary input, SSH server arguments and editor SSH cancellation,
+  detached children, relay checkout snapshots and relay disconnection.
+  Inline shell fragments supply test commands, hooks and executable stand-ins.
+- Workflow steps and `just` recipes launch commands, pass arguments and
+  report outcomes to Actions. Release comparison reads older Bash declarations
+  as data. Python owns the current release and scheduling rules.
+
+ShellCheck and syntax checks discover scripts under `scripts/`, `tests/`
+and the host and container source trees. They recognize Bash and POSIX sh
+shebangs even on files without extensions. Sourced `.sh` files default to
+Bash. Container `.sh` files and runtime commands need a supported shebang.
+Packaging uses the same syntax checks for the source and tooling trees.
+
+Run full ShellCheck with `python3 scripts/lint.py`. It validates shell
+selection first, then checks each group of files with the same options in
+turn. A failure in one group still leaves diagnostics from all other groups
+visible. Both lint and dev run Ruff on every Python file.
 `ruff.toml` enables only bug-finding rules (Pyflakes and syntax errors), and
 both also require Ruff's formatting with 100-character lines. Run
 `ruff format` to fix formatting. ShellCheck and Ruff are static
 analysis, so CI runs the lint gate once on Linux rather than in every portable
-environment, and keeps the success record between runs. Ruff also checks
-the extensionless Python runner `tests/run`.
+environment. Ruff also checks the extensionless Python runner `tests/run`.
 
 Portable runs generated-file checks, pooled suites, exclusive suites, and
 distribution in that order. Product tests in `tests/unit/` run in a bounded
@@ -294,19 +314,19 @@ effects. Tests of runners, fixtures, observers, and scheduling belong in
 safely share the pool belong in `tests/harness/exclusive/`; these run individually
 after the pool drains. Each exclusive suite must explain its concrete constraint
 in a comment. Bounded child workers alone do not require exclusive execution.
-The runner discovers `.py` and `.sh` files directly in these directories and
-runs them with isolated Python 3 or Bash. Keep helpers in `tests/lib/`.
+The runner discovers `.py` files directly in these directories and runs them
+with isolated Python 3. A `.sh` suite fails discovery. Keep helpers in `tests/lib/`.
 Names without extensions must be unique across all three directories so development commands
 remain unambiguous. Distribution remains sequential because it writes fixed
 release-artifact paths. A failed suite stops new
 scheduling, joins active suites, and prevents subsequent gate phases. Nested
 auto-sized tools inherit `JAILBOX_TEST_JOB_LIMIT=1`; that test-only variable can
-also cap lint, portable, runtime, or editor concurrency for diagnosis without changing gate modes.
+also cap portable, runtime, or editor concurrency for diagnosis without changing gate modes.
 
 Runtime and editor keep image preparation before dependent tests. Their stage
 runners use the shared pool, report compact progress, and retain per-stage logs,
 statuses, worker counts, and timings in the reported log directory. All worker
-logs carry UTC capture timestamps, including portable suites and lint diagnostics.
+logs carry UTC capture timestamps, including portable suites.
 The console uses one coordinator: matrix case results are labelled and streamed,
 runtime/editor phase changes are labelled, and failure diagnostics stay grouped.
 Portable successes print one result per suite; their full transcripts remain in

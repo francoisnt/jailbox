@@ -36,7 +36,8 @@ class Updates(Tools):
         self.copy(
             "scripts/apply-updates.py",
             "scripts/plan-updates.py",
-            "scripts/gen-tested-matrix.sh",
+            "scripts/gen-tested-matrix.py",
+            "scripts/lib/tested_matrix.py",
             "scripts/go-series.sh",
             "scripts/go-version.py",
             "scripts/lib/go_versions.py",

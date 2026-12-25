@@ -3,33 +3,23 @@
 from collections import deque
 from contextlib import contextmanager
 import os
+from pathlib import Path
+import sys
 import signal
 import subprocess
 import time
 
 
-def worker_budget(root, gate):
-    # 11.5.1.7 replaces this bridge with shared Python sizing.
-    command = {
-        "portable": "worker_tool_budget portable",
-        "runtime": "worker_tool_budget runtime",
-        "editor": "worker_tool_budget editor",
-        "matrix": 'resources=$(worker_host_resources) && IFS="|" read -r cpu mem <<< "$resources" && echo "$cpu $mem" && lifecycle_worker_budget "$cpu" "$mem"',
-    }[gate]
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            'source "$1" && ' + command,
-            "bash",
-            root / "scripts/lib/worker-resources.sh",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f"could not determine {gate} worker limit")
-    return result.stdout
+def supervise(command, output, **options):
+    """One supervisor per process group owns timestamps and descendant cleanup."""
+    with output.open("wb") as stream:
+        return subprocess.Popen(
+            [sys.executable, Path(__file__).with_name("run-suite.py"), *command],
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            **options,
+        )
 
 
 def signal_group(child, signum):

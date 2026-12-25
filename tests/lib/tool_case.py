@@ -51,6 +51,4 @@ class Tools(Project):
 
     def script(self, name, *args, status=0, **env):
         script = self.project / "scripts" / (name + ".py")
-        if script.exists():
-            return self.command(sys.executable, script, *args, status=status, env=env)
-        return self.command("bash", script.with_suffix(".sh"), *args, status=status, env=env)
+        return self.command(sys.executable, script, *args, status=status, env=env)

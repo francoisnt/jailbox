@@ -12,7 +12,8 @@ import tempfile
 import time
 
 from runner_log import ROOT, Log, run_directory
-from workers import Cancellation, run_workers, worker_budget
+from workers import Cancellation, run_workers
+from worker_resources import ALLOWANCES, host_resources, job_limit, worker_budget
 from project_identity import prefix, subnet_offset
 import resource_ledger
 from resource_ledger import registration
@@ -29,13 +30,12 @@ BUILD = ROOT / "scripts/build-programs.sh"
 def worker_count():
     override = os.environ.get("JAILBOX_LIFECYCLE_JOBS")
     if override:
-        if not re.fullmatch(r"[1-9]|1[0-6]", override):
-            raise ValueError("JAILBOX_LIFECYCLE_JOBS must be 1 through 16")
-        return int(override), "explicit override"
-    cpus, memory, count = worker_budget(ROOT, "matrix").split()
+        return job_limit("JAILBOX_LIFECYCLE_JOBS", override), "explicit override"
+    available = host_resources()
+    cpus, memory, reserve = ALLOWANCES["matrix"]
     return (
-        int(count),
-        f"auto: {cpus} CPUs, {int(memory) // 1024} MiB available; budget 2 CPUs + 2048 MiB per worker, reserve 1024 MiB",
+        worker_budget("matrix", available),
+        f"auto: {available.cpus} CPUs, {available.memory // 1024} MiB available; budget {cpus} CPUs + {memory // 1024} MiB per worker, reserve {reserve // 1024} MiB",
     )
 
 
@@ -170,7 +170,7 @@ def pool(run, fixtures, ledger, core, commands, sample, cancel, log):
             log.group("matrix/" + path.name, path / "worker.log")
 
     start = time.monotonic()
-    interval = 1 if log.terminal or os.getenv("JAILBOX_TEST_PROGRESS_TERMINAL") == "true" else 15
+    interval = log.interval
     last = -interval
     drained = -1
 

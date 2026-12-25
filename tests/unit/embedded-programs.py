@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from wrapper_fixture import Wrapper
 from stages import ROOT, worker
 import wrapper_images
+from editor.proof import build_extension
 
 
 class Programs(Wrapper):
@@ -55,15 +56,7 @@ class Programs(Wrapper):
 
     def test_proof(self):
         archive = self.root / "proof extension.vsix"
-        subprocess.run(
-            [
-                sys.executable,
-                ROOT / "tests/lib/editor/build-proof-vsix.py",
-                ROOT / "tests/e2e/fixtures/proof-extension",
-                archive,
-            ],
-            check=True,
-        )
+        build_extension(ROOT / "tests/e2e/fixtures/proof-extension", archive)
         with zipfile.ZipFile(archive) as data:
             self.assertIsNone(data.testzip())
 

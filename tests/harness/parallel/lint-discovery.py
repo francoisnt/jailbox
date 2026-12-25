@@ -1,8 +1,10 @@
+import os
 from pathlib import Path
-import sys
-import unittest
 import re
-import shutil
+import subprocess
+import sys
+import time
+import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from lint_fixture import Lint, BASH, BROKEN
@@ -17,18 +19,13 @@ class Discovery(Lint):
             *(
                 "scripts/lib/" + file
                 for file in (
-                    "container-shells.sh",
-                    "shell_syntax.py",
                     "release_assets.py",
                     "release_bundle.py",
                     "compatibility_history.py",
                     "dependency_updates.py",
-                    "process-pool.sh",
-                    "worker-resources.sh",
-                    "lint-cache-key.py",
                 )
             ),
-            *("tests/lib/" + file for file in ("logging.sh", "run-suite.py", "runner_log.py")),
+            "tests/portable/syntax.py",
         )
         self.scripts = [
             "tests/harness/parallel/future.sh",
@@ -37,18 +34,12 @@ class Discovery(Lint):
             "src/host/frontend/future.sh",
             "src/container/fixtures/future.sh",
             "src/container/fixtures/extensionless",
-            *(f"tests/future-{i}.sh" for i in range(1, 10)),
+            "tests/extensionless",
+            "tests/future.sh",
         ]
         for name in [*self.scripts, "src/jailbox", "src/install.sh"]:
             self.put(name, BASH)
         self.put("src/container/fixtures/portable.sh", "#!/bin/sh\ntrue\n")
-
-    def key(self, **env):
-        return (
-            self.command(sys.executable, "scripts/lib/lint-cache-key.py", env=env)
-            .stdout.decode()
-            .strip()
-        )
 
     def test_routing(self):
         self.lint(record=True)
@@ -61,65 +52,47 @@ class Discovery(Lint):
             calls, r"(?m)--check-sourced --external-sources --shell=bash .*src/jailbox($| )"
         )
 
-    def test_cache(self):
-        output = self.lint()
-        self.assertIn("ShellCheck passed", output)
-        self.assertLessEqual(output.count("Progress: ShellCheck:"), 1)
-        self.assertNotRegex(output, "shellcheck: starting|shellcheck: .*: passed")
-        (folder,) = (self.project / "testlog").glob("*/lint/shellcheck")
-        self.assertIn("host modules: passed", (folder / "timings.log").read_text())
-        self.assertIn("cached identical inputs", self.lint())
-        baseline = self.key()
-        output = self.root / "github-output"
-        self.command(
-            sys.executable,
-            "scripts/lib/lint-cache-key.py",
-            "--github-output",
-            env={"GITHUB_OUTPUT": str(output)},
-        )
-        self.assertEqual(output.read_text(), f"key={baseline}\n")
-        self.put("README.md", "documentation only")
-        self.assertEqual(self.key(), baseline)
-        path = self.put("tests/cache-source.sh", BASH)
-        added = self.key()
-        self.assertTrue(added and added != baseline)
-        path = path.rename(path.with_name("renamed-source.sh"))
-        renamed = self.key()
-        self.assertTrue(renamed and renamed != added)
-        self.cache.write_text(renamed + "\n")
-        path.write_text(BROKEN)
-        self.assertIn("SC2086", self.lint(success=False))
-        self.assertFalse(self.cache.exists())
-        path.unlink()
-        self.assertEqual(self.key(), baseline)
-        self.cache.write_text(baseline + "\n")
-        self.assertNotIn("cached identical inputs", self.lint("--format", "gcc"))
-        self.assertFalse(self.cache.exists())
-        rc = self.put(".shellcheckrc", "disable=SC2086\n")
-        self.assertFalse(self.key())
-        rc.unlink()
-        self.assertFalse(self.key(SHELLCHECK_OPTS="--exclude=SC2086"))
-        self.assertFalse(self.key(SHELLCHECK_LIB="/tmp"))
-        self.stub.write_text(f'#!/bin/bash\nexec "{shutil.which("shellcheck")}" "$@"\n')
-        key = self.key(PATH=self.path)
-        self.assertTrue(key and key != baseline)
-        self.cache.write_text(baseline + "\n")
+    def test_diagnostics(self):
+        self.assertIn("ShellCheck passed", self.lint())
+        self.put("src/jailbox", BROKEN)
+        self.put("tests/later.sh", BROKEN)
+        output = self.lint("--format", "gcc", success=False)
+        for name in ("src/jailbox", "tests/later.sh"):
+            self.assertRegex(output, rf"(?m)^{re.escape(name)}:.*SC2086")
+
+    def test_invalid_source_stops_before_analysis(self):
         self.put("src/container/fixtures/missing-shell.sh", "true\n")
-        self.assertIn("unsupported shell shebang", self.lint(success=False))
-        self.assertFalse(self.cache.exists())
+        self.assertIn("unsupported shell shebang", self.lint(record=True, success=False))
+        self.assertFalse(self.calls.exists())
+
+    def test_cancellation(self):
+        marker = self.root / "pid"
+        with subprocess.Popen(
+            [sys.executable, "scripts/lint.py"],
+            env=dict(self.env, PATH=self.path, LINT_PID=str(marker)),
+            cwd=self.project,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 10
+                while not marker.exists() or not marker.read_text():
+                    self.assertIsNone(process.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                process.terminate()
+                output, _ = process.communicate(timeout=10)
+                self.assertEqual(process.returncode, 143, output)
+                self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(marker.read_text()), 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
 
     def test_runtime_syntax(self):
         def syntax(status):
-            result = self.command(
-                "bash",
-                "-c",
-                r"""source scripts/lib/container-shells.sh
-check_container_syntax "$PWD/src" || exit 1
-printf 'bash %s\n' "${container_bash[@]}"
-printf 'sh %s\n' "${container_sh[@]}"
-""",
-                status=status,
-            )
+            result = self.command(sys.executable, "tests/portable/syntax.py", status=status)
             return result.stdout + result.stderr
 
         def packaging():
@@ -135,7 +108,10 @@ printf 'sh %s\n' "${container_sh[@]}"
                 self.assertIn(b"unsupported shell shebang", output)
         for shell in ("bash", "sh"):
             path = self.put(file, "#!/bin/" + shell)
-            self.assertIn(f"{shell} {path}".encode(), syntax(0).splitlines())
+            syntax(0)
+            self.calls.unlink(missing_ok=True)
+            self.lint(record=True)
+            self.assertRegex(self.calls.read_text(), rf"(?m)--shell={shell} .*{file}($| )")
             path.write_text(f"#!/bin/{shell}\nif\n")
             syntax(None)
             result = packaging()

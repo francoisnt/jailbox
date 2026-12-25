@@ -71,7 +71,7 @@ For public GitHub CI investigations, retrieve uploaded artifacts yourself before
 asking the user to attach logs. List runs, jobs, and artifact IDs through the
 public GitHub REST API (`repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` for
 artifacts), then run
-`bash scripts/download-ci-artifact.sh OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
+`python3 scripts/download-ci-artifact.py OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
 The script uses the third-party nightly.link service to download public
 artifacts without GitHub credentials and validates the ZIP before saving it.
 Use the exact run's artifact IDs, not a latest-successful-build link. Inspect
@@ -213,15 +213,11 @@ remain relative to the executable. Keep both layouts covered by tests.
 - When replacing Bash, identify the behavior callers rely on, including
   failure handling and cleanup. Use the simplest design in the target
   language that preserves those outcomes. Drop obsolete shell workarounds.
-- Bash test suites require Bash 4.4 or newer. Keep the installer
-  `src/install.sh` and checkout build scripts `scripts/build-programs.sh`
-  and `scripts/go-series.sh` compatible with Bash 3.2. Installed Go
-  programs must run without Bash.
-- In Bash 4.4-or-newer code, expand possibly empty arrays normally with
-  `"${array[@]}"`. Keep the Bash 3.2-safe `${array[@]+"${array[@]}"}` form in
-  `src/install.sh` and any code explicitly required to support Bash 3.2. For an
-  array whose valid elements cannot be empty, test it with `${array[*]-}`
-  instead of `${#array[@]}`.
+- Keep host Bash scripts and fixtures compatible with Bash 3.2, including
+  the installer, checkout launcher and build scripts. Installed Go programs
+  must run without Bash. Use the Bash 3.2-safe `${array[@]+"${array[@]}"}`
+  form for possibly empty arrays with nounset. For an array whose valid
+  elements cannot be empty, test it with `${array[*]-}`.
 - Keep `src/container/runtime/bin/jailbox-start` a thin POSIX `sh` launcher.
   The Go container program owns image setup, SSH startup, downloader settings
   and live checks. Run session checks over SSH and proxy checks inside the
@@ -456,7 +452,8 @@ pool. Suites that cannot safely share the pool belong in
 `tests/harness/exclusive/` and run individually after the pool drains. Each
 exclusive suite must explain its concrete constraint in a comment; bounded
 child workers alone do not require exclusivity. Discover all three directories
-automatically without a per-suite scheduling list. Keep suite basenames unique
+automatically without a per-suite scheduling list. Write suites in Python.
+Discovery rejects `.sh` suites. Keep suite basenames unique
 across them.
 All three directories remain part of portable, not separate user-facing gates.
 
@@ -491,7 +488,7 @@ Tests that consume a Git identity must create an isolated dummy identity rather
 than rely on or modify the developer's or CI runner's Git configuration.
 
 Do not add another user-facing test mode without explicit agreement. New product and harness
-scripts are discovered automatically. Keep `scripts/lint.sh` discovery-based so
+scripts are discovered automatically. Keep `scripts/lint.py` discovery-based so
 new test scripts cannot silently escape ShellCheck.
 
 ## Workflows and generated content
@@ -536,7 +533,7 @@ new test scripts cannot silently escape ShellCheck.
   Runtime and matrix are independent jobs with no duplicated assertions.
 - Keep shared gate implementation in `.github/workflows/test-gates.yml`; caller
   workflows should pass inputs instead of duplicating test jobs.
-- Run `scripts/gen-tested-matrix.sh --check` after changing tested versions or
+- Run `python3 scripts/gen-tested-matrix.py --check` after changing tested versions or
   matrix inputs; the portable gate also performs this check.
 - Changes to `src/internal/configapi/` affect release-version selection. Review the
   generated public API diff and documentation when changing config keys or CLI

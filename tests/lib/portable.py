@@ -3,13 +3,12 @@
 import os
 from pathlib import Path
 import re
-import subprocess
-import sys
 import tempfile
 import time
 
 from runner_log import Results
-from workers import run_workers, worker_budget
+from workers import run_workers, supervise
+from worker_resources import worker_budget
 
 GROUPS = ("unit", "harness/parallel", "harness/exclusive")
 
@@ -18,7 +17,9 @@ def catalog(tests, gate, names=()):
     discovered = {}
     for group in GROUPS:
         for path in sorted((tests / group).iterdir()):
-            if path.suffix not in (".sh", ".py") or path.is_symlink() or not path.is_file():
+            if path.suffix == ".sh":
+                raise ValueError(f"Portable suites must be Python: tests/{group}/{path.name}")
+            if path.suffix != ".py" or path.is_symlink() or not path.is_file():
                 continue
             if not re.fullmatch("[a-z0-9-]+", path.stem):
                 raise ValueError(f"Invalid portable suite: tests/{group}/{path.name}")
@@ -54,17 +55,13 @@ def catalog(tests, gate, names=()):
     return [path for path in discovered.values() if path not in excluded]
 
 
-def worker_limit(root):
-    return int(worker_budget(root, "portable"))
-
-
 def suite_pool(tests, suites, run, workers, results, cancellation, env):
     for group in GROUPS:
         (run / group).mkdir(parents=True, exist_ok=True)
     gate, log = results.gate, results.log
     counts = Results(gate, log)
     start = time.monotonic()
-    interval = 1 if log.terminal else 15
+    interval = log.interval
     last = -interval
 
     def elapsed():
@@ -80,15 +77,11 @@ def suite_pool(tests, suites, run, workers, results, cancellation, env):
             )
 
     def launch(path):
-        command = ["bash"] if path.suffix == ".sh" else ["python3", "-I", "-B"]
-        with (run / f"{path}.log").open("wb") as output:
-            return subprocess.Popen(
-                [sys.executable, Path(__file__).with_name("run-suite.py"), *command, tests / path],
-                env=dict(env, JAILBOX_TEST_JOB_LIMIT="1"),
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-            )
+        return supervise(
+            ["python3", "-I", "-B", tests / path],
+            run / f"{path}.log",
+            env=dict(env, JAILBOX_TEST_JOB_LIMIT="1"),
+        )
 
     def report(path, status, seconds):
         with (run / "timings").open("a") as stream:
@@ -120,7 +113,7 @@ def suite_pool(tests, suites, run, workers, results, cancellation, env):
 
 
 def run_suites(root, suites, run, results, cancellation):
-    workers = worker_limit(root)
+    workers = worker_budget("portable")
     build = root / "scripts/build-programs.sh"
     with tempfile.TemporaryDirectory() as directory:
         core = Path(directory) / "jailbox-core"

@@ -39,21 +39,9 @@ Step 2 is what separates a supported version from a hopeful one. Without a
 guard, an unsupported version does not fail — it half-works, and fails later
 somewhere unrelated.
 
-## Bash — 4.4
+## Bash — 3.2
 
-Derived in [modern-bash-runtime-plan.md](archive/modern-bash-runtime-plan.md),
-which holds the full reasoning and implementation plan.
-
-| Feature | Introduced |
-| --- | --- |
-| Associative arrays, `mapfile` | 4.0 |
-| Namerefs (`local -n`) | 4.3 |
-| `"${a[@]}"` on an empty array under `set -u` | **4.4** |
-
-The guard at the top of `jailbox` enforces the floor before loading host
-modules or project configuration. CI runs the complete portable gate with
-Bash 4.4 and the current runner Bash; macOS CI also verifies that its system
-Bash 3.2 receives the documented error.
+The installed commands are native. Host shell scripts keep compatibility with the macOS system Bash. On Linux x86_64, Bash 3.2.39 ran the Go series lookup, clean build, receipt reuse, installation and simulated Podman build at `f56e04b`. This does not establish macOS or real Podman coverage.
 
 ## Podman — 4.0, not yet enforced
 
@@ -92,8 +80,7 @@ than a note in the README.
 
 `host/preflight.sh` currently calls `require_command podman`, which tests
 presence only. It should test version too, in `host_preflight`, before
-`build_or_select_dev_image` — the same position the Bash guard occupies
-relative to config loading. `podman version --format '{{.Client.Version}}'`
+`build_or_select_dev_image`. `podman version --format '{{.Client.Version}}'`
 gives a parseable value.
 
 Apply the check to commands that create or attach to containers. Keep
@@ -172,8 +159,7 @@ decision, not an omission.
 
 Floors are claims, and claims need evidence.
 
-- **Bash:** build the minimum version from source and run the portable gate
-  under it and the current runner Bash.
+- **Bash:** run portable with the Linux runner shell and exercise the system shell in macOS release jobs.
 - **Podman:** harder, since Podman is not a self-contained build. Testing the
   candidate likely means a runner image or a package archive. If 4.0 cannot be
   exercised reasonably, choose and document the oldest version CI can test
@@ -187,11 +173,9 @@ more honest than an unverified compatibility claim.
 
 ## Where the numbers live
 
-Each floor is defined once, in the code that enforces it — the Bash guard in
-`jailbox`, the Podman check in `host/preflight.sh`. Documentation restates
-them; the code is the source of truth.
+Keep runtime checks with the tools that enforce each requirement. Verify shell compatibility by running the scripts with the supported shell.
 
 None of them belong in `versions.env`. The local update script rewrites that
 file when applying a new pin. `scripts/plan-updates.py` reports versions behind
-upstream, and `scripts/gen-tested-matrix.sh` renders the tested configurations.
+upstream, and `scripts/gen-tested-matrix.py` renders the tested configurations.
 These behaviors apply to pins.

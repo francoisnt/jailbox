@@ -33,12 +33,29 @@ def run_directory(root):
     return path
 
 
+def suite_directory(gate, suite):
+    if os.getenv("JAILBOX_TEST_RUN_REPOSITORY") == str(ROOT):
+        gate = os.getenv("JAILBOX_TEST_GATE") or gate
+    path = run_directory(ROOT) / gate / suite
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 class Log:
     def __init__(self, capture=None, *, nested=False):
         self.nested = nested
         self.capture = capture
         self.terminal = sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb"
         self.progress = b""
+
+    @property
+    def interval(self):
+        return (
+            1
+            if self.terminal
+            or (self.nested and os.getenv("JAILBOX_TEST_PROGRESS_TERMINAL") == "true")
+            else 15
+        )
 
     def __call__(self, text):
         self.line(os.fsencode(text))
@@ -81,6 +98,8 @@ class Log:
 
     def group(self, title, path):
         ci = os.environ.get("GITHUB_ACTIONS") == "true"
+        if ci:
+            title = title.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         self(("::group::" if ci else "Details: ") + title)
         try:
             with path.open("rb") as stream:

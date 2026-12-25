@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from compatibility_history import SHA, TAG, release_row
-from dependency_updates import parse_env
+from dependency_updates import PINNED_IMAGE_FILES, parse_env
 from public_api import compare
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,10 +54,6 @@ SHIPPED_PATHS = (
     ":(exclude)src/internal/configapi/cmd",
     ":(exclude,glob)**/*_test.go",
 )
-PINNED_IMAGE_FILES = {
-    "src/host/frontend/Containerfile.template": ("BASE_IMAGE_DEBIAN", "docker.io/library/"),
-    "src/container/tinyproxy/Containerfile": ("BASE_IMAGE_ALPINE", ""),
-}
 TESTED_MATRIX = re.compile(
     rb"^<!-- BEGIN GENERATED: tested-matrix -->\n.*?^<!-- END GENERATED: tested-matrix -->\n?",
     re.M | re.S,

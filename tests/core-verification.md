@@ -156,7 +156,7 @@ interruption workload. Use a warm-up and repeated runs to report the spread and
 work avoided. The 150-case sample needs a new baseline or an exact shared-work
 comparison because its recovery workload changed.
 
-Acceptance requires portable coverage on Linux and Bash 4.4, on macOS for releases,
+Acceptance requires portable coverage on Linux and on macOS for releases,
 permission-sensitive checks under both `0022` and `0002`, the runtime, matrix
 and relay gates, and both real editor clients. Coverage listed here is not a claim that a
 gate or platform passed. Run results, environment limitations, timing evidence,

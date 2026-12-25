@@ -55,6 +55,7 @@ def publication(release, pr, gates):
         "    if: always()",
         '        run: test "$GATES_RESULT" = success',
     )
+    assert "mac-install" not in job(release, "install")
     test = job(release, "test-gates")
     publish = job(release, "publish")
     lines(test, "    needs: select-version")
@@ -118,14 +119,12 @@ def gate_jobs(gates, pr):
     )
     lint = job(gates, "lint")
     lines(lint, "        run: tests/run lint")
-    assert "path: testlog/shellcheck-cache/success" in lint
     portable = job(gates, "portable")
     lines(
         portable,
         """        os: ${{ fromJSON(inputs.run_macos && '["ubuntu-24.04", "macos-latest"]' || '["ubuntu-24.04"]') }}""",
     )
-    lines(portable, '        bash: [current, "4.4"]')
-    assert "shellcheck-cache" not in portable
+    assert "build-bash" not in portable and "matrix.bash" not in portable
     relay = job(gates, "relay")
     lines(
         relay,

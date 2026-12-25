@@ -169,25 +169,46 @@ OTHER="keep"
             self.git("reset", "-q", "--hard", "HEAD^")
 
     def test_failed_verification_rolls_back_generated_files(self):
-        generator = self.project / "scripts/gen-tested-matrix.sh"
-        generator.write_text("if [[ $1 == --check ]]; then exit 42; fi\n" + generator.read_text())
+        generator = self.project / "scripts/lib/tested_matrix.py"
+        with generator.open("a") as stream:
+            stream.write("\ndef check(): raise ValueError('verification failed')\n")
         self.git("commit", "-qam", "fail verification")
         self.reject("the changes were undone", DEBIAN, ALPINE, GO)
         self.unchanged()
 
+    def test_matrix_outputs(self):
+        paths = self.script("gen-tested-matrix", "--outputs").stdout.decode().splitlines()
+        self.assertEqual(
+            paths,
+            [
+                "docs/development.md",
+                "src/container/tinyproxy/Containerfile",
+                "src/host/frontend/Containerfile.template",
+            ],
+        )
+        self.assertEqual(
+            self.script("gen-tested-matrix").stdout, (self.project / paths[0]).read_bytes()
+        )
+        self.pins.write_text(PINS.replace("alpine:3.24", "alpine:3.25"))
+        self.put(paths[-1], "missing image\n")
+        before = [(self.project / path).read_bytes() for path in paths]
+        self.script("gen-tested-matrix", "--write", status=None)
+        self.assertEqual(before, [(self.project / path).read_bytes() for path in paths])
+
     def test_interrupt(self):
-        script = self.project / "scripts/gen-tested-matrix.sh"
-        script.rename(script.with_name("real.sh"))
-        script.write_text("""#!/bin/bash
-set -euo pipefail
-if [[ $1 == "$PAUSE_AT" ]]; then
-    touch "$GENERATOR_STARTED"
-    while [[ ! -e "$GENERATOR_RELEASE" ]]; do sleep 0.1; done
-fi
-exec bash "$(dirname "$0")/real.sh" "$@"
+        with (self.project / "scripts/lib/tested_matrix.py").open("a") as stream:
+            stream.write("""
+import time
+def pause():
+    Path(os.environ["GENERATOR_STARTED"]).touch()
+    while not Path(os.environ["GENERATOR_RELEASE"]).exists():
+        time.sleep(0.1)
+if os.environ["PAUSE_AT"] == "--write":
+    write = pause
+else:
+    check = pause
 """)
-        self.git("add", "scripts")
-        self.git("commit", "-qm", "wait during regeneration")
+        self.git("commit", "-qam", "wait during regeneration")
         self.env["REAL_GIT"] = shutil.which("git")
         self.install("git", "dependency-updates.py")
         for sig, stage in (

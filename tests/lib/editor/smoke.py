@@ -6,10 +6,12 @@ import shutil
 import subprocess
 import sys
 from editor.cache import Cache
+from editor.proof import build_extension
 from editor.workflows import Editor
-from workspace import NAMES, LIB, require_images
-from stages import Pool, directory, metadata, run_meta, optional, display, cleanup
-from runner_log import timestamp
+from workspace import LIB, require_images
+from image_stages import editor_images, selected_editor
+from runner_log import suite_directory, timestamp
+from stages import Pool, metadata, run_meta, optional, display, cleanup
 import resource_ledger as ledger
 
 
@@ -69,7 +71,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stages", nargs="*")
     args = parser.parse_args()
-    editor = os.getenv("JAILBOX_EDITOR") or ("codium" if shutil.which("codium") else "code")
+    editor = selected_editor()
     binary = shutil.which(editor)
     if editor not in ("code", "codium") or not binary:
         parser.error("select an installed codium or code")
@@ -80,12 +82,12 @@ def main():
     cold = os.getenv("JAILBOX_EDITOR_COLD_BOOTSTRAP") or "0"
     if not all(x.isdecimal() and int(x) > 0 for x in (timeout, fill)) or cold not in ("0", "1"):
         parser.error("timeouts must be positive integers and cold bootstrap must be 0 or 1")
-    available = [n for n in NAMES if n != "alpine" or editor == "codium"]
+    available = [*editor_images(editor), "egress"]
     names = args.stages or available
     if set(names) - set(available):
         parser.error(f"supported stages for {editor} are {available}")
     require_images(names, wrappers=cold == "0")
-    logs = directory("editor", "editor")
+    logs = suite_directory("editor", "editor")
     run_meta(logs)
     version = (
         subprocess.check_output([binary, "--version"], text=True).splitlines()[:3]
@@ -113,16 +115,8 @@ def main():
         cache.prune()
     else:
         version = []
+    build_extension(LIB.parent / "e2e/fixtures/proof-extension", logs / "jailbox-editor-proof.vsix")
     path = ledger.begin("editor")
-    subprocess.run(
-        [
-            sys.executable,
-            LIB / "editor/build-proof-vsix.py",
-            LIB.parent / "e2e/fixtures/proof-extension",
-            logs / "jailbox-editor-proof.vsix",
-        ],
-        check=True,
-    )
 
     def log(text):
         print(text, flush=True)

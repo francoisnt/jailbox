@@ -9,6 +9,10 @@ IMAGE_VERSIONS = {
     "alpine": r"[1-9][0-9]*\.(0|[1-9][0-9]*)",
     "fedora": r"[1-9][0-9]*",
 }
+PINNED_IMAGE_FILES = {
+    "src/container/tinyproxy/Containerfile": ("BASE_IMAGE_ALPINE", ""),
+    "src/host/frontend/Containerfile.template": ("BASE_IMAGE_DEBIAN", "docker.io/library/"),
+}
 # Display order is also the order in which a plan lists updates.
 EDITOR_KEYS = ["CODE_VERSION", "REMOTE_SSH_VERSION", "OPEN_REMOTE_SSH_VERSION", "CODIUM_VERSION"]
 FORMATS = {

@@ -656,7 +656,7 @@ or copying stops installation. Packaging and installation regressions verify
 that new runtime files survive both steps. README ships with the runtime; the
 architecture and contributor guides remain repository-only. See the
 [bundle regressions](tests/unit/bundle-install.py).
-The installer and checkout build scripts support Bash 3.2. Installed host commands run natively. Other Bash tooling and shell fixtures require Bash 4.4. The startup launcher runs under POSIX `sh`.
+Installed host commands run natively. Host scripts and shell fixtures support Bash 3.2. The startup launcher runs under POSIX `sh`. [Contributing](CONTRIBUTING.md#where-shell-still-runs) explains the remaining shell uses.
 
 The release version governs machine-interface compatibility. External consumers
 select a compatible version range and still validate response records. There is

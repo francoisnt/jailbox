@@ -8,7 +8,6 @@ from lint_fixture import Lint, BASH, BROKEN
 
 class Worktree(Lint):
     def test_selection(self):
-        self.copy("scripts/lib/lint-worktree.py")
         for name in (
             "scripts/staged.sh",
             "scripts/unstaged.sh",
@@ -49,25 +48,17 @@ class Worktree(Lint):
         ):
             self.assertIn(value, calls)
         self.assertNotRegex(calls, r"unchanged|deleted|old\.sh|ignored|README|tests/run")
-        self.assertFalse(self.cache.exists())
-        self.cache.parent.mkdir(parents=True, exist_ok=True)
-        self.cache.write_text("unrelated")
         staged.write_text(BROKEN)
         self.git("add", staged)
         staged.write_text(BASH)
         self.lint("--worktree")
-        self.assertEqual(self.cache.read_text(), "unrelated")
         new.write_text(BROKEN)
         self.assertIn("SC2086", self.lint("--worktree", success=False))
         portable.write_text("missing interpreter\n")
         self.assertIn(
             "unsupported shell shebang", self.lint("--worktree", record=True, success=False)
         )
-        outside = self.root / "outside"
-        outside.mkdir()
-        result = self.command(
-            sys.executable, self.project / "scripts/lib/lint-worktree.py", cwd=outside, status=None
-        )
+        result = self.script("lint", "--worktree", GIT_DIR=str(self.root / "missing"), status=None)
         self.assertIn(b"Worktree ShellCheck failed", result.stderr + result.stdout)
 
 

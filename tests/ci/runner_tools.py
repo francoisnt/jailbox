@@ -8,10 +8,9 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
-from host_setup import brew, output, prepend, run
+from host_setup import output, prepend, run
 
 
 def install(tool, version):
@@ -32,32 +31,6 @@ def install(tool, version):
     prepend(temp / folder)
 
 
-def build_bash():
-    prefix = Path(os.environ["RUNNER_TEMP"]) / "bash-4.4"
-    with TemporaryDirectory() as directory:
-        archive = Path(directory) / "bash-4.4.18.tar.gz"
-        run(
-            "curl",
-            "-fsSL",
-            "--retry",
-            "3",
-            "--retry-connrefused",
-            "--connect-timeout",
-            "20",
-            "--max-time",
-            "180",
-            f"https://ftp.gnu.org/gnu/bash/{archive.name}",
-            "-o",
-            archive,
-        )
-        run("tar", "-xzf", archive, cwd=directory)
-        source = Path(directory) / "bash-4.4.18"
-        run("./configure", f"--prefix={prefix}", cwd=source)
-        run("make", "-j2", cwd=source)
-        run("make", "install", cwd=source)
-    prepend(prefix / "bin")
-
-
 def github_output(**values):
     with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
         for key, value in values.items():
@@ -76,28 +49,16 @@ def runtime_versions():
     )
 
 
-def mac_install():
-    for formula, suffix in (("bash", "bin"), ("coreutils", "libexec/gnubin")):
-        if subprocess.run(["brew", "list", formula], stdout=subprocess.DEVNULL).returncode:
-            brew(formula)
-        prepend(Path(output("brew", "--prefix", formula)) / suffix)
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     tasks = parser.add_subparsers(dest="task", required=True)
     for tool in ("shellcheck", "ruff"):
         tasks.add_parser(tool).add_argument("version")
-    for task in ("build-bash", "record-versions", "mac-install"):
-        tasks.add_parser(task)
+    tasks.add_parser("record-versions")
     args = parser.parse_args()
     try:
-        if args.task == "build-bash":
-            build_bash()
-        elif args.task == "record-versions":
+        if args.task == "record-versions":
             runtime_versions()
-        elif args.task == "mac-install":
-            mac_install()
         else:
             install(args.task, args.version)
     except (OSError, subprocess.CalledProcessError) as error:

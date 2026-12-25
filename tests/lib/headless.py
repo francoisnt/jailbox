@@ -16,8 +16,10 @@ import attachment
 import egress
 import session_environment
 import resource_ledger as ledger
-from stages import Pool, directory, run_meta, cleanup, display
-from workspace import CLI, CORE, LIB, FIXTURES, NAMES, Workspace, require_images
+from runner_log import suite_directory
+from stages import Pool, run_meta, cleanup, display
+from image_stages import STAGES
+from workspace import CLI, CORE, LIB, FIXTURES, Workspace, require_images
 
 PORTS = dict(debian=24229, alpine=24230, fedora=24231, egress=24234)
 POLICY = "GIT_RELAY=off\nREADONLY_PATHS=protected-policy\nPROTECTION_ANCHORS=jailbox.conf,config/runtime.conf\n"
@@ -517,11 +519,11 @@ def exercise(stage, tools):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stages", nargs="*")
-    names = parser.parse_args().stages or NAMES
-    if set(names) - set(NAMES):
+    names = parser.parse_args().stages or STAGES
+    if set(names) - set(STAGES):
         parser.error("unknown stage")
     require_images(names)
-    logs = directory("runtime", "headless")
+    logs = suite_directory("runtime", "headless")
     run_meta(logs)
     path = ledger.begin("e2e")
     with tempfile.TemporaryDirectory() as folder:

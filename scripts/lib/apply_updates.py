@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 
+import tested_matrix
 from dependency_sources import plan_updates
 from dependency_updates import format_update
 
@@ -14,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[2]
 PINS = "versions.env"
 MODULE = "src/go.mod"
 IMAGE = "Containerfile"
-GENERATOR = ["bash", "scripts/gen-tested-matrix.sh"]
 
 
 def replace_once(text, pattern, replacement, message):
@@ -64,10 +64,7 @@ def prepare(values):
 
 
 def clean_files():
-    outputs = subprocess.check_output([*GENERATOR, "--outputs"], cwd=ROOT, text=True).splitlines()
-    if not outputs or not all(outputs):
-        raise ValueError("generator returned no output paths")
-    files = [PINS, MODULE, IMAGE, *outputs]
+    files = [PINS, MODULE, IMAGE, *tested_matrix.OUTPUTS]
     if subprocess.run(
         ["git", "ls-files", "--error-unmatch", "--", *files], cwd=ROOT, stdout=subprocess.DEVNULL
     ).returncode:
@@ -116,10 +113,8 @@ def apply_updates(values):
     with rollback_on_failure(files):
         for path, text in edits.items():
             (ROOT / path).write_text(text, encoding="utf-8")
-        # Bash writes the outputs itself. On cancellation run() kills and reaps
-        # that writer before the context manager restores the files.
-        for mode in ("--write", "--check"):
-            subprocess.run([*GENERATOR, mode], cwd=ROOT, check=True)
+        tested_matrix.write()
+        tested_matrix.check()
     print(f"Applied {format_update(values)} and regenerated the derived files.")
 
 

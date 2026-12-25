@@ -15,6 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/lib"))
+from editor.proof import check_settings
 from cli_fixture import install_editor_client
 
 
@@ -206,9 +207,7 @@ def exercise(root):
             assert policy(command) == policy("up")
         (root / name).rename(tools / name)
         if name == "codium":
-            subprocess.run(
-                ["python3", ROOT / "tests/lib/editor/check-settings.py", settings, ssh], check=True
-            )
+            check_settings(settings, ssh, root)
             settings.write_text(
                 '{// mine\n"custom":{"nested":[1,]}, "http.proxy":"http://personal","remote.autoForwardPorts":true,}'
             )

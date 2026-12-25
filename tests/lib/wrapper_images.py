@@ -7,13 +7,13 @@ import re
 import shutil
 import subprocess
 import tempfile
-from runner_log import ROOT
+from runner_log import ROOT, suite_directory
 from workspace import base_images
-from stages import Pool, directory, run_meta, image_meta, capture, display
+from image_stages import IMAGES
+from stages import Pool, run_meta, image_meta, capture, display
 from runtime_security import contract, wrapper
 
-POSITIVE = ("debian", "alpine", "fedora")
-ALL = (*POSITIVE, "uid-owned-by-other-user", "user-conflict")
+ALL = (*IMAGES, "uid-owned-by-other-user", "user-conflict")
 
 
 def build(stage, mode):
@@ -51,7 +51,7 @@ def build(stage, mode):
                 if name == "uid-owned-by-other-user":
                     args.extend(["--build-arg", f"HOST_UID={os.getuid()}"])
                 pins = base_images()
-                for key in POSITIVE:
+                for key in IMAGES:
                     args.extend(["--build-arg", f"BASE_IMAGE_{key.upper()}={pins[key]}"])
                 compile_image(
                     log,
@@ -96,11 +96,11 @@ def main():
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("stages", nargs="*")
     args = parser.parse_args()
-    valid = POSITIVE if args.prepare_only else ALL
+    valid = IMAGES if args.prepare_only else ALL
     names = args.stages or valid
     if set(names) - set(valid):
         parser.error(f"valid stages are {', '.join(valid)}")
-    logs = directory("runtime", "wrapper")
+    logs = suite_directory("runtime", "wrapper")
     run_meta(logs)
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["WRAPPER_TESTS"] = str(Path(tmp) / "wrapper.test")

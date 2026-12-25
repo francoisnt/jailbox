@@ -142,9 +142,6 @@ jobs:
         with:
           name: release-assets
           path: dist
-      - name: Install macOS host prerequisites
-        if: runner.os == 'macOS'
-        run: python3 tests/ci/runner_tools.py mac-install
       - name: Test native install
         env:
           VERSION: ${{ needs.select-version.outputs.version }}

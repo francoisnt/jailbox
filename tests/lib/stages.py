@@ -13,8 +13,9 @@ import time
 import traceback
 
 import resource_ledger as ledger
-from runner_log import ROOT, Log, Results, run_directory
-from workers import Cancellation, run_workers, worker_budget
+from runner_log import ROOT, Log, Results
+from workers import Cancellation, run_workers, supervise
+from worker_resources import read_optional, worker_budget
 
 
 def display(path):
@@ -31,14 +32,6 @@ def cleanup():
         if original is None:
             raise
         print(f"Cleanup also failed: {exc}", file=sys.stderr)
-
-
-def directory(gate, suite):
-    if os.getenv("JAILBOX_TEST_RUN_REPOSITORY") == str(ROOT):
-        gate = os.getenv("JAILBOX_TEST_GATE") or gate
-    path = run_directory(ROOT) / gate / suite
-    path.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 def optional(*args):
@@ -59,7 +52,7 @@ def metadata(logs, **fields):
 
 def run_meta(logs):
     sha = optional("git", "-C", ROOT, "rev-parse", "HEAD")
-    cpu = re.search(r"(?m)^model name\s*:\s*(.+)", optional("cat", "/proc/cpuinfo"))
+    cpu = re.search(r"(?m)^model name\s*:\s*(.+)", read_optional(Path("/proc/cpuinfo")))
     try:
         system = platform.freedesktop_os_release()["PRETTY_NAME"]
     except (OSError, KeyError, AttributeError):
@@ -170,7 +163,7 @@ class Pool:
         self.path = path
         self.group = group
         self.logs = logs
-        self.limit = min(len(names), limit or int(worker_budget(ROOT, workload)))
+        self.limit = min(len(names), limit or worker_budget(workload))
         self.passed = 0
         self.failed = len(names)
         self.failures = self.names.copy()
@@ -180,28 +173,24 @@ class Pool:
     def launch(self, name):
         print("RUN  ", self.group + "/" + name, flush=True)
         path = self.logs / f"{name}.log"
-        with path.open("wb") as output:
-            self.readers[name] = path.open("rb")
-            return subprocess.Popen(
-                [
-                    sys.executable,
-                    ROOT / "tests/lib/run-suite.py",
-                    "--stage",
-                    self.path or "",
-                    sys.executable,
-                    "-IBu",
-                    Path(sys.argv[0]).resolve(),
-                    "--worker",
-                    name,
-                    self.logs,
-                    self.path or "",
-                    *self.args,
-                ],
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                preexec_fn=ledger.registration(self.path) if self.path else None,
-            )
+        path.touch()
+        self.readers[name] = path.open("rb")
+        return supervise(
+            [
+                "--stage",
+                self.path or "",
+                sys.executable,
+                "-IBu",
+                Path(sys.argv[0]).resolve(),
+                "--worker",
+                name,
+                self.logs,
+                self.path or "",
+                *self.args,
+            ],
+            path,
+            preexec_fn=ledger.registration(self.path) if self.path else None,
+        )
 
     def drain(self, name):
         stream = self.readers[name]
@@ -245,7 +234,7 @@ class Pool:
         self.args = args
         cancellation = Cancellation()
         started = time.monotonic()
-        interval = 1 if os.getenv("JAILBOX_TEST_PROGRESS_TERMINAL") == "true" else 15
+        interval = self.results.log.interval
         last = -interval
         drained = -1
         total = len(self.names)

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+from image_stages import selected_editor, editor_images
 from portable import catalog, run_suites
 from runner_log import LOG_ROOT, ROOT, Log, Results, run_directory
 from workers import Cancellation, Cancelled
@@ -84,7 +85,7 @@ def relay_prerequisites():
 def editor_prerequisites(args):
     require(("podman",), "the editor gate")
     override = os.environ.get("JAILBOX_EDITOR")
-    editor = override or ("codium" if shutil.which("codium") else "code")
+    editor = selected_editor()
     if editor not in ("code", "codium"):
         raise ValueError(f"invalid JAILBOX_EDITOR='{editor}' (expected codium or code)")
     if not shutil.which(editor):
@@ -138,11 +139,7 @@ def append(variable, text):
 
 
 def minimum_git_job():
-    return (
-        ci()
-        and host_os() == "Linux"
-        and int(subprocess.check_output(["bash", "-c", 'echo "${BASH_VERSINFO[0]}"'])) >= 5
-    )
+    return ci() and host_os() == "Linux"
 
 
 def run_gate(results, directory, editor, suites, cancellation):
@@ -172,7 +169,7 @@ def run_gate(results, directory, editor, suites, cancellation):
         option = "--check-platforms" if gate == "dev" else "--local"
         suite("build-programs", ["bash", scripts / "build-programs.sh", option])
     if gate in ("dev", "lint"):
-        suite("go-check", ["bash", scripts / "check-go.sh"])
+        suite("go-check", ["python3", scripts / "check-go.py"])
     if gate in ("dev", "portable"):
         # Subprocess inputs can change without invalidating Go's result cache.
         go(
@@ -203,9 +200,9 @@ def run_gate(results, directory, editor, suites, cancellation):
         )
     if gate == "dev":
         suite("syntax", ["python3", tests / "portable/syntax.py"])
-        suite("shellcheck-worktree", ["bash", scripts / "lint.sh", "--worktree"])
+        suite("shellcheck-worktree", ["python3", scripts / "lint.py", "--worktree"])
     if gate == "lint":
-        suite("shellcheck", ["bash", scripts / "lint.sh"])
+        suite("shellcheck", ["python3", scripts / "lint.py"])
     if gate in ("dev", "lint"):
         suite(
             "ruff",
@@ -216,7 +213,7 @@ def run_gate(results, directory, editor, suites, cancellation):
     if gate in ("dev", "portable"):
         suite(
             "generated-files",
-            ["bash", scripts / "gen-tested-matrix.sh", "--check"],
+            ["python3", scripts / "gen-tested-matrix.py", "--check"],
             ["python3", scripts / "lib/public_api.py", "--check"],
         )
         if gate == "portable":
@@ -230,11 +227,7 @@ def run_gate(results, directory, editor, suites, cancellation):
         suite("system/headless", ["python3", tests / "e2e/headless.py"])
         suite("system/image-sessions", ["python3", tests / "lib/image_sessions.py"])
     elif gate in ("matrix", "editor"):
-        stages = ["debian"]
-        if gate == "editor":
-            if editor == "codium":
-                stages.append("alpine")
-            stages.append("fedora")
+        stages = editor_images(editor) if gate == "editor" else ["debian"]
         suite(
             "wrapper-image-preparation",
             ["python3", tests / "integration/wrapper-images.py", "--prepare-only", *stages],
@@ -256,7 +249,6 @@ def execute(args, gates, suites, log, cancellation):
     if not log.nested:
         os.environ.update(
             JAILBOX_TEST_LOG_ACTIVE="true",
-            JAILBOX_TEST_LOG_SCRIPT=str(ROOT / "tests/run"),
             JAILBOX_TEST_LOG_ROOT=os.fsdecode(LOG_ROOT),
             JAILBOX_TEST_PROGRESS_TERMINAL=str(log.terminal).lower(),
         )
@@ -308,9 +300,7 @@ def main(args):
     cancellation.install()
     try:
         gates, suites = select(args)
-        outer = os.environ.get("JAILBOX_TEST_LOG_ACTIVE") != "true" and os.environ.get(
-            "JAILBOX_TEST_LOG_SCRIPT"
-        ) != str(ROOT / "tests/run")
+        outer = os.environ.get("JAILBOX_TEST_LOG_ACTIVE") != "true"
         with ExitStack() as stack:
             capture = None
             if outer and ci() and len(gates) == 1:

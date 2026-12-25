@@ -75,7 +75,6 @@ def isolated_environment(original, root):
         "JAILBOX_TEST_GATE",
         "JAILBOX_TEST_LOG_ROOT",
         "JAILBOX_TEST_LOG_ACTIVE",
-        "JAILBOX_TEST_LOG_SCRIPT",
         "JAILBOX_TEST_PROGRESS_TERMINAL",
         "JAILBOX_TEST_JOB_LIMIT",
     ):
