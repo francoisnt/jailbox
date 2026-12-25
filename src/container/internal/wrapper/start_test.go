@@ -37,7 +37,7 @@ func TestDaemon(t *testing.T) {
 	if strings.Contains(serverConfig, "AcceptEnv") {
 		t.Fatal("SSH must not import client settings")
 	}
-	for _, line := range []string{"AllowAgentForwarding no", "X11Forwarding no", "PermitListen none", "PermitRootLogin no", "PasswordAuthentication no", "StrictModes yes", "AllowUsers jailbox"} {
+	for _, line := range []string{"Port 2222", "AllowAgentForwarding no", "X11Forwarding no", "PermitListen none", "PermitRootLogin no", "PasswordAuthentication no", "StrictModes yes", "AllowUsers jailbox"} {
 		if !slices.Contains(strings.Split(serverConfig, "\n"), line) {
 			t.Fatal(line)
 		}

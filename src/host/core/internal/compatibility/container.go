@@ -11,6 +11,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 	"github.com/francoisnt/jailbox/host/core/internal/sshport"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/sandbox"
 )
 
 var gateway = regexp.MustCompile(`^([0-9]{1,3}\.){3}[0-9]{1,3}$`)
@@ -251,7 +252,7 @@ func developmentIdentity(c *podman.Container) error {
 		return refused("invalid development identity")
 	}
 	uid, _ := strconv.Atoi(ids[1])
-	if ids[1] != ids[2] || uid > 60000 {
+	if ids[1] != ids[2] || uid > sandbox.MaxManagedID {
 		return refused("incompatible development identity")
 	}
 	for _, entries := range [][]string{mapping.UIDMap, mapping.GIDMap} {
@@ -341,7 +342,7 @@ func sshPublication(c *podman.Container) (int, error) {
 		return 0, problem
 	}
 	bindings := c.HostConfig.PortBindings.Value
-	ssh := bindings["2222/tcp"]
+	ssh := bindings[sandbox.SSHPort+"/tcp"]
 	if len(bindings) != 1 || len(ssh) != 1 || ssh[0].HostIP != "127.0.0.1" {
 		return 0, problem
 	}

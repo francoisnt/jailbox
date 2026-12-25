@@ -1,5 +1,7 @@
 # Designing a development image for jailbox
 
+When a project has no Containerfile or Dockerfile, `jailbox init` writes a starter Containerfile with a fully qualified Debian image name. Jailbox selects that base image when it builds the programs. Updating jailbox leaves your existing Containerfile alone.
+
 Share a toolchain between development and the application build. Keep application startup in the production stage. For a Go module with a main package at the root, try this Containerfile.
 
 ```dockerfile

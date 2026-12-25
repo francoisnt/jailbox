@@ -7,18 +7,37 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # The compilation, receipt and publication all share the same targets.
-container_platforms=(linux-amd64 linux-arm64)
-core_platforms=("${container_platforms[@]}" darwin-amd64 darwin-arm64)
+core_platforms=()
+container_platforms=()
+while IFS= read -r target || [[ -n "$target" ]]; do
+    [[ "$target" =~ ^[a-z0-9]+-[a-z0-9]+$ ]] || die 'invalid scripts/release-platforms.txt entry'
+    core_platforms+=("$target")
+    if [[ "$target" = linux-* ]]; then container_platforms+=("$target"); fi
+done < "$ROOT/scripts/release-platforms.txt"
+[[ -n "${container_platforms[*]-}" ]] || die 'no Linux targets in scripts/release-platforms.txt'
+images=(images/Containerfile images/Containerfile.template)
 host_programs=(jailbox-core jailbox)
 
 checkout_platform() {
-    case "$(uname -s)/$(uname -m)" in
-        Linux/x86_64|Linux/amd64) printf 'linux-amd64\n' ;;
-        Linux/aarch64|Linux/arm64) printf 'linux-arm64\n' ;;
-        Darwin/x86_64|Darwin/amd64) printf 'darwin-amd64\n' ;;
-        Darwin/arm64) printf 'darwin-arm64\n' ;;
+    local system arch platform
+    system=$(uname -s) || return 1
+    arch=$(uname -m) || return 1
+    case "$system" in
+        Linux) system=linux ;;
+        Darwin) system=darwin ;;
         *) die 'unsupported platform for jailbox programs' ;;
     esac
+    case "$arch" in
+        x86_64) arch=amd64 ;;
+        aarch64) [[ "$system" = linux ]] && arch=arm64 ;;
+    esac
+    for platform in "${core_platforms[@]}"; do
+        if [[ "$platform" = "$system-$arch" ]]; then
+            printf '%s\n' "$platform"
+            return
+        fi
+    done
+    die 'unsupported platform for jailbox programs'
 }
 
 sha256_stream() {
@@ -37,7 +56,8 @@ build_inputs() (
     cd "$1" || return 1
     find src -path src/libexec -prune -o -name .env -prune -o -name '.env.*' -prune -o \
         \( -type f -o -type l \) -print0 || return 1
-    printf '%s\0' Containerfile scripts/build-programs.sh scripts/go-series.sh
+    printf '%s\0' Containerfile scripts/build-programs.sh scripts/go-series.sh \
+        scripts/release-platforms.txt scripts/lib/render-image.awk versions.env
 )
 
 source_fingerprint() (
@@ -67,7 +87,10 @@ checkout_receipt() {
     done
     printf '%s\n' "$fingerprint"
     for path in "${programs[@]}"; do
-        [[ -f "$directory/$path" && -x "$directory/$path" && ! -L "$directory/$path" ]] || return 1
+        [[ -x "$directory/$path" ]] || return 1
+    done
+    for path in "${programs[@]}" "${images[@]}"; do
+        [[ -f "$directory/$path" && ! -L "$directory/$path" ]] || return 1
         digest=$(sha256_stream < "$directory/$path") || return 1
         printf '%s %s\n' "$digest" "$path"
     done
@@ -89,6 +112,13 @@ compile_programs() (
 
     mkdir -p -- "$destination" || return 1
     destination=$(cd "$destination" && pwd -P) || return 1
+    mkdir "$destination/images" || return 1
+    LC_ALL=C awk -v key=BASE_IMAGE_ALPINE -f "$ROOT/scripts/lib/render-image.awk" \
+        "$ROOT/versions.env" "$ROOT/src/container/tinyproxy/Containerfile" > "$destination/images/Containerfile" ||
+        die 'invalid BASE_IMAGE_ALPINE or proxy Containerfile template'
+    LC_ALL=C awk -v key=BASE_IMAGE_DEBIAN -v prefix=docker.io/library/ -f "$ROOT/scripts/lib/render-image.awk" \
+        "$ROOT/versions.env" "$ROOT/src/host/frontend/Containerfile.template" > "$destination/images/Containerfile.template" ||
+        die 'invalid BASE_IMAGE_DEBIAN or project Containerfile template'
     cd "$ROOT/src" || return 1
     build() {
         GOOS=${1%-*} GOARCH=${1#*-} go build -mod=readonly -trimpath \
@@ -237,6 +267,10 @@ main() (
         # the new receipt only after the entire new output is in place.
         rm -f -- "$output/.build-fingerprint" || return 1
     fi
+    mkdir -p "$output/images" || return 1
+    for program in "${images[@]}"; do
+        mv -f -- "$stage/programs/$program" "$output/images/" || return 1
+    done
     for directory in "${container_platforms[@]}" native; do
         [[ -d "$stage/programs/$directory" ]] || continue
         mkdir -p "$output/$directory" || return 1

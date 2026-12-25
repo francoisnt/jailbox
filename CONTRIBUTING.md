@@ -54,11 +54,17 @@ print its declarations offline. To see the versioned JSON, run
 option targets and configuration mappings complete. After changing a command
 or its help, run `python3 scripts/lib/public_api.py --write` to refresh
 `docs/automation.md`. The portable gate runs `--check` and checks every key
-against the table in `docs/development.md`.
+and its non-empty default against the table in `docs/development.md`.
 
-The tested-version table in `docs/development.md` and the `FROM` lines of the
-tinyproxy Containerfile and the `jailbox init` Containerfile template are
-generated from `versions.env` by `python3 scripts/gen-tested-matrix.py --write`.
+Run `python3 scripts/gen-tested-matrix.py --write` to refresh the tested
+versions in that guide. After changing base image pins in `versions.env`,
+run `scripts/build-programs.sh` to render the proxy and starter Containerfiles
+under `src/libexec/images/`. The build reads the pins as data. Keep the
+placeholders in the source templates.
+
+Keep the standalone installer and the release workflow's install jobs in sync with
+`scripts/release-platforms.txt`, which drives builds and package validation.
+
 Mark lifecycle commands in `Public.Jailcore`. The matrix reads this membership
 from the printed declarations independently of the shard logs.
 Each lifecycle command also needs a test contract and fault scenarios in

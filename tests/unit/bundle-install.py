@@ -137,6 +137,10 @@ class Bundle(unittest.TestCase):
             project = self.root / f"project-{mask}"
             project.mkdir()
             subprocess.run([self.bin / "jailbox", "init"], cwd=project, umask=mask, check=True)
+            self.assertIn(
+                "FROM docker.io/library/debian:12",
+                (project / "Containerfile").read_text().splitlines(),
+            )
             self.assertEqual(
                 (project / "jailbox.conf").read_bytes(),
                 (ROOT / "src/host/frontend/jailbox.conf.template").read_bytes(),
@@ -250,6 +254,27 @@ class Bundle(unittest.TestCase):
         self.version("9.8.8")
         download("9.8.7", data=latest, JAILBOX_RELEASE_BASE_URL=ASSETS + "/v9.8.7")
         self.tools("downloads", uname=FIXTURES / "release-installer/fault.py")
+        # Stop at the first download so foreign executables never run.
+        for system, arch, expected in (
+            ("Linux", "x86_64", "linux-amd64"),
+            ("Linux", "aarch64", "linux-arm64"),
+            ("Darwin", "x86_64", "darwin-amd64"),
+            ("Darwin", "arm64", "darwin-arm64"),
+        ):
+            requests.write_bytes(b"")
+            self.install(
+                data=pinned,
+                PATH=path,
+                TEST_OS=system,
+                TEST_ARCH=arch,
+                INSTALLER_PINNED_ASSETS=str(self.root / "missing"),
+                fail="Downloading jailbox",
+            )
+            self.assertEqual(
+                requests.read_text().splitlines(),
+                [f"{ASSETS}/v9.8.7/jailbox-latest-{expected}.tar.gz"],
+                "src/install.sh selected the wrong release platform",
+            )
         for system, arch in (("FreeBSD", "x86_64"), ("Linux", "riscv64")):
             requests.write_bytes(b"")
             self.install(

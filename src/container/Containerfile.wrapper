@@ -17,7 +17,6 @@ RUN : "$JAILBOX_INSTALL_CACHE_BUST" && \
 
 ENV JAILBOX_RUNTIME_VERSION=$JAILBOX_VERSION
 USER jailbox
-EXPOSE 2222
 # Clear the base image's entrypoint so Podman runs the wrapper's default command.
 ENTRYPOINT []
 # Enter the static helper before any image shell or dynamic loader.

@@ -10,6 +10,7 @@ import zlib
 from tempfile import TemporaryDirectory
 
 from compatibility_history import TAG
+from dependency_updates import PINNED_IMAGE_FILES, read_env, validate as validate_pin
 from release_assets import CONTAINERS, archives, release_assets
 
 PACKAGE_ERRORS = (
@@ -28,7 +29,6 @@ COMMANDS = {"jailcore": "libexec/jailbox-core", "jailbox": "libexec/jailbox"}
 CONTAINER_FILES = {
     "container/Containerfile.wrapper",
     "container/runtime/bin/jailbox-start",
-    "container/tinyproxy/Containerfile",
     "container/tinyproxy/tinyproxy.conf",
 }
 BUILD_ONLY = {
@@ -40,7 +40,7 @@ BUILD_ONLY = {
     "host/core/cmd",
     "host/core/internal",
     "host/frontend/cmd",
-}
+} | {name.removeprefix("src/") for name in PINNED_IMAGE_FILES}
 EXCLUDED = BUILD_ONLY | {
     "container/setup.sh",
     "container/select-user-id.awk",
@@ -79,7 +79,21 @@ def verify_program(binary, data, platform, package, stamp):
         raise ValueError(f"packaged program for {platform} is not stamped with {stamp}")
 
 
-def verify_archive(path, platform, version, installer, binary):
+def image_files():
+    root = Path(__file__).resolve().parents[2]
+    pins = read_env(root / "versions.env")
+    files = {}
+    for source, (key, registry) in PINNED_IMAGE_FILES.items():
+        image = validate_pin(key, pins.get(key))
+        template = (root / source).read_bytes()
+        rendered = template.replace(f"@{key}@".encode(), image.encode())
+        if rendered.splitlines().count(f"FROM {registry}{image}".encode()) != 1:
+            raise ValueError(f"invalid base image in {source}")
+        files["libexec/images/" + Path(source).name] = rendered
+    return files
+
+
+def verify_archive(path, platform, version, installer, binary, images):
     stamp = version[1:]
     root = f"jailbox-{version}"
     programs = {f"libexec/{name}": (platform, package) for name, package in HOST_PROGRAMS.items()}
@@ -88,7 +102,7 @@ def verify_archive(path, platform, version, installer, binary):
             target,
             "container/cmd/jailbox-container",
         )
-    contents = {"VERSION": f"{stamp}\n".encode(), "install.sh": installer}
+    contents = {"VERSION": f"{stamp}\n".encode(), "install.sh": installer, **images}
     required = CONTAINER_FILES.union(programs, COMMANDS, contents)
     seen = set()
     with gzip.open(path) as stream, tarfile.open(fileobj=stream, mode="r:") as archive:
@@ -135,10 +149,11 @@ def validate(version, directory):
     pins = [line for line in installer.split(b"\n") if line.startswith(b"RELEASE_VERSION=")]
     if pins != [f'RELEASE_VERSION="{version}"'.encode()]:
         raise ValueError("release installer pin differs from selected version")
+    images = image_files()
     with TemporaryDirectory() as temp:
         for platform, archive, latest in archives(version):
             if not filecmp.cmp(directory / archive, directory / latest, shallow=False):
                 raise ValueError(f"latest archive differs from release archive for {platform}")
             verify_archive(
-                directory / archive, platform, version, installer, Path(temp) / "program"
+                directory / archive, platform, version, installer, Path(temp) / "program", images
             )

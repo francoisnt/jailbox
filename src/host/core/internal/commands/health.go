@@ -8,6 +8,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
+	"github.com/francoisnt/jailbox/internal/configapi"
 )
 
 func (s *sandbox) setProxy(subnet string) error {
@@ -16,7 +17,7 @@ func (s *sandbox) setProxy(subnet string) error {
 		return err
 	}
 	s.ip = ip
-	s.url = "http://" + ip + ":8888"
+	s.url = "http://" + ip + ":" + configapi.ProxyPort
 	return nil
 }
 

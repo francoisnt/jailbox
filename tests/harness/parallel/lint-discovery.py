@@ -15,6 +15,7 @@ class Discovery(Lint):
         super().setUp()
         self.copy(
             "scripts/build-tarball.py",
+            "scripts/release-platforms.txt",
             "tests/run",
             *(
                 "scripts/lib/" + file
@@ -96,7 +97,12 @@ class Discovery(Lint):
             return result.stdout + result.stderr
 
         def packaging():
-            result = self.command(sys.executable, "scripts/build-tarball.py", "v9.9.9", status=None)
+            result = self.command(
+                sys.executable,
+                "scripts/build-tarball.py",
+                "v9.9.9",
+                status=None,
+            )
             self.assertFalse((self.project / "dist").exists())
             return result.stdout + result.stderr
 

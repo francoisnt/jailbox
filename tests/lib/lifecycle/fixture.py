@@ -72,7 +72,13 @@ class Fixture(Commands):
         runtime = self.cli.parent
         (runtime / "libexec").mkdir(parents=True)
         self.cli.symlink_to("libexec/jailbox-core")
-        for name in ("host", "container", "libexec/linux-amd64", "libexec/linux-arm64"):
+        for name in (
+            "host",
+            "container",
+            "libexec/images",
+            "libexec/linux-amd64",
+            "libexec/linux-arm64",
+        ):
             (runtime / name).symlink_to(ROOT / "src" / name)
         shutil.copy2(core, runtime / "libexec/jailbox-core")
         self.git("init", "-q")

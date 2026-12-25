@@ -241,9 +241,8 @@ func TestImageEngineFailure(t *testing.T) {
 
 func TestProxyImage(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"Containerfile", "tinyproxy.conf"} {
-		writeFixture(t, root+"/container/tinyproxy/"+name, name, 0600)
-	}
+	writeFixture(t, root+"/container/tinyproxy/tinyproxy.conf", "tinyproxy.conf", 0600)
+	writeFixture(t, root+"/libexec/images/Containerfile", "Containerfile", 0600)
 	for _, arch := range []string{"amd64", "arm64", "386", ""} {
 		if arch != "" {
 			writeFixture(t, root+"/libexec/linux-"+arch+"/jailbox-container", arch, 0700)

@@ -150,7 +150,7 @@ class Versions(Project):
                 update_checksums()
             result = self.command(
                 sys.executable,
-                ROOT / "scripts/validate-release.py",
+                self.source / "scripts/validate-release.py",
                 "v1.2.3",
                 dist,
                 status=0 if valid else None,
@@ -159,6 +159,16 @@ class Versions(Project):
                 self.assertTrue(result.stderr)
             return result.stderr
 
+        for name, base in (
+            ("Containerfile", "alpine:3.24"),
+            ("Containerfile.template", "docker.io/library/debian:12"),
+        ):
+            path = tree / "libexec/images" / name
+            original = path.read_text()
+            self.assertIn("FROM " + base, original.splitlines())
+            path.write_text(original.replace(base, "other:1"))
+            self.assertIn(f"libexec/images/{name} differs".encode(), validate())
+            path.write_text(original)
         wrapper = tree / "container/Containerfile.wrapper"
         wrapper.rename(self.root / "wrapper")
         self.assertIn(

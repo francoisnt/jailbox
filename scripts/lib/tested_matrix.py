@@ -1,15 +1,13 @@
-"""Render and verify the guide and both pinned base images together."""
+"""Render and verify the tested configurations in the development guide."""
 
 from difflib import unified_diff
-import os
 from pathlib import Path
-import re
 
-from dependency_updates import FORMATS, PINNED_IMAGE_FILES, read_env, validate
+from dependency_updates import FORMATS, read_env, validate
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = "docs/development.md"
-OUTPUTS = (GUIDE, *PINNED_IMAGE_FILES)
+OUTPUTS = (GUIDE,)
 BEGIN = "<!-- BEGIN GENERATED: tested-matrix -->"
 END = "<!-- END GENERATED: tested-matrix -->"
 
@@ -65,43 +63,19 @@ def render():
     ):
         raise ValueError(f"{GUIDE} is missing the tested-matrix markers or has ambiguous markers")
     lines[markers.index(BEGIN) : markers.index(END) + 1] = [block(values) + "\n"]
-    outputs = {GUIDE: (guide, "".join(lines))}
-    for name, (key, registry) in PINNED_IMAGE_FILES.items():
-        text = (ROOT / name).read_text(encoding="utf-8")
-        updated, count = re.subn(r"(?m)^FROM .*", "FROM " + registry + values[key], text, count=1)
-        if not count:
-            raise ValueError(f"{name} has no FROM line to update")
-        outputs[name] = (text, updated)
-    return outputs
+    return guide, "".join(lines)
 
 
 def write():
-    outputs = render()
-    for name in outputs:
-        if not os.access(ROOT / name, os.W_OK):
-            raise ValueError(f"{name} is not writable; nothing was changed")
-    for name, (_, text) in outputs.items():
-        (ROOT / name).write_text(text, encoding="utf-8")
-
-
-def first_image(text):
-    line = re.search(r"(?m)^FROM (.*)", text)[1]
-    return next(iter(line.split()), "")
+    _, expected = render()
+    (ROOT / GUIDE).write_text(expected, encoding="utf-8")
 
 
 def check():
-    errors = []
-    for name, (current, expected) in render().items():
-        if current == expected:
-            continue
-        if name == GUIDE:
-            errors.append(
-                "".join(
-                    unified_diff(current.splitlines(True), expected.splitlines(True), name, name)
-                )
-            )
-            errors.append("development guide tested-matrix block is stale")
-        elif first_image(current) != first_image(expected):
-            errors.append(f"{name} FROM ({first_image(current)}) != {first_image(expected)}")
-    if errors:
-        raise ValueError("\n".join([*errors, "run: python3 scripts/gen-tested-matrix.py --write"]))
+    current, expected = render()
+    if current != expected:
+        diff = unified_diff(current.splitlines(True), expected.splitlines(True), GUIDE, GUIDE)
+        raise ValueError(
+            "".join(diff)
+            + "development guide tested-matrix block is stale\nrun: python3 scripts/gen-tested-matrix.py --write"
+        )

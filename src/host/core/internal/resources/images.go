@@ -16,6 +16,7 @@ import (
 
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
 	"github.com/francoisnt/jailbox/internal/readiness"
+	"github.com/francoisnt/jailbox/internal/sandbox"
 )
 
 type imageInfo struct {
@@ -102,7 +103,7 @@ func (o operations) ValidateImage(ctx context.Context, image, stage string) (str
 
 func managedID(id string) bool {
 	uid, err := strconv.Atoi(id)
-	return err == nil && uid > 0 && uid <= 60000 && strconv.Itoa(uid) == id
+	return err == nil && uid > 0 && uid <= sandbox.MaxManagedID && strconv.Itoa(uid) == id
 }
 
 func (o operations) ManagedID(ctx context.Context, image string) (string, error) {
@@ -191,8 +192,11 @@ func (o operations) ProxyImage(ctx context.Context, p ProxyBuild) error {
 	if arch != "amd64" && arch != "arm64" {
 		return fmt.Errorf("unsupported proxy image architecture: %s (expected amd64 or arm64).", arch)
 	}
-	dir := root + "/container/tinyproxy"
-	return o.buildHelperImage(ctx, root, arch, "tinyproxy", []string{dir + "/Containerfile", dir + "/tinyproxy.conf"}, func(stage string) error {
+	file := root + "/libexec/images/Containerfile"
+	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("missing proxy Containerfile: %s. Build checkout programs with scripts/build-programs.sh or reinstall jailbox.", file)
+	}
+	return o.buildHelperImage(ctx, root, arch, "tinyproxy", []string{file, root + "/container/tinyproxy/tinyproxy.conf"}, func(stage string) error {
 		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile", "--build-arg", "JAILBOX_VERSION="+release, stage)
 	})
 }

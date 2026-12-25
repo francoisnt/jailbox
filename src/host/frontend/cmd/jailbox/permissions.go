@@ -26,7 +26,7 @@ const warning = "GIT_RELAY_PROJECT_CONFIG=true lets Git run programs on your hos
 func stateHome() string {
 	root := os.Getenv("XDG_STATE_HOME")
 	if root == "" {
-		root = filepath.Join(os.Getenv("HOME"), ".local", "state")
+		root = filepath.Join(os.Getenv("HOME"), hostinputs.DefaultStateDir)
 	}
 	return root
 }

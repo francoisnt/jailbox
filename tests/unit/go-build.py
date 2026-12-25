@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from distribution import ROOT, platform
+from distribution import ROOT, platform, image_pins
 
 
 class Build(unittest.TestCase):
@@ -24,10 +24,16 @@ class Build(unittest.TestCase):
         for name in (
             "scripts/build-programs.sh",
             "scripts/go-series.sh",
+            "scripts/release-platforms.txt",
+            "scripts/lib/render-image.awk",
+            "src/container/tinyproxy/Containerfile",
+            "src/host/frontend/Containerfile.template",
             "src/go.mod",
             "Containerfile",
         ):
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.tree / name)
+        self.pins = image_pins(self.tree)
         for tool, source in [("go", "command"), ("podman", "podman")]:
             shutil.copy(ROOT / f"tests/fixtures/go-build-{source}.py", self.tools / tool)
             (self.tools / tool).chmod(0o755)
@@ -66,6 +72,13 @@ class Build(unittest.TestCase):
             )
         for arch in ("amd64", "arm64"):
             self.assertTrue(os.access(directory / f"linux-{arch}/jailbox-container", os.X_OK))
+        self.assertIn(
+            "FROM alpine:3.24", (directory / "images/Containerfile").read_text().splitlines()
+        )
+        self.assertIn(
+            "FROM docker.io/library/debian:12",
+            (directory / "images/Containerfile.template").read_text().splitlines(),
+        )
         if not output:
             self.assertFalse((directory / "core").exists())
             self.assertTrue((directory / ".build-fingerprint").is_file())
@@ -113,7 +126,13 @@ class Build(unittest.TestCase):
         self.layout("changed")
         self.invoke(*rebuild)
         self.assertFalse(self.trace.read_bytes())
-        for name in ("linux-arm64/jailbox-container", "jailbox-core", ".build-fingerprint"):
+        for name in (
+            "images/Containerfile",
+            "images/Containerfile.template",
+            "linux-arm64/jailbox-container",
+            "jailbox-core",
+            ".build-fingerprint",
+        ):
             path = self.output / name
             if name == "jailbox-core":
                 path.write_text("replacement")
@@ -137,6 +156,38 @@ class Build(unittest.TestCase):
         move.unlink()
         self.invoke(*rebuild)
         self.layout()
+
+    def test_images(self):
+        args = (self.build, "--local", "--if-needed")
+        self.invoke(*args)
+        original = self.pins.read_text()
+        for bad in (
+            "",
+            "debian:13 extra",
+            "debian:13 ",
+            "debian:13\nRUN false",
+            'debian:13" AS base #',
+            "$(id)",
+            "debian:13\t",
+        ):
+            self.pins.write_text(original.replace("debian:12", bad))
+            self.assertIn(b"BASE_IMAGE_DEBIAN", self.invoke(*args, fail=True))
+            self.layout()
+        self.pins.write_text(original + 'BASE_IMAGE_ALPINE="alpine:3.25"\n')
+        self.assertIn(b"BASE_IMAGE_ALPINE", self.invoke(*args, fail=True))
+        self.layout()
+        self.pins.write_text(
+            'BASE_IMAGE_ALPINE=alpine:3.25\nBASE_IMAGE_DEBIAN="debian:13" # updated\n'
+        )
+        self.invoke(*args)
+        for name, base in (
+            ("Containerfile", "alpine:3.25"),
+            ("Containerfile.template", "docker.io/library/debian:13"),
+        ):
+            self.assertIn("FROM " + base, (self.output / "images" / name).read_text().splitlines())
+        template = self.tree / "src/container/tinyproxy/Containerfile"
+        template.write_text("FROM alpine:latest\n")
+        self.assertIn(b"BASE_IMAGE_ALPINE", self.invoke(*args, fail=True))
 
     def test_container(self):
         file = self.tree / "Containerfile"

@@ -29,7 +29,7 @@ class Connection(Observer):
         (f.cli.parent / "libexec").mkdir(parents=True)
         shutil.copy(os.environ["CONVERGENCE_TEST_CORE"], f.cli.parent / "libexec/jailbox-core")
         f.cli.symlink_to("libexec/jailbox-core")
-        for name in ("container", "libexec/linux-amd64", "libexec/linux-arm64"):
+        for name in ("container", "libexec/images", "libexec/linux-amd64", "libexec/linux-arm64"):
             (f.cli.parent / name).symlink_to(ROOT / "src" / name)
         actual = f.run
 

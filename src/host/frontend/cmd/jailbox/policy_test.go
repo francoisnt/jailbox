@@ -127,13 +127,31 @@ func TestMappings(t *testing.T) {
 	}
 }
 
-func TestInitializeEmpty(t *testing.T) {
-	root := t.TempDir()
-	if err := initialize(t.Context(), root, "../.."); err != nil {
+func initAssets(t *testing.T) string {
+	t.Helper()
+	assets := t.TempDir()
+	for _, dir := range []string{"host/frontend", "libexec/images"} {
+		if err := os.MkdirAll(filepath.Join(assets, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config, err := os.ReadFile("../../jailbox.conf.template")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"jailbox.conf", "Containerfile"} {
-		template, err := os.ReadFile(filepath.Join("../..", name+".template"))
+	put(t, filepath.Join(assets, "host/frontend/jailbox.conf.template"), string(config))
+	put(t, filepath.Join(assets, "libexec/images/Containerfile.template"), "FROM docker.io/library/debian:12\n")
+	return assets
+}
+
+func TestInitializeEmpty(t *testing.T) {
+	root := t.TempDir()
+	assets := initAssets(t)
+	if err := initialize(t.Context(), root, assets); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"jailbox.conf": "host/frontend/jailbox.conf.template", "Containerfile": "libexec/images/Containerfile.template"} {
+		template, err := os.ReadFile(filepath.Join(assets, path))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +163,7 @@ func TestInitializeEmpty(t *testing.T) {
 }
 
 func TestInitialize(t *testing.T) {
-	assets := "../.."
+	assets := initAssets(t)
 	root := t.TempDir()
 	for _, dir := range []string{".env", ".git/hooks", ".github/workflows"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
@@ -187,6 +205,9 @@ func TestInitialize(t *testing.T) {
 	if err := initialize(t.Context(), root, assets); err == nil {
 		t.Fatal("overwrote")
 	}
+	if err := os.Remove(filepath.Join(assets, "libexec/images/Containerfile.template")); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"Containerfile", "Dockerfile", ".devcontainer/Containerfile", ".devcontainer/Dockerfile"} {
 		for _, kind := range []string{"file", "dir", "link"} {
 			dir := t.TempDir()
@@ -220,7 +241,7 @@ func TestInitialize(t *testing.T) {
 func TestInitializeDevcontainerParent(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, ".devcontainer"), "regular file")
-	if err := initialize(t.Context(), root, "../.."); err != nil {
+	if err := initialize(t.Context(), root, initAssets(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "Containerfile")); err != nil {
@@ -232,7 +253,7 @@ func TestInitializeDevcontainerParent(t *testing.T) {
 	if err := os.Symlink(".devcontainer", parent); err != nil {
 		t.Fatal(err)
 	}
-	if err := initialize(t.Context(), root, "../.."); err == nil {
+	if err := initialize(t.Context(), root, initAssets(t)); err == nil {
 		t.Fatal("ignored symlink loop")
 	}
 	for _, name := range []string{"jailbox.conf", "Containerfile"} {
@@ -255,21 +276,22 @@ func TestInitializeUnsearchableDevcontainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(parent, 0700)
-	if err := initialize(t.Context(), root, "../.."); !os.IsPermission(err) {
+	if err := initialize(t.Context(), root, initAssets(t)); !os.IsPermission(err) {
 		t.Fatalf("expected inspection failure, got %v", err)
 	}
 }
 
 func TestInitializationFailure(t *testing.T) {
+	assets := initAssets(t)
 	dir := t.TempDir()
 	names := []string{"jailbox.conf", "Containerfile"}
 	put(t, filepath.Join(dir, "Containerfile"), "concurrent")
-	if err := publishTemplates(t.Context(), dir, "../..", names); err == nil {
+	if err := publishTemplates(t.Context(), dir, assets, names); err == nil {
 		t.Fatal("overwrote racing file")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := initialize(ctx, dir, "../.."); err == nil {
+	if err := initialize(ctx, dir, assets); err == nil {
 		t.Fatal("cancelled init succeeded")
 	}
 	if err := initialize(t.Context(), dir, "missing"); err == nil {
@@ -282,7 +304,7 @@ func TestInitializationFailure(t *testing.T) {
 	}
 	results := make(chan error, 2)
 	for range 2 {
-		go func() { results <- initialize(t.Context(), dir, "../..") }()
+		go func() { results <- initialize(t.Context(), dir, assets) }()
 	}
 	if (<-results == nil) == (<-results == nil) {
 		t.Fatal("expected one winner")

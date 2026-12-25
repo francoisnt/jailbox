@@ -10,6 +10,7 @@ import (
 
 	"github.com/francoisnt/jailbox/container/internal/mounts"
 	"github.com/francoisnt/jailbox/container/internal/projectpermissions"
+	"github.com/francoisnt/jailbox/internal/configapi"
 	"golang.org/x/sys/unix"
 )
 
@@ -111,10 +112,10 @@ func sessionEnvironment() (string, error) {
 	if proxy == "" {
 		return "SetEnv JAILBOX_FILTERED=no", nil
 	}
-	if !strings.HasPrefix(proxy, "http://") || !strings.HasSuffix(proxy, ":8888") {
+	if !strings.HasPrefix(proxy, "http://") || !strings.HasSuffix(proxy, ":"+configapi.ProxyPort) {
 		return "", errors.New("invalid jailbox SSH proxy URL")
 	}
-	address := strings.TrimSuffix(strings.TrimPrefix(proxy, "http://"), ":8888")
+	address := strings.TrimSuffix(strings.TrimPrefix(proxy, "http://"), ":"+configapi.ProxyPort)
 	octets := strings.Split(address, ".")
 	if len(octets) != 4 || strings.Trim(address, "0123456789.") != "" {
 		return "", errors.New("invalid jailbox SSH proxy IPv4 address")

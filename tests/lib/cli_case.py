@@ -84,7 +84,7 @@ class FaultMachine(Machine):
         shutil.copy(os.environ["CONVERGENCE_TEST_CORE"], runtime / "libexec/jailbox-core")
         self.core = runtime / "jailcore"
         self.core.symlink_to("libexec/jailbox-core")
-        for path in ("container", "libexec/linux-amd64", "libexec/linux-arm64"):
+        for path in ("container", "libexec/images", "libexec/linux-amd64", "libexec/linux-arm64"):
             (runtime / path).symlink_to(ROOT / "src" / path)
         self.volume = self.engine / f"volume.{self.name}-home"
         self.container = self.engine / f"container.{self.name}"

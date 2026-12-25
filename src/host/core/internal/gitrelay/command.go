@@ -28,7 +28,7 @@ func StateHome() (string, error) {
 	if home == "" {
 		return "", errors.New("HOME is required to find jailbox state")
 	}
-	return home + "/.local/state", nil
+	return home + "/" + hostinputs.DefaultStateDir, nil
 }
 
 // HostGit finds host Git when no launch-selected executable is supplied.

@@ -41,6 +41,8 @@ SHIPPED_PATHS = (
     "scripts/lib/release_assets.py",
     "scripts/lib/release_bundle.py",
     "scripts/build-programs.sh",
+    "scripts/release-platforms.txt",
+    "scripts/lib/render-image.awk",
     "scripts/go-series.sh",
     "scripts/go-version.sh",
     "scripts/go-version.py",

@@ -15,8 +15,16 @@ def platform():
     return {"Linux": "linux", "Darwin": "darwin"}[system] + "-" + arch
 
 
+def image_pins(target):
+    # Independent fixture tags make stale or hard-coded images visible.
+    pins = target / "versions.env"
+    pins.write_text('BASE_IMAGE_ALPINE="alpine:3.24"\nBASE_IMAGE_DEBIAN="debian:12"\n')
+    return pins
+
+
 def source_tree(target):
     target.mkdir()
+    image_pins(target)
     for name in ("src", "scripts", "docs"):
         shutil.copytree(
             ROOT / name,

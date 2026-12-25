@@ -48,6 +48,8 @@ type Surface struct {
 }
 
 const (
+	ProxyPort = "8888"
+
 	Fixed    = "none"
 	NewKeys  = "new keys"
 	Trailing = "trailing fields"
@@ -138,7 +140,7 @@ var Public = Surface{
 		"connection-info": {Ignore: Trailing, Fields: []Field{
 			{"ssh_config", "^/.+$"}, {"ssh_host", "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"},
 			{"remote_path", "^/.+$"}, {"project_id", "^[0-9a-f]{12}$"},
-			{"proxy_url", "^(http://([0-9]{1,3}[.]){3}[0-9]{1,3}:8888)?$"},
+			{"proxy_url", "^(http://([0-9]{1,3}[.]){3}[0-9]{1,3}:" + ProxyPort + ")?$"},
 			{"git_relay", "^(hold|direct|off)$"}, {"ephemeral_home", "^(true|false)$"},
 		}},
 		"review-prepare": {Ignore: Optional, Fields: []Field{

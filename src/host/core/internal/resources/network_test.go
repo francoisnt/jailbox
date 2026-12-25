@@ -79,7 +79,7 @@ func TestProxyPolicy(t *testing.T) {
 	}
 	const patterns = "^api\\.example\\.com$\n\\.api\\.example\\.com$\n^example\\.com$\n\\.example\\.com$\n"
 	content, err := os.ReadFile(conf)
-	if err != nil || !strings.Contains(string(content), "FilterDefaultDeny Yes") || !strings.HasSuffix(string(content), "Allow 10.240.57.0/24\n") || !matches(filter, patterns) {
+	if err != nil || !strings.HasPrefix(string(content), "Port 8888\n") || strings.Count(string(content), "Port 8888\n") != 1 || !strings.Contains(string(content), "FilterDefaultDeny Yes") || !strings.HasSuffix(string(content), "Allow 10.240.57.0/24\n") || !matches(filter, patterns) {
 		t.Fatalf("proxy config %q, %v", content, err)
 	}
 	if err := render(false, "api.example.com", "example.com"); err != nil {

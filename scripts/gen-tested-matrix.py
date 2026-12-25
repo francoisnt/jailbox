@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the tested configurations and pinned container images."""
+"""Generate the tested configurations in the development guide."""
 
 import argparse
 from pathlib import Path

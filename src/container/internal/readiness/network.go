@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/francoisnt/jailbox/internal/configapi"
 )
 
 // /proc/net/route uses little-endian IPv4 addresses on both Linux targets.
@@ -89,7 +91,7 @@ func denialProbe(conn net.Conn, host string) string {
 // Proxy runs only in the sidecar's network namespace.
 func Proxy(gateway, ip, host string, out io.Writer) error {
 	return checkProxy(os.DirFS("/"), gateway, out, func() string {
-		conn, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, "8888"), 5*time.Second)
+		conn, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, configapi.ProxyPort), 5*time.Second)
 		if err != nil {
 			return "probe-failed"
 		}

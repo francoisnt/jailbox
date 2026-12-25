@@ -40,7 +40,7 @@ func parseConnection(data string) (connection, error) {
 			return nil, fmt.Errorf("invalid '%s' value", k)
 		}
 		if k == "proxy_url" && v != "" {
-			for _, octet := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(v, "http://"), ":8888"), ".") {
+			for _, octet := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(v, "http://"), ":"+configapi.ProxyPort), ".") {
 				if _, err := strconv.ParseUint(octet, 10, 8); err != nil {
 					return nil, errors.New("invalid proxy address")
 				}

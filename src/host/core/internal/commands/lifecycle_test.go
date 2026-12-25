@@ -329,7 +329,7 @@ func TestEgressFailureOrder(t *testing.T) {
 			if err := os.MkdirAll(template, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(template+"/tinyproxy.conf", []byte("Port 8888\n"), 0600); err != nil {
+			if err := os.WriteFile(template+"/tinyproxy.conf", []byte("FilterDefaultDeny Yes\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			want := []string{"network create --label jailbox.config-digest= net-external"}

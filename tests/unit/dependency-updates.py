@@ -47,8 +47,8 @@ class Dependencies(Updates):
         for path, line in [
             (self.pins, 'BASE_IMAGE_DEBIAN="debian:13"'),
             (self.pins, f'CODIUM_COMMIT="{commit}"   # kept comment'),
-            ("src/container/tinyproxy/Containerfile", "FROM alpine:3.25"),
-            ("src/host/frontend/Containerfile.template", "FROM docker.io/library/debian:13"),
+            ("src/container/tinyproxy/Containerfile", "FROM alpine:3.24"),
+            ("src/host/frontend/Containerfile.template", "FROM docker.io/library/debian:12"),
             (self.mod, "go 1.28"),
             ("docs/development.md", "| Debian 13 | ✅ | ✅ |"),
         ]:
@@ -86,11 +86,11 @@ OTHER="keep"
         )
         self.assertEqual(
             (self.project / "src/host/frontend/Containerfile.template").read_text(),
-            "# Template\nFROM docker.io/library/debian:13\nRUN true\n",
+            "# Template\nFROM docker.io/library/debian:12\nRUN true\n",
         )
         self.assertEqual(
             (self.project / "src/container/tinyproxy/Containerfile").read_text(),
-            "FROM alpine:3.25\n",
+            "FROM alpine:3.24\n",
         )
         guide = (self.project / "docs/development.md").read_text()
         for text in ("| Fedora 45 |", "| Alpine 3.25 |", "VS Code 1.1.0", "VSCodium 1.0.2", COMMIT):
@@ -156,9 +156,9 @@ OTHER="keep"
                 [DEBIAN, GO],
             ),
             (
-                "src/host/frontend/Containerfile.template",
-                "# Template\nRUN true\n",
-                "has no FROM line to update",
+                "docs/development.md",
+                "missing markers\n",
+                "missing the tested-matrix markers",
                 [DEBIAN],
             ),
         ]:
@@ -178,26 +178,19 @@ OTHER="keep"
 
     def test_matrix_outputs(self):
         paths = self.script("gen-tested-matrix", "--outputs").stdout.decode().splitlines()
-        self.assertEqual(
-            paths,
-            [
-                "docs/development.md",
-                "src/container/tinyproxy/Containerfile",
-                "src/host/frontend/Containerfile.template",
-            ],
-        )
+        self.assertEqual(paths, ["docs/development.md"])
         self.assertEqual(
             self.script("gen-tested-matrix").stdout, (self.project / paths[0]).read_bytes()
         )
         self.pins.write_text(PINS.replace("alpine:3.24", "alpine:3.25"))
-        self.put(paths[-1], "missing image\n")
-        before = [(self.project / path).read_bytes() for path in paths]
+        guide = self.put(paths[0], "missing markers\n")
         self.script("gen-tested-matrix", "--write", status=None)
-        self.assertEqual(before, [(self.project / path).read_bytes() for path in paths])
+        self.assertEqual(guide.read_text(), "missing markers\n")
 
     def test_interrupt(self):
         with (self.project / "scripts/lib/tested_matrix.py").open("a") as stream:
             stream.write("""
+import os
 import time
 def pause():
     Path(os.environ["GENERATOR_STARTED"]).touch()
@@ -259,7 +252,7 @@ else:
         self.pins.write_text(PINS.replace("alpine:3.24", "alpine:3.25"))
         result = self.script("gen-tested-matrix", "--check", status=None)
         self.assertIn(
-            b"src/container/tinyproxy/Containerfile FROM (alpine:3.24)",
+            b"development guide tested-matrix block is stale",
             result.stdout + result.stderr,
         )
 

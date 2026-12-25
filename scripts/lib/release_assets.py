@@ -2,9 +2,16 @@
 
 import hashlib
 import re
+from pathlib import Path
 
-CONTAINERS = ("linux-amd64", "linux-arm64")
-PLATFORMS = (*CONTAINERS, "darwin-amd64", "darwin-arm64")
+PLATFORMS = (Path(__file__).resolve().parents[1] / "release-platforms.txt").read_text().splitlines()
+CONTAINERS = [target for target in PLATFORMS if target.startswith("linux-")]
+if (
+    not CONTAINERS
+    or len(set(PLATFORMS)) != len(PLATFORMS)
+    or any(not re.fullmatch("[a-z0-9]+-[a-z0-9]+", target) for target in PLATFORMS)
+):
+    raise ValueError("invalid scripts/release-platforms.txt")
 
 
 def archives(version):

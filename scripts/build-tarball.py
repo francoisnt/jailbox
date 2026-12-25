@@ -75,6 +75,7 @@ def build(version):
             if status := compiler.wait():
                 raise subprocess.CalledProcessError(status, command)
         libexec = tree / "libexec"
+        shutil.copytree(programs / "images", libexec / "images")
         for target in CONTAINERS:
             (libexec / target).mkdir(parents=True)
             shutil.copy(programs / target / "jailbox-container", libexec / target)

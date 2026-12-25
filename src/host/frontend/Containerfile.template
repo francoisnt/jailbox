@@ -1,5 +1,5 @@
 # Basic development environment. Add your project's tools to the package list.
-FROM docker.io/library/debian:13
+FROM docker.io/library/@BASE_IMAGE_DEBIAN@
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \

@@ -10,6 +10,9 @@ WORKFLOWS = ROOT / ".github/workflows"
 sys.path.insert(0, str(ROOT / "tests/lib"))
 from gates import GATES
 
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from release_assets import PLATFORMS, CONTAINERS
+
 
 def job(document, name):
     match = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [\w-]+:|\Z)", document)
@@ -75,8 +78,20 @@ def publication(release, pr, gates):
         )
         == 2
     )
-    for platform in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"):
-        lines(release, "            platform: " + platform)
+    platforms = re.findall(r"(?m)^ +platform: (.+)$", job(release, "install"))
+    assert sorted(platforms) == sorted(PLATFORMS), (
+        f".github/workflows/release.yml install matrix differs from scripts/release-platforms.txt: {platforms}"
+    )
+    installer = (ROOT / "src/install.sh").read_text()
+    helpers = re.findall(r"libexec/([a-z0-9-]+)/jailbox-container", installer)
+    assert sorted(helpers) == sorted(CONTAINERS), (
+        f"src/install.sh container platforms differ from scripts/release-platforms.txt: {helpers}"
+    )
+    systems = set(re.findall(r"\) system=([a-z0-9]+) ", installer))
+    machines = set(re.findall(r"\) machine=([a-z0-9]+) ", installer))
+    assert sorted(f"{system}-{machine}" for system in systems for machine in machines) == sorted(
+        PLATFORMS
+    ), "src/install.sh release platforms differ from scripts/release-platforms.txt"
     assert not re.search(
         r'git tag|git push origin "\$VERSION"|uses: softprops/action-gh-release', release
     )

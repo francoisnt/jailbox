@@ -35,7 +35,14 @@ func publishTemplates(ctx context.Context, project, assets string, names []strin
 		}
 	}()
 	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(assets, name+".template"))
+		path := filepath.Join(assets, "host", "frontend", name+".template")
+		if name == "Containerfile" {
+			path = filepath.Join(assets, "libexec", "images", name+".template")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil && name == "Containerfile" {
+			return fmt.Errorf("%w. Build checkout programs with scripts/build-programs.sh or reinstall jailbox.", err)
+		}
 		if err != nil {
 			return err
 		}

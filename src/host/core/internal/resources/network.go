@@ -16,6 +16,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/compatibility"
 	"github.com/francoisnt/jailbox/host/core/internal/fault"
 	"github.com/francoisnt/jailbox/host/core/internal/podman"
+	"github.com/francoisnt/jailbox/internal/configapi"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
@@ -64,7 +65,7 @@ func (o operations) Subnet(ctx context.Context, name string) (string, error) {
 
 func validURL(url string) bool {
 	address, err := netip.ParseAddrPort(strings.TrimPrefix(url, "http://"))
-	return err == nil && address.Addr().Is4() && address.Port() == 8888 && url == "http://"+address.String()
+	return err == nil && address.Addr().Is4() && url == "http://"+address.Addr().String()+":"+configapi.ProxyPort
 }
 
 func allowlist(hosts []string) []string {
@@ -93,7 +94,7 @@ func (p ProxyFiles) apply(write bool) error {
 	if err != nil || len(content) == 0 {
 		return errProxyTemplate
 	}
-	expected := string(content) + "\n# Rendered at launch: only the internal jailbox network may use the proxy.\nAllow " + subnet + "\n"
+	expected := "Port " + configapi.ProxyPort + "\n" + string(content) + "\n# Rendered at launch: only the internal jailbox network may use the proxy.\nAllow " + subnet + "\n"
 	var patterns strings.Builder
 	// Two expressions per host for musl's POSIX ERE implementation.
 	for _, host := range allowlist(hosts) {
@@ -158,7 +159,7 @@ func (o operations) ProxyReady(ctx context.Context, release string, p ProxyProbe
 	if !validURL(url) {
 		return invalid
 	}
-	ip := strings.TrimSuffix(strings.TrimPrefix(url, "http://"), ":8888")
+	ip := strings.TrimSuffix(strings.TrimPrefix(url, "http://"), ":"+configapi.ProxyPort)
 	cmd := exec.CommandContext(ctx, "podman", "exec", proxy, "/usr/local/lib/jailbox/jailbox-container", release, "proxy-ready", gateway, ip, deniedHost(p.Hosts))
 	cmd.Stderr = os.Stderr
 	reply := readiness.Buffer{Limit: readiness.OutputLimit}

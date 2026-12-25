@@ -63,12 +63,18 @@ def reference(api):
 
 def docs(api, write):
     guide = (ROOT / "docs/development.md").read_text()
-    documented = re.findall(r"^\| `([A-Z][A-Z0-9_]*)` \|", guide, re.M)
+    rows = re.findall(r"^\| `([A-Z][A-Z0-9_]*)` \| ([^|\n]*) \|", guide, re.M)
+    documented = [name for name, _ in rows]
     declared = [k["Name"] for k in api["Keys"]]
     if sorted(documented) != sorted(declared):
         raise ValueError(
             f"duplicate or unmatched configuration keys in docs/development.md {set(documented) ^ set(declared)}"
         )
+    defaults = dict(rows)
+    for key in api["Keys"]:
+        name, value = key["Name"], key["Default"]
+        if value and defaults[name] != f"`{value}`":
+            raise ValueError(f"docs/development.md Default for {name} must be `{value}`")
     path = ROOT / "docs/automation.md"
     text = path.read_text()
     begin = "<!-- BEGIN GENERATED: public-api -->\n"

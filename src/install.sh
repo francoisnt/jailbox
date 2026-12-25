@@ -180,6 +180,10 @@ validate_programs() {
         [ -f "$SOURCE_DIR/$path" ] && [ -x "$SOURCE_DIR/$path" ] ||
             die "missing jailbox program $path. Build checkout programs with scripts/build-programs.sh or reinstall from a release."
     done
+    for path in libexec/images/Containerfile libexec/images/Containerfile.template; do
+        [ -f "$SOURCE_DIR/$path" ] ||
+            die "missing $path. Build checkout programs with scripts/build-programs.sh or reinstall from a release."
+    done
     if [ -f "$SOURCE_DIR/VERSION" ]; then
         version=$(cat "$SOURCE_DIR/VERSION") || die "could not read the jailbox version"
     fi
@@ -243,6 +247,8 @@ copy_bundle() {
         "$tmp_dir/container/cmd" "$tmp_dir/container/internal" \
         "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/host/frontend/cmd" "$tmp_dir/libexec/native" \
         "$tmp_dir/libexec/jailbox-review" "$tmp_dir/libexec/.build-fingerprint" "$tmp_dir/libexec"/.build.*
+    rm -f -- "$tmp_dir/container/tinyproxy/Containerfile" "$tmp_dir/host/frontend/Containerfile.template" ||
+        die "could not remove checkout image templates"
     # Release bundles include these documents; checkouts keep them above src/.
     for document in README.md LICENSE; do
         if [ ! -f "$tmp_dir/$document" ]; then

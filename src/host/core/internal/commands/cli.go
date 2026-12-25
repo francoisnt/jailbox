@@ -22,11 +22,12 @@ import (
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/configapi"
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"golang.org/x/sys/unix"
 )
 
-const remote = "/home/jailbox/project"
+const remote = forwardproto.Project
 
 var version = buildversion.Version
 

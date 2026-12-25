@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/sandbox"
 )
 
 func available(name string) bool {
@@ -88,15 +90,15 @@ func selectID(preferred, passwd, group string) (string, error) {
 			}
 		}
 	}
-	if n, err := strconv.Atoi(preferred); err == nil && n > 0 && n <= 60000 && strconv.Itoa(n) == preferred && !used[n] {
+	if n, err := strconv.Atoi(preferred); err == nil && n > 0 && n <= sandbox.MaxManagedID && strconv.Itoa(n) == preferred && !used[n] {
 		return preferred, nil
 	}
-	for n := 1000; n <= 60000; n++ {
+	for n := 1000; n <= sandbox.MaxManagedID; n++ {
 		if !used[n] {
 			return strconv.Itoa(n), nil
 		}
 	}
-	return "", errors.New("no available managed user/group ID in range 1000-60000.")
+	return "", fmt.Errorf("no available managed user/group ID in range 1000-%d.", sandbox.MaxManagedID)
 }
 
 func createUser(preferred string) error {
@@ -308,7 +310,7 @@ const config = "/etc/ssh/jailbox_sshd_config"
 
 // The relay requires Unix remote forwards. PermitListen none still denies
 // remote TCP listeners. Set both spellings of keyboard-interactive auth.
-const serverConfig = `Port 2222
+const serverConfig = "Port " + sandbox.SSHPort + `
 PidFile /run/sshd.pid
 HostKey /run/jailbox-sshd/ssh_host_ed25519_key
 StrictModes yes

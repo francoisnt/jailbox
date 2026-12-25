@@ -31,7 +31,7 @@ func TestPodmanSignals(t *testing.T) {
 			signal.Ignore(signals...)
 			err = o.RollbackRemove(ctx, inventory.Container("dev"))
 		case "image-proxy":
-			for _, path := range []string{"container/tinyproxy/Containerfile", "container/tinyproxy/tinyproxy.conf", "libexec/linux-amd64/jailbox-container"} {
+			for _, path := range []string{"libexec/images/Containerfile", "container/tinyproxy/tinyproxy.conf", "libexec/linux-amd64/jailbox-container"} {
 				writeFixture(t, "context/"+path, "fixture", 0700)
 			}
 			err = o.ProxyImage(ctx, ProxyBuild{Release: "dev", Tag: "proxy", Root: "context"})

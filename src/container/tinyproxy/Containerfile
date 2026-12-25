@@ -1,12 +1,9 @@
-# Pinned to an Alpine minor version rather than latest. The FROM line is
-# written from BASE_IMAGE_ALPINE in versions.env by
-# scripts/gen-tested-matrix.sh --write; change the pin there, not here.
-# (jailbox builds this file at runtime, where versions.env is not shipped.)
-FROM alpine:3.25
+# scripts/build-programs.sh supplies BASE_IMAGE_ALPINE from versions.env
+# when it renders the proxy Containerfile under libexec/images.
+FROM @BASE_IMAGE_ALPINE@
 RUN apk add --no-cache tinyproxy
 COPY tinyproxy.conf /etc/tinyproxy/tinyproxy.conf
 ARG JAILBOX_VERSION
 COPY jailbox-container /usr/local/lib/jailbox/jailbox-container
 RUN /usr/local/lib/jailbox/jailbox-container "$JAILBOX_VERSION" version
-EXPOSE 8888
 CMD ["tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf"]

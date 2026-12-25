@@ -22,7 +22,15 @@ class Dispatch(Project):
         for template in (ROOT / "src/host/frontend").glob("*.template"):
             shutil.copy(template, assets)
         self.assertIn(b"--no-editor", self.command(frontend, "--help").stdout)
+        failure = self.command(frontend, "init", status=None)
+        self.assertIn(b"scripts/build-programs.sh", failure.stderr)
+        self.assertFalse((self.project / "jailbox.conf").exists())
+        shutil.copytree(ROOT / "src/libexec/images", frontend.parent / "images")
         self.command(frontend, "init")
+        self.assertEqual(
+            (self.project / "Containerfile").read_bytes(),
+            (frontend.parent / "images/Containerfile.template").read_bytes(),
+        )
         self.assertTrue((self.project / "jailbox.conf").is_file())
         for arg in ("$(touch forbidden)", "x[$(touch forbidden)]", "--unknown"):
             self.command(frontend, arg, status=2)

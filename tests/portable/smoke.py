@@ -92,8 +92,12 @@ class Install(unittest.TestCase):
             self.assertTrue(os.access(target / "libexec" / path, os.X_OK))
         self.assertTrue((self.root / "bin/git-remote-jailbox").is_symlink())
         self.assertFalse((target / "go.mod").exists())
-        for path in ("runtime/bin/jailbox-start", "tinyproxy/Containerfile"):
-            self.assertTrue(os.access(target / "container" / path, os.R_OK))
+        for path in (
+            "container/runtime/bin/jailbox-start",
+            "libexec/images/Containerfile",
+            "libexec/images/Containerfile.template",
+        ):
+            self.assertTrue(os.access(target / path, os.R_OK))
         for path in (
             "setup.sh",
             "select-user-id.awk",
