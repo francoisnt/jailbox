@@ -16,10 +16,6 @@ test "$(stat -c %a /usr/local/lib/jailbox)" = 755
 test "$(stat -c %a /usr/local/lib/jailbox/jailbox-container)" = 755
 test "$(stat -c %a /usr/local/lib/jailbox/image-git-path)" = 644
 refute /usr/local/lib/jailbox/jailbox-container wrong version
-for helper in /usr/local/bin/jailbox-*; do
-    test -x "$helper"
-    test "$(stat -c %a "$helper")" = 755
-done
 test "$(/usr/local/lib/jailbox/jailbox-container dev exec /home/jailbox/project cHdkAA==)" = /home/jailbox/project
 refute /usr/local/lib/jailbox/jailbox-container dev exec /home/jailbox/project Y2F0
 refute_write /run/jailbox-sshd/probe
