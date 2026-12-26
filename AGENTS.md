@@ -594,7 +594,8 @@ it happens.
   plans solely to remove that reuse.
 - Archived plans record completed implementation work. Do not edit them to
   reflect later decisions or handoff changes; record those changes in active
-  plans. Ruff may reformat Python code examples in them. When transferring a handoff from an archived plan, document its
+  plans. Links in archived plans may go stale. Do not keep files or symlinks
+  solely to preserve those links. Ruff may reformat Python code examples in them. When transferring a handoff from an archived plan, document its
   original assignment and new ownership in the active transferring and
   receiving plans.
 - When editing plans, minimize the diff without sacrificing correctness,

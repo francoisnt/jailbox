@@ -17,6 +17,8 @@ assets = {
     "download/v9.8.8": "INSTALLER_ASSETS",
     "download/v9.8.7": "INSTALLER_PINNED_ASSETS",
 }
+if tag := os.environ.get("INSTALLER_TEST_TAG"):
+    assets = {f"download/{tag}": "INSTALLER_ASSETS"}
 assert base.startswith(prefix)
 assert asset == "SHA256SUMS" or (asset.startswith("jailbox-latest-") and asset.endswith(".tar.gz"))
 shutil.copyfile(Path(os.environ[assets[base.removeprefix(prefix)]]) / asset, destination)
