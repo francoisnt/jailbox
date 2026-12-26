@@ -695,6 +695,9 @@ it happens.
   insertion numbers (the 03.1.1 style) are the precedent — and update its
   title heading and every cross-reference. Never leave the old number and
   describe the ordering exception in prose instead.
+- When something is removed or corrected, describe how things work now. Add
+  a prohibition or a test for its absence only when it could plausibly return
+  and cause harm.
 - Do not reintroduce terminology from retired directions into active
   documents (for example "JailIDE" from the deferred repository split). Refer
   to archived plans neutrally, by number and `plans/archive/` location; the

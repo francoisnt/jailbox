@@ -98,17 +98,6 @@ class Install(unittest.TestCase):
             "libexec/images/Containerfile.template",
         ):
             self.assertTrue(os.access(target / path, os.R_OK))
-        for path in (
-            "setup.sh",
-            "select-user-id.awk",
-            "checks",
-            "runtime/bin/jailbox-write-editor-settings",
-            "runtime/bin/jailbox-manage-proxy",
-            "runtime/lib/jailbox/readonly-mount.awk",
-            "runtime/lib/jailbox/authentication-mount.awk",
-            "runtime/lib/jailbox/process-hardening.awk",
-        ):
-            self.assertFalse((target / "container" / path).exists())
         self.version("dev")
         unpack(self.archive, self.root)
         bundle = self.root / f"jailbox-{VERSION}"
@@ -125,7 +114,6 @@ class Install(unittest.TestCase):
             script.chmod(0o755)
         subprocess.run([self.cli, "init"], cwd=project, check=True)
         config = project / "jailbox.conf"
-        self.assertNotIn("HOST_COMMAND_POLICY", schema + config.read_text())
         config.write_text(
             "DEV_IMAGE=local/setup-test\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n"
         )

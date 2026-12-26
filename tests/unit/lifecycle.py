@@ -145,7 +145,6 @@ class Lifecycle(Project):
                 path = self.add("container", suffix, label)
                 out = self.output("up", None, **DEV)
                 self.assertIn("jailbox stop", out)
-                self.assertNotIn("does not own", out)
                 self.assertFalse(self.actions.exists())
                 path.unlink()
 
@@ -160,7 +159,6 @@ class Lifecycle(Project):
                 self.launch("stop")
                 self.actions.unlink()
         out = self.output("up", None, JAILBOX_EDITOR="not-an-editor", **DEV)
-        self.assertNotRegex(out, "invalid EDITOR=|neither 'codium' nor 'code'")
         self.assertIn("Using dev image: example.invalid/dev", out)
 
     def test_help(self):
@@ -186,13 +184,6 @@ class Lifecycle(Project):
             target = self.add("container")
             self.launch("stop", cwd=spelling)
             self.assertFalse(target.exists())
-
-    def test_no_replace(self):
-        for name in ("container.go", "network.go"):
-            self.assertNotRegex(
-                (ROOT / "src/host/core/internal/resources" / name).read_text(),
-                "--replace|Replacing existing",
-            )
 
     def test_retention(self):
         for policy in POLICIES:

@@ -205,7 +205,7 @@ func TestCheckoutGitVersionAdvice(t *testing.T) {
 	if err := os.WriteFile(oldGit, []byte("#!/bin/sh\nprintf 'git version 2.33.9\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DetectCheckout(context.Background(), oldGit, f.project); err == nil || !strings.Contains(err.Error(), advice) || strings.Contains(err.Error(), "GIT_RELAY=off") {
+	if _, err := DetectCheckout(context.Background(), oldGit, f.project); err == nil || !strings.Contains(err.Error(), advice) {
 		t.Fatalf("old Git guidance: %v", err)
 	}
 }
@@ -223,7 +223,7 @@ func TestCheckoutLayoutAndLinkedWorktree(t *testing.T) {
 	if err := os.Mkdir(sub, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DetectCheckout(context.Background(), f.git, sub); err == nil || !strings.Contains(err.Error(), "top level") || strings.Contains(err.Error(), "GIT_RELAY=off") {
+	if _, err := DetectCheckout(context.Background(), f.git, sub); err == nil || !strings.Contains(err.Error(), "top level") {
 		t.Fatalf("subdirectory accepted: %v", err)
 	}
 	linked := filepath.Join(f.root, "linked worktree")

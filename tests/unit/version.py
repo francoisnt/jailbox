@@ -176,10 +176,10 @@ class Versions(Project):
             validate(),
         )
         (self.root / "wrapper").rename(wrapper)
-        obsolete = tree / "container/setup.sh"
-        obsolete.touch()
-        self.assertIn(b"unexpected release payload: container/setup.sh", validate())
-        obsolete.unlink()
+        build_only = tree / "container/internal"
+        build_only.touch()
+        self.assertIn(b"unexpected release payload: container/internal", validate())
+        build_only.unlink()
 
         stamp = tree / "VERSION"
         stamp.unlink()

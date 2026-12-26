@@ -111,7 +111,7 @@ func TestCheckoutRecoveryAdvice(t *testing.T) {
 	checkout := f.checkout(f.project)
 	checkout.Branch = ""
 	err := CreateClone(t.Context(), f.git, checkout, filepath.Join(f.root, "clone"), nil)
-	if err == nil || !strings.Contains(err.Error(), "check out a branch") || strings.Contains(err.Error(), "GIT_RELAY=off") {
+	if err == nil || !strings.Contains(err.Error(), "check out a branch") {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(f.project, 0); err != nil {
@@ -120,7 +120,7 @@ func TestCheckoutRecoveryAdvice(t *testing.T) {
 	defer os.Chmod(f.project, 0700)
 	if os.Geteuid() != 0 {
 		_, err := DetectCheckout(t.Context(), f.git, f.project)
-		if err == nil || !strings.Contains(err.Error(), "permissions") || strings.Contains(err.Error(), "GIT_RELAY=off") {
+		if err == nil || !strings.Contains(err.Error(), "permissions") {
 			t.Fatal(err)
 		}
 	}

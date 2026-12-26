@@ -41,13 +41,6 @@ BUILD_ONLY = {
     "host/core/internal",
     "host/frontend/cmd",
 } | {name.removeprefix("src/") for name in PINNED_IMAGE_FILES}
-EXCLUDED = BUILD_ONLY | {
-    "container/setup.sh",
-    "container/select-user-id.awk",
-    "container/checks",
-    "container/runtime/bin/jailbox-write-editor-settings",
-    "container/runtime/bin/jailbox-manage-proxy",
-}
 
 
 def check_version(version):
@@ -115,8 +108,8 @@ def verify_archive(path, platform, version, installer, binary, images):
             if (
                 relative.suffix in {".go", ".py", ".pyc"}
                 or relative.name in {"go.mod", "go.sum"}
-                or name in EXCLUDED
-                or any(str(parent) in EXCLUDED for parent in relative.parents)
+                or name in BUILD_ONLY
+                or any(str(parent) in BUILD_ONLY for parent in relative.parents)
             ):
                 raise ValueError(f"unexpected release payload: {name}")
             if name in COMMANDS:

@@ -15,9 +15,6 @@ test -x /usr/local/lib/jailbox/jailbox-container
 test "$(stat -c %a /usr/local/lib/jailbox)" = 755
 test "$(stat -c %a /usr/local/lib/jailbox/jailbox-container)" = 755
 test "$(stat -c %a /usr/local/lib/jailbox/image-git-path)" = 644
-for obsolete in bin/jailbox-write-editor-settings bin/jailbox-manage-proxy lib/jailbox/authentication-mount.awk lib/jailbox/readonly-mount.awk lib/jailbox/process-hardening.awk; do
-    refute test -e "/usr/local/$obsolete"
-done
 refute /usr/local/lib/jailbox/jailbox-container wrong version
 for helper in /usr/local/bin/jailbox-*; do
     test -x "$helper"
