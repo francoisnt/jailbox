@@ -114,7 +114,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 		return refuseTransfer(output, writeFailure("could not prepare the Git check receiver", err))
 	}
 	cmd := gitCommand(withObjectDirectories(ctx, remoteObjects), git, receiver, "",
-		"-c", "core.hooksPath="+state.hooksPath(), "-c", "core.alternateRefsCommand=:",
+		"-c", "core.hooksPath="+state.hooksPath(), "-c", "core.alternateRefsCommand=true",
 		"-c", "receive.procReceiveRefs=refs/", "-c", "receive.advertisePushOptions=false", "-c", "receive.autogc=false",
 		// Loose-object unpacking skips objects already in an alternate.
 		// Keep the received pack in incoming so a resent object stays there.

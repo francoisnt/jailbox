@@ -27,7 +27,7 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 | Failed first settings write retries with defaults. Existing profiles preserve deletions | `frontend-editor.py`, `editor_test.go` |
 | Init suggestions, stable ordering, one live assignment, applying multiple suggestions, no-overwrite and safe publication | `policy_test.go`; no runtime prerequisites in `init-config.py`; running/stopped/network/home inventories preserved in `frontend-cli.py` |
 | Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.py`, `src/internal/configapi/api_test.go`, `validate-command.py`, `exec.py`, `shell.py` |
-| Private functions/globals/state paths and engine access forbidden across the boundary | `frontend-boundary.py`, `scripts/check-frontend-boundary.py` |
+| Private core imports, state paths and engine access forbidden across the boundary | Go's `internal` package rule, `boundary_test.go` |
 | Migrated runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.py`, `TestInstallTree`, `container-start.py`, `embedded-programs.py`, `lint-discovery.py`, `portable/smoke.py` |
 | Test editor shutdown allows two seconds before forced termination and ten more to verify exit. A failed close blocks proof installation or fails final cleanup. | `editor-session.py` |
 | Reopen/resume requires fresh task proof; frontend failure prevents readiness/task checks; switch launches do not seed using stale machine policy | `editor-smoke-setup.py`, `editor-session.py` |
