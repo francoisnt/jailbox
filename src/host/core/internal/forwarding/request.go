@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
-	"github.com/francoisnt/jailbox/internal/buildversion"
+	"github.com/francoisnt/jailbox/host/core/internal/service"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"golang.org/x/sys/unix"
 )
@@ -86,11 +86,11 @@ func relayRequest(ctx context.Context, conn net.Conn, payload []byte, saved mani
 	if len(saved.RelayGit) == 0 {
 		return refusal(conn, errors.New("the Git relay is not active for this sandbox"))
 	}
-	service, selection, ok := bytes.Cut(payload, []byte{0})
+	gitService, selection, ok := bytes.Cut(payload, []byte{0})
 	remote, haves, hasHaves := bytes.Cut(selection, []byte{0})
-	if !ok || (string(service) != "git-upload-pack" && string(service) != "git-receive-pack") ||
+	if !ok || (string(gitService) != "git-upload-pack" && string(gitService) != "git-receive-pack") ||
 		len(remote) == 0 || len(remote) > 1024 || bytes.ContainsFunc(remote, func(r rune) bool { return r < 32 || r == 127 }) ||
-		hasHaves && (string(remote) != forwardproto.CheckRemote || string(service) != "git-receive-pack" || bytes.Contains(haves, []byte{0})) {
+		hasHaves && (string(remote) != forwardproto.CheckRemote || string(gitService) != "git-receive-pack" || bytes.Contains(haves, []byte{0})) {
 		return refusal(conn, errors.New("invalid Git relay request"))
 	}
 	stateDir, err := unix.Getwd()
@@ -122,7 +122,7 @@ func relayRequest(ctx context.Context, conn net.Conn, payload []byte, saved mani
 	// Even a forced termination of the forwarding worker closes this pipe.
 	// Keep the lock-owning transfer out of the worker's kill group.
 	cmd := &exec.Cmd{
-		Path: self, Args: []string{self, buildversion.Version, "git-transfer", relayDir, string(remote), string(service)},
+		Path: self, Args: append([]string{self}, service.Args("git-transfer", relayDir, string(remote), string(gitService))...),
 		ExtraFiles: []*os.File{lifetime, admission}, SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
 	}
 	if hasHaves {

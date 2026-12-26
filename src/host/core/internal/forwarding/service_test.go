@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/francoisnt/jailbox/host/core/internal/service"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"golang.org/x/sys/unix"
@@ -26,9 +27,9 @@ import (
 
 func TestMain(m *testing.M) {
 	switch {
-	case len(os.Args) > 2 && os.Args[1] == buildversion.Version:
-		if os.Args[2] == "git-transfer" {
-			switch os.Args[4] {
+	case len(os.Args) > 3 && os.Args[1] == service.Command && os.Args[2] == buildversion.Version:
+		if os.Args[3] == "git-transfer" {
+			switch os.Args[5] {
 			case "stream":
 				io.Copy(os.Stdout, os.Stdin)
 				os.Stderr.Write([]byte("error\x00\xff"))
@@ -48,7 +49,7 @@ func TestMain(m *testing.M) {
 			os.NewFile(3, "lifetime").Read(b[:])
 			os.Exit(0)
 		}
-		err := Run(os.Args[2], os.Args[3:])
+		err := Run(os.Args[3], os.Args[4:])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -74,7 +75,7 @@ func (fixture socketFixture) tool(input []byte, args ...string) ([]byte, error) 
 			return nil, err
 		}
 	}
-	cmd := exec.Command(self, append([]string{buildversion.Version}, args...)...)
+	cmd := exec.Command(self, service.Args(args[0], args[1:]...)...)
 	cmd.Stdin = bytes.NewReader(input)
 	return cmd.CombinedOutput()
 }
@@ -138,7 +139,7 @@ func newSocketFixtureWith(t *testing.T, copyProgram bool) socketFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fixture.program = filepath.Join(root, "program", "jailbox-core")
+		fixture.program = filepath.Join(root, "program", "jailcore")
 		if err := os.Mkdir(filepath.Dir(fixture.program), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -563,9 +564,6 @@ func TestRefuseProjectSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	install := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(install, "container/runtime/bin"), 0755); err != nil {
-		t.Fatal(err)
-	}
 	ssh := filepath.Join(project, "ssh")
 	writeFixture(t, ssh, "#!/bin/sh\nexit 1\n", 0755)
 	outside := t.TempDir()
@@ -585,23 +583,17 @@ func TestForwardingRuntimeLocations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	install := filepath.Join(root, "install")
 	project := filepath.Join(root, "project")
-	runtime := filepath.Join(project, "runtime")
-	for _, directory := range []string{filepath.Join(install, "container"), filepath.Join(runtime, "bin")} {
-		if err := os.MkdirAll(directory, 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Symlink(runtime, filepath.Join(install, "container", "runtime")); err != nil {
+	install := filepath.Join(project, "install")
+	if err := os.MkdirAll(install, 0755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := prepare(project, install, "/usr/bin/git"); err == nil || !strings.Contains(err.Error(), "outside the forwarded project") {
-		t.Fatalf("project-writable runtime: %v", err)
+		t.Fatalf("project-writable installation: %v", err)
 	}
-	saved := manifest{RuntimePaths: [][]byte{[]byte(runtime)}}
+	saved := manifest{RuntimePaths: [][]byte{[]byte(install)}}
 	if err := saved.checkStorage(project); err == nil || !strings.Contains(err.Error(), "container-writable mount") {
-		t.Fatalf("mount-writable runtime: %v", err)
+		t.Fatalf("mount-writable installation: %v", err)
 	}
 }
 

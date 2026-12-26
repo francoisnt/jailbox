@@ -4,7 +4,6 @@ import argparse
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 from runner_log import ROOT, suite_directory
@@ -65,17 +64,9 @@ def build(stage, mode):
                     ],
                 )
                 identity = stage.run("podman", "image", "inspect", dev, "--format", "{{.Id}}")
-            canonical = ROOT / "src/container"
-            context = canonical
-            if name == "debian" and not prepare:
-                context = shutil.copytree(canonical, root / "context", symlinks=True)
-                runtime = context / "runtime"
-                for p in (runtime, *runtime.rglob("*")):
-                    if not p.is_symlink():
-                        p.chmod(0o700 if p.is_dir() else 0o600)
             command = wrapper("StageBuild", ROOT / "src", identity, image)
             with stage.phase("wrapper-image-build"):
-                compile_image(log, [*command, context], name == "user-conflict")
+                compile_image(log, [*command, ROOT / "src/container"], name == "user-conflict")
                 if name == "user-conflict":
                     return
                 stage.check(True, "images build")
@@ -83,9 +74,6 @@ def build(stage, mode):
                 return
             with stage.phase("container-contract"):
                 contract(stage, root, ctr, image, dev, 22229 + ALL.index(name))
-            if context != canonical:
-                with stage.phase("canonical-wrapper-cache"):
-                    compile_image(stage.logs / f"{name}.canonical-build.log", [*command, canonical])
         finally:
             with stage.phase("cleanup"):
                 cleanup()

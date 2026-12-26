@@ -127,8 +127,8 @@ class Attachment(Machine):
         self.observe(public=True)
         installed = self.root / "installed"
         (installed / "libexec").mkdir(parents=True)
-        shutil.copy(ROOT / "src/libexec/jailbox-core", installed / "libexec")
-        (installed / "jailcore").symlink_to("libexec/jailbox-core")
+        shutil.copy(ROOT / "src/libexec/jailcore", installed / "libexec")
+        (installed / "jailcore").symlink_to("libexec/jailcore")
         (installed / "container").symlink_to(ROOT / "src/container")
         self.observe(cli=installed / "jailcore")
 

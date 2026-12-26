@@ -141,7 +141,13 @@ def attachment(f, live=False):
 
     def probe():
         check = f.run(
-            ROOT / "src/libexec/jailbox-core", "dev", "check", forwarding, actual, check=False
+            ROOT / "src/libexec/jailcore",
+            "service",
+            "dev",
+            "check",
+            forwarding,
+            actual,
+            check=False,
         )
         if check.returncode:
             return False

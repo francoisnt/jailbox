@@ -16,7 +16,7 @@ while IFS= read -r target || [[ -n "$target" ]]; do
 done < "$ROOT/scripts/release-platforms.txt"
 [[ -n "${container_platforms[*]-}" ]] || die 'no Linux targets in scripts/release-platforms.txt'
 images=(images/Containerfile images/Containerfile.template)
-host_programs=(jailbox-core jailbox)
+host_programs=(jailcore jailbox)
 
 checkout_platform() {
     local system arch platform
@@ -133,7 +133,7 @@ compile_programs() (
     fi
     for target in "${core_targets[@]}"; do
         mkdir -p "$destination/core/$target" || return 1
-        build "$target" "core/$target/jailbox-core" ./host/core/cmd/jailbox-core || return 1
+        build "$target" "core/$target/jailcore" ./host/core/cmd/jailcore || return 1
         build "$target" "core/$target/jailbox" ./host/frontend/cmd/jailbox || return 1
     done
     if [[ "$platform" != release ]]; then
@@ -205,7 +205,7 @@ main() (
         cd "$ROOT/src" || return 1
         CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go build -mod=readonly -trimpath -tags jailbox_matrix \
             -ldflags '-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:dev:' \
-            -o "$output" ./host/core/cmd/jailbox-core || return 1
+            -o "$output" ./host/core/cmd/jailcore || return 1
         return
     fi
     if [[ ${1:-} = --compile && $# = 3 ]]; then

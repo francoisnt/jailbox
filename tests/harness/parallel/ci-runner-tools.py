@@ -26,16 +26,16 @@ with (
     output = Path(os.environ["GITHUB_OUTPUT"])
     paths = Path(os.environ["GITHUB_PATH"])
     failure = subprocess.CalledProcessError(42, "fixture")
-    with patch.object(tools, "output", side_effect=["5.2.1", failure]):
+    with patch.object(tools, "output", side_effect=[failure]):
         try:
             tools.runtime_versions()
         except subprocess.CalledProcessError:
             pass
         assert not output.exists()
-    with patch.object(tools, "output", side_effect=["5.2.1", "5.3.0"]):
+    with patch.object(tools, "output", side_effect=["5.3.0"]):
         tools.runtime_versions()
     fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
-    assert fields["bash_version"] == "5.2.1" and fields["podman_version"] == "5.3.0"
+    assert fields["podman_version"] == "5.3.0"
     assert fields["run_url"] == "https://example.invalid/org/repo/actions/runs/17/attempts/3"
     assert fields["tested_at"].endswith("Z")
     with patch.object(tools, "run", side_effect=[None, None, failure]):

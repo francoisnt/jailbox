@@ -12,6 +12,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/commands"
 	"github.com/francoisnt/jailbox/host/core/internal/forwarding"
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
+	"github.com/francoisnt/jailbox/host/core/internal/service"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 )
 
@@ -37,9 +38,10 @@ func main() {
 		return
 	}
 	args := os.Args[1:]
-	if filepath.Base(os.Args[0]) != "jailbox-core" {
+	if len(args) == 0 || args[0] != service.Command {
 		os.Exit(commands.Run(args))
 	}
+	args = args[1:]
 	if len(args) < 2 {
 		os.Exit(2)
 	}
@@ -47,7 +49,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
-	if err := service(args); err != nil {
+	if err := serve(args); err != nil {
 		var status gitrelay.ExitStatus
 		if errors.As(err, &status) {
 			os.Exit(int(status))
@@ -58,7 +60,7 @@ func main() {
 }
 
 // Only operations with their own process lifetime belong here.
-func service(args []string) error {
+func serve(args []string) error {
 	switch args[1] {
 	case "git-transfer", "git-proc-receive", "git-review-uninstall":
 		if err := gitrelay.Run(args[1], args[2:]); err != nil {

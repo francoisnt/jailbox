@@ -10,7 +10,7 @@ import sys
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
-from shell_syntax import CONTAINER, LAUNCHER, interpreter, sources
+from shell_syntax import interpreter, sources
 
 
 def changed_paths():
@@ -27,31 +27,21 @@ def changed_paths():
     return sorted(paths)
 
 
-def flags(path, shell):
-    option = f"--shell={shell}"
-    if path == LAUNCHER:
-        return ("--check-sourced", "--external-sources", option)
-    if CONTAINER in path.parents:
-        return (option,)
-    if Path("src/host") in path.parents:
-        return ("--external-sources", option, "--exclude=SC2034,SC2329")
-    return ("--external-sources", option)
-
-
 def lint(worktree, options):
-    # Validate every interpreter before starting any analysis.
     groups = {}
     for path in changed_paths() if worktree else sources("tests"):
         if shell := interpreter(path):
-            groups.setdefault(flags(path, shell), []).append(str(path))
+            groups.setdefault(shell, []).append(str(path))
     if not groups:
         print("Worktree ShellCheck: no changed shell files (partial coverage).")
         return 0
     status = 0
-    for context, files in groups.items():
+    for shell, files in groups.items():
         if worktree:
             print("Worktree ShellCheck: " + ", ".join(files), flush=True)
-        result = subprocess.run(["shellcheck", *context, *options, "--", *files])
+        result = subprocess.run(
+            ["shellcheck", "--external-sources", f"--shell={shell}", *options, "--", *files]
+        )
         if result.returncode and not status:
             status = result.returncode
     if worktree and not status:

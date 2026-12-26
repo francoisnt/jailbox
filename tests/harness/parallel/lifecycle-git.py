@@ -47,7 +47,7 @@ class Identity(Observer):
                     )
                 f = Fixture(home, home, home / "ledger")
                 f.ledger.touch()
-                f.setup(ROOT / "src/libexec/jailbox-core")
+                f.setup(ROOT / "src/libexec/jailcore")
                 self.assertEqual(f.git("config", "--get", "user.name"), "Jailbox Test")
                 self.assertEqual(
                     f.git("config", "--get", "user.email"), "jailbox-test@example.invalid"

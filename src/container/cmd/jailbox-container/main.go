@@ -29,7 +29,7 @@ const checkRemoteCollisionStatus = 3
 func managementEnvironment(operation string) map[string]string {
 	var keep []string
 	switch operation {
-	case "bootstrap", "start":
+	case "start":
 		keep = []string{"JAILBOX_RUNTIME_VERSION", "JAILBOX_SSH_PROXY_URL"}
 	case "git", "check-commit":
 		keep = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
@@ -73,10 +73,8 @@ func main() {
 	}
 	args := os.Args[1:]
 	if len(args) == 1 && args[0] == "bootstrap" {
-		management("bootstrap")
-		const launcher = "/usr/local/bin/jailbox-start"
-		fmt.Fprintln(os.Stderr, syscall.Exec(launcher, []string{launcher}, os.Environ()))
-		os.Exit(1)
+		// The image records the version that built it.
+		args = []string{os.Getenv("JAILBOX_RUNTIME_VERSION"), "start"}
 	}
 	if len(args) < 2 {
 		os.Exit(2)

@@ -158,7 +158,7 @@ func (o operations) wrapper(ctx context.Context, image imageInfo, release, root,
 	if arch != "amd64" && arch != "arm64" {
 		return fmt.Errorf("unsupported development image architecture: %s (expected amd64 or arm64).", arch)
 	}
-	return o.buildHelperImage(ctx, root, arch, "wrapper", []string{sources + "/Containerfile.wrapper", sources + "/runtime"}, func(stage string) error {
+	return o.buildHelperImage(ctx, root, arch, "wrapper", []string{sources + "/Containerfile.wrapper"}, func(stage string) error {
 		// Capture declared values from the same immutable ID as FROM. A RUN
 		// environment also contains builder inputs and host proxy settings.
 		data, err := json.Marshal(image.Config.Env)

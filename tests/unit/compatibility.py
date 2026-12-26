@@ -40,7 +40,6 @@ def release_row(tag, kind="release", result="pass", **changes):
         commit=SHA,
         tested_at="2026-01-01T00:00:00Z",
         result=result,
-        RUNTIME_BASH_VERSION="5.2",
         RUNTIME_PODMAN_VERSION="4.9",
         run_url="https://example.invalid/run",
     )
@@ -79,7 +78,6 @@ class ReleaseCheckTests(unittest.TestCase):
             "v1.0.0",
             kind="editor-check",
             result="fail",
-            RUNTIME_BASH_VERSION="",
             RUNTIME_PODMAN_VERSION="",
             **{key: "" for key in rules.EDITOR_KEYS + ["CODIUM_COMMIT"]},
         )
@@ -129,16 +127,36 @@ class HistoryTests(unittest.TestCase):
             path = self.write(tmp, "releases.csv")
             rules.append(path, release_row("v1.0.0"))
             with self.assertRaises(ValueError):
-                rules.append(path, release_row("v1.0.1", RUNTIME_BASH_VERSION=""))
+                rules.append(path, release_row("v1.0.1", RUNTIME_PODMAN_VERSION=""))
             with self.assertRaises(ValueError):
                 rules.append(path, release_row("v1.0.1", kind="other"))
             rules.append(
                 path,
-                release_row("v1.0.0", kind="editor-check", result="error", RUNTIME_BASH_VERSION=""),
+                release_row(
+                    "v1.0.0", kind="editor-check", result="error", RUNTIME_PODMAN_VERSION=""
+                ),
             )
             self.assertEqual(
                 [row["kind"] for row in rules.read_rows(path)], ["release", "editor-check"]
             )
+
+    def test_append_drops_the_column_of_older_histories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "releases.csv"
+            old = release_row("v0.5.2")
+            header = list(rules.RELEASE_FIELDS)
+            header.insert(header.index("RUNTIME_PODMAN_VERSION"), "RUNTIME_BASH_VERSION")
+            with path.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=header, lineterminator="\n")
+                writer.writeheader()
+                writer.writerow(dict(old, RUNTIME_BASH_VERSION="5.2"))
+            new = release_row("v0.6.0")
+            self.assertTrue(rules.append(path, new))
+            with path.open(newline="") as stream:
+                reader = csv.DictReader(stream)
+                self.assertEqual(
+                    (list(reader), reader.fieldnames), ([old, new], rules.RELEASE_FIELDS)
+                )
 
     def test_recorded_ignores_when_and_where_a_result_ran(self):
         rows = [release_row("v1.0.0", kind="editor-check", result="fail")]
@@ -250,7 +268,6 @@ class RecorderTests(unittest.TestCase):
                 TESTED_COMMIT=tested,
                 TESTED_AT="2026-10-04T00:00:00Z",
                 TEST_RUN_URL="https://example.invalid/run/1",
-                RUNTIME_BASH_VERSION="5.2.1",
                 RUNTIME_PODMAN_VERSION="5.0.0",
             )
             for args, values, status, message in [

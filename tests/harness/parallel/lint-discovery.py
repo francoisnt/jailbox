@@ -31,16 +31,19 @@ class Discovery(Lint):
         self.scripts = [
             "tests/harness/parallel/future.sh",
             "tests/harness/exclusive/future.sh",
-            "src/host/core/future.sh",
-            "src/host/frontend/future.sh",
+            "src/host/future.sh",
             "src/container/fixtures/future.sh",
             "src/container/fixtures/extensionless",
             "tests/extensionless",
+            "tests/libexec/future.sh",
+            "scripts/libexec/future.sh",
             "tests/future.sh",
         ]
-        for name in [*self.scripts, "src/jailbox", "src/install.sh"]:
+        for name in [*self.scripts, "src/install.sh"]:
             self.put(name, BASH)
         self.put("src/container/fixtures/portable.sh", "#!/bin/sh\ntrue\n")
+        self.put("src/libexec/built.sh", BROKEN)
+        (self.project / "src/jailbox").symlink_to("libexec/built.sh")
 
     def test_routing(self):
         self.lint(record=True)
@@ -49,22 +52,15 @@ class Discovery(Lint):
         for script in self.scripts:
             self.assertRegex(calls, rf"(?m)--shell=bash .*{re.escape(script)}($| )")
         self.assertRegex(calls, r"(?m)--shell=sh .*src/container/fixtures/portable\.sh($| )")
-        self.assertRegex(
-            calls, r"(?m)--check-sourced --external-sources --shell=bash .*src/jailbox($| )"
-        )
+        self.assertNotRegex(calls, r"src/jailbox|src/libexec")
 
     def test_diagnostics(self):
         self.assertIn("ShellCheck passed", self.lint())
-        self.put("src/jailbox", BROKEN)
+        self.put("src/install.sh", BROKEN)
         self.put("tests/later.sh", BROKEN)
         output = self.lint("--format", "gcc", success=False)
-        for name in ("src/jailbox", "tests/later.sh"):
+        for name in ("src/install.sh", "tests/later.sh"):
             self.assertRegex(output, rf"(?m)^{re.escape(name)}:.*SC2086")
-
-    def test_invalid_source_stops_before_analysis(self):
-        self.put("src/container/fixtures/missing-shell.sh", "true\n")
-        self.assertIn("unsupported shell shebang", self.lint(record=True, success=False))
-        self.assertFalse(self.calls.exists())
 
     def test_cancellation(self):
         marker = self.root / "pid"
@@ -106,12 +102,7 @@ class Discovery(Lint):
             self.assertFalse((self.project / "dist").exists())
             return result.stdout + result.stderr
 
-        file = "src/container/runtime/bin/future"
-        for contents in ("", "true", "#!/usr/bin/unsupported"):
-            self.put(file, contents)
-            self.assertIn("unsupported shell shebang", self.lint(success=False))
-            for output in (syntax(None), packaging()):
-                self.assertIn(b"unsupported shell shebang", output)
+        file = "src/container/future"
         for shell in ("bash", "sh"):
             path = self.put(file, "#!/bin/" + shell)
             syntax(0)
@@ -120,9 +111,7 @@ class Discovery(Lint):
             self.assertRegex(self.calls.read_text(), rf"(?m)--shell={shell} .*{file}($| )")
             path.write_text(f"#!/bin/{shell}\nif\n")
             syntax(None)
-            result = packaging()
-            self.assertIn(b"container/runtime/bin/future", result)
-            self.assertIn(b"invalid container shell source", result)
+            self.assertIn(b"container/future", packaging())
 
 
 if __name__ == "__main__":

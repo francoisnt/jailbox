@@ -210,7 +210,7 @@ func TestRelayCloneAndSandboxConfiguration(t *testing.T) {
 		t.Errorf("relay still publishes a system Git include: %v", err)
 	}
 	hook, err := os.ReadFile(filepath.Join(r.state.hooksPath(), "proc-receive"))
-	if err != nil || !strings.HasSuffix(string(hook), " dev git-proc-receive\n") {
+	if err != nil || !strings.HasSuffix(string(hook), " service dev git-proc-receive\n") {
 		t.Errorf("hook: %q, %v", hook, err)
 	}
 }

@@ -20,7 +20,7 @@ target = env["GOOS"] + "-" + env["GOARCH"]
 program = args[-1]
 with open(env["GO_BUILD_TRACE"], "a") as stream:
     print(target, program, file=stream)
-if program == "./host/core/cmd/jailbox-core" and target == env.get("GO_BUILD_FAIL_TARGET"):
+if program == "./host/core/cmd/jailcore" and target == env.get("GO_BUILD_FAIL_TARGET"):
     sys.exit(42)
 path = Path(args[args.index("-o") + 1])
 path.write_text(f"{target} {program} {env['GO_BUILD_MARKER']}\n")

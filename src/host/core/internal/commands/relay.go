@@ -13,6 +13,7 @@ import (
 	"github.com/francoisnt/jailbox/host/core/internal/gitrelay"
 	"github.com/francoisnt/jailbox/host/core/internal/readiness"
 	"github.com/francoisnt/jailbox/host/core/internal/resources"
+	"github.com/francoisnt/jailbox/host/core/internal/service"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
@@ -22,11 +23,11 @@ func (m *machine) transport(input, op string, args ...string) (string, error) {
 	if err := m.ctx.Err(); err != nil {
 		return "", err
 	}
-	program := m.root + "/libexec/jailbox-core"
+	program := m.root + "/libexec/jailcore"
 	if info, err := os.Lstat(program); err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("missing or unsafe forwarding program")
 	}
-	cmd := exec.Command(program, append([]string{version, op}, args...)...)
+	cmd := exec.Command(program, service.Args(op, args...)...)
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Stderr = os.Stderr
 	var out strings.Builder
@@ -165,7 +166,7 @@ func (l *launch) prepareRelay() error {
 	if err != nil {
 		return err
 	}
-	core := l.root + "/libexec/jailbox-core"
+	core := l.root + "/libexec/jailcore"
 	settings := gitrelay.LaunchSettings{ExpectedScope: l.scope, Mode: gitrelay.Mode(l.mode()), ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true", Allow: allow, ProjectID: l.id, Container: l.dev, SSHConfig: l.ssh, ServerDir: l.generation + "/server", Core: core, Policy: l.policy.Publication}
 	if err = fault.Do("git-prepare", func() error {
 		var e error

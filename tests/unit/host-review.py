@@ -98,7 +98,7 @@ def exercise(root):
                 assert not any(value in data for value in forbidden), path.relative_to(state)
 
     # Only fail Git when serving a fetch from the local relay mirror.
-    worker = ROOT / "src/libexec/jailbox-core"
+    worker = ROOT / "src/libexec/jailcore"
     wrapper = root / "git"
     wrapper.write_text(
         '#!/bin/sh\ncase "$FAIL_TRANSFER:$*" in yes:*" upload-pack --strict "*) exit 42;; esac\n'
@@ -117,6 +117,7 @@ def exercise(root):
                     'exec "$@" 3<&0 4</dev/null </dev/null',
                     "worker",
                     worker,
+                    "service",
                     "dev",
                     "git-transfer",
                     relay,
@@ -139,7 +140,9 @@ def exercise(root):
     try:
         assert b"ERR unknown host Git remote" in transfer("unknown", 128)
         assert transfer("embedded", 42) == b""
-        invalid = subprocess.run([worker, "dev", "git-transfer"], env=env, capture_output=True)
+        invalid = subprocess.run(
+            [worker, "service", "dev", "git-transfer"], env=env, capture_output=True
+        )
         assert invalid.returncode == 1 and b"invalid Git check transfer arguments" in invalid.stderr
         [session] = generation.glob("git-relay-*")
         assert session.stat().st_mode & 0o777 == 0o700
@@ -161,7 +164,7 @@ def exercise(root):
         candidate = oid("HEAD", cwd=clone)
 
         helper = root / "git-remote-jailbox"
-        helper.symlink_to(ROOT / "src/libexec/jailbox-core")
+        helper.symlink_to(ROOT / "src/libexec/jailcore")
 
         def prepare(*branch):
             raw = run(ROOT / "src/jailcore", "review-prepare", *branch)
@@ -241,7 +244,7 @@ def exercise(root):
         assert without_remote["remote"] == ""
         recorded = run(CLI, "review", stdin=b"approve\n")
         assert b"no usable review remote" in recorded and b"[y/N]" not in recorded
-        helper.symlink_to(ROOT / "src/libexec/jailbox-core")
+        helper.symlink_to(ROOT / "src/libexec/jailcore")
 
         run(git, "switch", "-qc", "ordinary", cwd=clone)
         for i in range(20):

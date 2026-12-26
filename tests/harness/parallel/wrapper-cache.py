@@ -26,8 +26,7 @@ class Cache(Wrapper):
                         build(self.stage, mode)
                 else:
                     build(self.stage, mode)
-                expected = ["canonical"] if mode == "prepare" else ["restrictive", "canonical"]
-                self.assertEqual(log.read_text().splitlines(), expected)
+                self.assertEqual(log.read_text().splitlines(), ["wrapper"])
                 log.unlink()
 
 

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/francoisnt/jailbox/host/core/internal/service"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/readiness"
@@ -27,7 +28,7 @@ func helper(operation string, args ...string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	command := exec.Command(self, append([]string{buildversion.Version, operation}, args...)...)
+	command := exec.Command(self, service.Args(operation, args...)...)
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	command.Stderr = os.Stderr
 	return command, nil

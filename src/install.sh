@@ -176,7 +176,7 @@ release_platform() {
 
 validate_programs() {
     local path reported version=dev
-    for path in libexec/jailbox-core libexec/jailbox libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container; do
+    for path in libexec/jailcore libexec/jailbox libexec/linux-amd64/jailbox-container libexec/linux-arm64/jailbox-container; do
         [ -f "$SOURCE_DIR/$path" ] && [ -x "$SOURCE_DIR/$path" ] ||
             die "missing jailbox program $path. Build checkout programs with scripts/build-programs.sh or reinstall from a release."
     done
@@ -187,12 +187,10 @@ validate_programs() {
     if [ -f "$SOURCE_DIR/VERSION" ]; then
         version=$(cat "$SOURCE_DIR/VERSION") || die "could not read the jailbox version"
     fi
-    [ -x "$SOURCE_DIR/jailcore" ] && [ "$(readlink "$SOURCE_DIR/jailcore")" = libexec/jailbox-core ] && [ ! -L "$SOURCE_DIR/libexec/jailbox-core" ] ||
+    [ -x "$SOURCE_DIR/jailcore" ] && [ "$(readlink "$SOURCE_DIR/jailcore")" = libexec/jailcore ] && [ ! -L "$SOURCE_DIR/libexec/jailcore" ] ||
         die "missing or unsafe jailcore"
-    if [ ! -f "$SOURCE_DIR/go.mod" ]; then
-        [ -L "$SOURCE_DIR/jailbox" ] && [ "$(readlink "$SOURCE_DIR/jailbox")" = libexec/jailbox ] ||
-            die "unexpected jailbox frontend link"
-    fi
+    [ -L "$SOURCE_DIR/jailbox" ] && [ "$(readlink "$SOURCE_DIR/jailbox")" = libexec/jailbox ] ||
+        die "unexpected jailbox frontend link"
     reported=$("$SOURCE_DIR/libexec/jailbox" --version) && [ "$reported" = "jailbox $version" ] ||
         die "incompatible jailbox frontend. Rebuild or reinstall jailbox."
     reported=$("$SOURCE_DIR/jailcore" --version) && [ "$reported" = "jailbox $version" ] ||
@@ -246,7 +244,7 @@ copy_bundle() {
     rm -rf -- "$tmp_dir/go.mod" "$tmp_dir/go.sum" "$tmp_dir/internal" \
         "$tmp_dir/container/cmd" "$tmp_dir/container/internal" \
         "$tmp_dir/host/core/cmd" "$tmp_dir/host/core/internal" "$tmp_dir/host/frontend/cmd" "$tmp_dir/libexec/native" \
-        "$tmp_dir/libexec/jailbox-review" "$tmp_dir/libexec/.build-fingerprint" "$tmp_dir/libexec"/.build.*
+        "$tmp_dir/libexec/.build-fingerprint" "$tmp_dir/libexec"/.build.*
     rm -f -- "$tmp_dir/container/tinyproxy/Containerfile" "$tmp_dir/host/frontend/Containerfile.template" ||
         die "could not remove checkout image templates"
     # Release bundles include these documents; checkouts keep them above src/.
@@ -260,10 +258,6 @@ copy_bundle() {
         cp -R "$SOURCE_DIR/../docs" "$tmp_dir/docs" || die "could not copy docs"
     fi
 
-    if [ -f "$SOURCE_DIR/go.mod" ]; then
-        rm -f "$tmp_dir/jailbox" || die "could not remove checkout launcher"
-        ln -s libexec/jailbox "$tmp_dir/jailbox" || die "could not prepare native jailbox command"
-    fi
     chmod 755 "$tmp_dir/jailcore" "$tmp_dir/libexec/jailbox"
     [ -f "$tmp_dir/install.sh" ] && chmod 755 "$tmp_dir/install.sh"
     printf '%s\n' "$APP_NAME" > "$tmp_dir/$MARKER_FILE"
@@ -276,7 +270,7 @@ rollback_install() {
         rm -f -- "$BIN_DIR/jailcore" || echo 'Error: could not roll back jailcore link' >&2
     fi
     if [ "${review_link_attempted:-false}" = true ] && [ -L "$REVIEW_LINK_PATH" ] &&
-        [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ]; then
+        [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailcore" ]; then
         if ! rm -f -- "$REVIEW_LINK_PATH"; then
             printf 'Error: could not remove the new Git review command during rollback.\n' >&2
             status=1
@@ -322,7 +316,7 @@ install_jailbox() (
             die "$BIN_DIR/jailcore already exists and is not an owned jailcore command"
     fi
     if [ -e "$REVIEW_LINK_PATH" ] || [ -L "$REVIEW_LINK_PATH" ]; then
-        [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ] ||
+        [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailcore" ] ||
             die "$REVIEW_LINK_PATH already exists and is not an owned jailbox Git review command"
     fi
 
@@ -348,7 +342,7 @@ install_jailbox() (
     fi
     if [ ! -L "$REVIEW_LINK_PATH" ]; then
         review_link_attempted=true
-        ln -s "$TARGET_DIR/libexec/jailbox-core" "$REVIEW_LINK_PATH" ||
+        ln -s "$TARGET_DIR/libexec/jailcore" "$REVIEW_LINK_PATH" ||
             die "could not publish the jailbox Git review command at $REVIEW_LINK_PATH"
     fi
     if [ ! -L "$LINK_PATH" ] || [ "$(readlink "$LINK_PATH")" != "$TARGET_DIR/jailbox" ]; then
@@ -398,12 +392,12 @@ print_path_guidance() {
 # Host repositories keep the jailbox review remotes launch registered. The
 # installed core lists them and removes them only after the user agrees.
 remove_review_remotes() {
-    local core="$TARGET_DIR/libexec/jailbox-core" version=dev
+    local core="$TARGET_DIR/libexec/jailcore" version=dev
     [ -x "$core" ] || return 0
     if [ -f "$TARGET_DIR/VERSION" ]; then
         version=$(cat "$TARGET_DIR/VERSION") || version=''
     fi
-    if [ -z "$version" ] || ! "$core" "$version" git-review-uninstall; then
+    if [ -z "$version" ] || ! "$core" service "$version" git-review-uninstall; then
         printf 'Warning: could not remove the Git remotes jailbox registered in host repositories.\n' >&2
     fi
 }
@@ -411,7 +405,7 @@ remove_review_remotes() {
 uninstall_jailbox() {
     assert_safe_target_dir
 
-    if [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailbox-core" ]; then
+    if [ -L "$REVIEW_LINK_PATH" ] && [ "$(readlink "$REVIEW_LINK_PATH")" = "$TARGET_DIR/libexec/jailcore" ]; then
         rm -f "$REVIEW_LINK_PATH"
     fi
 

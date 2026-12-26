@@ -32,7 +32,7 @@ class ReleaseCheck(Updates):
             tag = self.git("rev-parse", version)
             (folder / "releases.csv").write_text(
                 ",".join(RELEASE_FIELDS)
-                + f"\n{version},release,{tag},2026-01-01T00:00:00Z,pass,1.0.0,1.0.1,{'c' * 40},0.1.0,0.2.0,debian:12,alpine:3.24,fedora:41,5.2,4.9,https://example.invalid/run\n"
+                + f"\n{version},release,{tag},2026-01-01T00:00:00Z,pass,1.0.0,1.0.1,{'c' * 40},0.1.0,0.2.0,debian:12,alpine:3.24,fedora:41,4.9,https://example.invalid/run\n"
             )
             self.git("add", "releases.csv", cwd=folder)
             self.git("commit", "-qm", "history", cwd=folder)

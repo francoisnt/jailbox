@@ -40,9 +40,6 @@ def github_output(**values):
 def runtime_versions():
     env = os.environ
     github_output(
-        bash_version=output(
-            "bash", "-c", 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}.${BASH_VERSINFO[2]}"'
-        ),
         podman_version=output("podman", "version", "--format", "{{.Client.Version}}"),
         tested_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         run_url=f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}/attempts/{env['GITHUB_RUN_ATTEMPT']}",

@@ -22,13 +22,12 @@ PACKAGE_ERRORS = (
     zlib.error,
 )
 HOST_PROGRAMS = {
-    "jailbox-core": "host/core/cmd/jailbox-core",
+    "jailcore": "host/core/cmd/jailcore",
     "jailbox": "host/frontend/cmd/jailbox",
 }
-COMMANDS = {"jailcore": "libexec/jailbox-core", "jailbox": "libexec/jailbox"}
+COMMANDS = {"jailcore": "libexec/jailcore", "jailbox": "libexec/jailbox"}
 CONTAINER_FILES = {
     "container/Containerfile.wrapper",
-    "container/runtime/bin/jailbox-start",
     "container/tinyproxy/tinyproxy.conf",
 }
 BUILD_ONLY = {

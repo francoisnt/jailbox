@@ -14,12 +14,9 @@ if args[0] == "build":
         assert (ctx / "jailbox-container").read_bytes() == (
             Path(os.environ["SOURCE"]) / "src/libexec/linux-arm64/jailbox-container"
         ).read_bytes()
-        restrictive = (ctx / "runtime/bin/jailbox-start").stat().st_mode & 0o777 == 0o600
-        if restrictive:
-            assert (ctx / "runtime").stat().st_mode & 0o777 == 0o700
         with (root / "builds").open("a") as log:
-            print("restrictive" if restrictive else "canonical", file=log)
-        if not restrictive and os.getenv("BUILD_FAILURE"):
+            print("wrapper", file=log)
+        if os.getenv("BUILD_FAILURE"):
             sys.exit(7)
     else:
         (root / "image").write_text(args[2])

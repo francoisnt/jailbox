@@ -1,3 +1,0 @@
-#!/bin/sh
-set -eu
-exec /usr/local/lib/jailbox/jailbox-container "$JAILBOX_RUNTIME_VERSION" start

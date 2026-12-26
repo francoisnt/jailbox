@@ -502,7 +502,7 @@ def verification(row):
         return ["Pending release CI."]
     return [
         f"- [Successful release CI]({row['run_url']}) (runtime checked {row['tested_at']}).",
-        f"- Linux runtime — Bash `{row['RUNTIME_BASH_VERSION']}`, Podman `{row['RUNTIME_PODMAN_VERSION']}`.",
+        f"- Linux runtime — Podman `{row['RUNTIME_PODMAN_VERSION']}`.",
         f"- VS Code `{row['CODE_VERSION']}` with `ms-vscode-remote.remote-ssh` `{row['REMOTE_SSH_VERSION']}`.",
         f"- VSCodium `{row['CODIUM_VERSION']}` with `jeanp413.open-remote-ssh` "
         f"`{row['OPEN_REMOTE_SSH_VERSION']}` and REH server commit `{row['CODIUM_COMMIT']}`.",

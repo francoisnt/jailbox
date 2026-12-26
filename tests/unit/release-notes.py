@@ -37,7 +37,6 @@ BASE_PINS = {
 OBSERVED = {
     "TESTED_AT": "2026-11-24T11:00:00Z",
     "TEST_RUN_URL": "https://github.com/example/repo/actions/runs/78/attempts/2",
-    "RUNTIME_BASH_VERSION": "5.2.21",
     "RUNTIME_PODMAN_VERSION": "5.8.1",
 }
 HIGHLIGHTS = b"- Upgrade with **this command**.\n\n  `jailbox --version`  \n- Next change.\n\n"
@@ -284,7 +283,6 @@ class ReleaseNotesTests(unittest.TestCase):
             "CODIUM_COMMIT",
             "OPEN_REMOTE_SSH_VERSION",
             "BASE_IMAGE_FEDORA",
-            "RUNTIME_BASH_VERSION",
             "RUNTIME_PODMAN_VERSION",
         ):
             self.assertIn(row[key], verified)

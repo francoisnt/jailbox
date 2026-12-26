@@ -87,7 +87,7 @@ class Versions(Project):
             GO_BUILD_TRACE=str(self.root / "trace"),
             GO_BUILD_MARKER="test",
         )
-        for path in ("src/host/future.go", "docs/tool.py", "src/container/runtime/tool.pyc"):
+        for path in ("src/host/future.go", "docs/tool.py", "src/container/tool.pyc"):
             with self.subTest(path=path):
                 unexpected = self.source / path
                 unexpected.touch()
@@ -198,14 +198,14 @@ class Versions(Project):
         frontend = tree / "libexec/jailbox"
         saved = self.root / "frontend"
         frontend.rename(saved)
-        shutil.copy(tree / "libexec/jailbox-core", frontend)
+        shutil.copy(tree / "libexec/jailcore", frontend)
         validate()
         saved.replace(frontend)
         core.unlink()
         core.symlink_to("libexec/jailbox")
         validate()
         core.unlink()
-        core.symlink_to("libexec/jailbox-core")
+        core.symlink_to("libexec/jailcore")
         validate(valid=True)
         installer = dist / "install.sh"
         original = installer.read_bytes()

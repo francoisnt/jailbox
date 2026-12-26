@@ -11,7 +11,7 @@ func TestManagementEnvironment(t *testing.T) {
 	for _, key := range slices.Concat(gitInputs, unrelated, []string{"HOME", "PATH", "JAILBOX_RUNTIME_VERSION", "JAILBOX_SSH_PROXY_URL"}) {
 		t.Setenv(key, "fixture")
 	}
-	for _, op := range []string{"bootstrap", "start", "git-config", "git-hooks", "review-upload", "reconcile-permissions", "git", "check-commit", "downloader"} {
+	for _, op := range []string{"start", "git-config", "git-hooks", "review-upload", "reconcile-permissions", "git", "check-commit", "downloader"} {
 		got := managementEnvironment(op)
 		if got["PATH"] != "/usr/sbin:/usr/bin:/sbin:/bin" || got["HOME"] != "/home/jailbox" && op != "downloader" {
 			t.Fatal(op, "unexpected tool or home selection")
@@ -27,7 +27,7 @@ func TestManagementEnvironment(t *testing.T) {
 			}
 		}
 		for _, key := range []string{"JAILBOX_RUNTIME_VERSION", "JAILBOX_SSH_PROXY_URL"} {
-			if (got[key] == "fixture") != (op == "start" || op == "bootstrap") {
+			if (got[key] == "fixture") != (op == "start") {
 				t.Errorf("%s incorrectly handled %s", op, key)
 			}
 		}

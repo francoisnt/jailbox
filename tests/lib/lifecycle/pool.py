@@ -228,7 +228,7 @@ def execute(run, jobs, times, commands, count, shard, sample, cancel, log):
         write(run / "expected-fixed", fixed(jobs))
         log(f"Lifecycle: {len(jobs)} jobs, {count} workers; logs: {run}")
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="jailbox-matrix.") as build:
-            core = Path(build) / "jailbox-core"
+            core = Path(build) / "jailcore"
             cancel.run(log, ["bash", BUILD, "--matrix-core", core])
             used = occupied()
             cancel.check()

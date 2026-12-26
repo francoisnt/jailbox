@@ -321,8 +321,8 @@ previous service and draining its transfers.
 
 The Go container program installs packages and creates the managed account as
 root during the image build. At startup the static Go executable selects a system search path,
-the managed home, image time zone, wrapper version and proxy input before starting the POSIX
-launcher. The launcher passes the version back to Go as the managed user. It checks the authentication
+the managed home, image time zone, wrapper version and proxy input. Running as the managed user, it
+checks its version, the authentication
 and policy mounts, key pair and writable daemon storage, reconciles advisory
 permissions, then replaces itself with the foreground SSH daemon. It does not repair keys or invent replacement identities at startup.
 
@@ -577,9 +577,8 @@ editor gate. Python supports repository tooling and test fixtures.
 Test the property users rely on: an earlier failure must prevent a later mutation;
 a failed producer with plausible stdout is still a failure; a malformed record
 must prevent attachment; a failed settings publication must preserve the old
-file. Tests under conditional Bash invocation matter because `if`, `!`, `&&`,
-and `||` can suppress `set -e` throughout a call chain. Explicit status checks
-and cleanup ownership are part of the architecture's reliability.
+file. Explicit status checks and cleanup ownership are part of the
+architecture's reliability.
 
 Portable fixtures isolate tools and record calls. Real integration tests observe
 the engine and live services. Expected results must be independent of the
@@ -654,7 +653,7 @@ or copying stops installation. Packaging and installation regressions verify
 that new runtime files survive both steps. README ships with the runtime; the
 architecture and contributor guides remain repository-only. See the
 [bundle regressions](tests/unit/bundle-install.py).
-Installed host commands run natively. Host scripts and shell fixtures support Bash 3.2. The startup launcher runs under POSIX `sh`. [Contributing](CONTRIBUTING.md#where-shell-still-runs) explains the remaining shell uses.
+Installed host commands run natively. The installer and build scripts support Bash 3.2. [Contributing](CONTRIBUTING.md#where-shell-still-runs) explains the remaining shell uses.
 
 The release version governs machine-interface compatibility. External consumers
 select a compatible version range and still validate response records. There is

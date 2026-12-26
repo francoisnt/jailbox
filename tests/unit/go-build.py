@@ -63,7 +63,7 @@ class Build(unittest.TestCase):
     def layout(self, marker="initial", target=None, output=None):
         directory = output or self.output
         for path, program in [
-            ("jailbox-core", "host/core/cmd/jailbox-core"),
+            ("jailcore", "host/core/cmd/jailcore"),
             ("jailbox", "host/frontend/cmd/jailbox"),
             ("native/jailbox-container", "container/cmd/jailbox-container"),
         ]:
@@ -95,7 +95,7 @@ class Build(unittest.TestCase):
             for target in targets:
                 expected.extend(
                     [
-                        f"{target} ./host/core/cmd/jailbox-core",
+                        f"{target} ./host/core/cmd/jailcore",
                         f"{target} ./host/frontend/cmd/jailbox",
                     ]
                 )
@@ -130,11 +130,11 @@ class Build(unittest.TestCase):
             "images/Containerfile",
             "images/Containerfile.template",
             "linux-arm64/jailbox-container",
-            "jailbox-core",
+            "jailcore",
             ".build-fingerprint",
         ):
             path = self.output / name
-            if name == "jailbox-core":
+            if name == "jailcore":
                 path.write_text("replacement")
             else:
                 path.unlink()
@@ -148,7 +148,7 @@ class Build(unittest.TestCase):
             print("\n# fixture build revision", file=stream)
         move = self.tools / "mv"
         move.write_text(
-            '#!/bin/bash\nif [[ $1 = -f && $* = *jailbox-core* ]]; then exit 42; fi\nexec /bin/mv "$@"\n'
+            '#!/bin/bash\nif [[ $1 = -f && $* = *jailcore* ]]; then exit 42; fi\nexec /bin/mv "$@"\n'
         )
         move.chmod(0o755)
         self.invoke(*rebuild, GO_BUILD_MARKER="partial", fail=True)

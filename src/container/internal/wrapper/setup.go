@@ -190,8 +190,8 @@ func installFile(path string, data []byte, mode os.FileMode) error {
 }
 
 func installTree(source, target string, mode os.FileMode) error {
-	// The image may redirect its shared bin and lib directories. Never
-	// follow links below those roots when installing jailbox files.
+	// The image may redirect its shared lib directory. Never
+	// follow links below that root when installing jailbox files.
 	return installDirectory(source, target, mode, os.Stat)
 }
 
@@ -271,11 +271,7 @@ func Setup(preferred string) error {
 	if err := installFile(config, []byte(serverConfig), 0644); err != nil {
 		return err
 	}
-	const stage = "/tmp/jailbox-container/"
-	if err := installTree(stage+"runtime/bin", "/usr/local/bin", 0755); err != nil {
-		return err
-	}
-	if err := installTree(stage+"runtime/lib", "/usr/local/lib", 0644); err != nil {
+	if err := installTree("/tmp/jailbox-container/lib", "/usr/local/lib", 0644); err != nil {
 		return err
 	}
 	if err := os.Chmod("/usr/local/lib/jailbox/jailbox-container", 0755); err != nil {

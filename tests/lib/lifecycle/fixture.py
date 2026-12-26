@@ -71,7 +71,7 @@ class Fixture(Commands):
             (real / tool).symlink_to(shutil.which(tool))
         runtime = self.cli.parent
         (runtime / "libexec").mkdir(parents=True)
-        self.cli.symlink_to("libexec/jailbox-core")
+        self.cli.symlink_to("libexec/jailcore")
         for name in (
             "host",
             "container",
@@ -80,7 +80,7 @@ class Fixture(Commands):
             "libexec/linux-arm64",
         ):
             (runtime / name).symlink_to(ROOT / "src" / name)
-        shutil.copy2(core, runtime / "libexec/jailbox-core")
+        shutil.copy2(core, runtime / "libexec/jailcore")
         self.git("init", "-q")
         append(self.project / ".git/info/exclude", "writable-lane/hidden/\nwritable-file")
         result = self.run(ROOT / "src/jailbox", "init", check=False, merge=True)

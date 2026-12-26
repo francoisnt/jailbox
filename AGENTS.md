@@ -88,11 +88,10 @@ run to finish.
 
 ## Repository map
 
-- `src/jailbox`: checkout launcher for the prepared native frontend.
-- `src/jailcore`: link to the native machine CLI.
+- `src/jailbox` and `src/jailcore`: links to the built human and machine commands.
 - `src/install.sh`: installer shipped with the runtime bundle.
 - `src/host/`: Go frontend and machine implementation.
-- `src/container/`: wrapper and proxy image files, Go container program and startup launcher.
+- `src/container/`: wrapper and proxy image files and Go container program.
 - `scripts/`: repository, release, and generated-file tooling.
 - `tests/`: unit, distribution, runtime, editor, and relay tests.
 - `.github/workflows/test-gates.yml`: reusable definition of the six CI gates.
@@ -188,93 +187,51 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Preserve unrelated worktree changes. Do not reset, restore, or overwrite user
   changes to make the tree clean.
 
-## Shell compatibility and style
+## Code style
 
-- Avoid new Bash scripts. Aim to retire Bash tests and leave very little
-  Bash in the repository. Keep shell where the shell itself must act or
-  bootstrap installation requires it. Preserve `set -euo pipefail` in executable Bash.
-- Write unit tests for Go code in Go alongside the package. Move unit
-  coverage with each component, including its failure cases. Introduce
-  in-process test doubles as their consumers move.
-- Use standard-library Python for new repository tooling, test runners and
-  external behavior tests under `scripts/` and `tests/`. Run shipped shell
-  code with the real supported shells from those tests. Keep shell fixtures
-  minimal where shell behavior is itself under test.
-- Small fixes to existing Bash tests and tools can stay in place. Move them
-  to the appropriate language when substantially reworking them. Preserve
-  coverage and avoid unrelated rewrites.
-- When migrating Bash to Python, preserve behavior and outcomes. Never translate
-  line by line. Design idiomatic Python with structured values, explicit results,
-  exceptions for failures and context managers for cleanup. Prefer the standard
-  library for data processing. Keep shell conventions at process boundaries.
-- When replacing Bash, identify the behavior callers rely on, including
-  failure handling and cleanup. Use the simplest design in the target
-  language that preserves those outcomes. Drop obsolete shell workarounds.
-- Keep host Bash scripts and fixtures compatible with Bash 3.2, including
-  the installer, checkout launcher and build scripts. Installed Go programs
-  must run without Bash. Use the Bash 3.2-safe `${array[@]+"${array[@]}"}`
-  form for possibly empty arrays with nounset. For an array whose valid
-  elements cannot be empty, test it with `${array[*]-}`.
-- Keep `src/container/runtime/bin/jailbox-start` a thin POSIX `sh` launcher.
-  The Go container program owns image setup, SSH startup, downloader settings
-  and live checks. Run session checks over SSH and proxy checks inside the
-  sidecar. Keep editor test settings in the editor fixtures.
-- Quote expansions, use explicit error handling, and avoid evaluating project
-  configuration as shell code.
-- Validate configuration-derived and other untrusted associative-array
-  subscripts before lookup. Never use an untrusted subscript in an arithmetic
-  context where Bash may expand it more than once.
+- Write product code in Go. Write repository tooling, test runners and external
+  behavior tests in standard-library Python under `scripts/` and `tests/`.
+  Use shell only to install or build before Go or Python is available, or
+  where shell behavior is itself under test.
+- Write unit tests for Go code in Go alongside the package, including its
+  failure cases.
+- Design idiomatic code with structured values, explicit results and errors or
+  exceptions for failures. Use `defer` or context managers for cleanup.
 - Keep functions focused and follow the existing formatting and naming style.
+- Prefer pure decision helpers with explicit inputs where they simplify code.
+  Keep external effects apparent and separate from decisions.
 - Keep substantive embedded programs in ordinary source files: container
   programs in `src/container/`, test machinery in `tests/lib/`, simulated behavior
   in `tests/fixtures/`, and Python helpers in `.py` files. Group related test
   helpers by subsystem and related fixtures by scenario; keep single-file
-  fixtures flat. Installed container dependencies belong in `src/container/runtime/`, mirroring
-  their paths beneath `/usr/local` (`bin/` programs and `lib/` data). Setup
-  installs that tree with directory-based permissions. Pass inputs as arguments,
-  environment variables, or stdin instead of interpolating data into code.
-  Put substantial trap bodies in functions in the owning module. Tiny commands
-  and expressions may remain inline; do not create a file for every one-liner.
-  Include extracted programs in the applicable lint, syntax, packaging, and
-  runtime checks, preserving stdin, exit status, cleanup, and cache behavior.
+  fixtures flat. Tiny commands and expressions may remain inline. Pass inputs
+  as arguments, environment variables, or stdin instead of interpolating data
+  into code. Include these programs in the applicable lint, syntax, packaging
+  and runtime checks.
+- The Go container program owns image setup, SSH startup, downloader settings
+  and live checks. Run session checks over SSH and proxy checks inside the
+  sidecar. Keep editor test settings in the editor fixtures.
 - Declare mutable host state in the module that owns its lifecycle. Keep shared
   project ID calculation in `src/internal/hostinputs/`, and editor state in
   `src/host/frontend/cmd/jailbox/editor.go`.
-- Check critical prerequisites and mutations explicitly; `set -e` alone is not
-  a failure contract. Before calling a function through `if`, `!`, `&&`, or
-  `||`, check its callees too: that context can suppress errexit throughout the
-  call chain, including subshell functions. Stop dependent work on failure and
-  preserve nonzero status through cleanup.
-- Check required data producers before trusting their output. A successful
-  consumer of a command/process substitution does not establish producer
-  success. Bash normally clears errexit in command substitutions;
-  `inherit_errexit` preserves it but does not fix discarded producer statuses
-  or conditional-call suppression. Empty output must not turn failure into
-  absence or permission to mutate. Separate local declarations from fallible
-  assignments when checking the assignment's status. Keep intentional advisory
-  fallbacks distinct from required checks.
-- Distinguish three kinds of state: temporary values stay local to a function;
-  configuration and project identity are treated as read-only by convention
-  once finalized; operation state, including attempted creations and rollback
-  inventory, has one clear owner with explicit updates. Shared reads are fine;
-  avoid hidden writes.
-- Prefer pure decision helpers with explicit inputs where they simplify code.
-  Keep external effects apparent and separate from decisions. Check required
-  initialization at meaningful boundaries and retain useful module-owned state.
-- Use subshells for bounded cleanup, directory, or shell-setting scopes that
-  need no caller-state updates. Preserve caller traps and settings, explicitly
-  handle failures, and clean up external effects; subshells only isolate shell
-  state. Keep the design proportional to the demonstrated problem.
+- Treat configuration and project identity as read-only once finalized. Give
+  operation state, including attempted creations and rollback inventory, one
+  clear owner with explicit updates.
+- Check that a command or data source succeeded before trusting its output.
+  Empty output must not turn failure into absence or permission to mutate.
+  Stop dependent work on failure. Keep intentional advisory fallbacks distinct
+  from required checks.
 - Give temporary artifacts an operation-scoped cleanup owner. Failed preparation
   must not publish partial output; cleanup must preserve pre-existing resources
   and dependencies needed by survivors, and report failures without masking the
-  original failure. Do not broaden lifecycle or concurrency guarantees through
-  a shell-structure refactor.
-- Apply these conventions to demonstrated problems and code being changed,
-  rather than mechanically rewriting working functions. Add focused regressions
-  for failure sequencing, publication, cleanup, or caller-state isolation where
-  behavior warrants them; test conditional invocation when relevant, not merely
-  the arrangement of helpers.
+  original failure.
+- Add focused regressions for failure sequencing, publication and cleanup where
+  behavior warrants them, not for the arrangement of helpers.
+- Keep the remaining host shell scripts compatible with Bash 3.2 and start them
+  with `set -euo pipefail`. Quote expansions and check critical commands
+  explicitly: a function called through `if`, `!`, `&&` or `||` does not stop at
+  its first failure. Use `${array[@]+"${array[@]}"}` for possibly empty arrays.
+  Installed programs must run without Bash.
 
 ## Go code
 

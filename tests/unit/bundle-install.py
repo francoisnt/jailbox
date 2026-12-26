@@ -85,7 +85,7 @@ class Bundle(unittest.TestCase):
         self.env = installation(self.root)
         self.bash = "/bin/bash" if sys.platform == "darwin" else "bash"
         self.dist = self.source / "dist"
-        self.future = Path("container/runtime/lib/jailbox/future.data")
+        self.future = Path("container/future.data")
         file = self.source / "src" / self.future
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("future runtime dependency\n")
@@ -119,7 +119,7 @@ class Bundle(unittest.TestCase):
             self.install(self.installer, mask=mask)
             self.assertEqual(
                 os.readlink(self.bin / "git-remote-jailbox"),
-                str(self.target / "libexec/jailbox-core"),
+                str(self.target / "libexec/jailcore"),
             )
             core = self.bin / "jailcore"
             self.assertTrue(core.is_symlink())
@@ -170,9 +170,9 @@ class Bundle(unittest.TestCase):
         failed = f"{self.root}/failing:{path}"
         self.install(self.checkout, PATH=failed, fail="could not build the checkout programs")
         self.version()
-        self.assertFalse((output / "jailbox-core").exists())
+        self.assertFalse((output / "jailcore").exists())
         self.install(self.checkout, PATH=path, SHELL="/bin/bash")
-        for name in ("jailbox-core", "jailbox"):
+        for name in ("jailcore", "jailbox"):
             self.assertTrue(os.access(self.target / "libexec" / name, os.X_OK))
         self.assertFalse((self.target / "host/frontend/cmd").exists())
         self.assertTrue((output / ".build-fingerprint").is_file())
@@ -182,9 +182,7 @@ class Bundle(unittest.TestCase):
         self.install(self.checkout, PATH=failed, fail="could not build the checkout programs")
         self.assertEqual((self.target / self.future).read_bytes(), original)
         file.write_bytes(original)
-        (output / "jailbox-review").touch()
         text = self.install(self.checkout, PATH=failed, SHELL="/bin/bash")
-        self.assertFalse((self.target / "libexec/jailbox-review").exists())
         self.assertIn("Checkout programs are up to date.", text)
         self.assertIn(f"Note: {self.bin} is not in PATH.", text)
         self.assertIn("git-remote-jailbox", text)

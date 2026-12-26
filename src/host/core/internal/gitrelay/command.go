@@ -43,7 +43,7 @@ func HostGit() string {
 	return git
 }
 
-// Run dispatches the private Git relay operations of the jailbox-core program.
+// Run dispatches the private Git relay operations of the jailcore program.
 func Run(operation string, args []string) (resultErr error) {
 	defer func() { resultErr = storageError(resultErr) }()
 	unix.Umask(0077)

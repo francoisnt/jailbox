@@ -115,7 +115,7 @@ def run_suites(root, suites, run, results, cancellation):
     workers = worker_budget("portable")
     build = root / "scripts/build-programs.sh"
     with tempfile.TemporaryDirectory() as directory:
-        core = Path(directory) / "jailbox-core"
+        core = Path(directory) / "jailcore"
         wrapper = Path(directory) / "wrapper.test"
         for option, path in (("--matrix-core", core), ("--wrapper-tests", wrapper)):
             cancellation.run(results.log, ["bash", build, option, path])

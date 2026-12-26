@@ -29,7 +29,7 @@ def build():
         "jailcore",
         "jailbox",
         "libexec/jailbox",
-        "libexec/jailbox-core",
+        "libexec/jailcore",
         "libexec/linux-amd64/jailbox-container",
         "libexec/linux-arm64/jailbox-container",
         "install.sh",
@@ -85,7 +85,7 @@ class Install(unittest.TestCase):
             self.assertEqual(original.read_bytes(), installed.read_bytes())
         subprocess.run(["diff", "-r", ROOT / "docs", target / "docs"], check=True)
         for path in (
-            "jailbox-core",
+            "jailcore",
             "linux-amd64/jailbox-container",
             "linux-arm64/jailbox-container",
         ):
@@ -93,7 +93,7 @@ class Install(unittest.TestCase):
         self.assertTrue((self.root / "bin/git-remote-jailbox").is_symlink())
         self.assertFalse((target / "go.mod").exists())
         for path in (
-            "container/runtime/bin/jailbox-start",
+            "container/Containerfile.wrapper",
             "libexec/images/Containerfile",
             "libexec/images/Containerfile.template",
         ):
@@ -123,9 +123,9 @@ class Install(unittest.TestCase):
             self.assertEqual((target / name).read_bytes(), (bundle / name).read_bytes())
         subprocess.run(["diff", "-r", bundle / "docs", target / "docs"], check=True)
         # Replace the inode to avoid stale macOS code signatures.
-        core = bundle / "libexec/jailbox-core"
+        core = bundle / "libexec/jailcore"
         replacement = core.with_suffix(".new")
-        shutil.copy2(ROOT / "src/libexec/jailbox-core", replacement)
+        shutil.copy2(ROOT / "src/libexec/jailcore", replacement)
         replacement.replace(core)
         self.refuse("incompatible jailbox program", bundle / "install.sh")
         self.version("9.9.9")

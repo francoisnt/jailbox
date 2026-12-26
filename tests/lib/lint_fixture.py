@@ -11,7 +11,7 @@ class Lint(Tools):
         self.calls = self.root / "calls"
         self.env["LINT_INVOCATIONS"] = str(self.calls)
         self.install("shellcheck", "lint-shellcheck.py")
-        for folder in ("tests", "src/host", "src/container/runtime/bin"):
+        for folder in ("tests", "src/container"):
             (self.project / folder).mkdir(parents=True, exist_ok=True)
 
     def lint(self, *args, record=False, success=True):

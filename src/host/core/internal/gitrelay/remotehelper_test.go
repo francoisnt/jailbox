@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/francoisnt/jailbox/host/core/internal/service"
 )
 
 // The test executable runs the production review helper, proc-receive hook,
@@ -25,7 +27,7 @@ func TestMain(m *testing.M) {
 		if directory, err = os.Getwd(); err == nil {
 			err = RunReviewHelper(ctx, os.Args[1:], directory, os.Getenv("XDG_STATE_HOME"), os.Stdin, os.Stdout, os.Stderr)
 		}
-	case len(os.Args) == 3 && os.Args[2] == "git-proc-receive":
+	case len(os.Args) == 4 && os.Args[1] == service.Command && os.Args[3] == "git-proc-receive":
 		err = ProcReceive(ctx, os.Stdin, os.Stdout)
 	case filepath.Base(os.Args[0]) == "receive-without-report" && len(os.Args) == 2:
 		err = receiveWithoutReport(os.Getenv("RELAY_TEST_GIT"), os.Args[1])

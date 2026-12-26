@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/francoisnt/jailbox/internal/buildversion"
+	"github.com/francoisnt/jailbox/host/core/internal/service"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
@@ -198,7 +198,7 @@ type LaunchSettings struct {
 	Container     string
 	SSHConfig     string
 	ServerDir     string // the read-only sandbox SSH runtime directory
-	Core          string // the jailbox-core program the push hook runs
+	Core          string // the jailcore program the push hook runs
 	Policy        pathpolicy.PathPolicy
 }
 
@@ -434,7 +434,7 @@ func (state StateLayout) writeHooks(core string) error {
 		return err
 	}
 	quoted := "'" + strings.ReplaceAll(core, "'", `'\''`) + "'"
-	script := fmt.Sprintf("#!/bin/sh\nexec %s %s git-proc-receive\n", quoted, buildversion.Version)
+	script := fmt.Sprintf("#!/bin/sh\nexec %s %s\n", quoted, strings.Join(service.Args("git-proc-receive"), " "))
 	return writePrivateFile(hooks, "proc-receive", []byte(script), 0700)
 }
 

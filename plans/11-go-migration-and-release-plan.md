@@ -40,6 +40,8 @@ Explain that jailbox stops copying the host's Git name and email. Removing the o
 
 Before release, and before running `src/jailbox` from the checkout on the host, the maintainer reviews every change to `.github/workflows` and `src/jailbox` since `3a20a1f`, the host commit before the migration. The sandbox can publish them without host approval. List those changes in the release handoff, for example with `git log -p 3a20a1f..HEAD -- .github/workflows src/jailbox`.
 
+This release still reads v0.5.2's Bash declarations, file paths and compatibility history column. Plan 14 removes that code after publication.
+
 Use the packaging tools from 11.5.1.4 and the release workflow from 11.5.1.6. Verify current dependency pins, run fresh lint, portable, runtime, full matrix, editor with both editors, and relay on the exact release commit, and validate the versioned package built with the same Go release before publication. This plan does not authorize publishing a release.
 
 ## Implementation detail

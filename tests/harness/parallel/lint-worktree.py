@@ -13,7 +13,7 @@ class Worktree(Lint):
             "scripts/unstaged.sh",
             "scripts/deleted.sh",
             "scripts/old.sh",
-            "src/jailbox",
+            "src/install.sh",
         ):
             self.put(name, BASH)
         self.put("scripts/unchanged.sh", BROKEN)
@@ -28,9 +28,10 @@ class Worktree(Lint):
         self.put("scripts/unstaged.sh", BASH + "# unstaged\n")
         self.git("mv", "scripts/old.sh", "scripts/new name.sh")
         (self.project / "scripts/deleted.sh").unlink()
-        self.put("src/jailbox", BASH + "# changed entrypoint\n")
-        self.put("src/host/new.sh", "#!/bin/bash\nvalue=unused\n")
-        portable = self.put("src/container/runtime/bin/portable", "#!/bin/sh\ntrue\n")
+        self.put("src/install.sh", BASH + "# changed installer\n")
+        (self.project / "src/jailbox").symlink_to("install.sh")
+        self.put("src/host/new.sh", BASH)
+        self.put("src/container/portable", "#!/bin/sh\ntrue\n")
         self.copy("tests/run")
         new = self.put("tests/untracked.sh", BASH)
         self.put("ignored.sh", BROKEN)
@@ -41,23 +42,21 @@ class Worktree(Lint):
             "scripts/staged.sh",
             "scripts/unstaged.sh",
             "scripts/new name.sh",
-            "--check-sourced --external-sources --shell=bash -- src/jailbox",
-            "--exclude=SC2034,SC2329 -- src/host/new.sh",
-            "--shell=sh -- src/container/runtime/bin/portable",
+            "src/install.sh",
+            "src/host/new.sh",
+            "--external-sources --shell=sh -- src/container/portable",
             "tests/untracked.sh",
         ):
             self.assertIn(value, calls)
-        self.assertNotRegex(calls, r"unchanged|deleted|old\.sh|ignored|README|tests/run")
+        self.assertNotRegex(
+            calls, r"src/jailbox|unchanged|deleted|old\.sh|ignored|README|tests/run"
+        )
         staged.write_text(BROKEN)
         self.git("add", staged)
         staged.write_text(BASH)
         self.lint("--worktree")
         new.write_text(BROKEN)
         self.assertIn("SC2086", self.lint("--worktree", success=False))
-        portable.write_text("missing interpreter\n")
-        self.assertIn(
-            "unsupported shell shebang", self.lint("--worktree", record=True, success=False)
-        )
         result = self.script("lint", "--worktree", GIT_DIR=str(self.root / "missing"), status=None)
         self.assertIn(b"Worktree ShellCheck failed", result.stderr + result.stdout)
 

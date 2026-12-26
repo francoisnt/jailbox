@@ -77,7 +77,7 @@ func TestWrapperCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"cmd/program.go", "internal/pkg/package.go", "Containerfile.wrapper", "runtime/bin/tool", "runtime/lib/jailbox/data", "tinyproxy/Containerfile"} {
+	for _, name := range []string{"cmd/program.go", "internal/pkg/package.go", "Containerfile.wrapper", "tinyproxy/Containerfile"} {
 		writeFixture(t, root+"/"+name, "changed", 0600)
 		after, err := cacheKey(link)
 		excluded := strings.HasSuffix(name, ".go")
@@ -106,9 +106,7 @@ echo
 printf '%s\n' "$@"
 exit 42
 `, 0700)
-	for _, name := range []string{"Containerfile.wrapper", "runtime/bin/tool"} {
-		writeFixture(t, dir+"/container/"+name, "source", 0600)
-	}
+	writeFixture(t, dir+"/container/Containerfile.wrapper", "source", 0600)
 	for _, arch := range []string{"amd64", "arm64", "386"} {
 		writeFixture(t, dir+"/libexec/linux-"+arch+"/jailbox-container", arch+" helper\n", 0700)
 		var out strings.Builder

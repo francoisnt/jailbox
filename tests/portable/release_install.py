@@ -65,10 +65,10 @@ def verify(dist, version, platform):
         subprocess.run(
             [root / "bin/jailcore", "config-schema"], stdout=subprocess.DEVNULL, env=env, check=True
         )
-        core = target / "libexec/jailbox-core"
+        core = target / "libexec/jailcore"
         assert os.readlink(root / "bin/git-remote-jailbox") == str(core)
         result = subprocess.run(
-            [core, stamp, "resource", "ssh-instructions", "/unused", "fixture"],
+            [core, "service", stamp, "resource", "ssh-instructions", "/unused", "fixture"],
             env=env,
             capture_output=True,
         )

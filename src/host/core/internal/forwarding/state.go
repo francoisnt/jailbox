@@ -57,15 +57,7 @@ func prepare(project, install, git string) (manifest, error) {
 	if err != nil {
 		return manifest{}, err
 	}
-	runtime, err := filepath.EvalSymlinks(filepath.Join(install, "container/runtime"))
-	if err != nil {
-		return manifest{}, err
-	}
-	helpersDir, err := filepath.EvalSymlinks(filepath.Join(runtime, "bin"))
-	if err != nil {
-		return manifest{}, err
-	}
-	runtimePaths := [][]byte{[]byte(install), []byte(program), []byte(runtime), []byte(helpersDir)}
+	runtimePaths := [][]byte{[]byte(install), []byte(program)}
 	for _, path := range runtimePaths {
 		if inTree(string(path), project) {
 			return manifest{}, errors.New("the jailbox installation must be outside the forwarded project tree")

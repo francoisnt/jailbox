@@ -21,7 +21,6 @@ VERSIONS = [
     "BASE_IMAGE_DEBIAN",
     "BASE_IMAGE_ALPINE",
     "BASE_IMAGE_FEDORA",
-    "RUNTIME_BASH_VERSION",
     "RUNTIME_PODMAN_VERSION",
 ]
 RELEASE_FIELDS = ["target", "kind", "commit", "tested_at", "result", *VERSIONS, "run_url"]
@@ -38,9 +37,15 @@ def read_rows(path):
 
 def parse_rows(stream):
     reader = csv.DictReader(stream, strict=True)
-    if reader.fieldnames != RELEASE_FIELDS:
+    fields = list(reader.fieldnames or [])
+    # Histories written up to v0.5.2 have one more column. The next append
+    # writes the current header.
+    dropped = "RUNTIME_BASH_VERSION"
+    if dropped in fields:
+        fields.remove(dropped)
+    if fields != RELEASE_FIELDS:
         raise ValueError("invalid compatibility history header")
-    rows = list(reader)
+    rows = [{key: value for key, value in row.items() if key != dropped} for row in reader]
     for row in rows:
         validate(row)
     return rows
@@ -179,7 +184,6 @@ def check_row(tag, commit, pins, env):
         "tested_at": now(),
         "result": result,
         **versions,
-        "RUNTIME_BASH_VERSION": "",
         "RUNTIME_PODMAN_VERSION": "",
         "run_url": env["RUN_URL"],
     }
@@ -196,7 +200,6 @@ def release_row(tag, commit, pins, env):
         "tested_at": env["TESTED_AT"],
         "result": "pass",
         **tested_versions(pins, {}),
-        "RUNTIME_BASH_VERSION": env["RUNTIME_BASH_VERSION"],
         "RUNTIME_PODMAN_VERSION": env["RUNTIME_PODMAN_VERSION"],
         "run_url": env["TEST_RUN_URL"],
     }

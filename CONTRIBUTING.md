@@ -9,8 +9,8 @@ glossary.
 ```text
 .
 ├── src/
-│   ├── jailbox              # Checkout launcher for the native Go frontend
-│   ├── jailcore             # Link to the native machine CLI
+│   ├── jailbox              # Link to the built human command
+│   ├── jailcore             # Link to the built machine command
 │   ├── install.sh           # Installer for the jailbox bundle
 │   ├── internal/            # Shared Go packages and Go maintenance commands
 │   ├── host/                # Host frontend/ and core/
@@ -41,10 +41,8 @@ in `src/container/internal/`. Both images use `cmd/jailbox-container` built by
 architecture and the proxy follows the Podman engine. Keep test-only editor
 preferences in `tests/fixtures/editor-smoke/`.
 
-Add thin shell launchers to `src/container/runtime/bin/` and library data to
-`src/container/runtime/lib/jailbox/`. Setup discovers files recursively, installing
-programs as 0755 and library files as 0644. The compiled container program
-under `/usr/local/lib/jailbox/` is executable.
+Setup installs the compiled container program and the image's recorded
+environment under `/usr/local/lib/jailbox/`.
 
 Both host programs import `src/internal/configapi/`. Declare keys and defaults,
 commands and flags for each executable, machine output fields, reader rules and
@@ -274,13 +272,12 @@ This covers one image with one editor.
 
 ### Where shell still runs
 
-- `src/install.sh`, `src/jailbox`, `scripts/build-programs.sh` and
-  `scripts/go-series.sh` install, locate or build native programs before
+- `src/install.sh`, `scripts/build-programs.sh` and `scripts/go-series.sh`
+  install or build native programs before
   Python or Go is available on the host. Python calls the same Go series
   reader so the checkout and CI agree.
-- `src/container/runtime/bin/jailbox-start` uses POSIX sh to start the Go
-  program. The optional `scripts/setup-home.sh` runs the upstream installer
-  in a development home without assuming Python is installed.
+- The optional `scripts/setup-home.sh` runs the upstream installer in a
+  development home without assuming Python is installed.
 - `tests/lib/sandbox/`, `tests/lib/editor/*.sh` and `tests/e2e/editor-validate.sh`
   run inside test images. They check shell startup, mounts, proxy settings,
   editor tasks and remote logs, and install the test extension and cache.
@@ -293,10 +290,9 @@ This covers one image with one editor.
   report outcomes to Actions. Release comparison reads older Bash declarations
   as data. Python owns the current release and scheduling rules.
 
-ShellCheck and syntax checks discover scripts under `scripts/`, `tests/`
-and the host and container source trees. They recognize Bash and POSIX sh
-shebangs even on files without extensions. Sourced `.sh` files default to
-Bash. Container `.sh` files and runtime commands need a supported shebang.
+ShellCheck and syntax checks discover scripts under `src/`, `scripts/` and
+`tests/`. They recognize Bash and POSIX sh shebangs even on files without
+extensions. Other `.sh` files default to Bash.
 Packaging uses the same syntax checks for the source and tooling trees.
 
 Run full ShellCheck with `python3 scripts/lint.py`. It validates shell

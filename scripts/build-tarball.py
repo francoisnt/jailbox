@@ -19,8 +19,8 @@ from release_bundle import BUILD_ONLY, HOST_PROGRAMS, PACKAGE_ERRORS, check_vers
 import shell_syntax
 
 SOURCE = ROOT / "src"
-# The launcher, installer and binaries are replaced with their release versions.
-SKIP_SOURCE = BUILD_ONLY | {"libexec", "install.sh", "jailbox"}
+# The installer and binaries are replaced with their release versions.
+SKIP_SOURCE = BUILD_ONLY | {"libexec", "install.sh"}
 ignore_local = shutil.ignore_patterns(".env", ".env.*", "__pycache__")
 
 
@@ -53,7 +53,6 @@ def prepare(tree, version):
     installer.write_bytes(pinned)
     installer.chmod(0o755)
     shutil.copy(installer, tree.parent / "install.sh")
-    (tree / "jailbox").symlink_to("libexec/jailbox")
 
 
 def build(version):

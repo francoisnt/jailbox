@@ -806,8 +806,8 @@ VSCodium REH server: 1.143.17232 (commit `c072cf642cbbadabefa22f39c58cc902a8b742
 
 The [release history](https://github.com/francoisnt/jailbox/blob/compatibility/releases.csv)
 records the tested commit, editor and extension versions, VSCodium server
-commit, and development image tags. A `release` row also lists the Bash and
-Podman versions observed by the Linux runtime gate. An `editor-check` row
+commit, and development image tags. A `release` row also lists the
+Podman version observed by the Linux runtime gate. An `editor-check` row
 reports a later check of that release with newer editors. Its result is
 `pass`, `fail` for a repeated editor test failure or unsupported Go series,
 or `error` for a check that could not finish. Earlier canary results are

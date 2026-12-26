@@ -185,7 +185,7 @@ func (in invocation) execute(ctx context.Context) error {
 	}
 	cli := filepath.Join(root, "jailcore")
 	target := cli
-	if link, _ := os.Readlink(cli); link == "libexec/jailbox-core" {
+	if link, _ := os.Readlink(cli); link == "libexec/jailcore" {
 		target = filepath.Join(root, link)
 	}
 	if info, err := os.Lstat(target); err != nil || !info.Mode().IsRegular() {

@@ -112,7 +112,6 @@ def publication(release, pr, gates):
         "    if: always() && needs.select-version.result == 'success' && needs.publish.result == 'success'",
     )
     for field, variable in [
-        ("bash_version", "RUNTIME_BASH_VERSION"),
         ("podman_version", "RUNTIME_PODMAN_VERSION"),
         ("tested_at", "TESTED_AT"),
         ("run_url", "TEST_RUN_URL"),
@@ -139,7 +138,6 @@ def gate_jobs(gates, pr):
         portable,
         """        os: ${{ fromJSON(inputs.run_macos && '["ubuntu-24.04", "macos-latest"]' || '["ubuntu-24.04"]') }}""",
     )
-    assert "build-bash" not in portable and "matrix.bash" not in portable
     relay = job(gates, "relay")
     lines(
         relay,

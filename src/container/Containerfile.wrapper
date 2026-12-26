@@ -7,11 +7,9 @@ ARG USER_ID=1000
 ARG JAILBOX_INSTALL_CACHE_BUST=""
 ARG JAILBOX_VERSION
 
-COPY image-env.json /tmp/jailbox-container/runtime/lib/jailbox/image-env.json
-COPY runtime/ /tmp/jailbox-container/runtime/
-COPY jailbox-container /tmp/jailbox-container/runtime/lib/jailbox/jailbox-container
+COPY image-env.json jailbox-container /tmp/jailbox-container/lib/jailbox/
 RUN : "$JAILBOX_INSTALL_CACHE_BUST" && \
-    /tmp/jailbox-container/runtime/lib/jailbox/jailbox-container "$JAILBOX_VERSION" setup "$USER_ID" && \
+    /tmp/jailbox-container/lib/jailbox/jailbox-container "$JAILBOX_VERSION" setup "$USER_ID" && \
     /usr/local/lib/jailbox/jailbox-container "$JAILBOX_VERSION" version && \
     rm -rf /tmp/jailbox-container
 
@@ -19,5 +17,5 @@ ENV JAILBOX_RUNTIME_VERSION=$JAILBOX_VERSION
 USER jailbox
 # Clear the base image's entrypoint so Podman runs the wrapper's default command.
 ENTRYPOINT []
-# Enter the static helper before any image shell or dynamic loader.
+# Enter the static program before any image shell or dynamic loader.
 CMD ["/usr/local/lib/jailbox/jailbox-container", "bootstrap"]
