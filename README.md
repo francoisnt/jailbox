@@ -42,7 +42,7 @@ clean up sandboxes without an editor.
 
 ### 1. Check requirements
 
-You need Linux or macOS on amd64 or arm64, Podman (rootless preferred) and OpenSSH client tools. Release installations work without GNU coreutils.
+You need Linux or macOS on amd64 or arm64, Podman (rootless preferred) and OpenSSH client tools.
 Installation requires Bash 3.2 or newer and a SHA-256 utility. Git projects also need host Git 2.34 or newer by default. For
 the optional editor workflow, install VS Code or VSCodium and its Remote SSH extension.
 Your project needs a [compatible development image](docs/image-compatibility.md) or Containerfile/Dockerfile. SSH sessions inherit image settings, including Git preferences.
@@ -232,7 +232,7 @@ Stopping disconnects active sessions; if the next launch fails, fix the cause
 and retry.
 
 The sandbox's Git clone survives `stop` and relaunch, including uncommitted
-work. The home directory persists by default, even with a setup script.
+work. The home directory persists by default.
 Only `EPHEMERAL_HOME=true` makes a new home disposable. Stop follows the
 setting recorded when the home was created. [Save any files you need](docs/development.md#reproducible-home-setup)
 before stopping a sandbox with a disposable home.

@@ -48,8 +48,7 @@ def catalog(tests, gate, names=()):
             excluded.add(path)
         for name in names:
             path = discovered.get(Path(name).stem)
-            # Keep existing dev foo.sh invocations working after a suite migrates.
-            if not path or name not in (path.stem, path.name, path.stem + ".sh"):
+            if not path or name not in (path.stem, path.name):
                 raise ValueError(f"unknown portable suite: {name}")
             excluded.discard(path)
     return [path for path in discovered.values() if path not in excluded]

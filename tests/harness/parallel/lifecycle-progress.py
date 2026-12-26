@@ -244,11 +244,10 @@ class Dispatch(unittest.TestCase):
         text = self.invoke(
             "dev",
             "slow",
-            "slow.sh",
+            "slow.py",
             "fast",
             "harness-slow",
             "harness-slow.py",
-            "harness-slow.sh",
             expected=[*DEV, "fast", "new", "slow", "harness-fast", "harness-slow"],
         )
         self.assertEqual(len(re.findall("PASS +dev/", text)), 14)

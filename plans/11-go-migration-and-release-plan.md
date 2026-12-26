@@ -30,9 +30,11 @@ Recheck the final `README.md` against 10.9.5's four reader questions and its exa
 
 Verify the API comparison against the latest release, including the split between `jailbox` and `jailcore`. Explain how home retention works and when to set `EPHEMERAL_HOME=true` to discard new homes on stop.
 
-Review the release notes against the candidate. Explain when jailbox asks to mount the original Git checkout directly, and which editor settings developers can change. For 11.5, explain that SSH sessions automatically inherit image settings, including `GIT_*` and, when filtering is off, proxy settings. There is no opt-out. Warn about changes to program startup and relay launch checks. Link to the examples and exceptions in `docs/image-compatibility.md`.
+Review the release notes against the candidate. Explain when jailbox asks to mount the original Git checkout directly, and which editor settings developers can change. For 11.5, explain that SSH sessions automatically inherit image settings, including `GIT_*` and, when filtering is off, proxy settings. Warn about changes to program startup and relay launch checks. Link to the examples and exceptions in `docs/image-compatibility.md`.
 
-Explain that installed copies no longer need GNU coreutils, while source builds still need `sort -z` (11.5.0.1).
+Tell script authors about the breaking change. They must replace environment-driven `jailbox COMMAND` calls with `jailcore COMMAND` for validation, launch, attachment and cleanup. Explain that Git projects now default to an independent clone of committed work, so uncommitted host changes are absent unless `GIT_RELAY=off`. `connection-info` adds two trailing records to the original five, which parsers must accept. `reset`, `review-prepare` and `review-apply` are new. Tell callers to check their supported version range. `jailbox reset` and `jailbox --clean` now ask for confirmation. `jailcore` runs without prompting.
+
+Explain that installed copies no longer need Bash 4.4 or GNU coreutils, while source builds still need `sort -z` (11.5.0.1).
 
 Explain that jailbox stops copying the host's Git name and email. Removing the old mount can reveal a previously hidden `~/.gitconfig` or leave Git without a configured identity. Warn that an image's `GIT_AUTHOR_EMAIL` can override `user.email` for the commit author, including on commits published through the relay. Link to the instructions for checking and setting the identity before committing.
 

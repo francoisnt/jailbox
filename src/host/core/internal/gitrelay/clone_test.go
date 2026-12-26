@@ -223,7 +223,7 @@ func TestCheckoutLayoutAndLinkedWorktree(t *testing.T) {
 	if err := os.Mkdir(sub, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DetectCheckout(context.Background(), f.git, sub); err == nil || !strings.Contains(err.Error(), "top level") {
+	if _, err := DetectCheckout(context.Background(), f.git, sub); err == nil || !strings.Contains(err.Error(), "top level") || strings.Contains(err.Error(), "GIT_RELAY=off") {
 		t.Fatalf("subdirectory accepted: %v", err)
 	}
 	linked := filepath.Join(f.root, "linked worktree")

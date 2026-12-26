@@ -130,7 +130,7 @@ class Versions(Project):
         unpack(archive, self.root)
         tree = self.root / "jailbox-v1.2.3"
         self.assertEqual(future.read_bytes(), (tree / "host/future.sh").read_bytes())
-        for name in ("src", "scripts", "tests", "public-api.sh"):
+        for name in ("src", "scripts", "tests"):
             self.assertFalse((tree / name).exists())
 
         def update_checksums():

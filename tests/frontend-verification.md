@@ -1,9 +1,7 @@
 # Frontend verification evidence
 
-The frontend uses the public CLI as a consumer. This map identifies existing
-coverage and the integration cases added during its closing verification;
-it does not introduce a separate frontend gate. A listed test is coverage, not
-a claim that a platform or complete gate has passed. Run results belong in the handoff.
+The frontend uses the public CLI as a consumer. This map lists
+what the tests cover. Gate runs and handoffs record results.
 
 ## Portable contracts
 
@@ -22,13 +20,13 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 | Independent JSON round trips for spaces, quotes, backslashes and Unicode; personal proxy preservation; no terminal proxy block | `editor_test.go`, `lib/editor/proof.py`, `frontend-editor.py` |
 | Safe settings preparation/publication/cleanup; concurrent edits; prior data preserved; no editor after publication failure | `editor_test.go`, `frontend-editor.py`; fixtures cover both umasks |
 | Profile relocation and empty/unset fallback; invalid paths refuse before core calls | `frontend-editor.py` |
-| Terminal Ctrl-C during setup finishes rollback, direct signals keep their exit status | `frontend-editor.py` with a pseudo-terminal and the core launch traps |
+| Terminal Ctrl-C during setup finishes rollback, direct signals keep their exit status | `frontend-editor.py` with a pseudo-terminal and the simulated core's signal handlers |
 | Stop retains grants. Confirmed reset and cleanup revoke mount, setup, Git program and direct push approvals | `host-permissions.py` |
 | Failed first settings write retries with defaults. Existing profiles preserve deletions | `frontend-editor.py`, `editor_test.go` |
 | Init suggestions, stable ordering, one live assignment, applying multiple suggestions, no-overwrite and safe publication | `policy_test.go`; no runtime prerequisites in `init-config.py`; running/stopped/network/home inventories preserved in `frontend-cli.py` |
 | Declaration-driven dispatch and config-selection restrictions; machine commands have no editor/file dependency | `cli-dispatch.py`, `src/internal/configapi/api_test.go`, `validate-command.py`, `exec.py`, `shell.py` |
 | Private core imports, state paths and engine access forbidden across the boundary | Go's `internal` package rule, `boundary_test.go` |
-| Migrated runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.py`, `TestInstallTree`, `container-start.py`, `embedded-programs.py`, `lint-discovery.py`, `portable/smoke.py` |
+| Runtime layout, installer paths, release packaging, generated references, discovery-based lint/syntax | Existing portable gate, `release.py`, `TestInstallTree`, `container-start.py`, `embedded-programs.py`, `lint-discovery.py`, `portable/smoke.py` |
 | Test editor shutdown allows two seconds before forced termination and ten more to verify exit. A failed close blocks proof installation or fails final cleanup. | `editor-session.py` |
 | Reopen/resume requires fresh task proof; frontend failure prevents readiness/task checks; switch launches do not seed using stale machine policy | `editor-smoke-setup.py`, `editor-session.py` |
 | Human SSH instructions quote the identity-derived path even under symlinked temporary roots | `ssh-instructions.py`; fixture uses physical paths like the CLI |
@@ -36,8 +34,7 @@ alongside Go code in `src/host/frontend/cmd/jailbox/`, under `tests/unit/` or re
 ## Real runtime and lifecycle evidence
 
 `e2e/headless.py` retains core assertions for SSH, mounts, proxy enforcement,
-resource reuse and cleanup. The generated SSH configuration uses no client
-`SetEnv`. The headless test checks server delivery of all eight proxy variables;
+resource reuse and cleanup. The headless test checks server delivery of all eight proxy variables;
 `TestResumeReceipt` checks refusal of missing or inconsistent container
 proxy input, and the Go wrapper tests check startup validation and failure
 propagation. The real editor task remains the proof that
@@ -47,7 +44,7 @@ The headless launch and the filtered Codium fixture both use `--config config/ru
 Changed policy refuses exec and shell, leaves container inspection unchanged,
 and cannot execute the marker command.
 
-The lifecycle matrix continues to own the full resource-state and interruption
+The lifecycle matrix owns the full resource-state and interruption
 matrix, attachment refusals and mutation observations. Frontend commands are
 not added to its lifecycle membership. Core identity and authorized-key checks
 remain in the wrapper/security/attachment tests; they are not editor assertions.
@@ -57,7 +54,7 @@ Compare fixture setup and cleanup for the same image and network mode in the hea
 ## Real editor evidence
 
 `e2e/editor-smoke.py` and `lib/editor/workflows.py` use the selected pinned editor
-on its existing supported image stages. The fixture writes file `EDITOR`.
+on its supported image stages. The fixture writes file `EDITOR`.
 The gate observes actual remote extension-host attachment, editor task execution,
 workspace writes, effective settings through the editor configuration API, and
 proxy inheritance inside `editor-validate.sh`. Proof is checked after the editor
@@ -72,15 +69,14 @@ prelisted, those switches succeed, finishing with a fresh real-editor task.
 CI installs one pinned editor per job: the alternate editor is a recording
 client for the selection/composition switch, while the selected real editor
 proves attachment before and after it. Both pinned clients are exercised by
-their respective jobs; this is not a claim that both GUI binaries ran in one job.
+their respective jobs.
 
-## Closing consumer coverage audit
+## Public CLI coverage
 
-The existing frontend is the consumer under test. Public version and schema
-commands are verified directly; an external orchestrator's version-range policy
-is not implemented by jailbox and needs no duplicate consumer fixture here.
+The frontend is the consumer under test. Public version and schema commands are
+verified directly. An external orchestrator owns its version-range policy.
 
-| Boundary | Existing evidence and focused integration coverage |
+| Boundary | Tests |
 |---|---|
 | Version framing, invalid stamps, source and installed version identity | `version.py`, `portable/smoke.py` |
 | Schema framing, new declarations, invalid declarations and dependency isolation | `machine-inventory.py`, `src/internal/configapi/api_test.go` |

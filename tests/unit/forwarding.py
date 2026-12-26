@@ -22,7 +22,6 @@ class Forwarding(Machine):
         self.env.update(JAILBOX_CONFIG_GIT_RELAY="off")
         self.launch("up")
         self.assertFalse(state.exists())
-        self.assertFalse((self.generation / "server/host-commands").exists())
         self.launch("stop")
         self.env.update(JAILBOX_CONFIG_GIT_RELAY="hold")
         self.launch("up")

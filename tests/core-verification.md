@@ -1,12 +1,14 @@
 # Core resource verification
 
+This inventory lists what the tests cover. Gate runs and handoffs record results.
+
 Core commands compose resource observations and explicit operations. Resource
 modules own detailed checks; compatibility and attachment modules coordinate
 them. Inventory, launch compatibility, and attachment readiness are distinct:
 `status` does not need healthy credentials, and recovery does not need valid
 launch configuration. Go tests call production operations directly. Public CLI tests use the ordinary binary with [disposable tools](lib/cli_fixture.py). Convergence and setup tests use the matrix build for deterministic ports and publication failures. The wrapper suites compile [Go integration tests](../src/host/core/internal/resources/wrapper_test.go) separately and run them against a recording engine in portable and real Podman in runtime. Neither build adds commands to jailcore.
 
-Machine tests call `src/jailcore` directly. The frontend suites separately cover file composition, consent, the workspace check on creation, reuse and resume, and terminal attachment after editor failure. See [frontend verification](frontend-verification.md). The lifecycle matrix continues to exercise the declared core operations.
+Machine tests call `src/jailcore` directly. The frontend suites separately cover file composition, consent, the workspace check on creation, reuse and resume, and terminal attachment after editor failure. See [frontend verification](frontend-verification.md). The lifecycle matrix exercises the declared core operations.
 
 [Lifecycle tests](../src/host/core/internal/commands/lifecycle_test.go) check that a failed survivor inspection keeps credentials and dependencies (TestRollbackUnknownSurvivor). TestEgressFailureOrder covers external network creation, proxy policy writes, partial proxy launch and failed restart. TestFailedDrain blocks forwarding publication and preserves the clone on rollback. TestRelayProofInSession checks the challenge in the SSH request and refuses a wrong response.
 
@@ -14,7 +16,7 @@ Machine tests call `src/jailcore` directly. The frontend suites separately cover
 
 ## Resource checks
 
-| Former fixture checks | Where failures are caught |
+| Checks | Where failures are caught |
 | --- | --- |
 | Configuration, selected build input and mount order | [Configuration tests](../src/host/core/internal/configuration/) cover invalid inputs, symlink substitution, suppressed lanes and automatic file protection. `review-paths.py` checks frontend composition and public validation. `attachment.py` checks labels after relocation. |
 | Publication and launch rules | [Launch rules](../src/host/core/internal/pathpolicy/launch_test.go) check absent paths, warnings, launch metadata, permissions and refusal to overwrite. `TestSelectedAnchors` checks the exact publication rules with and without review. |
@@ -32,17 +34,16 @@ that Podman can finish after an interrupt, rollback ignores repeated signals
 and warnings reach the caller directly. `home-setup.py` also sends HUP, INT and TERM during rollback after a provider failure and checks the original exit status and cleanup. Runtime inspects real detached launches.
 The matrix records each persistent operation by name in a separate tagged
 build. The shared state directory is created once. Its failure stops all
-dependent file creation. Publication and cleanup still have separate faults.
+dependent file creation. Publication and cleanup have separate faults.
 
 The tagged core records private clone creation, review remote registration and home setup at the Go calls that perform them. The matrix invokes Git, SSH and Podman directly. [Fault tests](../src/host/core/internal/fault/operations_test.go) exercise failure timing. [Matrix harness tests](harness/parallel/lifecycle-matrix.py) omit required operations from synthetic traces and require rejection independently of worker logs. Only the eight real shards and their combined coverage job verify the complete run. Release validation rejects test tags and hook markers.
 
 [Compatibility tests](../src/host/core/internal/compatibility/) check recorded
 mounts, network membership, published ports and labels. The attachment and
-convergence suites still run through the command boundary. They check failed
+convergence suites run through the command boundary. They check failed
 inspections, invalid receipts and missing proxy templates, refusal before a session
 or connection record, and preservation of existing resources on failure.
-A missing template exercises a direct file read where a failed `cat` used to
-supply plausible output. The SSH and Podman doubles exercise the separate
+A missing template exercises a failed file read. The SSH and Podman doubles exercise the separate
 case of an external command returning output and failure together.
 
 A local Linux sample ran the real Git fixtures twice with Go 1.27.4.
@@ -58,14 +59,11 @@ and `RELAY_TEST_DIR` for its child processes. Some cases also replace `PATH`.
 Portable suites are identified by globally unique basenames; find their files
 under `tests/unit/` or recursively under `tests/harness/`.
 
-This maps the pre-migration assertions to their current owners. Existing
-concrete defects, lifecycle rows, mutation discovery, and recovery assertions
-remain scheduled. Repeated exec/shell observations in discovered interruption
-sweeps are consolidated. SSH defects still prove their own refusal and repaired
-baseline; metadata and key-content representatives supply the final relaunch
-proof for equivalent contracts. The cases themselves are not removed.
+This maps each contract to its tests. Each SSH defect proves its own refusal
+and repaired baseline. Metadata and key-content representatives supply the
+final relaunch proof for equivalent contracts.
 
-| Contract / previous assertion | Current evidence |
+| Contract | Current evidence |
 |---|---|
 | Machine defaults, environment grammar, compatibility digest and path validation | [Go configuration tests](../src/host/core/internal/configuration/), `validate-command.py` and `schema-consumer.py` |
 | Host paths and tools | `TestPhysical` checks resolution and `project-boundary.py` checks refusal before Podman. `release_install.py` exercises installed commands with system tools on macOS and a restricted PATH on Linux. `bundle-install.py` checks that an incompatible sort leaves the installed release intact. |
@@ -77,13 +75,13 @@ proof for equivalent contracts. The cases themselves are not removed.
 | Persistent/ephemeral/legacy/empty/corrupt/newline home metadata, ownership, data retention and recovery precedence | [Go lifecycle tests](../src/host/core/internal/commands/), `lifecycle.py`, all home and combined-defect matrix rows; marker assertions before/after interrupted recovery |
 | SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `TestCredentialDamage`, `project-state.py`, Go credential tests and the live host-key mismatch check, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
 | A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime-restart.py` with simulated Podman, real mount checks in runtime |
-| Developer-owned Git settings | `lifecycle-git.py` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects the old mount. |
+| Developer-owned Git settings | `lifecycle-git.py` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects a bind mount at `/home/jailbox/.gitconfig`. |
 | Runtime files, safe publication, cleanup ownership and failure propagation | `TestContainerArguments`, `test-cleanup.py`, existing fault-role requirements and interrupted cleanup assertions |
 | Effective filter equivalence, configuration file safety and live SSH proxy delivery | Go network tests, `TestResumeReceipt`, `TestSessionEnvironment`, runtime egress, editor task inheritance |
 | Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `TestBuildSelectionChanged`, `convergence.py`, runtime mounts and lifecycle cleanup |
 | Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection-observer.py`, `attachment.py` |
 | Exec and shell delegate to the same attachment boundary and refuse before execution | `exec.py`, `shell.py`; all constructed-state and targeted-failure matrix exec/shell observations |
-| Exec binary stdin and shell PTY behavior previously repeated at every interruption | Constructed-state/targeted matrix observations retained; `running.up` transport and concurrent exec tests; headless argv/stdin/exit/terminal/signal coverage. Interruption sweeps retain connection-info's full shared validation instead of repeating it through both transports. |
+| Exec binary stdin and shell PTY behavior | Constructed-state/targeted matrix observations; `running.up` transport and concurrent exec tests; headless argv/stdin/exit/terminal/signal coverage. Interruption sweeps use connection-info's full shared validation. |
 | Healthy creation/reuse/resume; persistent and ephemeral stop/relaunch, reset/relaunch and clean/relaunch | Existing constructed-state matrix command cases and every interrupted recovery sequence |
 | Interrupted launch/stop/reset/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, persistent home reset with setup, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle/contracts.py`, fixture snapshots/marker assertions and real recovery remain unchanged |
 | Observer effectiveness and missing coverage | `lifecycle-observer.py`, `lifecycle-recovery.py`, `connection-observer.py`, `exec-observer.py`, `shell-observer.py`, `lifecycle-matrix.py`, `lifecycle-pool.py`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
@@ -135,44 +133,40 @@ markers, identities, and dependencies are still checked at every point.
 Observation artifacts identify the workload used. Unknown workloads fail
 explicitly. The portable observer test verifies both workload selection and
 that a failed required readiness check cannot publish a successful observation.
-The case catalog and sample selection remain intact; counts describe actual
-refusal/repair cases, not a claim that every case performs a complete relaunch.
+Case counts describe refusal/repair cases.
 `recovery-coverage` records which representative supplies a shared relaunch proof.
 Every grouped defect must independently establish absence of containers,
 networks, and credentials, preserved home contents and labels, and retained
 unrelated runtime content. The representative must be selected and have the
 same complete row contract; missing or non-equivalent representatives fail.
 The 50-case sample contains no grouped SSH rows. Its running and stopped rows
-now exercise directory and file-only writable policies, and running.up includes
-writable-permission and undeclared-overlay health variants. Both samples need
-a new performance baseline for this workload.
+exercise directory and file-only writable policies, and running.up includes
+writable-permission and undeclared-overlay health variants.
 The 150-case sample includes 14 standalone SSH cleanup cases absent from full runs.
 Compare only shared work and measure fault groups separately.
 
 ## Measurement and acceptance
 
-Compare the same 50-case workload revision with worker count, host limits, and image
-preparation held fixed. Measure bounded fault jobs separately for the changed
-interruption workload. Use a warm-up and repeated runs to report the spread and
-work avoided. The 150-case sample needs a new baseline or an exact shared-work
-comparison because its recovery workload changed.
+Compare runs of the same sample with identical path-policy, recovery and
+observation workloads. Hold worker count, host limits, and image preparation
+fixed. When workloads differ, compare only the work they share or measure a
+fresh baseline. Measure bounded fault jobs separately. Use a warm-up and
+repeated runs to report the spread and work avoided.
 
 Acceptance requires portable coverage on Linux and on macOS for releases,
 permission-sensitive checks under both `0022` and `0002`, the runtime, matrix
-and relay gates, and both real editor clients. Coverage listed here is not a claim that a
-gate or platform passed. Run results, environment limitations, timing evidence,
+and relay gates, and both real editor clients. Run results, environment limitations, timing evidence,
 and local log locations belong in the handoff.
 
-Writable-path coverage uses existing matrix row names: running exercises a
+Writable-path coverage runs in these matrix rows: running exercises a
 directory lane with alternating read-only/writable descendants and repeated
 entries, stopped resumes a file-only lane, and
 mismatched-digest changes writable policy before explicit recovery. The retained
 home launch fault fixture uses a writable exception inside a read-only child
 of a directory lane; its SSH launch probe is a
-required fault boundary. Snapshot selection stays bounded: the two new health
-variants add four comparisons, increasing the fixed total from 36 to 40. Selected
+required fault boundary. Snapshot selection stays bounded at 46 comparisons. Selected
 snapshots include the small project fixture to catch attachment mutations.
-The alternating mount fixture runs the existing `check-writable-paths.sh`
+The alternating mount fixture runs `check-writable-paths.sh`
 against overlays selected by the real planner on every positive image. It
 requires in-place writes to a single file, denies sibling creation and file
 replacement, and checks read-only files and directories inside a writable
@@ -194,17 +188,13 @@ checks cover rejection and read-only observation; runtime wrapper checks prove
 kernel enforcement, regular-file writes and protected Git commits. Effective
 path-policy coverage adds repeated alternation, automatic file protection inside
 an exception, silent overlap suppression and user-managed symlink destinations.
-These extensions retain existing row counts and bounded snapshot selections;
-earlier timing samples do not measure the expanded workload.
 
-Hidden-path coverage extends the same running/stopped rows with native file and
+Hidden-path coverage gives the running/stopped rows native file and
 ancestor masks. Three health variants remove masks or add unauthorized overlays
 at/below masked destinations, including a foreign source at an exact file mask.
-Their six before/after comparisons bring the bounded snapshot total to 46.
 Fresh-home and retained-home launch interruption fixtures include masks, so
-native creation failure and subsequent cleanup use the existing fault sweep without new rows.
-The 50- and 150-case samples retain their selections but need new performance
-baselines for this expanded workload. Portable hidden-path and attachment checks
+native creation failure and subsequent cleanup run in the fault sweep.
+Portable hidden-path and attachment checks
 cover policy/refusal and batched inspection; runtime fixtures build selected
 Containerfiles before masking and assert hidden contents, denied deletion and
 replacement, writable siblings, readable aliases, and unchanged host contents.
@@ -224,8 +214,7 @@ collisions, fresh launch, reuse, resume and login profile recovery.
 The Go relay configuration tests distinguish local ownership conflicts
 from effective destinations selected by rewrites and includes.
 
-The Linux relay gate replaces the headless runtime relay cases. It uses public
-jailbox commands, an isolated checkout installation, and disposable SSH and
+The Linux relay gate uses public jailbox commands, an isolated checkout installation, and disposable SSH and
 HTTPS Git servers with test credentials. Its cases cover:
 
 - Fetch, pull and push over both transports; missing and restored credentials,
@@ -264,8 +253,7 @@ the original container stops or is replaced. Editor covers relay behavior within
 both editors, and portable retains the detailed Go transport and policy tests.
 
 Real Git providers, macOS desktop credential helpers and visual editor
-verification remain outside this gate. The manual record below is separate
-evidence, not a substitute for a passing CI gate. The first complete CI run,
+verification remain outside this gate. The manual record below covers a GitHub repository. The first complete CI run,
 on 2026-12-04, took 26.5 minutes: 25 seconds of image preparation and 25.5
 minutes of cases. CI now splits the cases into two jobs. Their 45-minute timeout
 allows for slower runners.
@@ -281,6 +269,6 @@ Using a private GitHub repository, the check covered clone isolation, read-only
 mounts, SSH and HTTPS fetch/push, hold and direct modes, host review and pull,
 branch pruning, remote synchronization, editor publication and automatic
 fetching, resume after an external container stop, clone persistence, and
-cleanup and uninstall. This was a focused manual smoke check, not a full test gate.
+cleanup and uninstall. This was a focused manual smoke check.
 Visual VS Code verification, macOS desktop credential helpers, and an upstream
 provider rejection in the editor were not exercised manually in that session.

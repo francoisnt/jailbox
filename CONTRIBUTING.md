@@ -2,7 +2,7 @@
 
 Start with [Understanding jailbox](ARCHITECTURE.md) for the lifecycle,
 core/frontend responsibilities, security concepts, testing strategy, and
-glossary. The guide describes the implemented frontend and machine boundary.
+glossary.
 
 ## Repository layout
 
@@ -161,12 +161,11 @@ native Go unit tests, builds for all supported core and container targets,
 Windows shared-package compilation,
 syntax, worktree ShellCheck, Ruff, generated-file checks, and the fast product and
 harness suites. Add affected suites explicitly, for example
-`tests/run dev attachment exec` (names may include `.sh` or `.py`). The extra suites run
+`tests/run dev attachment exec` (names may include `.py`). The extra suites run
 once alongside the defaults, under the same resource limits and scheduling
 as portable. All suite directories are discovered automatically; only the
 explicit entries in `tests/lib/dev-exclude.txt` are omitted by default.
-Use the current filename in that list. A command naming a former `.sh`
-suite still works after the suite moves to Python. Go tests run fresh on
+Use the current filename in that list. Go tests run fresh on
 every invocation because they can depend on tools and files outside Go's cache.
 
 Development checks report **partial coverage**. They omit full ShellCheck,
@@ -174,7 +173,7 @@ distribution checks, and expensive CLI/infrastructure suites. Run affected
 suites even when excluded from the defaults. CI runs full portable; local full
 portable runs are reserved for explicit requests or a specific failure or coverage
 gap. Applicable runtime, matrix, editor, and relay gates remain required. CI and the
-no-argument `tests/run` still run the same acceptance gates; `dev` is not part
+no-argument `tests/run` run the same acceptance gates; `dev` is not part
 of that sequence.
 
 Worktree ShellCheck checks the current contents of staged, unstaged, and
@@ -194,7 +193,7 @@ servers. Matrix keeps relay lifecycle and interruption checks, editor keeps
 relay behavior inside both editors, and portable keeps the Go relay transport
 and policy tests.
 
-The installed Go programs run without Bash. Bash 3.2 is enough for host
+Bash 3.2 is enough for host
 scripts, including the installer and checkout build. Checkout installation
 needs neither Go nor Python on the host. The Linux checkout check with
 Bash 3.2.39 covered local Go and a simulated Podman build. Real Podman
@@ -216,8 +215,7 @@ tests verify contracts, not real Podman Machine integration. Runtime, matrix,
 editor, and relay CI jobs run on Linux. Unlike Linux hosts, Macs need a Linux VM to
 run Podman containers. GitHub's hosted ARM Mac runners are already VMs and
 cannot start that additional VM. We do not yet have a dedicated Apple Silicon
-runtime CI host. Intel runners would require older Podman versions (Podman 6
-dropped Intel Mac support) and still could not verify Apple Silicon behavior.
+runtime CI host.
 The project currently has no recorded Apple Silicon runtime verification.
 
 Before claiming Mac runtime coverage, record the exact checks performed, date,
@@ -258,7 +256,7 @@ for example `2026-10-08_02-00-37.123Z`. Gate and suite folders sit underneath it
 for example `matrix/lifecycle/worker-1/running.up/`.
 `tests/run runtime matrix` runs those gates in the given order under the same
 run directory; `tests/run` groups all six gates there. Direct integration
-scripts also create dated run directories. Existing logs are not moved.
+scripts also create dated run directories. Earlier logs stay in place.
 
 Editor runs retain each launch's stdout/stderr and native trace logs under
 `editor/editor/<stage>.host-editor/launch.*/` in that run directory. The stage
@@ -272,7 +270,7 @@ tests/integration/wrapper-images.py --prepare-only alpine
 JAILBOX_EDITOR=codium tests/e2e/editor-smoke.py alpine
 ```
 
-This is partial editor coverage, not a passing full editor gate.
+This covers one image with one editor.
 
 ### Where shell still runs
 
@@ -319,7 +317,7 @@ effects. Tests of runners, fixtures, observers, and scheduling belong in
 `tests/harness/parallel/` and share the product worker pool. Suites that cannot
 safely share the pool belong in `tests/harness/exclusive/`; these run individually
 after the pool drains. Each exclusive suite must explain its concrete constraint
-in a comment. Bounded child workers alone do not require exclusive execution.
+in a comment.
 The runner discovers `.py` files directly in these directories and runs them
 with isolated Python 3. A `.sh` suite fails discovery. Keep helpers in `tests/lib/`.
 Names without extensions must be unique across all three directories so development commands
@@ -348,8 +346,8 @@ proxy enforcement and frontend launch integration.
 SSH forwarding is exercised through the CLI-created sandbox in headless tests;
 wrapper contract tests focus on image hardening and startup. VSCodium remote
 server bootstrap and attachment, including Alpine, belong to the editor gate.
-Portable tests retain simulated failures, declaration propagation, packaging,
-and test-harness regressions; matrix tests retain real engine state transitions
+Portable tests cover simulated failures, declaration propagation, packaging,
+and test-harness regressions; matrix tests cover real engine state transitions
 and interruption cleanup. Similar assertions at those boundaries are intentional:
 a simulated engine cannot establish real resource behavior, and a working SSH
 session cannot establish editor task inheritance. Each gate prepares its own
@@ -377,7 +375,7 @@ tests/run relay      # End-to-end Git relay with SSH and HTTPS servers (Linux + 
 
 For a specific editor, run `JAILBOX_EDITOR=code tests/run editor` or use
 `codium`. This is a test-harness selector: fixtures write the chosen editor to
-file `EDITOR`. Product launches never use `JAILBOX_EDITOR` as an override.
+file `EDITOR`.
 
 The six gates are independent, self-contained quality gates. Naming no gate
 runs all six in order and stops at the first failing suite; it checks every
@@ -443,8 +441,8 @@ directory, exit statuses, and independent concurrent attachments.
 The recovered `missing-proxy.up` observation also verifies the command's proxy
 environment and absence of an implicit login shell.
 
-The deterministic 50- and 150-case samples retain their original command
-selection, excluding `reset` from these benchmarks. Observations include connection, exec, and PTY shell validation;
+The deterministic 50- and 150-case samples cover every lifecycle command
+except `reset`. Observations include connection, exec, and PTY shell validation;
 `running.up` adds the transport and concurrency assertions described above.
 Each SSH defect proves its own refusal and repaired baseline; explicit metadata
 and key-content representatives supply the final relaunch proof. Group contracts
@@ -507,18 +505,18 @@ tests/integration/wrapper-images.py --prepare-only debian
 JAILBOX_LIFECYCLE_JOBS=8 python3 tests/integration/lifecycle-state.py --sample-50
 ```
 
-The sample selects the first 50 original constructed state/command cases in declaration
+The sample selects the first 50 constructed state/command cases in declaration
 order, including only the selected commands of the last row. It schedules those
 rows in a fixed order, without timing-history reordering. Workers may finish them
 in a different order. Each case retains its complete setup, assertions, recovery,
 and cleanup. Discovery traces, interruption sweeps, and targeted fault scenarios
-are outside this sample; passing it does not mean the matrix gate passed.
-`tests/run matrix` continues to run the full matrix.
+are outside this sample.
+`tests/run matrix` runs the full matrix.
 
 The `absent.stop` case requires status to remain `absent`: stopping a project
 with no sandbox resources must not report a stopped container.
 
-For a larger sample, use `--sample-150`. It runs the original 144 constructed
+For a larger sample, use `--sample-150`. It runs the 144 constructed
 state/command cases plus the six home-inspection failure cases. The inspection job starts first to
 avoid leaving its longer workload until other workers finish. It retains the
 same assertions and cleanup, and excludes discovery traces and interruption sweeps. The selection

@@ -60,7 +60,7 @@ For a lasting fix set `ENV GOPATH=/home/jailbox/go` or `ENV CARGO_HOME=/home/jai
 
 ## Session environment
 
-SSH login shells, remote commands, `jailbox exec`, new-home setup and Remote SSH inherit the final declared image environment automatically, including values from parent stages through `FROM`. There is no opt-out. Build arguments alone, host and client settings, wrapper additions, runtime overrides and exports from the application entrypoint do not supply image defaults. Direct `podman exec` still uses Podman's environment.
+SSH login shells, remote commands, `jailbox exec`, new-home setup and Remote SSH inherit the final declared image environment automatically, including values from parent stages through `FROM`. Build arguments alone, host and client settings, wrapper additions, runtime overrides and exports from the application entrypoint do not supply image defaults. Direct `podman exec` still uses Podman's environment.
 
 | Names | Who sets them and why |
 |---|---|

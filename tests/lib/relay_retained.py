@@ -1,4 +1,4 @@
-"""Full-system relay assertions previously owned by the headless runtime gate."""
+"""Full-system assertions for the relay gate."""
 
 import hashlib
 import json

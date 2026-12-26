@@ -277,7 +277,7 @@ policy to users without scanning contained links. A future design must justify
 the benefit and walk cost, define behavior for read-only, writable, and hidden
 paths, and distinguish validation-time checks from runtime protection. Account
 for broken links, retargeting, conflicts, host/container resolution differences,
-and an option to ignore links. No new symlink mode is part of plan 09.
+and an option to ignore links.
 
 ### Hide gitignored paths automatically
 
@@ -354,9 +354,7 @@ code execution, not evaluation of a configuration value as shell syntax.
 
 ### Shared runtime source
 
-No shared runtime source is planned, and the products no longer share a
-language: jailbox is Bash and JailIDE is Go, so a common source library is
-off the table by construction. Shared behavior lives only in jailbox's
+No shared runtime source is planned. Shared behavior lives only in jailbox's
 documented machine interfaces (environment configuration, `config-schema`,
 `status`, `connection-info`), which any language can consume. Reassess only
 if a future same-language sibling product needs an identical,

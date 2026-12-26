@@ -45,7 +45,7 @@ Machine commands consume environment configuration only. `init` creates a local
 configuration without Podman or sandbox-state inspection.
 
 File `EDITOR` selects the editor, otherwise discovery prefers Codium then Code.
-Inherited editor variables do not override file selection. Preflight checks the
+Preflight checks the
 selected executable and Remote SSH extension before lifecycle calls. Editor
 settings maintain the connection endpoint and disable agent forwarding.
 The SSH server supplies filtered proxy settings and a one-use marker.
@@ -98,7 +98,7 @@ The host is the machine running jailbox, Podman, SSH, and the editor. The
 sandbox is a container on that host. Podman creates and inspects resources;
 jailbox decides which operations are permissible and with what settings.
 An orchestrator is another caller of the same public commands. A first-party
-orchestrator is planned, so the machine interface has a concrete consumer.
+orchestrator is planned.
 
 | Owner | Responsibilities | Implementation location |
 |---|---|---|
@@ -152,7 +152,7 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Development container | Runs the unprivileged SSH daemon and development processes | Reused or resumed until explicitly removed |
 | Proxy container | Filters HTTP(S) requests in egress mode | Needed only for filtered networking |
 | Plain network, or internal and external networks | Connect the selected topology | Project-scoped; cleanup considers all three names |
-| Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Persistent by default even with setup. Only a recorded `true` for `jailbox.ephemeral-home` triggers removal on `stop` |
+| Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Persistent by default. Only a recorded `true` for `jailbox.ephemeral-home` triggers removal on `stop` |
 | Project bind mount | Exposes the sandbox clone at `/home/jailbox/project`, or the host project when relay is inactive | Writes affect the mounted working tree |
 | Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
 | Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories retain the last branch snapshot after `stop`. Approval records persist until `--clean`. |
@@ -197,8 +197,7 @@ In the frontend, the human workflow is:
    control characters in values.
 3. For an editor launch, use `EDITOR` from the selected configuration file.
    If unset or empty, choose installed Codium, then Code. An invalid or missing
-   explicitly selected editor causes refusal, not fallback. Neither inherited
-   `JAILBOX_EDITOR` nor shell `EDITOR` affects selection. Check the selected
+   explicitly selected editor causes refusal, not fallback. Check the selected
    executable and Remote SSH extension
    before lifecycle calls. CI version pins are evidence of testing,
    not runtime version limits.
@@ -227,8 +226,8 @@ comments, not enabled policy. When none of the four automatically discovered
 build-file paths exists, it also creates a minimal Debian Containerfile from a
 shipped template. Initialization does not build or pull an image.
 
-The init suggestions, in order, are `.env`, `.git/hooks`, `AGENTS.md`,
-`CLAUDE.md`, and `.github/workflows`, including only candidates that exist.
+The init suggestions, in order, are `.env`, `.git/hooks`, `.git/config`,
+`AGENTS.md`, `CLAUDE.md`, and `.github/workflows`, including only candidates that exist.
 Selecting suggestions means adding their paths to the single live
 `READONLY_PATHS=` assignment; uncommenting multiple assignments would violate
 the parser's duplicate-key rule.
@@ -385,8 +384,7 @@ publication preserves the prior file and prevents launch.
 
 Editor preflight checks host prerequisites; it does not certify that the chosen
 development image supports the editor. In particular, Alpine requires VSCodium
-in the supported matrix. No automatic image/editor compatibility warning is
-emitted; the restriction remains documented.
+in the supported matrix.
 
 ### What `up` does with different states
 
@@ -565,7 +563,7 @@ Portable coverage has three owners within the same gate: frontend tests for
 file parsing, editor selection, composition, child-command sequencing, connection
 records, and settings; core tests for machine policy and lifecycle helpers;
 and shared-product tests for declarations, boundaries, dispatch, packaging,
-and installation. Ownership does not require separate user-facing test modes.
+and installation.
 
 `tests/run` validates prerequisites for all selected gates before running any.
 No argument runs all six in order, stopping on failure. Runtime and matrix are
@@ -664,9 +662,7 @@ one release version shared by both commands. Declaration
 diffs help select release bumps, but semantic changes also need review because
 an unchanged command name can acquire different behavior.
 
-The machine-boundary series ships as one release unit after its implementation
-and closing verification pass all six gates. Smaller implementation plans are
-reviewable work units, not independent releases. Release tooling and exact
+Release tooling and exact
 version policy are described in the [automation guide](docs/automation.md#versions-and-releases).
 
 ## 10. Glossary

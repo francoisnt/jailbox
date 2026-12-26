@@ -72,9 +72,7 @@ to new runs. If ownership or the branch cannot be reconciled, ask before
 changing anything.
 
 Keep the original agents and models even if the settings changed or newer ones
-exist. If a saved `agent` file is missing, recover it from the run notes or ask the user. A run directory
-without `implementer/` and `reviewer/` predates this layout: ask the user how
-to finish it.
+exist. If a saved `agent` file is missing, recover it from the run notes or ask the user.
 Run `python3 .agents/skills/implement/run-agent.py PLAN status ROLE` for each
 role to check its latest turn. Wait if it is live. Collect a successful reply once.
 For a failed or interrupted turn, inspect the partial diff and diagnostics

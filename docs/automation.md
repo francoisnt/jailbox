@@ -2,11 +2,9 @@
 
 [Home](../README.md) · [Development](development.md) · [Automation](automation.md) · [Security](security.md)
 
-Use `jailcore` to manage development sandboxes from scripts or an orchestrator. It ships with the human command `jailbox` and works independently with the bundled runtime files. The installed commands run without Go or Bash. The installer uses Bash 3.2 or newer.
+Use `jailcore` to manage development sandboxes from scripts or an orchestrator. It ships with the human command `jailbox` and works independently with the bundled runtime files. The installer uses Bash 3.2 or newer.
 
-**Breaking change for scripts.** Replace environment-driven `jailbox COMMAND` invocations with `jailcore COMMAND`, including validation, launch, attachment, review preparation and application, and cleanup. Keep the same environment, arguments and output parsers. This requires a minor version bump before 1.0 or a major bump thereafter. Check your supported range against `jailcore --version` before use.
-
-**Save work before cleanup.** The human commands `jailbox reset` and `jailbox --clean` now ask for confirmation and clear remembered host permissions after success. Unattended `jailcore reset` deletes the home. **`jailcore --clean` deletes the home and the sandbox clone, including unpublished work, without prompting.** Machine cleanup leaves frontend permissions and launch mode untouched.
+**Save work before cleanup.** The human commands `jailbox reset` and `jailbox --clean` ask for confirmation and clear remembered host permissions after success. Unattended `jailcore reset` deletes the home. **`jailcore --clean` deletes the home and the sandbox clone, including unpublished work, without prompting.** Machine cleanup leaves frontend permissions and launch mode untouched.
 
 Core reads `JAILBOX_CONFIG_*` environment variables and never loads
 `jailbox.conf`. It owns sandbox creation, validation, attachment, and cleanup.
@@ -89,9 +87,8 @@ jailcore up
   character (including newline) is rejected. jailbox imposes no member-count
   maximum — total environment/argument size and host runtime capacity are the
   operational ceilings.
-- Unknown `JAILBOX_CONFIG_*` names are rejected. There is no
-  `JAILBOX_CONFIG_EDITOR`: file `EDITOR` selects the editor for bare launch.
-  Inherited `JAILBOX_EDITOR` and shell `EDITOR` do not override that selection.
+- Unknown `JAILBOX_CONFIG_*` names are rejected. File `EDITOR`
+  selects the editor for bare launch.
 
 `jailcore up` never reads `jailbox.conf`, even when no environment keys are set.
 `up`, `exec`, `shell`, `connection-info`, and `validate` consume environment
@@ -110,7 +107,7 @@ Set `JAILBOX_CONFIG_HOME_SETUP_SCRIPT` to initialize a newly created home and
 `JAILBOX_CONFIG_SETUP_INPUT_SCRIPT` to supply its stdin. The input script
 requires a home setup script and runs on the host with the invoking user's
 permissions. Both scripts run only for a new home.
-`JAILBOX_CONFIG_EPHEMERAL_HOME` defaults to `false` with or without setup.
+`JAILBOX_CONFIG_EPHEMERAL_HOME` defaults to `false`.
 Set it to `true` to delete the new home on stop. An empty value is invalid.
 See the
 [script contract and examples](development.md#reproducible-home-setup).
@@ -266,9 +263,6 @@ with a literal TAB separating its name and verbatim value:
 
 `proxy_url` describes only the jailbox proxy. Without filtering it stays empty even when programs use an image-defined proxy.
 
-The last two fields extend the original five in place. Readers requiring
-only the original fields can ignore the additions.
-
 The release version governs the schema. Consumers must require exit success,
 split each NUL-delimited record on its first TAB, check names against
 `[a-z][a-z0-9_]*`, reject duplicates, missing/out-of-order required fields,
@@ -328,7 +322,7 @@ project. On success it exits zero and prints exactly one word plus newline:
 Images and host SSH/runtime state do not affect this inventory. A persistent,
 legacy unlabeled, or corrupt-label home retained by `stop` yields `stopped`;
 removing an ephemeral home with the other resources yields `absent`, as does
-successful `reset` or `--clean`. Status uses Podman and the bundled core helper to
+successful `reset` or `--clean`. Status uses Podman to
 identify project resources. It needs no configuration, configuration digest, SSH or editor. It does not repair
 or mutate state, and it does not certify readiness to attach.
 
@@ -400,9 +394,9 @@ stored SSH port, derived images and frontend grants. It runs without prompting
 and does not launch. The next launch creates a home with the requested
 retention and runs any configured setup.
 
-Because nothing is kept alive as a fallback, a launch that fails after
-`jailcore stop` — a broken dev image build, for example — leaves no sandbox
-running. Repeat the original launch once the build is fixed.
+If the image build fails after `jailcore stop`, the previous sandbox is already
+gone. Fix the build and repeat the original launch. For later failures, follow
+the reported recovery instructions.
 
 Save your work first. `--clean` is the full teardown: containers, the home volume, all three
 project networks, the project's runtime state, and the exact derived dev,
@@ -415,7 +409,8 @@ the two containers, three networks, and home (subject to stored retention for
 `stop`), plus the three derived images for `--clean`. They never read
 configuration and never compute the configuration digest, so they stay usable
 when `jailbox.conf` is missing or malformed; whatever occupies one of those
-names is removed, regardless of what created it. Every target is probed before
+names is removed, regardless of what created it. The names include a hash of
+the project's physical path, so an unrelated occupant is improbable. Every target is probed before
 anything is deleted. Both `stop` and `reset` also read home metadata first.
 A probe or required metadata inspection failure aborts without deletion. A later removal failure
 reports an error and leaves a partially completed cleanup that can be retried.
@@ -451,17 +446,6 @@ only if remaining resources require it. For an incomplete ephemeral home,
 first and use `reset`, which deletes the home and keeps the sandbox clone.
 Repeat the launch as above. Status and recovery remain available with broken
 or missing setup inputs.
-
-The names are derived from the SHA-256 hash of the project's physical path, so
-an unrelated occupant is improbable — but if one exists, `stop`, `reset` or `--clean`
-will delete it. That is a deliberate trade: a name-collision check could not be
-a security boundary anyway. Names and labels cannot authenticate a resource
-against any process running with your Podman authority, which is exactly the
-authority these commands use. jailbox's containment comes from mounting no
-container-engine socket into the sandbox, so the sandbox never holds that
-authority in the first place; guarding host-side deletions against other
-host-side processes is a different threat boundary, and not one jailbox
-claims.
 
 **State**: host state lives under `${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/`.
 Core runtime state, including SSH keys/config, is under `projects/<project-id>/`;
@@ -630,7 +614,6 @@ project configuration, requiring Podman, or changing runtime state. Unstamped
 source checkouts and installations made from them print `jailbox dev`. Release
 packages carry a `VERSION` build artifact; install and update preserve it.
 A malformed stamp fails with a diagnostic on stderr and no stdout output.
-Do not add a `VERSION` file to source: packaging refuses an existing stamp.
 
 The frontend compares its compiled version with the bundled core's exact output before delegation. Both development builds report `dev`, which cannot distinguish revisions. Rebuild them together.
 

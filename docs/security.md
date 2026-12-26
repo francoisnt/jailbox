@@ -82,7 +82,7 @@ unrestricted by default; choose additional restrictions to match your work.
   project-root links inside directories do not block launch or attachment, and
   creating or retargeting them alone does not require recreation. Explicit
   configured paths still cannot contain symlink components, and trusted build
-  input validation remains unchanged. External links do not introduce host mounts.
+  inputs are validated separately. External links do not introduce host mounts.
   Hidden directories do not hide linked destinations elsewhere; a link to a
   masked pathname still encounters the mask.
 - Protection is pathname-based: pre-existing writable hard-link aliases can
@@ -99,11 +99,8 @@ unrestricted by default; choose additional restrictions to match your work.
   and version changes. They are not integrity-checked; use an ephemeral home
   when each new container generation should start with fresh home contents
 - `stop`, `reset` and `--clean` delete the project's exact derived Podman names using
-  your own Podman authority. Neither a name nor a label can authenticate a
-  resource against a host process that already holds that authority, so these
-  commands are not a guard against other host-side processes. What jailbox
-  does guarantee is that the sandbox never holds that authority: no
-  container-engine socket is mounted into it
+  your own Podman authority, whatever created them. The sandbox never holds
+  that authority: no container-engine socket is mounted into it
 - Without `EGRESS_ALLOW`, the container has unrestricted outbound internet
   access
 - The editor can open ports on your host. With automatic port forwarding on,

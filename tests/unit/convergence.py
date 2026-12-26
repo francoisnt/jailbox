@@ -266,7 +266,7 @@ class Convergence(FaultMachine):
         keys = self.keys()
         self.reset_log()
         if resource == self.proxy:
-            # Exceed the old six-retry ceiling before accepting a healthy proxy.
+            # A restarted proxy can recover after several failed connection attempts.
             self.up(CONVERGENCE_CONNECT_FAILURES="7")
             self.assert_attempts(8)
         else:

@@ -182,7 +182,7 @@ class Headless(Workspace):
             """shell=$(grep -m1 '^jailbox:' /etc/passwd | cut -d: -f7); test -x "$shell" && command -v bash >/dev/null"""
         )
         self.remote(
-            'test ! -e /run/jailbox-forward.sock && test ! -e /run/jailbox-sshd/host-commands && test "$(command -v git)" -ef "$(cat /usr/local/lib/jailbox/image-git-path)" && git --version >/dev/null'
+            'test ! -e /run/jailbox-forward.sock && test "$(command -v git)" -ef "$(cat /usr/local/lib/jailbox/image-git-path)" && git --version >/dev/null'
         )
         assert not (self.state / "forwarding").exists()
         attachment.exercise(

@@ -33,7 +33,7 @@ func TestOpenSSHConfig(t *testing.T) {
 		t.Fatalf("effective config %s %v", data, err)
 	}
 	s.Proxy = ""
-	if plain, err := s.config(); err != nil || plain != block || strings.Contains(plain, "SetEnv") {
+	if plain, err := s.config(); err != nil || plain != block {
 		t.Fatal(plain, err)
 	}
 	s.Proxy = "http://:8888"

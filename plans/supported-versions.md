@@ -78,9 +78,8 @@ than a note in the README.
 
 ### Where the check goes
 
-`host/preflight.sh` currently calls `require_command podman`, which tests
-presence only. It should test version too, in `host_preflight`, before
-`build_or_select_dev_image`. `podman version --format '{{.Client.Version}}'`
+Launch and attachment currently check only that Podman is present. They should
+check its version too, before building or selecting images. `podman version --format '{{.Client.Version}}'`
 gives a parseable value.
 
 Apply the check to commands that create or attach to containers. Keep
@@ -119,23 +118,18 @@ The frontend should probe the selected image through the documented machine
 boundary and apply the warning consistently to VS Code and VSCodium. No
 editor-specific probe or editor selection belongs in core machine commands.
 
-`README.md` "Project image requirements" documents the shell and package
-manager a dev image must provide. glibc belongs in that list.
+`docs/image-compatibility.md` documents the shell and package manager a dev
+image must provide. glibc belongs in that list.
 
 ## macOS
 
-Release installation and installed commands use standard macOS utilities and do not require GNU coreutils. Checkout builds need a host `sort` with `-z`. See [CONTRIBUTING.md](../CONTRIBUTING.md) for test prerequisites.
+Release installation and installed commands use standard macOS utilities. Checkout builds need a host `sort` with `-z`. See [CONTRIBUTING.md](../CONTRIBUTING.md) for test prerequisites.
 
 Release CI covers portable and installation tests. Hosted Mac runners cannot start Podman's Linux VM, so container and editor behavior on macOS remains unverified.
 
-## OpenSSH — separate host client and container server requirements
+## OpenSSH in the container
 
-The generated host SSH client configuration uses `SetEnv` for filtered
-sessions; that feature was introduced in OpenSSH 7.8. This is distinct from
-the older baseline flags and ed25519 key support, so the host client cannot
-be described as requiring only features available since 2014.
-
-The container server also requires `SetEnv`, introduced in OpenSSH 7.8.
+The container server requires `SetEnv`, introduced in OpenSSH 7.8.
 Jailbox's wrapper build checks that the installed server accepts it and reports
 a clear failure while preserving the server's diagnostic. Startup receives the
 validated proxy address through the container environment and passes session
@@ -147,9 +141,12 @@ has passed on OpenSSH 7.8. Record minimum-version testing separately from the
 current distribution/image test matrix before claiming a fully tested floor.
 See the [OpenSSH 7.8 release notes](https://www.openssh.org/txt/release-7.8).
 
+## Git
+
+Git projects need host Git 2.34 or newer by default. Launch checks the version. Linux portable CI builds Git 2.34.0 and runs the Go relay tests and selected frontend review tests with it.
+
 ## Deliberately unversioned
 
-- **git.** Optional, already guarded by `command -v` before the gitconfig mount.
 - **`sha256sum`, `shasum`.** The installer uses one to verify downloads and the checkout build uses one to detect changes. Installed commands compute their own hashes in Go.
 
 Recording these is part of the point: an unversioned dependency should be a

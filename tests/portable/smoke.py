@@ -114,6 +114,7 @@ class Install(unittest.TestCase):
             script.chmod(0o755)
         subprocess.run([self.cli, "init"], cwd=project, check=True)
         config = project / "jailbox.conf"
+        self.assertIn("GIT_RELAY=hold", config.read_text().splitlines())
         config.write_text(
             "DEV_IMAGE=local/setup-test\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n"
         )

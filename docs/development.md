@@ -18,8 +18,7 @@ choose an image, configure access, and troubleshoot your session.
 ## Requirements
 
 - **Linux or macOS on amd64 or arm64** with **Podman** (rootless preferred)
-- **Bash 3.2 or newer** for the installer. The installed Go commands run without Bash.
-- Release installation and installed commands work without GNU coreutils.
+- **Bash 3.2 or newer** for the installer
 - `podman`, `ssh` and `ssh-keygen`. The installer uses `sha256sum` or `shasum`
   to verify downloads.
 - Git 2.34 or newer on the host when using the default [Git relay](#use-git-in-the-sandbox).
@@ -137,8 +136,8 @@ packages in the Containerfile. Make the script executable and give it a
 shebang. It runs as the sandbox user from the project root after readiness
 checks pass and before the editor opens, using the sandbox's network policy.
 
-`EPHEMERAL_HOME` defaults to `false` with or without setup. Jailbox skips
-both scripts on a retained home, even if you add or edit them.
+`EPHEMERAL_HOME` defaults to `false`. Jailbox skips both scripts on a retained
+home, even if you add or edit them.
 
 **Before stopping a sandbox with a disposable home**, copy needed files to
 the host. Changing the setting now will not save that home. For example,
@@ -216,10 +215,8 @@ below a checkout's top level fails launch. These checks and the relay need
 host Git 2.34 or newer. For a new repository, review and commit the intended
 files on a branch before launching.
 
-Jailbox no longer copies your host Git name and email. Launch works without
-a commit identity. Removing the old read-only mount can reveal an older
-`~/.gitconfig` in a retained home or leave Git without an identity. Check
-both roles inside the sandbox before committing.
+Launch works without a commit identity. A retained home can contain an older
+`~/.gitconfig`. Check both roles inside the sandbox before committing.
 
 ```bash
 git var GIT_AUTHOR_IDENT
@@ -709,9 +706,7 @@ jailbox follows a clean layered approach:
 
 **What jailbox avoids**:
 - Mutating host `~/.ssh/config`
-- Mounting your host `~/.gitconfig` or copying your Git identity
 - Mounting runtime sockets
-- Dynamic sshd_config rewriting
 - Overwriting `.vscode/settings.json`
 
 ### Project image requirements
@@ -777,10 +772,7 @@ Podman containers directly; macOS needs Podman Machine to start a Linux virtual
 machine first. GitHub's hosted ARM Mac runners are themselves virtual machines,
 and [they cannot start another VM inside them (nested virtualization)](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#limitations-for-arm64-macos-runners).
 Our current CI setup therefore cannot exercise the real Mac container workflow.
-We do not use Intel runners as a workaround: they would require older Podman
-versions because [Podman 6 removed Intel Mac support](https://github.com/podman-container-tools/podman/releases/tag/v6.0.0),
-and would still leave current Apple Silicon behavior untested. We do not yet
-have a dedicated Apple Silicon runtime CI host.
+We do not yet have a dedicated Apple Silicon runtime CI host.
 
 No verified Apple Silicon runtime result is recorded here. VM startup, shared
 file ownership and protected mounts, SSH forwarding, egress filtering, home

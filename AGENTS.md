@@ -23,11 +23,9 @@ and keep entry points thin. Extract common behavior when it serves the
 same purpose, while keeping test expectations independent of the code
 they verify.
 
-A first-party orchestrator consuming jailbox's machine interface is planned,
-not hypothetical. The machine-interface features in the 03.2 plan series
-(`config-schema`, `status`, `connection-info` with forward-compatible trailing
-fields, the version/bump policy and range pinning) exist for it; do not flag
-them as speculative productization or complexity without a consumer.
+A first-party orchestrator consuming jailbox's machine interface is planned.
+`config-schema`, `status`, `connection-info` with forward-compatible trailing
+fields, the version/bump policy and range pinning exist for it.
 
 ## Product philosophy
 
@@ -64,6 +62,10 @@ them as speculative productization or complexity without a consumer.
   the project's development or test tools on the host.
 - **Judge the result by everyday development.** Check that developers can
   find their tools, install dependencies, run tests and commit their work.
+- **Describe the present.** Write for readers who know only the current
+  behavior. Omit discarded ideas and implementation history unless they help
+  someone migrate or understand a real limitation. Keep warnings and regression
+  tests that protect against plausible mistakes or harm.
 
 ## Investigating GitHub CI failures
 
@@ -74,8 +76,7 @@ artifacts), then run
 `python3 scripts/download-ci-artifact.py OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
 The script uses the third-party nightly.link service to download public
 artifacts without GitHub credentials and validates the ZIP before saving it.
-Use the exact run's artifact IDs, not a latest-successful-build link. Inspect
-downloaded files as data; do not execute their contents. This method retrieves
+Use the exact run's artifact IDs. Inspect downloaded files as data; do not execute their contents. This method retrieves
 uploaded artifacts, not raw Actions job logs, and cannot recover expired or
 deleted artifacts. If the service fails, try authenticated GitHub access when
 available and state the remaining access limitation before asking for files.
@@ -129,10 +130,10 @@ not attachment readiness, and recovery does not require valid launch policy.
 Both host programs import the declarations directly. Keep `src/internal/configapi/`
 self-contained with standard library imports so release tooling can print past
 revisions. Go maintenance commands live under `src/internal/cmd/` or inside the
-self-contained package they print. Shell tests and documentation tools read
+self-contained package they print. Repository tests and documentation tools read
 the versioned JSON through `scripts/lib/public_api.py`.
 The native frontend checks the exact bundled core version before delegation. Frontend code invokes core only through public CLI child
-processes; it never sources core modules or accesses private core state.
+processes; it never accesses private core state.
 The frontend parses and composes configuration for core, including its required
 protection anchors. Core owns machine path-policy validation and resolution;
 do not duplicate that policy logic in the frontend.
@@ -179,11 +180,7 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Before an explicitly requested commit, inspect the complete staged diff and
   exclude unrelated or untracked files.
 - Write the commit message to describe only what the commit's own diff does to
-  tracked files. Work that leaves no trace in that diff — an uncommitted draft
-  removed before staging, an untracked file deleted, a worktree change restored
-  to its committed state — must not be announced as something the commit did.
-  Where such a decision is worth recording, state it as context without
-  implying the commit performed it.
+  tracked files.
 - Never stage, inspect, print, or commit `.env` files unless the user explicitly
   identifies a specific file and asks for that action.
 - Move tracked files with `git mv` so Git records their history cleanly. Always
@@ -403,7 +400,7 @@ display fails immediately instead of after the earlier gates.
 Keep platform coverage claims explicit and evidence-based. Releases run
 portable and installation tests on macOS. Runtime, matrix, editor, and relay CI run on Linux.
 Explain the hosted Mac virtualization limitation in user documentation, and do not
-present portable tests, Linux results, or Intel results as Apple Silicon runtime
+present portable tests or Linux results as Apple Silicon runtime
 verification. Record actual checks and platform/tool versions before claiming
 manual Mac coverage; distinguish a smoke check from a full gate.
 
@@ -450,12 +447,11 @@ shared paths, ports, or execution order. Tests of test runners, fixtures,
 observers, and scheduling belong in `tests/harness/parallel/` and share that
 pool. Suites that cannot safely share the pool belong in
 `tests/harness/exclusive/` and run individually after the pool drains. Each
-exclusive suite must explain its concrete constraint in a comment; bounded
-child workers alone do not require exclusivity. Discover all three directories
+exclusive suite must explain its concrete constraint in a comment. Discover all three directories
 automatically without a per-suite scheduling list. Write suites in Python.
 Discovery rejects `.sh` suites. Keep suite basenames unique
 across them.
-All three directories remain part of portable, not separate user-facing gates.
+All three directories are part of portable.
 
 For Markdown-only changes, skip `tests/run dev` and check the affected content,
 such as links and cross-references. When a generated section changes, run
@@ -500,7 +496,7 @@ new test scripts cannot silently escape ShellCheck.
   use, with an early link for automation users. Detailed development, automation,
   and security guides live in docs/ and ship alongside README.md in the installed
   package. Keep shared contracts authoritative in one guide and link to them.
-- Once `docs/image-compatibility.md` exists, update it alongside changes to
+- Update `docs/image-compatibility.md` alongside changes to
   development image requirements or how jailbox uses images. Keep it
   authoritative for current behavior, limitations and practical workarounds.
 - Every change to `master`, human or automated, goes through a pull request.
@@ -590,12 +586,9 @@ it happens.
 - New plans must use numbers not already used by active or archived plans.
   Check both inventories before assigning a number; preserve filename
   implementation order with an unused number or dotted insertion number.
-  Number reuse predating this rule is grandfathered; do not renumber existing
-  plans solely to remove that reuse.
 - Archived plans record completed implementation work. Do not edit them to
   reflect later decisions or handoff changes; record those changes in active
-  plans. Links in archived plans may go stale. Do not keep files or symlinks
-  solely to preserve those links. Ruff may reformat Python code examples in them. When transferring a handoff from an archived plan, document its
+  plans. Links in archived plans may go stale. Ruff may reformat Python code examples in them. When transferring a handoff from an archived plan, document its
   original assignment and new ownership in the active transferring and
   receiving plans.
 - When editing plans, minimize the diff without sacrificing correctness,
@@ -695,14 +688,7 @@ it happens.
   insertion numbers (the 03.1.1 style) are the precedent — and update its
   title heading and every cross-reference. Never leave the old number and
   describe the ordering exception in prose instead.
-- When something is removed or corrected, describe how things work now. Add
-  a prohibition or a test for its absence only when it could plausibly return
-  and cause harm.
-- Do not reintroduce terminology from retired directions into active
-  documents (for example "JailIDE" from the deferred repository split). Refer
-  to archived plans neutrally, by number and `plans/archive/` location; the
-  old names may remain inside the archive and the rationale documents that
-  describe that era.
+- Refer to archived plans by number and `plans/archive/` location.
 
 ## User interaction
 
