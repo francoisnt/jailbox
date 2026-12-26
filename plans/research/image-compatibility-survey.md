@@ -68,7 +68,7 @@ Each entry gives the symptom, the reason for the choice, and the specific change
 ### F. Image refresh
 
 - **Expectation.** Editing a Containerfile or moving an image tag does not replace a running or stopped-but-reusable sandbox. A new build can still use a locally cached tag. Recreating the container and fetching a newer registry image are separate operations.
-- **Why.** Existing sessions and state survive ordinary launch. On creation the wrapper uses the resolved local image ID so a retagged local image cannot silently select an older base. See [resource lifetimes](../../ARCHITECTURE.md) and the [refresh analysis](../floating-image-cache-recommendation.md).
+- **Why.** Existing sessions and state survive ordinary launch. On creation the wrapper uses the resolved local image ID so a retagged local image cannot silently select an older base. See [resource lifetimes](../../ARCHITECTURE.md) and the [refresh idea](../backlog.md#refresh-development-images-automatically).
 - **Relief.** Make a fresh image choice reliable at explicit recreation. Registry outages, offline use, pinned references and rollback make automatic refresh more involved than adding a pull. Existing users can refresh the local image and recreate deliberately.
 
 ### G. Editor packages

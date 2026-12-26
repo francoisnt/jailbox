@@ -4,16 +4,6 @@ Potential future improvements that are deliberately outside current
 implementation plans. These are ideas to reassess, not approved designs or
 commitments.
 
-> Note (September 2026): the repository split is deferred; the editor workflow
-> is an in-repo frontend layer over the machine interface (plan 03.2.11) and
-> the generic `WRAPPER_SETUP` mechanism is archived with the split. Entries
-> elsewhere in this file are written against that frontend layer. Three
-> entries are exceptions that describe the split-era two-product design and
-> apply as written only if the split is revived — "Orchestrator-managed editor
-> launch", "Richer wrapper setup inputs", and "Shared runtime source"; they
-> keep the split-era names JailIDE and `WRAPPER_SETUP` deliberately. See the
-> addendum in `repository-split-rationale.md`.
-
 ## Personal downloader settings
 
 Recommend retiring routine edits to `~/.curlrc` and `~/.wgetrc` and their attachment checks after a reviewed migration for retained homes. Keep current management until then. SSH proxy variables sufficed for the tested tools and editors. The isolated network and allowlisting proxy still enforce filtering. A personal tool preference should not block access to the shell needed to fix it.
@@ -290,76 +280,11 @@ since masks cover only paths that exist at launch. Determine ignored paths
 without running host Git in the sandbox-modifiable checkout, or with a
 documented safe invocation, and account for nested and global ignore files.
 
-### Orchestrator-managed editor launch
+### Stricter network proxy
 
-Support a host orchestrator that owns a jailbox lifecycle but wants JailIDE to
-launch a host editor against the resulting sandbox. The orchestrator must be
-able to obtain every editor-specific launch contribution before `jailbox up`,
-then ask JailIDE to attach without transferring lifecycle ownership.
+The current proxy checks the hostname in a request but cannot verify the name inside an encrypted connection. For code that deliberately abuses this, consider a separate strict mode that also checks the TLS server name, refuses private and reserved addresses after name lookup, connects to the same address it checked, and passes the encrypted traffic through unread.
 
-A later design should define a two-phase public contract:
-
-1. a non-mutating JailIDE requirements command consumes canonical JailIDE
-   configuration and emits strict machine-readable jailbox inputs; and
-2. after the orchestrator creates the matching sandbox, a non-mutating JailIDE
-   attach command validates it and launches the selected host editor.
-
-The requirements phase must cover more than egress. It needs a settled
-environment-variable configuration interface for JailIDE automation, selected
-editor and server-version identity, bootstrap/download hosts, container runtime
-packages and dependencies, bootstrap destinations, required mounts/environment,
-protected source paths, and every contribution to jailbox wrapper-cache and
-configuration-digest identity. Output must be declarative data rather than
-shell fragments or commands for the orchestrator to evaluate.
-
-Container preparation uses the numbered plans' ordered `WRAPPER_SETUP`
-interface. JailIDE owns the editor-specific setup contribution; jailbox
-validates and incorporates it without editor knowledge; the orchestrator owns
-final policy composition and calls `jailbox up`. The design must define merge
-and conflict rules so neither JailIDE nor the orchestrator can silently
-override core security policy or one another's declared inputs.
-
-The attach phase receives the same effective jailbox environment used for
-creation and the same JailIDE configuration identity. It resolves one compatible
-installed jailbox executable, requires an already-running healthy digest match,
-uses documented machine interfaces, generates the JailIDE-owned profile and
-settings, and launches the host editor. It never calls `up`, `stop`, or `clean`,
-invokes Podman directly, changes container policy, or obtains a container-engine
-socket. Host-only SSH credentials remain host-only.
-
-Bind requirements and attach with a reproducible JailIDE contribution digest or
-equivalent receipt so changed editor, configuration, egress, dependency, or
-setup inputs cannot attach as though they created the running sandbox. Define
-behavior for absent/stopped resources, stale requirements, incompatible jailbox
-versions, missing editor prerequisites, direct non-orchestrated JailIDE launch,
-and filtered-egress failures. Portable tests should use a fake jailbox client;
-the editor gate should cover both direct launch and orchestrator-managed
-requirements/up/attach using immutable artifacts.
-
-### Richer wrapper setup inputs
-
-The numbered plans provide ordered, content-addressed caller setup scripts and
-use one for JailIDE's editor dependencies. Reassess a richer extension bundle
-only after a real consumer needs auxiliary files or metadata that cannot
-reasonably be embedded or created by its script.
-
-A later design must preserve the existing root-code trust boundary, validation
-before mutation, deterministic ordering, isolated build context, build-network
-contract, read-only protection, wrapper-cache/configuration-digest identity,
-and final jailbox hardening. It must define an allowlisted file inventory,
-destination conflicts, symlink/special-file refusal, bundle compatibility, and
-whether multiple scripts can share assets. Configuration remains strict data:
-running a separately selected trusted artifact is intentional caller-authorized
-code execution, not evaluation of a configuration value as shell syntax.
-
-### Shared runtime source
-
-No shared runtime source is planned. Shared behavior lives only in jailbox's
-documented machine interfaces (environment configuration, `config-schema`,
-`status`, `connection-info`), which any language can consume. Reassess only
-if a future same-language sibling product needs an identical,
-caller-independent contract that can be tested completely through
-independent fixtures.
+Prototype before adding a setting. Squid was the leading candidate because it can check the TLS name without decrypting. It is a much larger component, and its `ssl_bump` directive is documented through Squid 7 but not Squid 8. Envoy describes its equivalent extension as unproven with untrusted clients. A proxy written for jailbox would add security-critical parsers to maintain. Never decrypt application traffic.
 
 ### SELinux development-container policy
 
@@ -393,7 +318,7 @@ do not depend on resolving this investigation.
 
 ### Go migration and next release
 
-Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, complete 11.5.2, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together.
+Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, complete 11.5.2, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together with plan 14.
 
 ### VM execution (deferred)
 
@@ -540,29 +465,15 @@ bootstrap, remote attachment, native modules, and task execution, then compare
 image size. Its removal is not authorized by an assumption that it is unused;
 retain the dependency until the experiment establishes compatibility.
 
-### Podman support range and CI coverage
+### Refresh development images automatically
 
-Define and document a minimum supported Podman version, backed by runtime-gate
-verification. The README currently requires Podman without a minimum, while
-runtime CI exercises Ubuntu 24.04's packaged version. Run the existing runtime
-gate against the supported minimum without adding a new user-facing test gate.
-Scheduled current-stable Podman testing, minimum-version selection, enforcement,
-and verification, and broader host coverage remain future work here. The tested
-version lists record the engine used by existing tests; they do not add coverage.
+Jailbox uses a local copy of `DEV_IMAGE` when it has one, and developers pull newer versions themselves. Consider checking for a newer image when creating a sandbox. It would need to report when a tag moved, keep working offline and with images that exist only on the host, build from the exact image it resolved, and leave running or resumed sandboxes alone. A digest in `DEV_IMAGE` already gives reproducible input.
 
-Keep focused regression tests for known inspection-output differences, such as
-network names versus hashes in `NetworkID`. Prefer accepting verified output
-representations over branching on version strings, while rejecting unknown or
-incompatible values and preserving the security checks. Support claims should
-follow tested evidence rather than imply compatibility with every historical
-release.
+### Broader Podman and host coverage
 
-Keep the current Ubuntu baseline while adding minimum-engine coverage alongside
-the current-engine work assigned above. Container distribution coverage does not establish host
-networking, filesystem, or engine compatibility. Add other host configurations
-only for explicit support goals; macOS portable checks alone must not imply
-verified macOS runtime support. Track test-host availability and maintenance
-cost alongside any broader support claim.
+Plan 16 sets and tests a minimum Podman version. Consider scheduled tests with the newest Podman, whose default networking changed in 5.0. Add other host configurations only for explicit support goals, weighing test-host availability and upkeep. Container distribution tests do not establish host networking, filesystem or engine compatibility.
+
+Keep regression tests for known differences in inspection output, such as network names versus hashes in `NetworkID`. Prefer accepting verified forms over checking version strings, and reject unknown values.
 
 ### Test-log pruning
 

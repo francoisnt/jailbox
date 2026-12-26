@@ -2,7 +2,7 @@
 
 ## Intent
 
-Start after the user reviews 10.9.6 and any approved work in 10.9.7 is complete. Simplify host access, complete the Go migration and assess the resulting product before the next release. Implement each member separately and keep all six CI gates passing throughout. Release 11.0 through 11.6 together. [R1](#r1-release-boundary)
+Start after the user reviews 10.9.6 and any approved work in 10.9.7 is complete. Simplify host access, complete the Go migration and assess the resulting product before the next release. Implement each member separately and keep all six CI gates passing throughout. Release 11.0 through 11.6 together with plan 14. [R1](#r1-release-boundary)
 
 ### Order and ownership
 
@@ -40,7 +40,11 @@ Explain that jailbox stops copying the host's Git name and email. Removing the o
 
 Before release, and before running `src/jailbox` from the checkout on the host, the maintainer reviews every change to `.github/workflows` and `src/jailbox` since `3a20a1f`, the host commit before the migration. The sandbox can publish them without host approval. List those changes in the release handoff, for example with `git log -p 3a20a1f..HEAD -- .github/workflows src/jailbox`.
 
-This release still reads v0.5.2's Bash declarations, file paths and compatibility history column. Plan 14 removes that code after publication.
+This release still reads v0.5.2's Bash declarations, file paths and compatibility history column. Plan 15 removes that code after publication.
+
+Complete plan 14 before the release, then repeat the installed package checks from 11.6 on the final package.
+
+State in the network guides that an `EGRESS_ALLOW` entry also allows all subdomains of that host. Plan 17 changes this later.
 
 Use the packaging tools from 11.5.1.4 and the release workflow from 11.5.1.6. Verify current dependency pins, run fresh lint, portable, runtime, full matrix, editor with both editors, and relay on the exact release commit, and validate the versioned package built with the same Go release before publication. This plan does not authorize publishing a release.
 
