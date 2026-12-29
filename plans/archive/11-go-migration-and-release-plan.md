@@ -61,3 +61,11 @@ With no current users waiting for an intermediate release, delaying publication 
 #### R2. Scope
 
 Moving tests with the code avoids rebuilding Bash fixtures for Go internals. External tests can keep verifying the same user workflows throughout the migration. Removing the general command runner first avoids porting its permission model, wrappers and tests. Finishing the test and packaging migration before assessment lets reviewers check the artifact produced by the release tooling that will ship it. Rewriting useful external tools or adding a VM backend would extend the work without being necessary to reach that goal.
+
+## Implementation report
+
+Plans 11.0 through 11.6 completed the Go migration, repository tooling changes and initial installed-package assessment. The member reports record implementation differences, review resolutions and checks. The private assessment still needs maintainer review.
+
+The user approved separating release preparation from the completed migration. Plan 14 takes over saving the final v0.5.2 comparison and checking the notes before removing its reader. Plan 17.1.3 takes over the final assessment, documentation and release checks, including the original deadline for maintainer review before running the checkout launcher on the host. Publication remains unauthorized.
+
+The user approved archiving this umbrella plan. The documentation review checked member reports and plan references. No product tests or release gates ran during archiving.

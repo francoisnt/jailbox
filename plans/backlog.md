@@ -318,7 +318,7 @@ do not depend on resolving this investigation.
 
 ### Go migration and next release
 
-Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, complete 11.5.2, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together with plans 13 through 17.1.2.
+The Go migration is complete. Plan 17.1.3 prepares the migration and plans 13 through 17.1.2 for release together as v0.6.0.
 
 ### VM execution (deferred)
 
@@ -478,7 +478,7 @@ Consider how projects can declare and retain settings and extensions through edi
 
 ### Development image compatibility
 
-After the release in 11, investigate compatibility issues when they block real project work. Reproduce the failing task and try a development stage, a separately built image or the tool's own settings first. Document verified fixes or explain the restriction in `docs/image-compatibility.md`. Propose a separate plan only when the remaining burden on developers justifies maintaining a jailbox change. The [image compatibility survey](research/image-compatibility-survey.md) records the original evidence and estimates.
+After v0.6.0, investigate compatibility issues when they block real project work. Reproduce the failing task and try a development stage, a separately built image or the tool's own settings first. Document verified fixes or explain the restriction in `docs/image-compatibility.md`. Propose a separate plan only when the remaining burden on developers justifies maintaining a jailbox change. The [image compatibility survey](research/image-compatibility-survey.md) records the original evidence and estimates.
 
 ### Alpine editor dependency experiment
 

@@ -494,9 +494,11 @@ new test scripts cannot silently escape ShellCheck.
 
 The path policy set at launch decides which changes need host approval before
 publication. Defer those changes as described under "User interaction". When
-the policy lets `.github/workflows` and `src/jailbox` through without approval,
-commit them normally and list them at handoff. The maintainer reviews them
-before release and before running `src/jailbox` on the host.
+the policy lets `.github/workflows`, the `src/jailbox` and `src/jailcore`
+links, the installer or the build scripts and their inputs through without approval, commit them normally and list them at
+handoff. Before release and before running a checkout build such as
+`src/jailbox` on the host, the maintainer reviews all changes to them and to
+the program source as one combined diff.
 
 When a protected path is actually mounted read-only, do not bypass that protection. Write the replacement
 beside the original in the repository as `<original-name>.new`, matching the

@@ -2,7 +2,7 @@
 
 ## Intent
 
-Run after the preceding active plans, the maintainer's review of 11.6 and publication of the series 11 release. Plan 12 remains deferred. Neither VM support nor the planned orchestrator is a prerequisite.
+Run after the maintainer review in 17.1.3, publication of v0.6.0 and completion of 17.2. Plan 12 remains deferred. Neither VM support nor the planned orchestrator is a prerequisite.
 
 Help developers give an agent a real task while they keep working in their own checkout. Make jailbox easy to try and useful in everyday work. Developers should be able to predict what a command will do, see what happened and know what to do next without learning how jailbox works internally. Put the example where developers already look for tools like jailbox.
 
