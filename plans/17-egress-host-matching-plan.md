@@ -2,11 +2,11 @@
 
 ## Intent
 
-Start after plan 16. A developer should be able to tell exactly which hosts a filtered sandbox can reach.
+Start after plan 16 and complete this plan before v0.6.0. A developer should be able to tell exactly which hosts a filtered sandbox can reach.
 
 ### Required outcomes
 
-1. An `EGRESS_ALLOW` entry allows only the hostname it names. Allowing subdomains requires an explicit form. [R1](#r1-exact-names)
+1. An `EGRESS_ALLOW` entry such as `github.com` allows only that hostname. `*.github.com` allows that hostname and all its subdomains. [R1](#r1-exact-names)
 2. Users can see the full list in force, including the hosts jailbox adds for the selected editor.
 3. Plain HTTP requests through the proxy cannot reach arbitrary ports on an allowed host. If tinyproxy cannot enforce this, the security guide states the limit.
 4. The proxy listens only on its internal network address.
@@ -18,7 +18,7 @@ Keep the internal network without a direct route, HTTPS tunnels limited to port 
 
 ### Acceptance
 
-Runtime tests cover denied direct connections, unlisted hosts, subdomains with and without the explicit form, HTTPS ports and plain HTTP ports. Editor tests pass with filtering for both editors. Release notes explain that existing entries stop covering subdomains and show how to restore them.
+Runtime tests cover denied direct connections, unlisted hosts, subdomains with and without `*.`, HTTPS ports and plain HTTP ports. Editor tests pass with filtering for both editors. Release notes explain that existing entries stop covering subdomains and show how to restore them.
 
 ## Implementation detail
 
@@ -28,4 +28,4 @@ The filter rendered in core's `resources` package currently writes one expressio
 
 #### R1. Exact names
 
-Allowing a shared domain such as `github.com` can admit more hosts than the developer meant to trust. Exact names make the list say what it does. The cost is a breaking change for settings that rely on subdomains.
+Allowing a shared domain such as `github.com` can admit more hosts than the developer meant to trust. Exact names make the list say what it does. The `*.` form is widely recognized. Elsewhere it often excludes the bare hostname, so the settings reference must state that it is included here. The cost is a breaking change for settings that rely on subdomains. Making it in v0.6.0 keeps it with the other changes users must act on.

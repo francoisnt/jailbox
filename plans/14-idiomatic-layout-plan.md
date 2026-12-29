@@ -2,7 +2,7 @@
 
 ## Intent
 
-Complete this plan before v0.6.0. Arrange the repository the way Go and Python developers expect and ship fewer separate files. Users keep the same commands, configuration and sandbox behavior. [R1](#r1-timing)
+Start after plan 13 and complete this plan before v0.6.0. Arrange the repository the way Go and Python developers expect and ship fewer separate files. Users keep the same commands, configuration and sandbox behavior. [R1](#r1-timing)
 
 ### Required outcomes
 
@@ -16,26 +16,30 @@ Complete this plan before v0.6.0. Arrange the repository the way Go and Python d
 - Jailbox still refuses to run when its installed files are inside the project, and still checks that the frontend, core and container program come from the same build.
 - Changing an embedded file or the container program still rebuilds the affected image. Unchanged inputs still reuse it.
 - Installing from a checkout still needs neither Go nor Python on the host. Installing over v0.5.2 and uninstalling leave none of its files behind.
-- `go vet` and Go unit tests work in a clean checkout, before any container program is built. A command built without its container program must fail with instructions, and packaging must refuse it.
+- Each program builds with an ordinary `go build ./cmd/NAME` once the files it embeds exist. A program that carries another is built after it, so `jailbox-container` comes before `jailcore`. The build script adds only the order, the pinned image versions, the target platforms and the release build settings.
+- `just build` prepares everything in order: first the container programs and the image files with their pinned versions filled in, then the host programs that embed them. The prepared files stay out of Git. Checks and tests that need them run this preparation first. Building a host program without them fails. [R4](#r4-embedded-files)
+- Every supported build, test and package run embeds files made from the current sources, never leftovers from an earlier build.
 - A checkout build provides `git-remote-jailbox` beside the two commands. Adding that one directory to `PATH` is enough to run jailbox and `git fetch jailbox` from a checkout.
-- Release comparison and release notes still work with v0.5.2 as the previous release. Plan 15 removes that support later.
+- Release tooling no longer reads v0.5.2's interface declarations. When v0.5.2 is the previous release, and only then, it skips the comparison, says so in the notes and requires the maintainer to choose the version bump. For any other release, declarations that cannot be read stop the release, even with a chosen bump. [R5](#r5-manual-version)
+- Release notes always cover every eligible commit since the previous release. Commits that change only tests, repository tooling, generated output or dependency pins stay excluded. Moving files must not drop earlier eligible commits from the notes.
 - Configuration, command names, machine output and the environment variables documented for automation do not change.
 
 ### Acceptance
 
-All six gates pass after each step below. Compare the image contents, installed commands and generated API with the revision before this plan and explain every difference. Test installation, upgrade from v0.5.2 and uninstall on Linux, and through the release gates on macOS. Test a host review fetch using only the checkout's build directory on `PATH`. Preview the v0.6.0 release notes and API comparison. A search of current files finds no references to removed paths or names, except those needed to read v0.5.2 until plan 15. Archived plans keep theirs. Plan 11 then repeats the VM assessment on the resulting package.
+All six gates pass after each step below. Compare the image contents, installed commands and generated API with the revision before this plan and explain every difference. Test installation, upgrade from v0.5.2 and uninstall on Linux, and through the release gates on macOS. Test a host review fetch using only the checkout's build directory on `PATH`. Preview v0.6.0 with `--bump minor`, and check that selecting a version without a bump is refused. Check that unreadable declarations in any other previous release fail with and without a bump. Test the automatic comparison between two fixture releases that both use the new layout. An added setting must be listed and select a patch bump, and a removed one must be listed as breaking and select a minor bump. A search of current files finds no references to removed paths or names, except the few that plan 17.2 removes after the release. Archived plans keep theirs. Plan 11 repeats the VM assessment once plan 17.1.1 is complete.
 
 ### Non-goals
 
-Keep the shell installer, build script and Go series reader, the shell used inside test images, archived plans and Git history. Do not change the installation directory, the public interface or security behavior. Plan 15 owns the remaining Go cleanup.
+Keep the shell installer, build script and Go series reader, the shell used inside test images, archived plans and Git history. Do not change the installation directory, the public interface or security behavior. Plan 15 owns changes to Go structures and plan 17.2 the remaining v0.5.2 support.
 
 ## Implementation detail
 
 Work in this order, with a separate review and commit for each step. Use `git mv` and keep pure moves apart from edits.
 
-1. **Rename the Python files.** Update suite discovery, workflows, `just` recipes, guides and skills. The daily check runs the editor gate from the newest release and skips v0.5.2, so it only needs the new name.
-2. **Move the Go module.** Put each program's private packages in its own `internal/` folder, such as `cmd/jailcore/internal/`. The frontend is a single package today and needs no such folder. Update the workflows, Go cache keys, `scripts/build-programs.sh`, `scripts/go-series.sh`, packaging, dependency updates, path protection examples and `.agents/skills/`. Update the current paths in `src/internal/cmd/apidiff/` and `scripts/lib/release_notes.py`, and keep the ones v0.5.2 used. Build the checkout commands and the Git helper link into one ignored directory and remove the links `src/jailbox`, `src/jailcore` and `src/git-remote-jailbox`. Remove the matching links inside the installation too, so the links the installer adds to the user's commands folder point straight at the programs.
-3. **Embed the files.** `go:embed` reads only files in or below its own package's folder, so the image files and built container programs belong under `cmd/jailcore/`. The files must exist at compile time. Make the build script produce the container programs first, and let ordinary Go commands compile without them. Then remove the copied files from the installer and package checks, and replace the installed-file checks in core with checks of the running program.
+1. **Drop the v0.5.2 comparison.** In `src/internal/cmd/apidiff/`, remove `legacy`, its v0.5.2 test data and tests, and the rule in `compare.go` for commands moving to jailcore. First save the final comparison with v0.5.2 for the release notes, as plan 11 requires.
+2. **Rename the Python files.** Update suite discovery, workflows, `just` recipes, guides and skills. The daily check runs the editor gate from the newest release and skips v0.5.2, so it only needs the new name.
+3. **Move the Go module.** Put each program's private packages in its own `internal/` folder, such as `cmd/jailcore/internal/`. The frontend is a single package today and needs no such folder. Update the workflows, Go cache keys, `scripts/build-programs.sh`, `scripts/go-series.sh`, packaging, dependency updates, path protection examples and `.agents/skills/`. Update the current paths in `src/internal/cmd/apidiff/` and `scripts/lib/release_notes.py`. Keep the old paths that find commits made before the move. Build the checkout commands and the Git helper link into one ignored directory and remove the links `src/jailbox`, `src/jailcore` and `src/git-remote-jailbox`. Remove the matching links inside the installation too, so the links the installer adds to the user's commands folder point straight at the programs.
+4. **Embed the files.** `go:embed` reads only files in or below its own package's folder, so the image files and built container programs belong under `cmd/jailcore/`. Extend `scripts/build-programs.sh` to prepare them before it compiles the host programs, add `just build` as a thin recipe that runs it, and make it the documented command for contributors. The installer, tests and CI keep calling the script, because they cannot assume `just` is installed. Use the same preparation step in the dev suite and CI. Document that a fresh clone needs it before `go vet ./...` or `go test ./...`. Then remove the copied files from the installer and package checks, and replace the installed-file checks in core with checks of the running program.
 
 ### Design rationale
 
@@ -53,4 +57,8 @@ Go developers and tools expect `go.mod` at the root. The `src/` folder separates
 
 #### R4. Embedded files
 
-A command that carries its data cannot find a missing, outdated or modified file beside it, so several installer and startup checks become unnecessary. The core command grows by about 13 MB for the two container programs, whose uncompressed sizes are 6.4 and 6.1 MB today. Keeping the programs as separate files would avoid that growth but retain most of the installation checks.
+A command that carries its data cannot find a missing, outdated or modified file beside it, so several installer and startup checks become unnecessary. The core command grows by about 13 MB for the two container programs, whose uncompressed sizes are 6.4 and 6.1 MB today. Keeping the programs as separate files would avoid that growth but retain most of the installation checks. Go refuses to compile when an embedded file is missing, so an incomplete program cannot be built or shipped. The cost is that a fresh clone needs one build before all Go checks work, and running `go build` directly can embed an outdated container program, so the build script remains the supported way to build.
+
+#### R5. Manual version
+
+v0.5.2 declared its interface in Bash, so comparing with it needs a separate reader and test data that would be used for one release. The interface changes are already known and v0.6.0 is a minor release, so the maintainer can choose the version and check the notes by hand. Limiting the exception to that release keeps a later comparison failure from being bypassed by hand. The cost is that mistakes in those notes are not caught automatically this once. Comparison resumes with the release after v0.6.0. Testing it on the new layout now matters because the tool reads the declarations from inside the older release, which cannot be changed once published.

@@ -318,7 +318,7 @@ do not depend on resolving this investigation.
 
 ### Go migration and next release
 
-Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, complete 11.5.2, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together with plan 14.
+Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, complete 11.5.2, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together with plans 13 through 17.1.1.
 
 ### VM execution (deferred)
 
@@ -386,6 +386,12 @@ and go to a separate LFS server. A forwarded LFS transfer agent would need
 
 Consider whether `jailbox init` would be easier to use if it showed only common settings and pointed to the full configuration reference. Compare the benefit for a first launch with the convenience of having every option and default visible in `jailbox.conf`. Keep this question separate from which settings the product supports.
 
+### Repeated checks when reopening a healthy sandbox
+
+Start everyday performance work here. In CI, `jailcore up` takes about 1.5 to 1.7 seconds on a healthy running sandbox, before the frontend calls `connection-info`. The CI tests make Podman calls slower than users see, so measure on a normal installation first. Begin with the connection that waits for SSH even when the container was already running.
+
+Measure how much time session checks take before and after `up` updates a running sandbox and during the subsequent `connection-info` call. Compare editor and headless launches. Only combine checks if measurements show a worthwhile saving and the checked state cannot have changed. Preserve independent attachment validation and recheck anything affected by a mutation.
+
 ### Everyday performance
 
 Defer formal benchmarks until usage reveals a bottleneck. Start with
@@ -393,16 +399,28 @@ short, repeatable measurements of first launch with cached images, healthy
 reuse, review of a small commit, and stop followed by relaunch. Record the
 machine and project context before comparing results.
 
-### Repeated checks when reopening a healthy sandbox
-
-Measure how much time session checks take before and after `up` updates a running sandbox and during the subsequent `connection-info` call. Compare editor and headless launches. Only combine checks if measurements show a worthwhile saving and the checked state cannot have changed. Preserve independent attachment validation and recheck anything affected by a mutation.
-
 ### Consolidated diagnostics
 
 After the Go migration, reconsider a human-facing `jailbox doctor` command
 if the troubleshooting checklist leaves common failures hard to diagnose.
 Reuse existing prerequisite, configuration and readiness checks. Distinguish
 editor-only requirements from blockers for terminal use.
+
+### Speed up history checks
+
+Before publishing work, jailbox starts one Git process for each new commit, or one per parent for a merge, and repeats this for every branch that shares the commit. Measure small reviews, long histories and several overlapping branches. If the delay is noticeable, first try reusing results within one fetch, then checking many commits in one `git diff-tree --stdin` process. This code enforces the publication rules, so any change needs tests for merges, empty commits, unusual filenames and incomplete output. Also reconsider `jailbox-check`'s limit of 4,096 Git commands, which can refuse a long but harmless history.
+
+### Contact the Git server less often
+
+Each relay transfer fetches from the host remote and then connects again to read its default branch. Measure the delay with a real remote. Listing branches and tags first could avoid the fetch when nothing changed, but a changed remote would need at least as many connections as today. Preserve recovery of a damaged mirror, removal of deleted branches and the separate check of a different push address.
+
+### Cost of checking history on approval
+
+Approving a review rereads every file version in the reviewed commit's history to detect damage on disk, so the cost grows with the project. Measure it on a large repository. Checking only that every object is present would be faster but would miss damaged contents, which `docs/automation.md` promises to catch. If the cost matters, first look for a cheaper check that keeps the promise.
+
+### Faster first review
+
+The first review and the first `git fetch jailbox` each copy much of the project's history through Git again. After plan 17.1.1, measure both on a large repository. If the delay matters, consider its direct copy for review storage. Copy only commits that passed the checks into the storage served to the host, and keep verifying contents on approval.
 
 ### Relay disk usage
 
@@ -474,6 +492,16 @@ Jailbox uses a local copy of `DEV_IMAGE` when it has one, and developers pull ne
 Plan 16 sets and tests a minimum Podman version. Consider scheduled tests with the newest Podman, whose default networking changed in 5.0. Add other host configurations only for explicit support goals, weighing test-host availability and upkeep. Container distribution tests do not establish host networking, filesystem or engine compatibility.
 
 Keep regression tests for known differences in inspection output, such as network names versus hashes in `NetworkID`. Prefer accepting verified forms over checking version strings, and reject unknown values.
+
+### Run Go tests beside the Python suites
+
+After plan 17.1, try running the Go tests at the same time as the Python suites in `tests/run dev`. In single runs on a machine with 16 processors, this took 77 seconds instead of 126. Limited to two processors, one of two runs failed because a terminal test timed out.
+
+Do this only in the dev check and only with room for at least eight workers. Smaller machines keep today's order. Reserve two worker slots for Go and limit it with `-p=2` and `GOMAXPROCS=2`. Keep the tagged fault test and the exclusive suites separate, and preserve separate logs, cancellation and failure reporting. Keep the change only if repeated runs, including some with exactly eight workers, save at least 20 seconds without timing failures or memory pressure.
+
+### Run image session tests in parallel
+
+The runtime gate runs seven independent image sessions one after another. Try them once in the existing worker pool and compare elapsed and total worker time, since image builds and downloads may compete for the same machine. Register their containers and images for cleanup after an interrupted run as part of that change.
 
 ### Test-log pruning
 

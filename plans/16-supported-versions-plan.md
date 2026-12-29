@@ -2,7 +2,7 @@
 
 ## Intent
 
-Start after plan 15. Tell users about an unsupported Podman version or development image before jailbox does any slow or partial work.
+Start after plan 15 and complete this plan before v0.6.0. Tell users about an unsupported Podman version or development image before jailbox does any slow or partial work.
 
 ### Required outcomes
 
@@ -13,7 +13,7 @@ Start after plan 15. Tell users about an unsupported Podman version or developme
 
 ### Acceptance
 
-The runtime gate passes on the declared minimum Podman version, including filtered networking. If the version suggested by the features cannot be tested reasonably, declare the oldest one that can. Portable tests cover the refusal, the exempt commands and unreadable version output. A test with a known old image shows the editor warning, and a supported image shows none.
+The runtime gate passes on the declared minimum Podman version, including filtered networking. If the version suggested by the features cannot be tested reasonably, declare the oldest one that can. Release notes state the new minimum. Portable tests cover the refusal, the exempt commands and unreadable version output. A test with a known old image shows the editor warning, and a supported image shows none.
 
 ### Non-goals
 

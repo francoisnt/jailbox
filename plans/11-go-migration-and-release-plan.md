@@ -2,7 +2,7 @@
 
 ## Intent
 
-Start after the user reviews 10.9.6 and any approved work in 10.9.7 is complete. Simplify host access, complete the Go migration and assess the resulting product before the next release. Implement each member separately and keep all six CI gates passing throughout. Release 11.0 through 11.6 together with plan 14. [R1](#r1-release-boundary)
+Start after the user reviews 10.9.6 and any approved work in 10.9.7 is complete. Simplify host access, complete the Go migration and assess the resulting product before the next release. Implement each member separately and keep all six CI gates passing throughout. Release 11.0 through 11.6 together with plans 13 through 17.1.1. [R1](#r1-release-boundary)
 
 ### Order and ownership
 
@@ -28,7 +28,7 @@ Verify installation, the final public interface and security claims against the 
 
 Recheck the final `README.md` against 10.9.5's four reader questions and its example of fixing a failing test while the host has unfinished edits.
 
-Verify the API comparison against the latest release, including the split between `jailbox` and `jailcore`. Explain how home retention works and when to set `EPHEMERAL_HOME=true` to discard new homes on stop.
+Before plan 14 removes the comparison with v0.5.2, save its final output and check that the release notes cover every change it lists, including the split between `jailbox` and `jailcore`. Choose the version with `--bump minor`. Explain how home retention works and when to set `EPHEMERAL_HOME=true` to discard new homes on stop.
 
 Review the release notes against the candidate. Explain when jailbox asks to mount the original Git checkout directly, and which editor settings developers can change. For 11.5, explain that SSH sessions automatically inherit image settings, including `GIT_*` and, when filtering is off, proxy settings. Warn about changes to program startup and relay launch checks. Link to the examples and exceptions in `docs/image-compatibility.md`.
 
@@ -40,11 +40,11 @@ Explain that jailbox stops copying the host's Git name and email. Removing the o
 
 Before release, and before running `src/jailbox` from the checkout on the host, the maintainer reviews every change to `.github/workflows` and `src/jailbox` since `3a20a1f`, the host commit before the migration. The sandbox can publish them without host approval. List those changes in the release handoff, for example with `git log -p 3a20a1f..HEAD -- .github/workflows src/jailbox`.
 
-This release still reads v0.5.2's Bash declarations, file paths and compatibility history column. Plan 15 removes that code after publication.
+This release still reads v0.5.2's file paths and compatibility history column. Plan 17.2 removes that code after publication.
 
-Complete plan 14 before the release, then repeat the installed package checks from 11.6 on the final package.
+Complete plans 13 through 17.1.1 before the release, then repeat the installed package checks from 11.6 on the final package. In that assessment, also interrupt a launch, a fetch and a review with computer sleep, a network change, a full disk and a host restart. Check that committed and uncommitted sandbox work survives, that repeating the command recovers, and that error messages lead to a fix.
 
-State in the network guides that an `EGRESS_ALLOW` entry also allows all subdomains of that host. Plan 17 changes this later.
+Release notes also explain the minimum Podman version from plan 16 and the exact network allowlist from plan 17, including how to keep allowing subdomains.
 
 Use the packaging tools from 11.5.1.4 and the release workflow from 11.5.1.6. Verify current dependency pins, run fresh lint, portable, runtime, full matrix, editor with both editors, and relay on the exact release commit, and validate the versioned package built with the same Go release before publication. This plan does not authorize publishing a release.
 
