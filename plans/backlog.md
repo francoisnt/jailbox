@@ -318,7 +318,7 @@ do not depend on resolving this investigation.
 
 ### Go migration and next release
 
-Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, complete 11.5.2, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together with plans 13 through 17.1.1.
+Review the test cost findings with the user in 10.9.6. Run 10.9.7 only if immediate improvements are approved. Then start `11-go-migration-and-release-plan.md`. Retire avoidable Bash tests and tooling in 11.5.1.1 through 11.5.1.7, complete 11.5.2, then assess the installed candidate in 11.6. Release 11.0 through 11.6 together with plans 13 through 17.1.2.
 
 ### VM execution (deferred)
 
@@ -374,6 +374,12 @@ sandbox launched just after the check is missed; relay transfers do not
 check at all. Consider coordination across the shared repository, or
 document the combination as unsupported.
 
+### Shallow host checkouts
+
+After plan 17.1.1, launch refuses a new relay sandbox from a shallow checkout and recommends `git fetch --unshallow`. Consider supporting shallow checkouts if users have projects too large to complete, or automation that always clones with limited depth.
+
+The sandbox clone and the relay's copies would start with the same cut-off as the host checkout. Take cut-offs only from the host. One chosen by the sandbox could hide commits from the checks, so new ones must still be refused. `CheckHistory` refuses incomplete repositories today and would need to accept the host's cut-off without treating missing history as checked. Work out branches that start before the cut-off, forced updates, merges, host remotes with complete history, and a host checkout that is completed or cut again later. Keep every internal copy complete for complete checkouts. Compare the saved download, disk space and launch time with the added code before deciding.
+
 ### Relayed Git LFS
 
 Consider relaying Git LFS transfers, which bypass Git's own transfer protocol
@@ -408,7 +414,7 @@ editor-only requirements from blockers for terminal use.
 
 ### Speed up history checks
 
-Before publishing work, jailbox starts one Git process for each new commit, or one per parent for a merge, and repeats this for every branch that shares the commit. Measure small reviews, long histories and several overlapping branches. If the delay is noticeable, first try reusing results within one fetch, then checking many commits in one `git diff-tree --stdin` process. This code enforces the publication rules, so any change needs tests for merges, empty commits, unusual filenames and incomplete output. Also reconsider `jailbox-check`'s limit of 4,096 Git commands, which can refuse a long but harmless history.
+Before publishing work, jailbox starts one Git process for each new commit, or one per parent for a merge. After plan 17.1.2, measure long branches again. If the delay is noticeable, check many commits in one `git diff-tree --stdin` process. This code enforces the publication rules, so any change needs tests for merges, empty commits, unusual filenames and incomplete output.
 
 ### Contact the Git server less often
 

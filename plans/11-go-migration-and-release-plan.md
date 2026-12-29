@@ -2,7 +2,7 @@
 
 ## Intent
 
-Start after the user reviews 10.9.6 and any approved work in 10.9.7 is complete. Simplify host access, complete the Go migration and assess the resulting product before the next release. Implement each member separately and keep all six CI gates passing throughout. Release 11.0 through 11.6 together with plans 13 through 17.1.1. [R1](#r1-release-boundary)
+Start after the user reviews 10.9.6 and any approved work in 10.9.7 is complete. Simplify host access, complete the Go migration and assess the resulting product before the next release. Implement each member separately and keep all six CI gates passing throughout. Release 11.0 through 11.6 together with plans 13 through 17.1.2. [R1](#r1-release-boundary)
 
 ### Order and ownership
 
@@ -42,7 +42,7 @@ Before release, and before running `src/jailbox` from the checkout on the host, 
 
 This release still reads v0.5.2's file paths and compatibility history column. Plan 17.2 removes that code after publication.
 
-Complete plans 13 through 17.1.1 before the release, then repeat the installed package checks from 11.6 on the final package. In that assessment, also interrupt a launch, a fetch and a review with computer sleep, a network change, a full disk and a host restart. Check that committed and uncommitted sandbox work survives, that repeating the command recovers, and that error messages lead to a fix.
+Complete plans 13 through 17.1.2 before the release, then repeat the installed package checks from 11.6 on the final package. In that assessment, also interrupt a launch, a fetch and a review with computer sleep, a network change, a full disk and a host restart. Check that committed and uncommitted sandbox work survives, that repeating the command recovers, and that error messages lead to a fix.
 
 Release notes also explain the minimum Podman version from plan 16 and the exact network allowlist from plan 17, including how to keep allowing subdomains.
 
