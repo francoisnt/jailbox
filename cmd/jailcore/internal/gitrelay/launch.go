@@ -119,7 +119,19 @@ func Detect(ctx context.Context, project, git string) (string, error) {
 // PrepareSandboxClone creates the clone on first launch and leaves an
 // existing clone untouched.
 func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, diagnostics io.Writer, hidden ...string) error {
-	state, checkout, err := openLaunch(ctx, relayDir, git, project)
+	state, err := OpenStateLayout(relayDir)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Lstat(state.ClonePath()); err == nil {
+		if !info.IsDir() {
+			return errors.New("sandbox clone must be a real directory")
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("could not inspect sandbox clone state: %w", err)
+	}
+	checkout, err := launchCheckout(ctx, git, project)
 	if err != nil {
 		return err
 	}
@@ -127,19 +139,18 @@ func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, dia
 	if err != nil {
 		return err
 	}
-	created, err := state.PrepareClone(ctx, git, *checkout, remoteNames(remotes), hidden...)
+	err = state.createClone(ctx, git, *checkout, remoteNames(remotes), hidden...)
 	if err != nil {
 		return err
 	}
-	if created {
-		fmt.Fprintf(diagnostics, "Created the sandbox Git clone from branch %s.\n", strconv.Quote(checkout.Branch))
-		dirty, err := hostWorkLeftBehind(ctx, git, relayDir, *checkout)
-		if err != nil {
-			return errors.New("could not check host work left out of the sandbox clone")
-		}
-		if dirty {
-			fmt.Fprintln(diagnostics, "Warning: Only committed work is copied. Staged, unstaged and untracked changes stay on the host.")
-		}
+
+	fmt.Fprintf(diagnostics, "Created the sandbox Git clone from branch %s.\n", strconv.Quote(checkout.Branch))
+	dirty, err := hostWorkLeftBehind(ctx, git, relayDir, *checkout)
+	if err != nil {
+		return errors.New("could not check host work left out of the sandbox clone")
+	}
+	if dirty {
+		fmt.Fprintln(diagnostics, "Warning: Only committed work is copied. Staged, unstaged and untracked changes stay on the host.")
 	}
 	return nil
 }
@@ -176,16 +187,20 @@ func hostWorkLeftBehind(ctx context.Context, git, relayDir string, checkout Chec
 	return len(changes) > 0, err
 }
 
-func openLaunch(ctx context.Context, relayDir, git, project string) (StateLayout, *Checkout, error) {
-	state, err := OpenStateLayout(relayDir)
-	if err != nil {
-		return state, nil, err
+// Bind hidden-path validation to the exact commit selected for creation.
+func (state StateLayout) createClone(ctx context.Context, git string, checkout Checkout, remotes []string, hidden ...string) error {
+	if err := ValidateHiddenPaths(ctx, git, checkout.Root, checkout.Commit, hidden); err != nil {
+		return err
 	}
+	return CreateClone(ctx, git, checkout, state.ClonePath(), remotes)
+}
+
+func launchCheckout(ctx context.Context, git, project string) (*Checkout, error) {
 	checkout, err := DetectCheckout(ctx, git, project)
 	if err == nil && checkout == nil {
 		err = errors.New("the project is not a Git checkout")
 	}
-	return state, checkout, err
+	return checkout, err
 }
 
 // LaunchSettings are the host decisions for one launch.
@@ -209,7 +224,11 @@ type LaunchSettings struct {
 // can run from the sandbox during launch. Host review fetches may still
 // run against the stopped sandbox, so they share the review lock.
 func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings LaunchSettings, diagnostics io.Writer) (string, Registration, error) {
-	state, checkout, err := openLaunch(ctx, relayDir, git, project)
+	state, err := OpenStateLayout(relayDir)
+	if err != nil {
+		return "", Registration{}, err
+	}
+	checkout, err := launchCheckout(ctx, git, project)
 	if err != nil {
 		return "", Registration{}, err
 	}

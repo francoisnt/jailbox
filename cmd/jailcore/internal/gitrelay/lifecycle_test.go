@@ -73,15 +73,15 @@ func TestCacheRecoveryPreservesSandboxClone(t *testing.T) {
 	state := testStateLayout(t, f.root)
 	checkout := f.checkout(f.project)
 	ctx := context.Background()
-	if created, err := state.PrepareClone(ctx, f.git, checkout, nil); err != nil || !created {
-		t.Fatalf("initial clone preparation: %t, %v", created, err)
+	if err := PrepareSandboxClone(ctx, state.root, f.git, f.project, io.Discard); err != nil {
+		t.Fatalf("initial clone preparation: %v", err)
 	}
 	f.write(state.ClonePath(), "tracked", "unpublished sandbox work")
 	// After publication the sandbox owns the clone, including its Git config.
 	// Reuse must not run host Git or read that config, regardless of contents.
 	f.write(filepath.Join(state.ClonePath(), ".git"), "config", "[invalid\n")
-	if created, err := state.PrepareClone(ctx, "/nonexistent-git", checkout, nil); err != nil || created {
-		t.Fatalf("existing clone reuse: %t, %v", created, err)
+	if err := PrepareSandboxClone(ctx, state.root, "/nonexistent-git", f.project, io.Discard); err != nil {
+		t.Fatalf("existing clone reuse: %v", err)
 	}
 	f.expectFile(filepath.Join(state.ClonePath(), ".git"), "config", "[invalid\n")
 	served := testCachePath(t, state, ServedCache, "")
@@ -280,4 +280,46 @@ func TestRelayAdmissionOutlivesForwardingWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock.Close()
+}
+
+func TestRetainedCloneSkipsGitOnlyDuringClonePreparation(t *testing.T) {
+	f := newCloneFixture(t)
+	state := testStateLayout(t, f.root)
+	git := filepath.Join(f.root, "old-git")
+	marker := git + ".called"
+	if err := os.WriteFile(git, []byte("#!/bin/sh\n: > \"$0.called\"\necho git version 2.33.9\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	prepare := func() error { return PrepareSandboxClone(t.Context(), state.root, git, f.project, io.Discard) }
+	f.write(state.root, "clone", "")
+	if err := prepare(); err == nil || !strings.Contains(err.Error(), "real directory") {
+		t.Fatalf("file: %v", err)
+	}
+	if err := os.Remove(state.ClonePath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.project, state.ClonePath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(); err == nil || !strings.Contains(err.Error(), "real directory") {
+		t.Fatalf("link: %v", err)
+	}
+	if err := os.Remove(state.ClonePath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(state.ClonePath(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(); err != nil {
+		t.Fatal(err)
+	}
+	expectMissing(t, marker)
+
+	f.run(f.project, "symbolic-ref", "HEAD", "refs/heads/unborn")
+	for binary, want := range map[string]string{"": gitVersionAdvice, git: gitVersionAdvice, f.git: "cannot read the host HEAD commit"} {
+		if _, _, err := PrepareLaunch(t.Context(), state.root, binary, f.project, LaunchSettings{}, io.Discard); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("launch with %q: %v", binary, err)
+		}
+	}
+	f.expectFile(f.root, "old-git.called", "")
 }

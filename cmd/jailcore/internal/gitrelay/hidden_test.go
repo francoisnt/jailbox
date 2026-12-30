@@ -2,6 +2,7 @@ package gitrelay
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,23 +139,22 @@ func TestHiddenDirectoryOnlyIgnore(t *testing.T) {
 func TestHiddenCloneValidationOnlyOnCreation(t *testing.T) {
 	f := newHiddenFixture(t)
 	state := testStateLayout(t, f.root)
-	checkout := f.checkout(f.project)
 	ctx := context.Background()
 	f.write(f.project, ".gitignore", "")
-	if created, err := state.PrepareClone(ctx, f.git, checkout, nil, "private"); err == nil || created {
-		t.Fatalf("unignored hidden path during clone creation: %t, %v", created, err)
+	if err := PrepareSandboxClone(ctx, state.root, f.git, f.project, io.Discard, "private"); err == nil {
+		t.Fatalf("unignored hidden path during clone creation: %v", err)
 	}
 	expectMissing(t, state.ClonePath())
 	f.write(f.project, ".gitignore", "private\n")
-	if created, err := state.PrepareClone(ctx, f.git, checkout, nil, "private"); err != nil || !created {
-		t.Fatalf("initial checked clone: %t, %v", created, err)
+	if err := PrepareSandboxClone(ctx, state.root, f.git, f.project, io.Discard, "private"); err != nil {
+		t.Fatalf("initial checked clone: %v", err)
 	}
 	// The launch preflight remains responsible for the host's current
 	// ignore policy; clone preparation must not repeat it on reuse.
 	f.write(f.project, ".gitignore", "")
 	f.write(state.ClonePath(), "tracked", "retained work")
-	if created, err := state.PrepareClone(ctx, "/nonexistent-git", checkout, nil, "private"); err != nil || created {
-		t.Fatalf("retained clone preparation: %t, %v", created, err)
+	if err := PrepareSandboxClone(ctx, state.root, "/nonexistent-git", f.project, io.Discard, "private"); err != nil {
+		t.Fatalf("retained clone preparation: %v", err)
 	}
 	f.expectFile(state.ClonePath(), "tracked", "retained work")
 }
@@ -305,8 +305,8 @@ func TestHiddenSelectedCommit(t *testing.T) {
 		t.Fatalf("current checkout should pass: %v", err)
 	}
 	state := testStateLayout(t, f.root)
-	if created, err := state.PrepareClone(ctx, f.git, selected, nil, "private"); err == nil || created || !strings.Contains(err.Error(), "committed tree") {
-		t.Fatalf("selected commit hidden-path validation: %t, %v", created, err)
+	if err := state.createClone(ctx, f.git, selected, nil, "private"); err == nil || !strings.Contains(err.Error(), "committed tree") {
+		t.Fatalf("selected commit hidden-path validation: %v", err)
 	}
 	expectMissing(t, state.ClonePath())
 }
