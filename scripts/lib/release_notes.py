@@ -7,13 +7,11 @@ import json
 import os
 from pathlib import Path
 import re
-import selectors
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-import time
 
 from compatibility_history import SHA, TAG, release_row
 from dependency_updates import PINNED_IMAGE_FILES, parse_env
@@ -154,7 +152,9 @@ def release_commits(previous, target):
                     .decode("ascii")
                     .strip()
                 )
-                old_pins, new_pins = pins_at(parent), pins_at(commit)
+                old_pins, new_pins = (
+                    (pins_at(parent), pins_at(commit)) if path in IMAGE_PATHS else ({}, {})
+                )
                 if path not in IMAGE_PATHS or old_pins != new_pins:
                     old = without_maintenance_output(path, file_at(parent, path), old_pins)
                     new = without_maintenance_output(path, file_at(commit, path), new_pins)
@@ -187,114 +187,25 @@ def decode_highlights(encoded):
     return validate_highlights(base64.b64decode(encoded, validate=True))
 
 
-def codex_event_message(line, seen, color=False):
-    try:
-        event = json.loads(line)
-    except ValueError:
-        return ""
-    if not isinstance(event, dict):
-        return ""
-
-    kind = event.get("type")
-    if kind == "turn.failed":
-        event = event.get("error")
-        kind = "error"
-    elif kind in ("item.started", "item.completed"):
-        event = event.get("item")
-        if not isinstance(event, dict):
-            return ""
-        kind = event.get("type")
-    if not isinstance(event, dict):
-        return ""
-
-    if kind == "error":
-        detail = event.get("message", "")
-        label = "Codex reported"
-        key = ("error", detail)
-    else:
-        label = "\x1b[1;36m[CODEX TOOL]\x1b[0m" if color else "[CODEX TOOL]"
-        item_id = event.get("id")
-        key = ("tool", item_id) if isinstance(item_id, str) else None
-        if kind == "command_execution":
-            detail = event.get("command", "")
-        elif kind == "mcp_tool_call":
-            detail = f"{event.get('server', '')}/{event.get('tool', '')}"
-        elif kind == "web_search":
-            detail = f"web search {event.get('query', '')}".rstrip()
-        elif kind == "collab_tool_call":
-            detail = event.get("tool", "")
-        elif kind == "file_change":
-            detail = "apply_patch"
-        else:
-            return ""
-    if not isinstance(detail, str) or not detail or key in seen:
-        return ""
-    if key is not None:
-        seen.add(key)
-    return f"{label} {detail}"
-
-
-def wait_for_draft(process):
-    started = time.monotonic()
-    deadline = started + CODEX_TIMEOUT
-    next_update = started
-    width = 20
-    interactive = sys.stderr.isatty()
-    color = interactive and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb"
-    showing_bar = False
+def report_errors(output):
     seen = set()
-    pending = {process.stdout: b"", process.stderr: b""}
-    with selectors.DefaultSelector() as selector:
-        for stream in pending:
-            selector.register(stream, selectors.EVENT_READ)
+    for line in output:
         try:
-            while True:
-                now = time.monotonic()
-                finished = process.poll() is not None
-                if now >= min(next_update, deadline):
-                    next_update = now + 1
-                    if interactive and not finished:
-                        elapsed = min(now - started, CODEX_TIMEOUT)
-                        filled = int(width * elapsed / CODEX_TIMEOUT)
-                        bar = "#" * filled + "-" * (width - filled)
-                        print(
-                            f"\rTime budget [{bar}] {int(elapsed):2d}s / {CODEX_TIMEOUT:g}s",
-                            end="",
-                            file=sys.stderr,
-                            flush=True,
-                        )
-                        showing_bar = True
-                if now >= deadline:
-                    if finished:
-                        return
-                    raise subprocess.TimeoutExpired(process.args, CODEX_TIMEOUT)
-
-                delay = 0 if finished else min(deadline, next_update) - now
-                events = selector.select(delay)
-                if finished and not events:
-                    return
-                for key, _ in events:
-                    stream = key.fileobj
-                    chunk = os.read(key.fd, 65_536)
-                    if chunk:
-                        lines = (pending[stream] + chunk).split(b"\n")
-                        pending[stream] = lines.pop()
-                    else:
-                        selector.unregister(stream)
-                        lines = [pending.pop(stream)]
-                    for line in lines:
-                        if stream is process.stdout:
-                            message = codex_event_message(line, seen, color)
-                        else:
-                            message = line.decode("utf-8", errors="replace").rstrip("\r")
-                        if message:
-                            if showing_bar:
-                                print("\r\x1b[K", end="", file=sys.stderr, flush=True)
-                                showing_bar = False
-                            print(message, file=sys.stderr, flush=True)
-        finally:
-            if showing_bar:
-                print(file=sys.stderr, flush=True)
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "turn.failed":
+            error = event.get("error")
+        else:
+            error = event.get("item", event)
+            if not isinstance(error, dict) or error.get("type") != "error":
+                continue
+        message = error.get("message") if isinstance(error, dict) else None
+        if isinstance(message, str) and message and message not in seen:
+            print("Codex reported", message, file=sys.stderr)
+            seen.add(message)
 
 
 def archived_plan_context(previous, target):
@@ -396,6 +307,7 @@ Newly archived plan excerpts:
         with (
             tempfile.TemporaryDirectory(prefix="jailbox-release-") as temporary,
             tempfile.TemporaryFile() as prompt_input,
+            tempfile.TemporaryFile() as events,
         ):
             output = Path(temporary) / "draft.json"
             prompt_input.write(prompt.encode("utf-8"))
@@ -425,18 +337,21 @@ Newly archived plan excerpts:
                 command,
                 cwd=temporary,
                 stdin=prompt_input,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stdout=events,
                 start_new_session=True,
             ) as process:
                 try:
-                    wait_for_draft(process)
+                    # A background child can keep stdout open after Codex exits.
+                    process.wait(timeout=CODEX_TIMEOUT)
                 except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError):
                     try:
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
                     raise
+                finally:
+                    events.seek(0)
+                    report_errors(events)
                 if process.returncode:
                     raise ValueError("Codex failed")
             with output.open("rb") as stream:

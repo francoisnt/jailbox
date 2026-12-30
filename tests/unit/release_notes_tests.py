@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import base64
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -13,7 +14,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
@@ -46,64 +47,19 @@ BADGE_URL = "https://github.com/example/repo/actions/workflows/checks.yml"
 CI_BADGE = "[![PR checks](" + BADGE_URL + "/badge.svg{})](" + BADGE_URL + ")\n"
 
 
-class DraftProgressTests(unittest.TestCase):
-    def test_terminal_bar_reaches_deadline(self):
-        process = Mock(args=["codex"])
-        process.poll.return_value = None
-        stderr = io.StringIO()
-        with (
-            patch.object(stderr, "isatty", return_value=True),
-            patch.object(notes.sys, "stderr", stderr),
-            patch.object(notes.time, "monotonic", side_effect=[10, 10, 13, 69.5, 70]),
-            patch.object(notes.selectors, "DefaultSelector") as factory,
-        ):
-            selector = factory.return_value.__enter__.return_value
-            selector.select.return_value = []
-            with self.assertRaises(subprocess.TimeoutExpired):
-                notes.wait_for_draft(process)
-        displayed = stderr.getvalue()
-        self.assertIn("\rTime budget [--------------------]  0s / 60s", displayed)
-        self.assertIn("\rTime budget [#-------------------]  3s / 60s", displayed)
-        self.assertTrue(displayed.endswith("\rTime budget [####################] 60s / 60s\n"))
-        self.assertEqual(selector.select.call_args.args, (0.5,))
-
-    def test_terminal_log_clears_bar_and_assembles_events(self):
-        process = Mock(args=["codex"])
-        process.poll.side_effect = [None, None, None, 0, 0, 0]
-        stdout_event = [(SimpleNamespace(fileobj=process.stdout, fd=3), 1)]
-        stderr_event = [(SimpleNamespace(fileobj=process.stderr, fd=4), 1)]
-        output = [
-            b'{"type":"item.started","item":{"id":"x","type":"command_execution",',
-            b'"command":"git status"}}\n',
-            b"Final diagnostic",
-            b"",
-        ]
-        stderr = io.StringIO()
-        with (
-            patch.object(stderr, "isatty", return_value=True),
-            patch.object(notes.sys, "stderr", stderr),
-            patch.dict(os.environ, TERM="xterm", clear=True),
-            patch.object(notes.time, "monotonic", side_effect=[10, 10, 11, 12, 12.1, 12.2, 12.3]),
-            patch.object(notes.selectors, "DefaultSelector") as factory,
-            patch.object(notes.os, "read", side_effect=output),
-        ):
-            selector = factory.return_value.__enter__.return_value
-            selector.select.side_effect = [
-                stdout_event,
-                stdout_event,
-                [],
-                stderr_event,
-                stderr_event,
-                [],
-            ]
-            notes.wait_for_draft(process)
-        displayed = stderr.getvalue()
-        self.assertIn(
-            "\r\x1b[K\x1b[1;36m[CODEX TOOL]\x1b[0m git status\n"
-            "\rTime budget [--------------------]  2s / 60s",
-            displayed,
-        )
-        self.assertTrue(displayed.endswith("\r\x1b[KFinal diagnostic\n"))
+class ReleaseCommitTests(unittest.TestCase):
+    def test_only_image_paths_read_pins(self):
+        for path in ("README.md", "docs/development.md", *notes.MODULES, *notes.IMAGE_PATHS):
+            with (
+                self.subTest(path=path),
+                patch.object(
+                    notes, "git", side_effect=[b"commit\0subject\0body\0", path.encode(), b"parent"]
+                ),
+                patch.object(notes, "pins_at", return_value={}) as pins,
+                patch.object(notes, "file_at", return_value=b""),
+            ):
+                list(notes.release_commits("parent", "commit"))
+                self.assertEqual(pins.call_count, 2 if path in notes.IMAGE_PATHS else 0)
 
 
 class ReleaseNotesTests(unittest.TestCase):
@@ -677,6 +633,14 @@ class ReleaseNotesTests(unittest.TestCase):
         )
         self.assertTrue(self.git("--git-dir", str(remote), "rev-parse", "--verify", ref))
 
+    def wait_for_codex_error(self, process):
+        # The fixture records the call only after flushing its error events.
+        deadline = time.monotonic() + 60
+        while not (self.work / "calls").exists():
+            self.assertIsNone(process.poll(), "process exited before Codex reported its error")
+            self.assertLess(time.monotonic(), deadline, "Codex did not report its error")
+            time.sleep(0.02)
+
     def test_offline_and_invalid_codex_drafts(self):
         self.put("cmd/jailbox/main.go", "update\n")
         target = self.commit("Git fallback")
@@ -690,7 +654,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("Time budget [", preview.stderr)
         self.assertIn("Selected version: v1.2.4", preview.stdout)
         self.assertEqual(preview.stdout.count(HIGHLIGHTS.decode()), 1)
-        self.assertEqual(preview.stderr.count("[CODEX TOOL] git status --short"), 1)
+        self.assertNotIn("[CODEX TOOL]", preview.stderr)
         self.assertIn("Codex fixture startup warning", preview.stderr)
         self.assertNotIn("[CODEX TOOL]", preview.stdout)
         self.assertNotIn("\x1b[", preview.stderr)
@@ -702,12 +666,38 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("Git fallback", fallback.stdout)
         self.assertIn("using Git highlights", fallback.stderr)
         self.assertEqual(fallback.stderr.count("Fixture connection lost"), 1)
+        popen = subprocess.Popen
+
+        @contextmanager
+        def start(command, **kwargs):
+            with popen(command, **kwargs) as process:
+                if command[0] != str(self.bin / "codex") or mode not in ("timeout", "linger"):
+                    yield process
+                    return
+                try:
+                    # Start the short deadline only once the fixture is ready.
+                    if mode == "timeout":
+                        self.wait_for_codex_error(process)
+                    else:
+                        self.assertEqual(process.wait(timeout=60), 0)
+                    yield process
+                    # Codex exited, but its child still holds stdout open.
+                    if mode == "linger":
+                        os.killpg(process.pid, 0)
+                finally:
+                    if mode == "linger" or process.poll() is None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+
         with (
             patch.object(notes, "ROOT", self.repo),
             patch.dict(os.environ, self.env),
-            patch.object(notes, "CODEX_TIMEOUT", 0.2),
+            patch.object(subprocess, "Popen", start),
         ):
             for mode, text in (
+                ("linger", HIGHLIGHTS),
                 ("timeout", HIGHLIGHTS),
                 ("fail", HIGHLIGHTS),
                 ("output", b"   \n"),
@@ -716,7 +706,12 @@ class ReleaseNotesTests(unittest.TestCase):
                 with (
                     self.subTest(mode=mode, size=len(text)),
                     patch.dict(os.environ, CODEX_TEST_MODE=mode),
+                    patch.object(
+                        notes, "CODEX_TIMEOUT", 0.2 if mode in ("timeout", "linger") else 60
+                    ),
+                    patch.object(notes.sys, "stderr", io.StringIO()) as diagnostics,
                 ):
+                    (self.work / "calls").unlink(missing_ok=True)
                     (self.work / "draft.md").write_bytes(text)
                     self.assertEqual(
                         notes.draft_highlights(
@@ -728,8 +723,11 @@ class ReleaseNotesTests(unittest.TestCase):
                                 changes="",
                             )
                         ),
-                        ("", ""),
+                        (HIGHLIGHTS.decode() if mode == "linger" else "", ""),
                     )
+                    self.assertEqual("Codex timed out" in diagnostics.getvalue(), mode == "timeout")
+                    if mode in ("timeout", "fail"):
+                        self.assertEqual(diagnostics.getvalue().count("Fixture connection lost"), 1)
         self.assertIn("Git fallback", self.render(target, RELEASE_HIGHLIGHTS="invalid base64"))
 
     def test_interrupting_draft_cancels_release(self):
@@ -746,19 +744,18 @@ class ReleaseNotesTests(unittest.TestCase):
             stderr=subprocess.PIPE,
             text=True,
             start_new_session=True,
+            # A suite started as a background shell job can inherit ignored SIGINT.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         ) as process:
             try:
-                deadline = time.monotonic() + 10
-                while not (self.work / "calls").exists():
-                    self.assertIsNone(process.poll(), "release exited before Codex started")
-                    self.assertLess(time.monotonic(), deadline, "Codex did not start")
-                    time.sleep(0.02)
+                self.wait_for_codex_error(process)
                 draft_pid, codex_pid = map(int, pids.read_text().split())
                 # Interrupt the release process while it waits for Codex.
                 os.kill(draft_pid, signal.SIGINT)
                 stdout, stderr = process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 130, stdout + stderr)
                 self.assertIn("Release cancelled.", stderr)
+                self.assertEqual(stderr.count("Fixture connection lost"), 1)
                 self.assertNotIn("Traceback", stderr)
                 self.assertNotIn("using Git highlights", stderr)
                 self.assertNotIn("## Highlights", stdout)

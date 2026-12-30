@@ -2,8 +2,9 @@
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
-import time
 
 assert sys.argv[1:6] == ["-a", "never", "exec", "--sandbox", "read-only"]
 assert "--skip-git-repo-check" in sys.argv
@@ -39,14 +40,16 @@ emit("item.started", item=tool)
 emit("item.completed", item={**tool, "aggregated_output": "Tool result omitted from terminal"})
 if "CODEX_FIXTURE_PIDS" in os.environ:
     Path(os.environ["CODEX_FIXTURE_PIDS"]).write_text(f"{os.getppid()} {os.getpid()}\n")
-with Path(os.environ["CODEX_CALLS"]).open("a") as stream:
-    stream.write("draft\n")
 mode = os.environ.get("CODEX_TEST_MODE")
-if mode == "timeout":
-    time.sleep(60)
-if mode == "fail":
+if mode in ("timeout", "fail"):
+    emit("ignored", data="x" * 200000)
     emit("error", message="Fixture connection lost")
     emit("turn.failed", error={"message": "Fixture connection lost"})
+with Path(os.environ["CODEX_CALLS"]).open("a") as stream:
+    stream.write("draft\n")
+if mode in ("timeout", "fail"):
+    if mode == "timeout":
+        signal.pause()
     sys.exit(1)
 markdown = Path(os.environ["CODEX_MARKDOWN"]).read_bytes()
 emit("item.completed", item={"type": "agent_message", "text": markdown.decode("utf-8")})
@@ -54,3 +57,6 @@ reply = {"highlights": markdown.decode("utf-8")}
 if "CODEX_BUMP" in os.environ:
     reply.update(bump=os.environ["CODEX_BUMP"], reason=os.environ["CODEX_REASON"])
 Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text(json.dumps(reply))
+if mode == "linger":
+    # Hold the inherited stdout open beyond the test's draft deadline.
+    subprocess.Popen(["sleep", "120"], stderr=subprocess.DEVNULL)

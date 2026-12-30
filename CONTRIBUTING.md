@@ -607,8 +607,7 @@ The higher of the automatic and requested bumps wins locally and in CI.
 To enable drafting, install the Codex CLI, sign in with `codex login`, and put
 `codex` on your PATH. The release script prepares the Git context and runs
 Codex once for highlights and optional bump advice with read-only access, low reasoning effort, and a 60-second limit.
-Codex's diagnostics and any tool calls appear on stderr. Tool calls start
-with `[CODEX TOOL]`, and the terminal bar shows elapsed time between messages.
+Codex diagnostics and reported errors appear on stderr.
 The script falls back to Git commit titles if Codex is unavailable or the
 draft fails validation.
 
