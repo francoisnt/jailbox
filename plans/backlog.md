@@ -4,20 +4,6 @@ Potential future improvements that are deliberately outside current
 implementation plans. These are ideas to reassess, not approved designs or
 commitments.
 
-## Personal downloader settings
-
-Recommend retiring routine edits to `~/.curlrc` and `~/.wgetrc` and their attachment checks after a reviewed migration for retained homes. Keep current management until then. SSH proxy variables sufficed for the tested tools and editors. The isolated network and allowlisting proxy still enforce filtering. A personal tool preference should not block access to the shell needed to fix it.
-
-Linux runtime CI run 51504880681 at `717cbae` (artifact 17735886725) compared the shipped behavior with a disposable build that bypassed both synchronization and its readiness checks on Debian.
-
-- With both files symlinked or containing incomplete managed blocks, the shipped build refused repeat headless launch, `shell` and `exec` in both network modes. All three succeeded without file management. Links and target contents survived both runs.
-- With personal user-agent settings and no stale blocks, curl and wget behaved the same in both builds. Over SSH both reached `api.ipify.org` and `example.com` directly without filtering. With filtering both used the proxy, reached the first host and were denied the second. Personal settings survived mode changes.
-- The shipped build removed managed settings when filtering stopped. In the disposable build, simulated old blocks pointing to an unreachable `127.0.0.1:1` overrode the session settings. Both tools failed with filtering off and again after it was enabled. This models a dead proxy in a retained home. The comparison did not test an upgrade or automatic cleanup.
-
-Linux editor CI run 51502042996 at `218fb6a` used the same bypass with fresh homes and empty server caches. VS Code attached on Debian, Fedora and filtered Debian (artifact 17733399211). VSCodium attached on those three and Alpine (17733622396). VS Code logged completed server downloads. VSCodium logged successful installs with host download fallback disabled (`LOCAL_SERVER_DOWNLOAD=off`). During filtered installs the proxy connected to `update.code.visualstudio.com` and `vscode.download.prss.microsoft.com` for VS Code, and `github.com` and `release-assets.githubusercontent.com` for VSCodium. These destinations and timings match the backend downloads. The proxy cannot identify the encrypted content, and unfiltered sessions have no proxy trace.
-
-For migration, remove only complete blocks matching a known jailbox-generated format from private, single-link regular files inside the sandbox. Preserve all other bytes, ownership and permissions. Leave links, modified or ambiguous blocks and files changed during inspection untouched. Keep shell access available and explain how to inspect and remove stale proxy lines manually. Verify repeated cleanup and switching both ways with retained homes before retiring management.
-
 ## Lifecycle safety
 
 ### Finding a retained sandbox clone
@@ -339,10 +325,6 @@ inputs, not proof of full platform support.
 ### Requests to disable the pre-commit check
 
 Keep the early warning for prohibited changes. Focus on reliable checks through the local relay. Revisit a setting to disable the hook only if developers ask for one. The existing `git commit --no-verify` workaround also skips the project's `pre-commit` and `commit-msg` hooks. The relay enforces publication independently.
-
-### Shared child process exit detection
-
-The relay service and its Git process supervisor duplicate the Linux and macOS code for waiting until a child exits while keeping its process ID reserved. Share that operation in a private core package. Keep shutdown and cleanup specific to each caller. Verify that the caller can still reap the child after the wait.
 
 ### Forwarded commit signing with host approval
 
