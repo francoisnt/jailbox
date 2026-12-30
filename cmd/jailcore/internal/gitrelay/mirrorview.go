@@ -146,7 +146,7 @@ func recordMirrorView(ctx context.Context, git, mirror string, address mirrorAdd
 // before the first view becomes usable, even when negotiation filters IDs.
 func (state StateLayout) activateMirrorView(ctx context.Context, m LaunchManifest, mirror string, address mirrorAddress) error {
 	git := string(m.Git)
-	staging, err := os.MkdirTemp(state.root, ".mirror-view-")
+	staging, err := os.MkdirTemp(state.root, mirrorTempPrefix)
 	if err != nil {
 		return err
 	}

@@ -414,6 +414,12 @@ copy of unpublished work.
 
 #### Relay cache recovery
 
+After an interruption, the next fresh relay launch removes abandoned
+temporary repositories. It keeps `.recovery-*` directories and warns if a
+`.mirror-view-*` directory contains a previous copy named `seed`. Keep
+that directory until you have fetched the remote again and verified that
+you no longer need the old history.
+
 If the relay cannot inspect a cache, it stops the operation. Check the
 folder named in the host error. If you saw only a sandbox error, retry
 the operation from the host with `jailbox review BRANCH` or `git fetch jailbox`

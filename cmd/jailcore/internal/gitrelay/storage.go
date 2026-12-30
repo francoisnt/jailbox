@@ -123,7 +123,7 @@ func prepareRepository(ctx context.Context, project, destination string, prepare
 	if err := checkMissing(); err != nil {
 		return err
 	}
-	temporary, err := os.MkdirTemp(parent, ".gitrelay-")
+	temporary, err := os.MkdirTemp(parent, repositoryTempPrefix)
 	if err != nil {
 		return fmt.Errorf("cannot prepare Git relay repository: %w", err)
 	}

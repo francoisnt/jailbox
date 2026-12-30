@@ -323,3 +323,85 @@ func TestRetainedCloneSkipsGitOnlyDuringClonePreparation(t *testing.T) {
 	}
 	f.expectFile(f.root, "old-git.called", "")
 }
+
+func TestLaunchCleansAbandonedRelayCopies(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	root := r.state.root
+	launch := func(ctx context.Context, diagnostics io.Writer) error {
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := LaunchSettings{Mode: ModeHold, ProjectID: relayTestProjectID, Container: "fixture", SSHConfig: r.sshConfig, ServerDir: r.server, Core: self}
+		_, _, err = PrepareLaunch(ctx, root, r.git, r.project, settings, diagnostics)
+		return err
+	}
+	remove := []string{".gitrelay-123", ".mirror-view-456"}
+	keep := []string{".recovery-123", ".mirror-view-old/seed", ".gitrelay", ".mirror-view", ".worktree-other", "clone"}
+	for _, name := range append(remove, keep...) {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		r.write(path, "data", "keep")
+	}
+	if err := os.Symlink(r.state.ClonePath(), filepath.Join(root, ".gitrelay-link")); err != nil {
+		t.Fatal(err)
+	}
+	r.write(root, ".mirror-view-file", "keep")
+	for _, acquire := range []func() (*os.File, error){
+		func() (*os.File, error) { return BeginTransfer(t.Context(), root) },
+		func() (*os.File, error) { return r.state.CacheLock(t.Context(), ServedCache, "", nil) },
+	} {
+		lock, err := acquire()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		err = launch(ctx, io.Discard)
+		cancel()
+		lock.Close()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("launch did not wait", err)
+		}
+		for _, dir := range remove {
+			r.expectFile(filepath.Join(root, dir), "data", "keep")
+		}
+	}
+	r.write(filepath.Dir(r.sshConfig), "key.pub", "new generation")
+	var diagnostics strings.Builder
+	if err := launch(t.Context(), &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diagnostics.String(), ".mirror-view-old/seed") {
+		t.Fatal("missing retained copy warning", diagnostics.String())
+	}
+	for _, dir := range remove {
+		expectMissing(t, filepath.Join(root, dir))
+	}
+	for _, dir := range append(keep, ".gitrelay-link") {
+		r.expectFile(filepath.Join(root, dir), "data", "keep")
+	}
+	r.expectFile(root, ".mirror-view-file", "keep")
+}
+
+func TestAbandonedCopyInspectionFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory search permissions")
+	}
+	state := testStateLayout(t, t.TempDir())
+	dir := filepath.Join(state.root, ".mirror-view-123")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0400); err != nil {
+		t.Fatal(err)
+	}
+	err := state.removeAbandonedCopies(io.Discard)
+	if !errors.Is(err, os.ErrPermission) {
+		t.Errorf("expected failed seed inspection: %v", err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+}

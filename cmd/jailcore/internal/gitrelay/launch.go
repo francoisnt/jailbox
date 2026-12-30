@@ -272,6 +272,9 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 		return "", Registration{}, err
 	}
 	defer lock.Close()
+	if err := state.removeAbandonedCopies(diagnostics); err != nil {
+		return "", Registration{}, err
+	}
 	ssh, err := filepath.Abs(settings.SSHConfig)
 	if err != nil {
 		return "", Registration{}, err
@@ -314,6 +317,41 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 		return "", registration, err
 	}
 	return checkout.Commit, registration, writeSandboxRemoteNames(settings.ServerDir, remoteNames(remotes))
+}
+
+const (
+	repositoryTempPrefix = ".gitrelay-"
+	mirrorTempPrefix     = ".mirror-view-"
+)
+
+// The transfer and review locks exclude all cache writers. The caller
+// serializes launches per project and has finished preparing the clone.
+func (state StateLayout) removeAbandonedCopies(diagnostics io.Writer) error {
+	entries, err := os.ReadDir(state.root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(state.root, entry.Name())
+		if strings.HasPrefix(entry.Name(), mirrorTempPrefix) {
+			seed := filepath.Join(path, "seed")
+			if _, err := os.Lstat(seed); err == nil {
+				fmt.Fprintf(diagnostics, "Warning: Kept a previous Git relay copy at %q. See docs/development.md#relay-cache-recovery.\n", seed)
+				continue
+			} else if !os.IsNotExist(err) {
+				return fmt.Errorf("could not inspect the previous Git relay copy: %w", err)
+			}
+		} else if !strings.HasPrefix(entry.Name(), repositoryTempPrefix) {
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return fmt.Errorf("could not remove an abandoned Git relay copy: %w", err)
+		}
+	}
+	return nil
 }
 
 func (state StateLayout) prepareMirrors(ctx context.Context, m LaunchManifest, remotes []hostRemote, diagnostics io.Writer) error {
