@@ -19,56 +19,92 @@ import (
 
 const mirrorViewFile = "jailbox-upstream-view"
 
+type addressError struct{ error }
+
 type mirrorView struct {
 	Address string
+	Random  *bool // absent on views written before the address kind was recorded
 	Tips    []string
 }
 
-func mirrorAddress(ctx context.Context, m LaunchManifest, hooks, mirror, name string) (string, error) {
-	up, err := newUpstream(ctx, m, hooks, mirror, name, os.Environ())
-	if err != nil {
-		return "", err
-	}
-	fetch, err := up.effectiveURL(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	return up.addressFingerprint(ctx, fetch, "")
+type mirrorAddress struct {
+	id     string
+	random bool
 }
 
-func (u *upstream) addressFingerprint(ctx context.Context, fetch, push string) (string, error) {
-	hash := sha256.New()
-	fmt.Fprintf(hash, "%d:%s", len(fetch), fetch)
-	if push == "" {
-		output, err := u.command(ctx, "remote", "get-url", "--all", "--push", u.remote).Output()
-		if err != nil || len(output) == 0 || string(output) == "\n" {
-			return "", fmt.Errorf("could not establish the effective addresses of host remote %s", u.remote)
+// Launch holds both project locks. Later refreshes hold the mirror lock.
+// Bind even an unfinished fetch to its address before Git can write objects.
+// Update the session only after discarding a known different copy, so an
+// interrupted reset cannot make a retry reuse that copy.
+func (state StateLayout) bindMirror(ctx context.Context, m LaunchManifest, u *upstream, fetch, push string) (mirrorAddress, bool, error) {
+	mirror := u.mirror
+	view, err := readMirrorView(mirror)
+	if err != nil {
+		return mirrorAddress{}, false, err
+	}
+	launch := fetch == ""
+	if launch {
+		fetch, err = u.effectiveURLs(ctx, false)
+		if err != nil {
+			return mirrorAddress{}, false, addressError{err}
 		}
-		push = strings.TrimSuffix(string(output), "\n")
 	}
-	fmt.Fprintf(hash, "%d:%s", len(push), push)
-	digest := hex.EncodeToString(hash.Sum(nil))
-	_, safeFetch := hostinputs.Destination(fetch)
-	_, safePush := hostinputs.Destination(push)
-	if safeFetch && safePush {
-		return digest, nil
+	if push == "" {
+		push, err = u.effectiveURLs(ctx, true)
+		if err != nil {
+			return mirrorAddress{}, false, addressError{err}
+		}
 	}
-
-	// Keep the address comparison inside this SSH generation. Only an
-	// independent random ID reaches the durable view. The mirror lock
-	// serializes this binding, and a new generation cannot reuse it.
-	name := filepath.Base(u.mirror) + ".binding"
+	digest, sensitive := addressFingerprint(fetch, push)
+	name := filepath.Base(mirror) + ".binding"
 	data, err := privatefile.Read(filepath.Join(u.session, name), 128)
 	if err != nil {
-		return "", err
+		return mirrorAddress{}, false, err
 	}
-	if len(data) == 128 && string(data[:64]) == digest && validObjectID(string(data[64:])) {
-		return string(data[64:]), nil
+	if data != nil && (len(data) != 128 || !validObjectID(string(data[:64])) || !validObjectID(string(data[64:]))) {
+		return mirrorAddress{}, false, errors.New("invalid Git relay session address binding")
 	}
-	var nonce [32]byte
-	rand.Read(nonce[:])
-	id := hex.EncodeToString(nonce[:])
-	return id, privatefile.Write(u.session, name, []byte(digest+id), 0600)
+	same := data != nil && string(data[:64]) == digest
+	address := mirrorAddress{random: sensitive}
+	if !sensitive {
+		address.id = digest
+	} else if same {
+		address.id = string(data[64:])
+	} else {
+		var nonce [32]byte
+		rand.Read(nonce[:])
+		address.id = hex.EncodeToString(nonce[:])
+	}
+	complete := view != nil && view.Random != nil && *view.Random == address.random && view.Address == address.id
+	switch {
+	case launch && view != nil && view.Random != nil && *view.Random && address.random && data == nil:
+		// Across sessions two sensitive addresses cannot be compared. Keep
+		// negotiation data private until activation isolates the new history.
+		complete = false
+		if err := os.Remove(filepath.Join(mirror, mirrorViewFile)); err != nil {
+			return mirrorAddress{}, false, err
+		}
+	case view != nil && !complete || data != nil && !same:
+		if err := state.recoverMirror(ctx, m, u.remote, mirror); err != nil {
+			return mirrorAddress{}, false, err
+		}
+		complete = false
+	}
+	if !same {
+		if err := privatefile.Write(u.session, name, []byte(digest+address.id), 0600); err != nil {
+			return mirrorAddress{}, false, err
+		}
+	}
+	return address, complete, nil
+}
+
+func addressFingerprint(fetch, push string) (digest string, sensitive bool) {
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%d:%s%d:%s", len(fetch), fetch, len(push), push)
+	digest = hex.EncodeToString(hash.Sum(nil))
+	_, safeFetch := hostinputs.Destination(fetch)
+	_, safePush := hostinputs.Destination(push)
+	return digest, !safeFetch || !safePush
 }
 
 func readMirrorView(mirror string) (_ *mirrorView, err error) {
@@ -93,12 +129,12 @@ func readMirrorView(mirror string) (_ *mirrorView, err error) {
 	return &view, nil
 }
 
-func recordMirrorView(ctx context.Context, git, mirror, address string) error {
+func recordMirrorView(ctx context.Context, git, mirror string, address mirrorAddress) error {
 	tips, err := destinationTips(ctx, git, mirror)
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(mirrorView{Address: address, Tips: tips})
+	data, err := json.Marshal(mirrorView{Address: address.id, Random: &address.random, Tips: tips})
 	if err != nil {
 		return err
 	}
@@ -108,7 +144,7 @@ func recordMirrorView(ctx context.Context, git, mirror, address string) error {
 // Check receive-pack can use mirror objects as thin-pack bases and Git may
 // copy those bases into incoming. The host seed must therefore be removed
 // before the first view becomes usable, even when negotiation filters IDs.
-func (state StateLayout) activateMirrorView(ctx context.Context, m LaunchManifest, mirror, address string) error {
+func (state StateLayout) activateMirrorView(ctx context.Context, m LaunchManifest, mirror string, address mirrorAddress) error {
 	git := string(m.Git)
 	staging, err := os.MkdirTemp(state.root, ".mirror-view-")
 	if err != nil {

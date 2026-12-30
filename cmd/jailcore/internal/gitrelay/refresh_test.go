@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -133,7 +134,7 @@ func TestRefreshUsesResolvedAddressAfterRewriteChanges(t *testing.T) {
 	if err != nil || resolved != original {
 		t.Fatalf("expected original address, got %q: %v", resolved, err)
 	}
-	address, err := up.addressFingerprint(ctx, resolved, "")
+	address, _, err := r.state.bindMirror(ctx, m, up, resolved, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func TestRefreshUsesResolvedAddressAfterRewriteChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, err := readMirrorView(mirror)
-	if err != nil || view == nil || view.Address != address ||
+	if err != nil || view == nil || view.Address != address.id ||
 		len(view.Tips) != 1 || view.Tips[0] != originalTip {
 		t.Fatalf("view for original tip %s contains the wrong history (replacement tip %s): %+v, %v", originalTip, replacementTip, view, err)
 	}
@@ -514,12 +515,17 @@ func TestMirrorInspectionPreservesView(t *testing.T) {
 	restore()
 	check(err)
 	m.Git = failingGit(t, r)
-	remotes, err := hostRemotes(ctx, r.git, r.project, io.Discard)
-	if err != nil {
+	t.Setenv("TEST_FAIL_COMMAND", "get-url")
+	var warning strings.Builder
+	if err := r.state.prepareMirrors(ctx, m, []hostRemote{{name: "fork"}, {name: "origin"}}, &warning); err != nil || !strings.Contains(warning.String(), "address of host remote origin") {
+		t.Fatal(err, warning.String())
+	}
+	expectMissing(t, filepath.Join(mirror, mirrorViewFile))
+	if err := r.state.refreshReviewMirror(ctx, m, "origin", io.Discard); err == nil || !strings.Contains(err.Error(), "address of host remote origin") {
 		t.Fatal(err)
 	}
-	t.Setenv("TEST_FAIL_COMMAND", "get-url")
-	check(r.state.prepareMirrors(ctx, m, remotes))
+	t.Setenv("TEST_FAIL_COMMAND", "")
+	r.sandbox(clone, "fetch", "origin")
 	if err := os.Rename(r.upstream, r.upstream+".offline"); err != nil {
 		t.Fatal(err)
 	}
@@ -709,4 +715,148 @@ exec "$TEST_NATIVE_GIT" "$@"
 		t.Fatal(err)
 	}
 	return []byte(wrapper)
+}
+
+func TestMirrorAddressTransitions(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	tip := r.advance(r.upstream, "main", "only at original remote")
+	sensitive := r.upstream + "%private"
+	other := r.fork + "%private"
+	for target, link := range map[string]string{r.upstream: sensitive, r.fork: other} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := func(address string, keep bool) {
+		t.Helper()
+		r.run(r.project, "remote", "set-url", "origin", address)
+		r.relaunch(ModeHold, false, PushAllow{})
+		expectMissing(t, filepath.Join(mirror, mirrorViewFile))
+		if _, err := localGit(t.Context(), r.git, mirror, "", "cat-file", "-e", tip); (err == nil) != keep {
+			t.Fatalf("address %s: expected old object retained=%t: %v", address, keep, err)
+		}
+		if !keep && r.run(mirror, "for-each-ref") != "" {
+			t.Fatal("address change retained refs")
+		}
+	}
+	fetch := func() { r.sandbox(clone, "fetch", "--prune", "origin") }
+	fetch()
+	restart(sensitive, false)
+	fetch()
+	view, err := os.ReadFile(filepath.Join(mirror, mirrorViewFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, _ := addressFingerprint(sensitive, sensitive)
+	if bytes.Contains(view, []byte(digest)) || bytes.Contains(view, []byte(sensitive)) {
+		t.Fatal("durable sensitive address")
+	}
+	restart(sensitive, true)
+	fetch()
+	for _, unreadable := range []bool{false, true} {
+		if unreadable {
+			// Repeat the transition with an intervening unreadable address.
+			r.run(r.project, "remote", "set-url", "origin", sensitive)
+			r.relaunch(ModeHold, false, PushAllow{})
+			fetch()
+			broken := r
+			broken.git = string(failingGit(t, r))
+			t.Setenv("TEST_FAIL_COMMAND", "get-url")
+			broken.relaunch(ModeHold, false, PushAllow{})
+			expectMissing(t, filepath.Join(mirror, mirrorViewFile))
+			t.Setenv("TEST_FAIL_COMMAND", "")
+		}
+		restart(other, true)
+		// Fail the first fetch before it can replace the seed. A mistaken
+		// reset at fetch time would now be visible.
+		if err := os.Rename(other, other+".offline"); err != nil {
+			t.Fatal(err)
+		}
+		out, err := r.try(clone, "fetch", "origin")
+		r.expectRefused(out, err, "could not fetch")
+		expectMissing(t, filepath.Join(mirror, mirrorViewFile))
+		if r.run(mirror, "rev-parse", "main") != tip {
+			t.Fatal("lost previous download")
+		}
+		if err := os.Rename(other+".offline", other); err != nil {
+			t.Fatal(err)
+		}
+		// Neither checks nor fetches can use the previous server's private tip.
+		got := r.sandbox(clone, "fetch", "--negotiate-only", "--negotiation-tip="+tip, "jailbox-check")
+		if strings.Contains(got, tip) {
+			t.Fatal("acknowledged previous server's tip")
+		}
+		fetch()
+		if _, err := localGit(t.Context(), r.git, mirror, "", "cat-file", "-e", tip); err == nil {
+			t.Fatal("old tip survived isolation")
+		}
+		if r.run(mirror, "rev-parse", "main") != r.base {
+			t.Fatal("served wrong remote")
+		}
+	}
+	restart(r.upstream, false)
+	fetch()
+	restart(r.fork, false)
+	fetch()
+	// An older view cannot distinguish a random ID from a digest, even
+	// when the digest happens to match the current safe address.
+	old, err := readMirrorView(mirror)
+	if err != nil || old == nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mirror, mirrorViewFile), []byte(`{"Address":"`+old.Address+`","Tips":["`+r.base+`"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restart(r.fork, false)
+}
+
+func TestSessionAddressChangeBeforeRetry(t *testing.T) {
+	for _, completed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("completed=%t", completed), func(t *testing.T) {
+			r := newRelayFixture(t, ModeHold, false)
+			mirror := testCachePath(t, r.state, MirrorCache, "origin")
+			clone := r.state.ClonePath()
+			original := r.upstream + "%private"
+			if err := os.Symlink(r.upstream, original); err != nil {
+				t.Fatal(err)
+			}
+			r.run(r.project, "remote", "set-url", "origin", original)
+			r.relaunch(ModeHold, false, PushAllow{})
+			tip := r.advance(r.upstream, "main", "previous server")
+			if completed {
+				r.sandbox(clone, "fetch", "origin")
+			} else {
+				r.run(r.upstream, "branch", "blocked", "main")
+				r.write(mirror, "refs/heads/blocked.lock", "")
+				out, err := r.try(clone, "fetch", "origin")
+				r.expectRefused(out, err, "could not fetch")
+				expectMissing(t, filepath.Join(mirror, mirrorViewFile))
+			}
+			if r.run(mirror, "rev-parse", "main") != tip {
+				t.Fatal("first fetch did not write data")
+			}
+			// Force the retry offline so a later clean copy cannot mask reuse.
+			r.run(r.root, "config", "--file", os.Getenv("RELAY_TEST_GLOBAL"), "url."+r.fork+"%offline.insteadOf", original)
+			out, err := r.try(clone, "fetch", "origin")
+			r.expectRefused(out, err, "could not fetch")
+			expectMissing(t, filepath.Join(mirror, mirrorViewFile))
+			if _, err := localGit(t.Context(), r.git, mirror, "", "cat-file", "-e", tip); err == nil || r.run(mirror, "for-each-ref") != "" {
+				t.Fatal("new address reused old data")
+			}
+		})
+	}
+}
+
+func TestEmptyRemoteAddressIsLocalFailure(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	for _, key := range []string{"pushurl", "url"} {
+		r.run(r.project, "config", "remote.fork."+key, "")
+		r.relaunch(ModeHold, false, PushAllow{})
+		r.sandbox(r.state.ClonePath(), "fetch", "origin")
+		if out, err := r.try(r.state.ClonePath(), "fetch", "fork"); err != nil && strings.Contains(out, "cache unavailable") {
+			t.Fatal(out)
+		}
+	}
 }

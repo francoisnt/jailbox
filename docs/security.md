@@ -295,11 +295,23 @@ copy.
   `jailbox --clean` removes both pending and approved records.
 - Host review and `jailbox-check` trust history in the host repository and
   the last completed refresh of each relay copy. A check does not contact
-  upstream servers. Relaunch discards copies whose effective addresses change.
-  For a sensitive or uncertain fetch or push address, the retained copy
-  carries a random ID. Only the active session can match it to the address,
-  so a fresh launch requires a new fetch before trusting that remote again.
-  Unchecked uploads and review refs never establish trusted history.
+  upstream servers. Unchecked uploads and review refs never establish
+  trusted history.
+- The relay starts empty for a known change to a remote's effective fetch
+  or push address. The private session remembers the addresses even if the
+  first fetch fails. After stop, only a completed copy retains an address
+  ID. Older copies without a record of the ID type are rebuilt. If Git
+  cannot read an address at launch, the relay keeps the download but
+  deletes the completion record. It can no longer detect a change from
+  that address, even for ordinary URLs.
+- If either address might contain credentials, the ID is random. When both
+  launches use random IDs, the relay cannot compare addresses. It keeps
+  the download but withdraws trust. Without a completed copy there is no
+  previous address to compare across launches, even for ordinary URLs.
+  In either case, the new server may see old commit IDs during negotiation,
+  but receives no file contents from that fetch. Before the sandbox can use
+  the copy, the relay fetches successfully and isolates the history reachable
+  from the current server's branches and tags.
 - On launch, reuse and resume, jailbox checks the developer's Git once over
   noninteractive SSH after any home setup. It compares the checkout and
   each managed remote's first fetch URL and all push URLs with the expected

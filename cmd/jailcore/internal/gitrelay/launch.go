@@ -293,7 +293,7 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 	if err := manifest.prepareSession(ctx, remotes); err != nil {
 		return "", Registration{}, err
 	}
-	if err := state.prepareMirrors(ctx, manifest, remotes); err != nil {
+	if err := state.prepareMirrors(ctx, manifest, remotes, diagnostics); err != nil {
 		return "", Registration{}, err
 	}
 	for _, kind := range []CacheKind{IncomingCache, ServedCache} {
@@ -316,7 +316,7 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 	return checkout.Commit, registration, writeSandboxRemoteNames(settings.ServerDir, remoteNames(remotes))
 }
 
-func (state StateLayout) prepareMirrors(ctx context.Context, m LaunchManifest, remotes []hostRemote) error {
+func (state StateLayout) prepareMirrors(ctx context.Context, m LaunchManifest, remotes []hostRemote, diagnostics io.Writer) error {
 	git, checkout := string(m.Git), m.checkout()
 	current := make(map[string]bool)
 	for _, remote := range remotes {
@@ -331,20 +331,19 @@ func (state StateLayout) prepareMirrors(ctx context.Context, m LaunchManifest, r
 		if err := configureMirror(ctx, git, path, m.sessionDir()); err != nil {
 			return err
 		}
-		view, err := readMirrorView(path)
+		up, err := newUpstream(ctx, m, state.hooksPath(), path, remote.name, os.Environ())
 		if err != nil {
-			return err
+			return cacheInspectionError{path, err}
 		}
-		if view != nil {
-			address, err := mirrorAddress(ctx, m, state.hooksPath(), path, remote.name)
-			if err != nil {
-				return cacheInspectionError{path, err}
+		if _, _, err := state.bindMirror(ctx, m, up, "", ""); err != nil {
+			var address addressError
+			if !errors.As(err, &address) || ctx.Err() != nil {
+				return err
 			}
-			if address != view.Address {
-				if err := state.recoverMirror(ctx, m, remote.name, path); err != nil {
-					return err
-				}
+			if err := os.Remove(filepath.Join(path, mirrorViewFile)); err != nil && !os.IsNotExist(err) {
+				return err
 			}
+			fmt.Fprintf(diagnostics, "Warning: %v. Check this remote's Git configuration before using it.\n", address)
 		}
 	}
 	entries, err := os.ReadDir(state.root)

@@ -282,10 +282,7 @@ func classifyURL(url string) transportClass {
 	return transportLocal
 }
 
-// effectiveURL returns the single address Git uses after user-level
-// rewriting. Several addresses for one direction are outside the relay's
-// one-repository model.
-func (u *upstream) effectiveURL(ctx context.Context, push bool) (string, error) {
+func (u *upstream) effectiveURLs(ctx context.Context, push bool) (string, error) {
 	args := []string{"remote", "get-url", "--all"}
 	if push {
 		args = append(args, "--push")
@@ -297,11 +294,25 @@ func (u *upstream) effectiveURL(ctx context.Context, push bool) (string, error) 
 		}
 		return "", fmt.Errorf("could not read the address of host remote %s", u.remote)
 	}
-	urls := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
-	if len(urls) != 1 || urls[0] == "" {
+	urls := strings.TrimSuffix(string(output), "\n")
+	if urls == "" {
+		return "", fmt.Errorf("could not read the address of host remote %s", u.remote)
+	}
+	return urls, nil
+}
+
+// effectiveURL returns the single address Git uses after user-level
+// rewriting. Several addresses for one direction are outside the relay's
+// one-repository model.
+func (u *upstream) effectiveURL(ctx context.Context, push bool) (string, error) {
+	urls, err := u.effectiveURLs(ctx, push)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(urls, "\n") {
 		return "", fmt.Errorf("host remote %s has several addresses; the relay supports one fetch and one push address", u.remote)
 	}
-	return urls[0], nil
+	return urls, nil
 }
 
 // remoteSetting uses the same effective configuration as the transfer.

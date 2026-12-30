@@ -144,19 +144,9 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 // refreshMirror publishes only finished views. The caller holds the
 // mirror lock and has resolved the transport using the launch settings.
 func (state StateLayout) refreshMirror(ctx context.Context, m LaunchManifest, up *upstream, mirror, fetchURL, pushURL string) error {
-	view, err := readMirrorView(mirror)
+	address, complete, err := state.bindMirror(ctx, m, up, fetchURL, pushURL)
 	if err != nil {
 		return err
-	}
-	address, err := up.addressFingerprint(ctx, fetchURL, pushURL)
-	if err != nil {
-		return err
-	}
-	if view != nil && view.Address != address {
-		if err := state.recoverMirror(ctx, m, up.remote, mirror); err != nil {
-			return err
-		}
-		view = nil
 	}
 	err = up.refresh(ctx, mirror, fetchURL, pushURL == "")
 	if err != nil {
@@ -171,13 +161,13 @@ func (state StateLayout) refreshMirror(ctx context.Context, m LaunchManifest, up
 		if err = state.recoverMirror(ctx, m, up.remote, mirror); err != nil {
 			return err
 		}
-		view = nil
+		complete = false
 		err = up.refresh(ctx, mirror, fetchURL, pushURL == "")
 	}
 	if err != nil {
 		return err
 	}
-	if view == nil {
+	if !complete {
 		return state.activateMirrorView(ctx, m, mirror, address)
 	}
 	return recordMirrorView(ctx, string(m.Git), mirror, address)
