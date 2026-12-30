@@ -97,7 +97,7 @@ class Session(Workspace):
             if re.search("codium|code|remote-ssh", line):
                 print(line)
         if self.config.exists():
-            for section in ("workspace", "proxy", "directories", "settings"):
+            for section in ("workspace", "directories", "settings"):
                 subprocess.run(
                     [*self.ssh, "bash -s -- " + section],
                     input=(LIB / "editor/remote-diagnostics.sh").read_bytes(),

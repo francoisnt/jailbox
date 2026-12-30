@@ -130,7 +130,7 @@ runtime-level attacker. It provides much better defaults than running agents
 directly on the host or in privileged containers, but it is **not** a full
 sandbox.
 
-Startup, downloader updates and Git administration use the same unprivileged
+Startup and Git administration use the same unprivileged
 account as your commands with a separate environment. They still depend on
 the image's tools and share files with your programs. This prevents accidental
 interference. Code running as that user can change those files or interfere
@@ -353,7 +353,8 @@ copy.
 With `EGRESS_ALLOW` set, the development container has only an internal
 Podman network with no external route or DNS service. Ignoring the proxy
 variables delivered to SSH sessions cannot give a program a direct internet
-route. The tinyproxy sidecar also has an external network. It listens only
+route. Jailbox leaves `~/.curlrc` and `~/.wgetrc` alone.
+The tinyproxy sidecar also has an external network. It listens only
 on its fixed internal address and accepts clients only from the internal subnet.
 
 The proxy checks both the requested URL or tunnel target and the hostname

@@ -247,7 +247,6 @@ func TestValidationAdvice(t *testing.T) {
 		{resources.ErrProof, "Retry first", true},
 		{compatibility.Refusal("unsafe"), "unsafe", true},
 		{resources.LocalProblem("permissions"), "permissions", false},
-		{resources.StaleDownloader("stale"), "stale. " + relaunch, false},
 	} {
 		l.converging = false
 		err := l.validation(tc.problem)
@@ -278,7 +277,7 @@ func TestReadinessStopsAtFailedSSH(t *testing.T) {
 		}
 		return errors.New("lost connection")
 	}, io.Discard)
-	err := l.health(true)
+	err := l.health()
 	if calls != 1 || err == nil || !strings.Contains(err.Error(), "SSH validation command failed") {
 		t.Fatal(calls, err)
 	}
@@ -425,12 +424,12 @@ func TestRelayProofInSession(t *testing.T) {
 		if err := json.NewDecoder(cmd.Stdin).Decode(&checks); err != nil {
 			t.Fatal(err)
 		}
-		if len(checks) != 3 || checks[0].Kind != "proof" || len(checks[0].Args) != 1 || string(checks[0].Args[0]) != l.proof.Challenge || checks[1].Kind != "session" || checks[2].Kind != "downloader" {
+		if len(checks) != 2 || checks[0].Kind != "proof" || len(checks[0].Args) != 1 || string(checks[0].Args[0]) != l.proof.Challenge || checks[1].Kind != "session" {
 			t.Fatal(checks)
 		}
 		return readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "proof", Output: []byte("wrong\n")})
 	}, io.Discard)
-	if err := l.health(true); calls != 1 || err == nil || !strings.Contains(err.Error(), "Retry first") {
+	if err := l.health(); calls != 1 || err == nil || !strings.Contains(err.Error(), "Retry first") {
 		t.Fatal(calls, err)
 	}
 }

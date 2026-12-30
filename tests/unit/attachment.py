@@ -179,7 +179,6 @@ class Attachment(Machine):
                     STOP, public=failure == "hardening", CONVERGENCE_SESSION_RESULT=failure
                 )
         self.observe("SSH validation command failed", CONVERGENCE_SSH_FAILURE="true")
-        self.observe(UP, CONVERGENCE_MANAGED_SETTINGS_FAILURE="true")
 
     def test_home_and_credential_checks(self):
         self.launch("up")
@@ -214,7 +213,6 @@ class Attachment(Machine):
         self.observe("proxy", CONVERGENCE_PROXY_FAILURE="true")
         self.observe("transport failed", public=True, CONVERGENCE_DENIAL_TRANSPORT_FAILURE="true")
         self.observe("outside the allowlist", CONVERGENCE_DENIAL_CODE="200")
-        self.observe(UP, CONVERGENCE_MANAGED_SETTINGS_FAILURE="true")
         (self.engine / f"container.{self.name}-proxy").unlink()
         self.observe(UP)
         self.launch("stop")

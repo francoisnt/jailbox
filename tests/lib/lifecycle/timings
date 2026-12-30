@@ -29,6 +29,7 @@ reconnect.lifecycle|63
 removal|23
 resume|205
 row.absent|21
+row.client-preferences|54
 row.collision-fallback|39
 row.corrupt-and-digest|23
 row.disconnected|45
@@ -45,7 +46,6 @@ row.home-newline-true|21
 row.home-true-false|19
 row.home-true-true|23
 row.inconsistent-digest|37
-row.managed-blocks|54
 row.mismatched-digest|28
 row.missing-dev|42
 row.missing-digest|41

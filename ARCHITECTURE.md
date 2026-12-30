@@ -332,7 +332,7 @@ permissions, then replaces itself with the foreground SSH daemon. It does not re
 
 Core verifies the inspected SSH publication before connecting. It then waits
 for pinned SSH authentication, validates the resulting structure and live
-development/proxy services, synchronizes jailbox-managed downloader settings,
+development/proxy services,
 and performs final readiness checks. For relay launches, it synchronizes
 managed Git remotes on new containers before starting the relay. The same
 edit removes jailbox's previous hooks so an outdated helper version cannot
@@ -521,7 +521,7 @@ and the direct destination rules from the same list. It checks both files
 before reuse. See
 [network enforcement](docs/security.md#network-enforcement).
 HTTP(S) clients use core-generated proxy variables in SSH
-sessions; managed downloader configuration supports the relevant tools.
+sessions. Jailbox leaves personal client configuration files alone.
 The editor receives the validated proxy endpoint, never the allowlist as an
 editor setting. The live endpoint matters because subnet collisions can require
 a different internal subnet from the initially derived candidate.

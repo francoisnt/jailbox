@@ -735,6 +735,11 @@ hexadecimal forms, are rejected. Matching ignores case.
 - `*.github.com` includes `github.com` and every level below it. Only a single
   leading `*.` is valid. Use it only if you trust every subdomain.
 
+Filtered SSH sessions supply the proxy through environment variables.
+Jailbox leaves `~/.curlrc` and `~/.wgetrc` alone. If you start `curl` or
+`wget` without the session's variables, it cannot find the proxy unless
+you configure it yourself.
+
 The proxy allows plain HTTP on port 80 and HTTPS tunnels on port 443.
 Use `http://host/path` without an explicit `:80`. See
 [network enforcement](security.md#network-enforcement) for the limits.

@@ -69,13 +69,9 @@ func (s *sandbox) structure() error {
 const forwardingFailure = "host forwarding is unavailable for the current container generation and may be reconnecting. Retry first. If it stays unavailable, recreate the sandbox"
 
 func (s *sandbox) validation(err error) error {
-	switch e := err.(type) {
-	case resources.LocalProblem, resources.StaleDownloader:
+	if e, ok := err.(resources.LocalProblem); ok {
 		if s.converging {
 			return s.refuse(e.Error())
-		}
-		if _, stale := e.(resources.StaleDownloader); stale {
-			return errors.New(e.Error() + ". " + relaunch)
 		}
 		return e
 	}
@@ -106,13 +102,13 @@ func (s *sandbox) proxyReady() error {
 	}))
 }
 
-func (s *sandbox) checkEgress(phase string) error {
-	return s.validation(s.ops.Egress(s.ctx, s.target(), resources.Egress{Phase: phase, State: s.state.proxy, URL: s.route.proxyURL, Allowed: s.Arrays["EGRESS_ALLOW"]}))
+func (s *sandbox) checkEgress(launch bool) error {
+	return s.validation(s.ops.Egress(s.ctx, s.target(), resources.Egress{Launch: launch, State: s.state.proxy, URL: s.route.proxyURL, Allowed: s.Arrays["EGRESS_ALLOW"]}))
 }
 
-func (s *sandbox) health(attach bool) error {
+func (s *sandbox) health() error {
 	if s.state.dev == "running" {
-		if err := s.session(resources.Session{Mode: "full", Proof: s.proof, CheckDisabled: attach && !s.egress()}); err != nil {
+		if err := s.session(resources.Session{Mode: "full", Proof: s.proof}); err != nil {
 			return err
 		}
 	}
@@ -121,10 +117,7 @@ func (s *sandbox) health(attach bool) error {
 			return err
 		}
 		if s.state.dev == "running" {
-			if attach {
-				return s.checkEgress("attach")
-			}
-			return s.checkEgress("preflight")
+			return s.checkEgress(false)
 		}
 	}
 	return nil
@@ -159,5 +152,5 @@ func (m *machine) attach() (*sandbox, error) {
 	if err = s.checkForwarding(); err != nil {
 		return nil, err
 	}
-	return s, s.health(true)
+	return s, s.health()
 }

@@ -226,9 +226,6 @@ def main():
                 if status == "3":
                     print("Error: a sandbox Git remote already uses jailbox-check", file=sys.stderr)
                 return int(status or 0)
-            if "downloader" in args:
-                log("sync")
-                return 0
             if "reconcile-permissions" in args:
                 return 0
             raise ValueError(args)

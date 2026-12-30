@@ -14,7 +14,6 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/gitrelay"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/inventory"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/pathpolicy"
-	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/sshport"
 	"github.com/francoisnt/jailbox/internal/argv"
@@ -208,7 +207,7 @@ func (l *launch) prepare() error {
 			return err
 		}
 	}
-	if err = l.health(false); err != nil {
+	if err = l.health(); err != nil {
 		return err
 	}
 	if l.state.dev == "absent" {
@@ -460,19 +459,8 @@ func (l *launch) converge() error {
 		if err = l.proxyReady(); err != nil {
 			return err
 		}
-	}
-	if err = l.ops.Downloader(l.ctx, version, l.names.Dev, l.route.proxyURL); err != nil {
-		return preserve(err)
-	}
-	if l.egress() {
-		if err = l.checkEgress("launch"); err != nil {
+		if err = l.checkEgress(true); err != nil {
 			return err
-		}
-	} else {
-		var b readiness.Batch
-		b.Downloader("")
-		if err = l.ops.Batch(l.ctx, l.target(), b, os.Stderr); err != nil {
-			return l.refuse("stale managed downloader settings remain")
 		}
 	}
 	if mode == "reuse" {

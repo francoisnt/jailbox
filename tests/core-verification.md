@@ -12,7 +12,7 @@ Machine tests call `bin/jailcore` directly. The frontend suites separately cover
 
 [Lifecycle tests](../cmd/jailcore/internal/commands/lifecycle_test.go) check that a failed survivor inspection keeps credentials and dependencies (TestRollbackUnknownSurvivor). TestEgressFailureOrder covers external network creation, proxy policy writes, partial proxy launch and failed restart. TestFailedDrain blocks forwarding publication and preserves the clone on rollback. TestForwardingWait checks fresh challenges, late readiness, cancellation, timeout and invalid replies. TestRelayProofInSession checks the challenge in the SSH request and refuses a wrong response.
 
-`TestLaunchPortSelection` reserves every candidate through the test Podman engine and checks that launch reports exhaustion. `TestLaunchRechecksProtectedPath` substitutes a symlink after the initial check and verifies that launch stops before publishing rules or creating the container. `TestValidationAdvice` checks recovery advice for each kind of failure. `TestAttachmentChecksAreReadOnly` checks the SSH request and the result for stale downloader settings.
+`TestLaunchPortSelection` reserves every candidate through the test Podman engine and checks that launch reports exhaustion. `TestLaunchRechecksProtectedPath` substitutes a symlink after the initial check and verifies that launch stops before publishing rules or creating the container. `TestValidationAdvice` checks recovery advice for each kind of failure. `TestAttachmentChecksAreReadOnly` checks that attachment requests only read-only session checks.
 
 ## Resource checks
 
@@ -22,7 +22,7 @@ Machine tests call `bin/jailcore` directly. The frontend suites separately cover
 | Publication and launch rules | [Launch rules](../cmd/jailcore/internal/pathpolicy/launch_test.go) check absent paths, warnings, launch metadata, permissions and refusal to overwrite. `TestSelectedAnchors` checks the exact publication rules with and without review. |
 | SSH and proxy observations | [Session tests](../cmd/jailcore/internal/resources/session_test.go) check framing, refusal and transport failures. [Container tests](../cmd/jailbox-container/internal/readiness/) cover account, mount, marker cleanup, process, proxy and route checks. `validation_batches.py` runs the runtime decoy assertions with simulated SSH. |
 | Wrapper setup and startup | [Wrapper tests](../cmd/jailbox-container/internal/wrapper/) cover account collisions and exhaustion, package failures, installation modes, keys and daemon launch. `container_start.py` runs the default command and its version check. Runtime exercises each positive image and rejects a conflicting account. |
-| Downloader settings | [Downloader tests](../cmd/jailbox-container/internal/downloader/) cover unsafe links, malformed blocks, file modes, preservation of unrelated bytes, failed replacement and retry after interruption between updates. |
+| Personal client settings | The headless Debian and egress stages exercise curl and wget in fresh homes, then reuse and resume with symlinks and unusual settings through launch, shell and exec. The matrix checks exact preference bytes. |
 | Permission inputs and relay setup | `host_permissions.py` replays the frontend request through `up` and stops at the first image probe. `host_review.py` prepares and stops a real relay session with simulated Podman and SSH. `TestScopeRequiresActiveSession` rejects a missing session. |
 
 [Go resource tests](../cmd/jailcore/internal/resources/) supply independent

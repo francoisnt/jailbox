@@ -3,50 +3,40 @@ package readiness
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
-func TestDownloaderDiagnosticsStayOffResultStream(t *testing.T) {
+func TestDiagnosticsStayOffResultStream(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	checks := []readiness.Check{
-		{Kind: "downloader", Args: [][]byte{[]byte("check-disable")}},
-		{Kind: "downloader", Args: [][]byte{[]byte("check-disable")}},
+	t.Setenv("PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte("#!/bin/sh\necho warning >&2\nprintf 403\nexit \"$STATUS\"\n"), 0700); err != nil {
+		t.Fatal(err)
 	}
-	request, err := json.Marshal(checks)
+	check := readiness.Check{Kind: "denial", Args: [][]byte{[]byte("proxy"), []byte("host"), []byte("3")}}
+	request, err := json.Marshal([]readiness.Check{check, check})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, status := range []int{0, 1} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			if status != 0 {
-				if err := os.Symlink("missing", dir+"/.wgetrc"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var transcript, diagnostics bytes.Buffer
-			if err := Serve(bytes.NewReader(request), &transcript, &diagnostics); err != nil {
-				t.Fatal(err)
-			}
-			var want bytes.Buffer
-			_ = readiness.WriteRecord(&want, readiness.Result{Kind: "downloader", Exit: status})
-			if status == 0 {
-				_ = readiness.WriteRecord(&want, readiness.Result{Kind: "downloader"})
-			}
-			if !bytes.Equal(transcript.Bytes(), want.Bytes()) {
-				t.Fatalf("unexpected result stream of %d bytes, want %q", transcript.Len(), want.String())
-			}
-			if (diagnostics.Len() != 0) != (status != 0) {
-				t.Fatal(diagnostics.String())
-			}
-		})
+		t.Setenv("STATUS", strconv.Itoa(status))
+		var transcript, diagnostics, want bytes.Buffer
+		if err := Serve(bytes.NewReader(request), &transcript, &diagnostics); err != nil {
+			t.Fatal(err)
+		}
+		count := 2 - status // A failed first check stops the batch.
+		for range count {
+			_ = readiness.WriteRecord(&want, readiness.Result{Kind: "denial", Exit: status, Output: []byte("403")})
+		}
+		if transcript.String() != want.String() || diagnostics.String() != strings.Repeat("warning\n", count) {
+			t.Fatalf("exit %d: stdout %q, stderr %q", status, transcript.String(), diagnostics.String())
+		}
 	}
 }
 

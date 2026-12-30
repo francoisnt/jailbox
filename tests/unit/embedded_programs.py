@@ -1,8 +1,6 @@
 from pathlib import Path
 import sys
 import unittest
-import os
-import subprocess
 import zipfile
 from unittest.mock import patch, call
 
@@ -31,28 +29,6 @@ class Programs(Wrapper):
                 ),
                 2,
             )
-
-    def test_proxy(self):
-        home = self.root / "home"
-        home.mkdir(mode=0o700)
-        env = dict(os.environ, HOME=str(home))
-
-        def check(*args):
-            return subprocess.run(
-                ["bash", ROOT / "tests/lib/sandbox/check-managed-proxy.sh", *args], env=env
-            ).returncode
-
-        self.assertEqual(check("absent"), 0)
-        url = "http://127.0.0.1:8888"
-        subprocess.run(
-            [ROOT / "bin/native/jailbox-container", "dev", "downloader", "enable", url],
-            env=env,
-            check=True,
-        )
-        for name in ("curl", "wget"):
-            self.assertEqual(check(name, url), 0)
-            self.assertNotEqual(check(name, "http://wrong:8888"), 0)
-        self.assertNotEqual(check("absent"), 0)
 
     def test_proof(self):
         archive = self.root / "proof extension.vsix"

@@ -202,8 +202,13 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
             self.remote(
                 f"cd /home/jailbox/project && ! echo DEV_IMAGE=attacker >> {file} 2>/dev/null && ! rm {file} 2>/dev/null"
             )
-        if self.name != "egress":
-            self.sandbox("managed-proxy", "absent")
+        self.remote(
+            'for file in "$HOME/.curlrc" "$HOME/.wgetrc"; do test ! -e "$file" && test ! -L "$file" || exit 1; done'
+        )
+        if self.name == "debian":
+            self.remote(
+                "curl -fsS --max-time 10 https://api.ipify.org >/dev/null && wget -qO- --tries=1 --timeout=10 https://api.ipify.org >/dev/null"
+            )
         self.stage.check(
             not self.settings.exists(), "headless launch leaves editor settings absent"
         )
@@ -213,8 +218,6 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
         assert proxy
         self.remote('test -n "$HTTPS_PROXY"')
         self.sandbox("proxy-environment", proxy)
-        for client in ("curl", "wget"):
-            self.sandbox("managed-proxy", client, proxy)
         rules = self.filter.read_text().splitlines()
         assert len(rules) == 4 and r"^example\.com:443$" in rules
         assert any(rule.endswith(r"ipify\.org:443$") for rule in rules)
@@ -225,10 +228,6 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
         finally:
             print(rules)
             subprocess.run([*self.ssh, "env | grep -i proxy"])
-            subprocess.run(
-                [*self.ssh, "bash -s -- proxy"],
-                input=(LIB / "editor/remote-diagnostics.sh").read_bytes(),
-            )
             subprocess.run(
                 [
                     "podman",
@@ -274,6 +273,12 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
                 print(f"RUN useradd -m -u {self.uid} imageuser\nENV REBUILD_TEST=changed", file=f)
             (self.root / "rebuild-payload").write_text("changed\n")
         for resume in (False, True):
+            preferences = self.name in ("debian", "egress")
+            if preferences:
+                link, file = (".curlrc", ".wgetrc") if resume else (".wgetrc", ".curlrc")
+                self.remote(
+                    f'cd "$HOME" && rm -f .curlrc .wgetrc && printf "%s" "# >>> jailbox managed proxy >>>" > {file} && ln -s {file} {link}'
+                )
             if resume:
                 self.run("podman", "stop", self.ctr)
                 if self.name == "egress":
@@ -281,6 +286,23 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
                 self.status("stopped")
             self.run(*HEADLESS)
             assert self.inspect() == self.identity and before == self.keys()
+            if preferences:
+                self.run(
+                    sys.executable,
+                    LIB / "shell_terminal.py",
+                    "--cwd",
+                    self.root,
+                    "--output",
+                    self.logs / f"{self.name}.{link}.shell",
+                    "--",
+                    *LAUNCH,
+                    "shell",
+                )
+                check = f'cd "$HOME" && test ! -L {file} && test "$(readlink {link})" = {file} && cat {file} && echo END'
+                assert (
+                    self.run(*LAUNCH, "exec", "sh", "-c", check)
+                    == "# >>> jailbox managed proxy >>>END"
+                )
             if resume and self.name == "egress":
                 egress.verify_listener(
                     self.ctr + "-proxy", (self.logs / "egress.shell.proxy").read_text().strip()

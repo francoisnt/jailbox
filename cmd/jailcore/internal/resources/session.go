@@ -19,10 +19,6 @@ type LocalProblem string
 
 func (e LocalProblem) Error() string { return string(e) }
 
-type StaleDownloader string
-
-func (e StaleDownloader) Error() string { return string(e) }
-
 var ErrProof = errors.New("forwarding proof failed")
 
 func (o operations) Batch(ctx context.Context, target readiness.Target, b readiness.Batch, diagnostic io.Writer) error {
@@ -40,7 +36,7 @@ type Session struct {
 	Mode, Remote, Proxy     string
 	Source, Project         string
 	Setup                   hostinputs.SetupScripts
-	Writable, CheckDisabled bool
+	Writable                bool
 	Write, Hidden, ReadOnly []string
 	Proof                   *readiness.Proof
 }
@@ -86,9 +82,6 @@ func (o operations) Session(ctx context.Context, target readiness.Target, s Sess
 	if err := b.Session(check); err != nil {
 		return err
 	}
-	if s.CheckDisabled {
-		b.Downloader("")
-	}
 	result, err := b.Run(ctx, target, o.diagnostic, o.execute)
 	if err != nil {
 		return err
@@ -102,8 +95,6 @@ func sessionResult(result readiness.Failure, paths []string) error {
 		return nil
 	case "proof":
 		return ErrProof
-	case "downloader":
-		return StaleDownloader("stale managed downloader settings remain")
 	case "session":
 		if result.Reason == "exit" || result.Reason == "transport" {
 			return compatibility.Refusal(fmt.Sprintf("SSH validation command failed (exit %d; transport or remote execution error)", result.Status))
@@ -143,15 +134,16 @@ func sessionResult(result readiness.Failure, paths []string) error {
 }
 
 type Egress struct {
-	Phase, State, URL string
-	Allowed           []string
+	Launch     bool
+	State, URL string
+	Allowed    []string
 }
 
 func (o operations) Egress(ctx context.Context, target readiness.Target, e Egress) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	phase, state, url, allowed := e.Phase, e.State, e.URL, e.Allowed
+	state, url, allowed := e.State, e.URL, e.Allowed
 	if !validURL(url) || len(allowed) == 0 {
 		return invalid
 	}
@@ -163,22 +155,13 @@ func (o operations) Egress(ctx context.Context, target readiness.Target, e Egres
 	upstream := strings.TrimPrefix(allowed[0], "*.")
 	for i := 1; i <= attempts; i++ {
 		var b readiness.Batch
-		if phase == "launch" && i == 1 {
-			b.Downloader(url)
-		}
 		b.Denial(url, denied, timeout)
-		switch phase {
-		case "launch":
+		if e.Launch {
 			b.Upstream(url, upstream)
-		case "attach":
-			b.Downloader(url)
 		}
 		result, err := b.Run(ctx, target, o.diagnostic, o.execute)
 		if err != nil {
 			return err
-		}
-		if result.Kind == "downloader" {
-			return StaleDownloader("managed downloader settings are not synchronized")
 		}
 		switch {
 		case result.Kind == "":

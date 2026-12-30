@@ -12,7 +12,7 @@ import (
 const (
 	ArgumentLimit = 1 << 20
 	OutputLimit   = 16 << 10
-	MaxChecks     = 3
+	MaxChecks     = 2
 )
 
 type Check struct {
@@ -57,7 +57,7 @@ func Passed(r Result) bool {
 		return bytes.Equal(r.Output, []byte("ok\n"))
 	case "denial":
 		return bytes.Equal(r.Output, []byte("403"))
-	case "downloader", "upstream":
+	case "upstream":
 		return true
 	}
 	return false

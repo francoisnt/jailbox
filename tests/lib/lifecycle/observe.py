@@ -242,17 +242,9 @@ def service(f, *, collision=False):
         network = subnet(f)
         url = proxy_url(network)
         require(
-            f.ssh(f.dev, 'printf "%s" "$HTTP_PROXY"').stdout == url.encode(),
+            f.ssh(f.dev, "printenv HTTP_PROXY HTTPS_PROXY http_proxy https_proxy").stdout
+            == (url + "\n").encode() * 4,
             "session proxy differs from live subnet",
-        )
-        f.podman(
-            "exec",
-            f.dev,
-            "sh",
-            "-c",
-            'grep -F "$1" "$HOME/.curlrc" && grep -F "$1" "$HOME/.wgetrc"',
-            "_",
-            url,
         )
         if collision:
             require(network != f.first_subnet, "collision did not use fallback")

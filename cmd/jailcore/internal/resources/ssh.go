@@ -279,19 +279,3 @@ func (o operations) WaitSSH(ctx context.Context, target batch.Target) error {
 	}
 	return errors.New("SSH readiness timed out")
 }
-
-func (o operations) Downloader(ctx context.Context, release, host, url string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	command := []string{"disable"}
-	if url != "" {
-		if !validURL(url) {
-			return invalid
-		}
-		command = []string{"enable", url}
-	}
-	return fault.Do("proxy-session-configuration", func() error {
-		return o.management(ctx, release, host, append([]string{"downloader"}, command...)...)
-	})
-}

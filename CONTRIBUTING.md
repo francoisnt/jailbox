@@ -46,7 +46,7 @@ Direct Go builds can embed stale files, so repeat `just build` after changes. Ea
 keeps private packages in its own `internal/` directory.
 Repository scripts stay under `scripts/`, Go maintenance commands under
 `internal/cmd/` or the package they print, and test suites under `tests/`.
-Implement image setup, startup, downloader settings and session or proxy checks
+Implement image setup, startup and session or proxy checks
 in `cmd/jailbox-container/internal/`. Both images use `cmd/jailbox-container` built by
 `scripts/build-programs.sh`. The wrapper follows the development image's
 architecture and the proxy follows the Podman engine. Keep test-only editor

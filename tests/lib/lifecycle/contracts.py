@@ -45,7 +45,7 @@ ROWS = [
     Row("mode-and-ssh", "plain", "false", "true", "refuse", "running", "refuse", "reset", "delete", "stopped"),
     Row("corrupt-and-digest", "plain", "corrupt", "false", "refuse", "stopped", "refuse", "reset", "delete", "stopped"),
     Row("collision-fallback", "egress", "false", "false", "success", "running", "allow", "none", "keep", "stopped"),
-    Row("managed-blocks", "egress", "false", "false", "success", "running", "refuse", "none", "keep", "stopped"),
+    Row("client-preferences", "egress", "false", "false", "success", "running", "allow", "none", "keep", "stopped"),
 ]
 # fmt: on
 for policy in POLICIES:
@@ -124,7 +124,7 @@ LAUNCH = """internal-network external-network proxy-container development-contai
 state-directories proxy-filter-permissions proxy-config-permissions ssh-allocation
 ssh-server-directory ssh-client-key ssh-server-key ssh-authorization ssh-private-permissions
 ssh-public-permissions path-policy-file store-ssh-port ssh-publication ssh-staging-cleanup
-launch-write-probes proxy-session-configuration""".split()
+launch-write-probes""".split()
 RELAY = [
     "git-clone",
     "path-policy-file",
@@ -150,7 +150,6 @@ REQUIRED = {
         "home-creation-and-ownership",
         "development-container",
         "launch-write-probes",
-        "proxy-session-configuration",
     ],
     "launch.resume": ["development-start", "proxy-start"],
     "launch.plain-network": ["plain-network"],

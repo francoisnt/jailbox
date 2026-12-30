@@ -111,16 +111,13 @@ func TestAttachmentChecksAreReadOnly(t *testing.T) {
 		if err := json.NewDecoder(cmd.Stdin).Decode(&checks); err != nil {
 			t.Fatal(err)
 		}
-		if len(checks) != 2 || checks[0].Kind != "session" || string(checks[0].Args[0]) != "full" || checks[1].Kind != "downloader" || string(checks[1].Args[0]) != "check-disable" {
+		if len(checks) != 1 || checks[0].Kind != "session" || string(checks[0].Args[0]) != "full" {
 			t.Fatal(checks)
 		}
-		if err := readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "session", Output: []byte("ok\n")}); err != nil {
-			return err
-		}
-		return readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "downloader", Exit: 1})
+		return readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "session", Output: []byte("ok\n")})
 	}, io.Discard)
-	err := o.Session(t.Context(), batch.Target{Release: "dev"}, Session{Mode: "full", Remote: "/project", Write: []string{"lane"}, CheckDisabled: true})
-	if _, ok := err.(StaleDownloader); !ok {
+	err := o.Session(t.Context(), batch.Target{Release: "dev"}, Session{Mode: "full", Remote: "/project", Write: []string{"lane"}})
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -131,17 +128,17 @@ func TestWildcardUpstream(t *testing.T) {
 		if err := json.NewDecoder(cmd.Stdin).Decode(&checks); err != nil {
 			t.Fatal(err)
 		}
-		if len(checks) != 3 || checks[2].Kind != "upstream" || string(checks[2].Args[1]) != "example.com" {
+		if len(checks) != 2 || checks[1].Kind != "upstream" || string(checks[1].Args[1]) != "example.com" {
 			t.Fatal(checks)
 		}
-		for _, result := range []readiness.Result{{Kind: "downloader"}, {Kind: "denial", Output: []byte("403")}, {Kind: "upstream"}} {
+		for _, result := range []readiness.Result{{Kind: "denial", Output: []byte("403")}, {Kind: "upstream"}} {
 			if err := readiness.WriteRecord(cmd.Stdout, result); err != nil {
 				return err
 			}
 		}
 		return nil
 	}, io.Discard)
-	if err := o.Egress(t.Context(), batch.Target{Release: "dev"}, Egress{Phase: "launch", State: "running", URL: "http://10.0.0.2:8888", Allowed: []string{"*.example.com"}}); err != nil {
+	if err := o.Egress(t.Context(), batch.Target{Release: "dev"}, Egress{Launch: true, State: "running", URL: "http://10.0.0.2:8888", Allowed: []string{"*.example.com"}}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -42,9 +42,7 @@ def verify(config, host):
     probe("getent hosts localhost")
     probe("getent hosts api.ipify.org", 2)
     probe("curl -fsS --connect-timeout 5 --max-time 10 https://api.ipify.org >/dev/null")
-    probe(
-        "if command -v wget >/dev/null 2>&1; then wget -qO- --timeout=10 https://api.ipify.org >/dev/null; fi"
-    )
+    probe("wget -qO- --tries=1 --timeout=10 https://api.ipify.org >/dev/null")
     probe("curl -q --noproxy '*' --connect-timeout 5 --max-time 5 -fsS https://example.com", 6)
     direct = probe("LC_ALL=C timeout 5 bash -c 'exec 3<>/dev/tcp/8.8.8.8/443'", 1)
     if "Network is unreachable" not in direct.stderr:

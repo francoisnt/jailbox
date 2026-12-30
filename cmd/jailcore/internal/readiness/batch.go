@@ -71,14 +71,6 @@ func (b *Batch) Session(s Session) error {
 	return nil
 }
 
-func (b *Batch) Downloader(url string) {
-	if url == "" {
-		b.add("downloader", "check-disable")
-	} else {
-		b.add("downloader", "check-enable", url)
-	}
-}
-
 func (b *Batch) Denial(url, host, timeout string) { b.add("denial", url, host, timeout) }
 func (b *Batch) Upstream(url, host string)        { b.add("upstream", url, host) }
 

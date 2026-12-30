@@ -208,10 +208,9 @@ class Matrix(unittest.TestCase):
                 [
                     "state-directories",
                     "proxy-start",
-                    "proxy-session-configuration",
                     "development-start",
                 ],
-                [2, 4],
+                [2, 3],
             ),
             ("up", "plain-network", ["plain-network", "internal-network"], [1]),
             (
@@ -229,9 +228,8 @@ class Matrix(unittest.TestCase):
                     "development-container",
                     "ssh-client-key",
                     "launch-write-probes",
-                    "proxy-session-configuration",
                 ],
-                [2, 3, 5, 6],
+                [2, 3, 5],
             ),
             *(
                 (

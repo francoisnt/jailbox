@@ -139,8 +139,10 @@ class Commands:
     def git(self, *args):
         return self.run("git", *args).stdout.decode().rstrip("\n")
 
-    def ssh(self, *args, check=True):
-        return self.run("ssh", "-F", self.generation / "ssh_config", *args, check=check)
+    def ssh(self, *args, check=True, input=None):
+        return self.run(
+            "ssh", "-F", self.generation / "ssh_config", *args, check=check, input=input
+        )
 
     def exists(self, kind, name):
         result = self.run("podman", kind, "exists", name, check=False)

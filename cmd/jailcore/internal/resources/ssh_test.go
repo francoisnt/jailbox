@@ -144,21 +144,7 @@ func TestSSHFailure(t *testing.T) {
 	if err := o.WaitSSH(t.Context(), readiness.Target{Config: "config", Host: "box"}); err == nil || calls != 34 || waited < 30*time.Second || !strings.Contains(diagnostics.String(), "podman logs box") || !strings.Contains(diagnostics.String(), "daemon diagnostic") || !strings.Contains(diagnostics.String(), "engine warning") || strings.Contains(stdout.String(), "logs") {
 		t.Fatalf("readiness %v %q", err, diagnostics.String())
 	}
-	for _, url := range []string{"", "http://10.240.57.2:8888"} {
-		want := "/usr/local/lib/jailbox/jailbox-container dev downloader disable"
-		if url != "" {
-			want = "/usr/local/lib/jailbox/jailbox-container dev downloader enable " + url
-		}
-		o.execute = func(cmd *exec.Cmd) error {
-			if strings.Join(cmd.Args, " ") != "podman exec --env HOME=/home/jailbox box "+want || cmd.Stdout != &stdout || cmd.Stderr != &diagnostics {
-				t.Fatal(cmd.Args)
-			}
-			return failure
-		}
-		if err := o.Downloader(t.Context(), "dev", "box", url); !errors.Is(err, failure) {
-			t.Fatal(err)
-		}
-	}
+
 }
 
 func TestRelayStreaming(t *testing.T) {

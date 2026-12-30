@@ -169,15 +169,11 @@ def attachment(f, actual, live=False):
         return "refuse"
     if (
         f.egress
-        and f.run(
-            "podman",
-            "exec",
-            "-i",
+        and f.ssh(
+            "-o",
+            "ConnectTimeout=3",
             f.dev,
-            "bash",
-            "-s",
-            "--",
-            proxy_url(subnet(f)),
+            "bash -s -- " + shlex.quote(proxy_url(subnet(f))),
             input=(LIB / "sandbox/check-fault-proxy.sh").read_bytes(),
             check=False,
         ).returncode

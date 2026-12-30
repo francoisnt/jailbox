@@ -294,13 +294,13 @@ class Fixture(Commands):
         elif key == "mismatched-digest":
             directory(self.project / "writable-lane")
             self.configure(WRITABLE_PATHS_0="writable-lane")
-        elif key == "managed-blocks":
+        elif key == "client-preferences":
             self.podman(
                 "exec",
                 dev,
                 "sh",
                 "-c",
-                'printf "# user curl preference\\n" > "$HOME/.curlrc"; printf "# user wget preference\\n" > "$HOME/.wgetrc"',
+                'printf "# user curl preference\\n" > "$HOME/.curlrc" && printf "# user wget preference\\n" > "$HOME/.wgetrc"',
             )
         elif key.startswith("ssh-") or key == "mode-and-ssh":
             self.damage_ssh(key)

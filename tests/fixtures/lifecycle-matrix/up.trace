@@ -16,5 +16,4 @@ resource ssh-staging-cleanup
 resource path-policy-file
 resource development-container
 resource launch-write-probes
-resource proxy-session-configuration
 resource store-ssh-port

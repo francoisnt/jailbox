@@ -9,7 +9,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/francoisnt/jailbox/cmd/jailbox-container/internal/downloader"
 	"github.com/francoisnt/jailbox/cmd/jailbox-container/internal/forwardclient"
 	"github.com/francoisnt/jailbox/cmd/jailbox-container/internal/imagegit"
 	"github.com/francoisnt/jailbox/cmd/jailbox-container/internal/projectpermissions"
@@ -43,8 +42,6 @@ func managementEnvironment(operation string) map[string]string {
 				keep = append(keep, key)
 			}
 		}
-	case "downloader":
-		keep = []string{"HOME"}
 	}
 	env := map[string]string{"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/home/jailbox"}
 	for _, key := range keep {
@@ -103,8 +100,6 @@ func main() {
 		err = wrapper.Setup(args[2])
 	case "start":
 		err = wrapper.Start()
-	case "downloader":
-		err = downloader.Sync(args[2:], false)
 	case "proxy-ready":
 		if len(args) != 5 {
 			os.Exit(2)

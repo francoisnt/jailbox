@@ -9,9 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 
-	"github.com/francoisnt/jailbox/cmd/jailbox-container/internal/downloader"
 	"github.com/francoisnt/jailbox/cmd/jailbox-container/internal/forwardclient"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
@@ -70,19 +68,6 @@ func run(check readiness.Check, diagnostics io.Writer) readiness.Result {
 		}
 		command = []string{"curl", "-q", "--noproxy", "", "--proxy", args[0], "--silent", "--show-error",
 			"--connect-timeout", "3", "--max-time", args[2], "--output", "/dev/null", "--write-out", "%{http_code}", "http://" + args[1] + "/"}
-	case "downloader":
-		if !(len(args) == 1 && args[0] == "check-disable" || len(args) == 2 && args[0] == "check-enable") {
-			return result
-		}
-		args[0] = strings.TrimPrefix(args[0], "check-")
-		result.Exit = 0
-		if err := downloader.Sync(args, true); err != nil {
-			result.Exit = 1
-			if !errors.Is(err, downloader.ErrStale) {
-				fmt.Fprintln(diagnostics, err)
-			}
-		}
-		return result
 	case "upstream":
 		if len(args) != 2 {
 			return result

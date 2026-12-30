@@ -63,7 +63,7 @@ class Machine(Project):
     def assert_unchanged(self, before):
         self.assertEqual(before, self.snapshot())
         self.assertNotRegex(
-            self.log.read_text(), r"(?m)^(run|start|stop|rm|sync|network create|volume create)"
+            self.log.read_text(), r"(?m)^(run|start|stop|rm|network create|volume create)"
         )
 
     def refuse_up(self, diagnostic, **changes):

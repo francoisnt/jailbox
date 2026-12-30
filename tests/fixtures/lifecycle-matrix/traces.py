@@ -37,7 +37,6 @@ def trace(command, policy):
                 "home-creation-and-ownership",
                 "development-container",
                 "launch-write-probes",
-                "proxy-session-configuration",
             ],
             "home-setup": ["setup-recipient", "setup-execution", "setup-record-publication"],
             "resume": ["proxy-start", "development-start"],

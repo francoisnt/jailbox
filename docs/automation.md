@@ -208,7 +208,7 @@ Jailbox reserves binary stdin for the command and never reads it during
 validation.
 The installed exec helper starts the command in `/home/jailbox/project`.
 No login shell is added: request one explicitly with
-`jailcore exec -- bash -lc 'your command'` when needed. The [SSH session environment](image-compatibility.md#session-environment) includes image defaults. Filtering supplies the managed proxy settings.
+`jailcore exec -- bash -lc 'your command'` when needed. The [SSH session environment](image-compatibility.md#session-environment) includes image defaults. Filtering sets the proxy environment variables.
 
 SSH starts a noninteractive shell that may read `~/.bashrc` in the sandbox.
 The exec helper does not source it again. If a startup file reads stdin, it can consume data meant for your command.
@@ -253,9 +253,9 @@ lifecycle mutations separately from shell attachment, as with `exec`.
 `jailcore connection-info` consumes only `JAILBOX_CONFIG_*` environment
 configuration, including defaults when none is set. It validates the current
 digest, every surviving policy-bearing resource, SSH generation, runtime
-hardening, protected mounts, socket isolation, and live SSH/proxy/downloader
+hardening, protected mounts, socket isolation, and live SSH and proxy
 health without repairing or starting anything. Missing or stopped compatible
-sandboxes and stale managed downloader settings need `up`; incompatible state
+sandboxes need `up`. Incompatible state
 needs the recovery reported by the command, with recorded home retention or
 deletion explained.
 
@@ -385,9 +385,8 @@ another caller's `stop`, `reset` or `--clean` disconnects it.
 Before changing sandbox state, launch validates the complete resource inventory,
 stored home policy, SSH generation, mounts, hardening, network attachments, and
 independently observable running health. Readiness that depends on an eligible
-missing or stopped component is checked after creation/start. Missing or stale
-jailbox-managed downloader blocks are synchronized; correct blocks and unrelated
-home contents are preserved. Required checks fail closed. External website
+missing or stopped component is checked after creation/start. Required checks
+fail closed. External website
 availability is advisory; failed DNS or transport is never proof of isolation
 or proxy denial. Attachment checks retain the required local security checks
 but do not probe the availability of allowed websites.
@@ -497,7 +496,7 @@ refusal preserves existing sandbox resources and generation files. Failure
 after an allowed start is different: a surviving container is never
 automatically stopped or deleted, even if this invocation started it. It may
 remain running or have exited; process state, tmpfs, and startup home writes
-are not restored. Managed downloader synchronization may have completed.
+are not restored.
 
 Handled failures remove only invocation-created resources that survivors no
 longer need, removing containers before their credentials. A new proxy needed

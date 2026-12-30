@@ -28,8 +28,6 @@ def simulate(kind, args, config):
             return result.returncode, result.stdout
         case "session":
             return 0, (os.environ.get("CONVERGENCE_SESSION_RESULT", "ok") + "\n").encode()
-        case "downloader":
-            return int(os.environ.get("CONVERGENCE_MANAGED_SETTINGS_FAILURE") == "true"), b""
         case "denial":
             if os.environ.get("CONVERGENCE_DENIAL_TRANSPORT_FAILURE") == "true":
                 return 6, b""

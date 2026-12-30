@@ -211,8 +211,8 @@ programs. Keep both layouts covered by tests.
   as arguments, environment variables, or stdin instead of interpolating data
   into code. Include these programs in the applicable lint, syntax, packaging
   and runtime checks.
-- The Go container program owns image setup, SSH startup, downloader settings
-  and live checks. Run session checks over SSH and proxy checks inside the
+- The Go container program owns image setup, SSH startup and live checks.
+  Run session checks over SSH and proxy checks inside the
   sidecar. Keep editor test settings in the editor fixtures.
 - Declare mutable host state in the module that owns its lifecycle. Keep shared
   project ID calculation in `internal/hostinputs/`, and editor state in

@@ -9,16 +9,6 @@ case "$1" in
         cat /home/jailbox/project/.jailbox-editor-run-id 2>/dev/null || true
         env | grep -E '^(HTTP|HTTPS|NO)_PROXY=' || true
         ;;
-    proxy)
-        for f in "$HOME/.curlrc" "$HOME/.wgetrc"; do
-            echo --- "$f"
-            if [[ -f "$f" ]]; then
-                sed -n '/# >>> jailbox managed proxy >>>/,/# <<< jailbox managed proxy <<</p' "$f"
-            else
-                echo '(missing)'
-            fi
-        done
-        ;;
     directories)
         for d in /home/jailbox/.vscode-server /home/jailbox/.vscodium-server; do
             echo --- "$d"

@@ -166,14 +166,13 @@ def run_row(f, row, command, selected):
         f.ssh(f.dev, 'test ! -e "$HOME/.gitconfig"')
     if row.retained == "keep":
         require(labels(f, "after") == initial, "reuse rewrote home metadata")
-    if row.key == "managed-blocks":
-        f.podman(
-            "exec",
-            f.dev,
-            "sh",
-            "-c",
-            'grep -q "# user curl preference" "$HOME/.curlrc" && grep -q "# user wget preference" "$HOME/.wgetrc"',
-        )
+    if row.key == "client-preferences":
+        for client in ("curl", "wget"):
+            result = f.ssh(f.dev, f'cat "$HOME/.{client}rc"')
+            require(
+                result.stdout == f"# user {client} preference\n".encode(),
+                f"changed {client} preferences",
+            )
     observe(f, "recovered", "running", "allow", row=row.key, command=command)
     if row.key == "running":
         health(f)

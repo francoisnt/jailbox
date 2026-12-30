@@ -224,8 +224,7 @@ class Frontend(Machine):
         self.file_cli("--no-editor")
         self.file_cli("--config", selected.name, "--no-editor")
         self.assertEqual(before, self.snapshot())
-        # Reusing a running machine may synchronize downloader settings.
-        self.assertLessEqual(set(self.log.read_text().splitlines()), {"sync"})
+        self.assertFalse(self.log.read_bytes())
         self.log.write_bytes(b"")
         self.config.write_text(config + ",jailbox.conf\n")
         self.assertIn(b"jailbox stop", self.file_cli("--no-editor", status=None).stderr)

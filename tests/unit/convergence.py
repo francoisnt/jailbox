@@ -25,20 +25,6 @@ class Convergence(FaultMachine):
     def keys(self):
         return {p: p.read_bytes() for p in self.generation.rglob("*") if p.is_file()}
 
-    def sync_retry(self, message):
-        before = self.snapshot()
-        for fail in (True, False):
-            self.reset_log()
-            if fail:
-                result = self.refuse_up(message, CONVERGENCE_MANAGED_SETTINGS_FAILURE="true")
-                self.assertIn(b"sandbox convergence failed", result.stderr)
-                self.assertNotIn(b"jailbox --clean", result.stderr)
-            else:
-                self.up()
-            self.assertIn("sync", self.log.read_text().splitlines())
-            self.assertEqual(before, self.snapshot())
-            self.no_actions("run|start|stop|rm|network create|volume create")
-
     def test_relay_lock_preflight(self):
         lock = self.generation.parent / "git-relay/transfers.lock"
         lock.mkdir(parents=True)
@@ -199,10 +185,6 @@ class Convergence(FaultMachine):
         )
         self.assertNotRegex(error, "jailbox stop|jailbox --clean")
 
-    def test_downloader_retry(self):
-        self.up()
-        self.sync_retry("stale managed downloader settings remain")
-
     def test_exposed_key(self):
         self.up()
         self.key.chmod(0o644)
@@ -234,13 +216,12 @@ class Convergence(FaultMachine):
         self.up()
         self.assertNotIn("untrusted", (self.generation.parent / "tinyproxy.conf").read_text())
 
-    def test_filtered_downloader_retry(self):
+    def test_filtered_proxy_url(self):
         self.enable_egress()
         self.up()
         self.assertRegex(
             self.log.read_text(), r"(?m)^run .* JAILBOX_SSH_PROXY_URL=http://10\.240\.57\.2:8888 "
         )
-        self.sync_retry("managed downloader settings are not synchronized")
 
     def assert_attempts(self, count):
         self.assertEqual(self.log.read_text().splitlines().count("proxy-connect"), count)
