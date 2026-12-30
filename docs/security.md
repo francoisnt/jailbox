@@ -214,9 +214,12 @@ credentials. With
 working directory while transferring objects and refs in its private relay
 copy.
 
-- The sandbox can read everything the host repository held when the clone was
-  created, and every host remote's branches through the relay, with no
-  separation between remotes.
+- A new clone receives the current branch, all tags and the unambiguous
+  tracking branches of served remotes. Tags and remote branches can carry
+  other history, including unpublished files. Work reachable only through
+  another local branch is excluded. Existing clones keep their contents.
+  The sandbox can read every served remote's branches through the relay,
+  with no separation between remotes.
 - Relayed transfers run on the host with its network access, separately from
   the sandbox's HTTP(S) filtering policy.
 - Only an active relay opens a reverse Unix socket over a dedicated SSH

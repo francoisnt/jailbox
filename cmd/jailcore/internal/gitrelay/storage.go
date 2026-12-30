@@ -174,7 +174,7 @@ func CreateBareRepository(ctx context.Context, git string, checkout Checkout, de
 			return nil
 		}
 		repos := repositoryCopy{git: git, source: root, destination: temporary}
-		return repos.seedTrackingBranches(ctx, seedRemote, "refs/heads/")
+		return repos.importRefs(ctx, []string{seedRemote}, false)
 	})
 }
 
@@ -183,50 +183,51 @@ type repositoryCopy struct {
 	git, source, destination string
 }
 
-// seedTrackingBranches copies a host remote's tracking branches, below
-// refPrefix, from the host checkout. Symbolic refs such as the tracking
-// HEAD are skipped. Overlapping remote names leave the optional seed out.
-func (r repositoryCopy) seedTrackingBranches(ctx context.Context, remote, refPrefix string) error {
-	// Read remote names only, not remote addresses or authentication settings.
-	remotes, err := gitCommand(ctx, r.git, r.source, "", "remote").Output()
-	if err != nil {
-		return errors.New("could not list host Git remote names")
-	}
-	found, ambiguous := false, false
-	for _, name := range strings.Split(strings.TrimSuffix(string(remotes), "\n"), "\n") {
-		if name == remote {
-			found = true
-		} else if name != "" && (atOrBelow(name, remote) || atOrBelow(remote, name)) {
-			// A remote name containing a slash may overlap another remote's
-			// tracking branch namespace. Omit the optional seed in that case.
-			ambiguous = true
+// Import all tags and served tracking branches together for a clone.
+// A mirror instead seeds only its own unambiguous tracking namespace.
+func (r repositoryCopy) importRefs(ctx context.Context, served []string, clone bool) error {
+	var prefixes []string
+	if len(served) > 0 {
+		names, err := gitCommand(ctx, r.git, r.source, "", "remote").Output()
+		if err != nil {
+			return errors.New("could not list host Git remote names")
+		}
+		all := strings.Split(strings.TrimSuffix(string(names), "\n"), "\n")
+		for _, remote := range served {
+			if !slices.Contains(all, remote) {
+				return errors.New("could not seed an unknown host Git remote")
+			}
+			if !slices.ContainsFunc(all, func(other string) bool {
+				return other != remote && (atOrBelow(other, remote) || atOrBelow(remote, other))
+			}) {
+				prefixes = append(prefixes, "refs/remotes/"+remote+"/")
+			}
 		}
 	}
-	if !found {
-		return errors.New("could not seed an unknown host Git remote")
-	}
-	if ambiguous {
+	args := []string{"for-each-ref", "--format=%(refname)%00%(symref)"}
+	if clone {
+		args = append(args, "refs/tags/")
+	} else if len(prefixes) == 0 {
 		return nil
 	}
-	prefix := "refs/remotes/" + remote + "/"
-	output, err := gitCommand(ctx, r.git, r.source, "", "for-each-ref", "--format=%(refname)%00%(symref)", prefix).Output()
+	output, err := gitCommand(ctx, r.git, r.source, "", append(args, prefixes...)...).Output()
 	if err != nil {
-		return errors.New("could not list host tracking branches")
+		return errors.New("could not list host tracking branches and tags")
 	}
 	var refspecs strings.Builder
-	for _, line := range strings.Split(strings.TrimSuffix(string(output), "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		ref, symbolic, ok := strings.Cut(line, "\x00")
-		branch, matches := strings.CutPrefix(ref, prefix)
-		if !ok || !matches || branch == "" {
+	for line := range strings.Lines(string(output)) {
+		ref, symbolic, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\x00")
+		if !ok {
 			return errors.New("invalid host tracking branch inventory")
 		}
-		if symbolic != "" {
-			continue // This includes the tracking remote's symbolic HEAD.
+		if symbolic != "" && !strings.HasPrefix(ref, "refs/tags/") {
+			continue
 		}
-		refspecs.WriteString("+" + ref + ":" + refPrefix + branch + "\n")
+		dst := ref
+		if !clone {
+			dst = "refs/heads/" + strings.TrimPrefix(ref, prefixes[0])
+		}
+		refspecs.WriteString("+" + ref + ":" + dst + "\n")
 	}
 	if refspecs.Len() == 0 {
 		return nil

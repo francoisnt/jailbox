@@ -284,7 +284,10 @@ git config --global user.email "$email"
 ```
 
 The first launch creates the clone from the host's current branch, including
-unpublished commits. A branch without an upstream works. If Git cannot
+unpublished commits. It also imports all tags and the tracking branches
+of served remotes with unambiguous names. Those refs can bring in other
+history. Work found only on another local branch stays on the host.
+A branch without an upstream works. If Git cannot
 read the branch's tracking settings, launch stops before installing the
 clone. Fix the host configuration or its permissions and retry.
 Staged, unstaged and untracked host changes stay on the host. Launch inputs such as the home setup script

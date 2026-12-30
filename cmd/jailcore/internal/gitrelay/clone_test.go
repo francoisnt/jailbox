@@ -413,3 +413,44 @@ exec "$NATIVE_GIT" "$@"
 		t.Fatal("retry did not refresh mirror")
 	}
 }
+
+func TestCloneSelectsHostHistory(t *testing.T) {
+	f := newCloneFixture(t)
+	host := f.project
+	for range 8 {
+		f.run(host, "-c", "user.name=X", "-c", "user.email=x@example.invalid", "commit", "--allow-empty", "-m", "shared")
+	}
+	f.run(host, "remote", "add", "origin", "unused")
+	f.run(host, "remote", "add", "other", "unused")
+	for _, name := range []string{"refs/heads/private", "refs/tags/release", "refs/remotes/origin/topic", "refs/remotes/other/private", "refs/notes/commits", "refs/stash"} {
+		f.write(host, "tracked", name)
+		f.run(host, "add", "tracked")
+		f.commit(host)
+		f.run(host, "update-ref", name, "HEAD")
+		f.run(host, "reset", "--hard", "HEAD~")
+	}
+	f.run(host, "branch", "--set-upstream-to=origin/topic")
+	f.run(host, "replace", "HEAD", "private")
+	dst := filepath.Join(f.root, "clone")
+	checkout := f.checkout(host)
+	// A different source HEAD must not bring the private branch along.
+	f.run(host, "symbolic-ref", "HEAD", "refs/heads/private")
+	if err := CreateClone(t.Context(), f.git, checkout, dst, []string{"origin"}); err != nil {
+		t.Fatal(err)
+	}
+	f.expectFile(dst, "tracked", "base")
+	for _, ref := range []string{"private", "private:tracked", "refs/remotes/other/private", "refs/notes/commits", "refs/stash"} {
+		id := f.run(host, "rev-parse", ref)
+		if gitCommand(t.Context(), f.git, dst, "", "cat-file", "-e", id).Run() == nil {
+			t.Fatal("unexpected object", ref)
+		}
+	}
+	for _, ref := range []string{"refs/tags/release", "refs/remotes/origin/topic"} {
+		if f.run(dst, "show", ref+":tracked") != ref {
+			t.Fatal(ref)
+		}
+	}
+	if f.run(dst, "config", "branch.main.merge") != "refs/heads/topic" || f.run(dst, "config", "branch.main.remote") != "origin" {
+		t.Fatal("lost upstream")
+	}
+}

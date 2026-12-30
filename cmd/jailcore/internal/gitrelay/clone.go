@@ -124,7 +124,7 @@ const cloneSource = "jailbox-clone-source"
 func prepareClone(ctx context.Context, git string, checkout Checkout, root, temporary string, remotes []string) error {
 	// Only Git's local transfer protocol is allowed. No templates, user Git
 	// configuration, submodule recursion, hard links or alternate stores.
-	clone := gitCommand(ctx, git, temporary, "file", "--no-replace-objects", "clone", "--no-local",
+	clone := gitCommand(ctx, git, temporary, "file", "--no-replace-objects", "clone", "--no-local", "--single-branch", "--no-tags",
 		"--no-hardlinks", "--template=", "--no-recurse-submodules", "--origin="+cloneSource,
 		"--branch="+checkout.Branch, "--", root, temporary)
 	if err := fault.Do("unpublished-clone", clone.runWrite); err != nil {
@@ -142,10 +142,8 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 		return errors.New("host branch changed while creating the sandbox clone; retry launch")
 	}
 	repos := repositoryCopy{git: git, source: root, destination: temporary}
-	for _, remote := range remotes {
-		if err := repos.seedTrackingBranches(ctx, remote, "refs/remotes/"+remote+"/"); err != nil {
-			return err
-		}
+	if err := repos.importRefs(ctx, remotes, true); err != nil {
+		return err
 	}
 	// The temporary remote points at the host checkout, not its upstream.
 	// Remove it before the sandbox can see or modify the clone.
