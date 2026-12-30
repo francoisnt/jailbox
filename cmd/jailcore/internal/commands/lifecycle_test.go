@@ -28,7 +28,12 @@ func TestDeclarations(t *testing.T) {
 	if err := checkHandlers(h); err != nil {
 		t.Fatal(err)
 	}
-	h["unexpected"] = up
+	h["up"] = handler{run: up}
+	if checkHandlers(h) == nil {
+		t.Fatal("accepted unclassified command")
+	}
+	h = handlers()
+	h["unexpected"] = h["up"]
 	if checkHandlers(h) == nil {
 		t.Fatal("accepted extra handler")
 	}

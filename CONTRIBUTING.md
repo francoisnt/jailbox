@@ -567,6 +567,13 @@ release. The workflow validates the package before publication and records the
 tested versions, timestamp, and test-run link. The daily published-release
 editor check has its own test history. See the [version compatibility policy](docs/automation.md#versions-and-releases).
 
+Compare the engine version in the runtime job’s **Record runtime versions**
+step with the [supported minimum](docs/development.md#requirements) before
+release and when changing runners. If they differ, confirm the runtime gate
+including filtered networking on the minimum before claiming coverage.
+When updating editor pins, recheck their server scripts and native modules
+against the [editor requirements](docs/image-compatibility.md#editor-requirements).
+
 ### Release requests
 
 Use local Go from the series in `go.mod` for release tooling. The comparator

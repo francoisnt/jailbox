@@ -81,6 +81,12 @@ func (m *machine) load(mode string) (*sandbox, error) {
 	if err = configuration.Boundary(m.project, os.Getenv("HOME"), strings.TrimSuffix(m.paths.dir, "/projects/"+m.id)); err != nil {
 		return nil, err
 	}
+	if m.checkVersion {
+		if err := podman.CheckVersion(m.ctx, m.engine); err != nil {
+			podman.WriteDiagnostics(os.Stderr, err)
+			return nil, err
+		}
+	}
 	return &sandbox{machine: m, Config: config, route: networkRoute{network: m.names.Network}}, nil
 }
 

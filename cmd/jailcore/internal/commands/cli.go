@@ -39,16 +39,17 @@ type runtimePaths struct {
 }
 
 type machine struct {
-	ctx         context.Context
-	engine      podman.Mutable
-	ops         resources.Operations
-	program     string
-	project, id string
-	names       compatibility.Names
-	paths       runtimePaths
+	ctx          context.Context
+	engine       podman.Mutable
+	checkVersion bool
+	ops          resources.Operations
+	program      string
+	project, id  string
+	names        compatibility.Names
+	paths        runtimePaths
 }
 
-func newMachine(ctx context.Context, engine podman.Mutable) (*machine, error) {
+func newMachine(ctx context.Context, engine podman.Mutable, checkVersion bool) (*machine, error) {
 	project, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -70,7 +71,7 @@ func newMachine(ctx context.Context, engine podman.Mutable) (*machine, error) {
 	dir := state + "/jailbox/projects/" + id
 	gen := dir + "/ssh-generation"
 	return &machine{
-		ctx: ctx, engine: engine, ops: resources.New(engine, (*exec.Cmd).Run, os.Stdout),
+		ctx: ctx, engine: engine, checkVersion: checkVersion, ops: resources.New(engine, (*exec.Cmd).Run, os.Stdout),
 		project: project, program: program, id: id,
 		names: compatibility.Names{
 			Dev: dev, Proxy: dev + "-proxy", Network: dev + "-net", Home: dev + "-home",
@@ -110,32 +111,45 @@ func printVersion(*machine, []string) error {
 	return err
 }
 
-type handler func(*machine, []string) error
+type versionPolicy uint8
+
+const (
+	exempt versionPolicy = iota + 1
+	requireMinimum
+)
+
+type handler struct {
+	run     func(*machine, []string) error
+	version versionPolicy
+}
 
 func handlers() map[string]handler {
 	return map[string]handler{
-		"--version":       printVersion,
-		"--help":          func(*machine, []string) error { return usage(os.Stdout) },
-		"config-schema":   schema,
-		"up":              up,
-		"validate":        validate,
-		"status":          status,
-		"stop":            func(m *machine, _ []string) error { return m.teardown("stop") },
-		"reset":           func(m *machine, _ []string) error { return m.teardown("reset") },
-		"--clean":         func(m *machine, _ []string) error { return m.teardown("--clean") },
-		"ssh-config":      func(m *machine, _ []string) error { return m.ops.Instructions(m.ctx, m.target()) },
-		"review-prepare":  reviewPrepare,
-		"review-apply":    reviewApply,
-		"exec":            execute,
-		"shell":           shell,
-		"connection-info": connection,
+		"--version":       {printVersion, exempt},
+		"--help":          {func(*machine, []string) error { return usage(os.Stdout) }, exempt},
+		"config-schema":   {schema, exempt},
+		"up":              {up, requireMinimum},
+		"validate":        {validate, exempt},
+		"status":          {status, exempt},
+		"stop":            {func(m *machine, _ []string) error { return m.teardown("stop") }, exempt},
+		"reset":           {func(m *machine, _ []string) error { return m.teardown("reset") }, exempt},
+		"--clean":         {func(m *machine, _ []string) error { return m.teardown("--clean") }, exempt},
+		"ssh-config":      {func(m *machine, _ []string) error { return m.ops.Instructions(m.ctx, m.target()) }, exempt},
+		"review-prepare":  {reviewPrepare, exempt},
+		"review-apply":    {reviewApply, exempt},
+		"exec":            {execute, requireMinimum},
+		"shell":           {shell, requireMinimum},
+		"connection-info": {connection, exempt},
 	}
 }
 
 func checkHandlers(h map[string]handler) error {
 	for _, name := range configapi.CoreCommands {
-		if h[name] == nil {
+		if h[name].run == nil {
 			return fmt.Errorf("command handlers: missing mapping '%s'", name)
+		}
+		if h[name].version != exempt && h[name].version != requireMinimum {
+			return fmt.Errorf("command handlers: missing Podman version policy for %q", name)
 		}
 	}
 	if len(h) != len(configapi.CoreCommands) {
@@ -191,7 +205,7 @@ func Run(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	unknown := len(args) > 0 && h[args[0]] == nil
+	unknown := len(args) > 0 && h[args[0]].run == nil
 	if len(args) == 0 || unknown || len(args) > 1 && !slices.Contains(configapi.CoreArguments, args[0]) {
 		if unknown {
 			fmt.Fprintf(os.Stderr, "Error: unknown command %q\n", args[0])
@@ -208,10 +222,10 @@ func Run(args []string) int {
 	switch args[0] {
 	case "--help", "--version", "config-schema":
 	default:
-		m, err = newMachine(ctx, podman.CLI{})
+		m, err = newMachine(ctx, podman.CLI{}, h[args[0]].version == requireMinimum)
 	}
 	if err == nil {
-		err = h[args[0]](m, args[1:])
+		err = h[args[0]].run(m, args[1:])
 	}
 	if err == nil {
 		return 0

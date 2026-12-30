@@ -336,6 +336,10 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
         )
         print(result.stdout)
         result.check_returncode()
+        assert "stub: editor called" in result.stdout
+        assert "Warning: image has " not in result.stdout
+        assert "does not support Alpine musl" not in result.stdout
+        assert "could not identify the image's C library" not in result.stdout
         assert self.remote('cat "$HOME/retention-marker"') == "retained"
         if self.name == "debian":
             new = self.port()
@@ -365,10 +369,64 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
                     self.root, self.ctr, str(self.logs / "egress.frontend"), "frontend", self.image
                 )
         before = self.inspect()
-        self.run(*LAUNCH)
+        if self.name == "debian":
+            self.old_editor_image()
+        else:
+            self.run(*LAUNCH)
         assert before == self.inspect()
         self.run(CLI, "stop")
         self.stage.check(True, "frontend relaunch and reuse")
+
+    def old_editor_image(self):
+        # Reuse the normal launch. Ubuntu 18.04 has glibc 2.27 but its SSH
+        # server predates SetEnv. Only the advisory probe needs the old image.
+        image = "docker.io/library/ubuntu:18.04"
+        name = self.ctr + "-old"
+        ledger.record(self.stage.ledger, [("container", name)])
+        with tempfile.TemporaryDirectory() as tools:
+            ssh = Path(tools) / "ssh"
+            shutil.copyfile(FIXTURES / "old_image_ssh.py", ssh)
+            ssh.chmod(0o700)
+            env = dict(
+                self.env,
+                PATH=f"{tools}:{self.env['PATH']}",
+                REAL_SSH=shutil.which("ssh"),
+                OLD_CONTAINER=name,
+            )
+            # Keep startup and removal outside the editor probe's SSH timeout.
+            self.run(
+                "podman",
+                "run",
+                "-d",
+                "--name",
+                name,
+                "--network=none",
+                "--read-only",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--http-proxy=false",
+                "--user=65534:65534",
+                image,
+                "sleep",
+                "infinity",
+            )
+            try:
+                result = subprocess.run(
+                    LAUNCH,
+                    cwd=self.root,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                print(result.stdout)
+                result.check_returncode()
+                assert result.stdout.index("Warning: image has glibc 2.27") < result.stdout.index(
+                    "stub: editor called"
+                )
+            finally:
+                with cleanup():
+                    self.run("podman", "rm", "-f", "--time", "0", name)
 
     def lifecycle(self):
         self.run(CORE, "--clean")

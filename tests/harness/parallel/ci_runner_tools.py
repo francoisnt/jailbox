@@ -32,8 +32,9 @@ with (
         except subprocess.CalledProcessError:
             pass
         assert not output.exists()
-    with patch.object(tools, "output", side_effect=["5.3.0"]):
+    with patch.object(tools, "output", side_effect=["5.3.0"]) as query:
         tools.runtime_versions()
+        query.assert_called_once_with("podman", "version", "--format", "{{.Server.Version}}")
     fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert fields["podman_version"] == "5.3.0"
     assert fields["run_url"] == "https://example.invalid/org/repo/actions/runs/17/attempts/3"

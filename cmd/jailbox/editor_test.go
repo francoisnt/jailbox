@@ -154,32 +154,69 @@ func TestWatchLimit(t *testing.T) {
 	for _, limit := range []string{"65536", "065536", "524288", "1048576", "", "invalid", "65536 extra", "65536" + strings.Repeat("\n", 32<<10), "999999999999999999999999999999"} {
 		t.Setenv("WATCHER_LIMIT", limit)
 		var out bytes.Buffer
-		warnWatchLimit(t.Context(), c, &out)
+		warnEditor(t.Context(), c, "code", &out)
 		if limit == "65536" || limit == "065536" {
 			for _, s := range []string{limit + " in the container", "Podman VM on macOS", "/etc/sysctl.d/60-jailbox-inotify.conf"} {
 				if !strings.Contains(out.String(), s) {
 					t.Fatal(out.String())
 				}
 			}
-		} else if out.Len() != 0 {
+		} else if strings.Contains(out.String(), "fs.inotify") {
 			t.Fatal(out.String())
 		}
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, "args"))
-	if !strings.Contains(string(data), "-n\n-F\n/host/config with spaces\n-o\nBatchMode=yes") || !strings.Contains(string(data), "jailbox-test\ncat /proc/sys/fs/inotify/max_user_watches") {
+	if !strings.Contains(string(data), "-n\n-F\n/host/config with spaces\n-o\nBatchMode=yes") || !strings.Contains(string(data), "jailbox-test\n"+editorProbe) {
 		t.Fatal(string(data))
 	}
 	t.Setenv("WATCHER_LIMIT", "65536")
-	t.Setenv("WATCHER_STATUS", "255")
+	t.Setenv("EDITOR_LIBC", strings.Repeat("x", 32<<10))
 	var out bytes.Buffer
-	warnWatchLimit(t.Context(), c, &out)
-	if out.Len() != 0 {
+	warnEditor(t.Context(), c, "code", &out)
+	if !strings.Contains(out.String(), "fs.inotify") || !strings.Contains(out.String(), "could not identify") {
+		t.Fatal(out.String())
+	}
+	t.Setenv("EDITOR_LIBC", "glibc 2.27 x86_64")
+	t.Setenv("WATCHER_LIMIT", "unavailable")
+	out.Reset()
+	warnEditor(t.Context(), c, "code", &out)
+	if !strings.Contains(out.String(), "glibc 2.27") || strings.Contains(out.String(), "fs.inotify") {
+		t.Fatal(out.String())
+	}
+	t.Setenv("WATCHER_LIMIT", "65536")
+	t.Setenv("WATCHER_STATUS", "255")
+	out.Reset()
+	warnEditor(t.Context(), c, "code", &out)
+	if strings.Contains(out.String(), "fs.inotify") || !strings.Contains(out.String(), "could not identify") {
 		t.Fatal(out.String())
 	}
 	t.Setenv("WATCHER_HANG_PID", filepath.Join(dir, "pid"))
 	start := time.Now()
-	warnWatchLimit(t.Context(), c, &out)
+	warnEditor(t.Context(), c, "code", &out)
 	if elapsed := time.Since(start); elapsed > 12*time.Second || elapsed < 4*time.Second {
 		t.Fatal(elapsed)
+	}
+}
+
+func TestEditorLibc(t *testing.T) {
+	for _, tc := range []struct{ mode, report, want string }{
+		{"code", "glibc 2.27 x86_64\n", "glibc 2.28"},
+		{"code", "glibc 2.28 x86_64\n", ""},
+		{"codium", "glibc 2.27 x86_64\n", "server needs glibc 2.28"},
+		{"codium", "glibc 2.28 x86_64\n", "file watcher needs glibc 2.30 or newer. Its SQLite module needs 2.29"},
+		{"codium", "glibc 2.29 x86_64\n", "file watcher needs glibc 2.30"},
+		{"codium", "glibc 2.30 x86_64\n", ""},
+		{"codium", "glibc 2.28 aarch64\n", ""},
+		{"codium", "musl libc (aarch64)\nVersion 1.2.2\n", "musl 1.2.3"},
+		{"codium", "musl libc (x86_64)\nVersion 1.2.3\nDynamic Program Loader\n", ""},
+		{"code", "musl libc (x86_64)\nVersion 1.2.5\n", "EDITOR=codium"},
+		{"code", "", "could not identify"},
+		{"code", "glibc 2.27 x86_64\n\x1b[31m", "could not identify"},
+	} {
+		var out bytes.Buffer
+		warnLibc(tc.mode, tc.report, &out)
+		if (out.Len() == 0) != (tc.want == "") || !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), "\x1b") {
+			t.Errorf("%s %q: got %q, want %q", tc.mode, tc.report, out.String(), tc.want)
+		}
 	}
 }

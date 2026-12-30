@@ -106,6 +106,14 @@ def run():
 
 
 def main():
+    if trace := setting("PODMAN_CALLS"):
+        with open(trace, "a") as stream:
+            print(*args, file=stream)
+    if args == ["version", "--format", "{{.Server.Version}}"]:
+        print(env.get("CONVERGENCE_VERSION", "4.9.3"))
+        if status := int(setting("VERSION_STATUS") or 0):
+            print("Cannot connect to Podman. Try podman machine start.", file=sys.stderr)
+        return status
     if (kind, action) in {("network", "create"), ("image", "exists")} and setting("REPLACE_SETUP"):
         with open(setting("REPLACE_SETUP"), "a") as stream:
             print("# replaced during launch", file=stream)

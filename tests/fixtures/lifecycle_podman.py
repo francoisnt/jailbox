@@ -20,6 +20,9 @@ def record(kind, action, name):
 
 
 def main(kind, *args):
+    if kind == "version" and args == ("--format", "{{.Server.Version}}"):
+        print("5.0.0")
+        return 0
     if kind == "unshare":
         return 0
     if kind in ("stop", "rm"):

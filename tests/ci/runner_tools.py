@@ -39,8 +39,10 @@ def github_output(**values):
 
 def runtime_versions():
     env = os.environ
+    version = output("podman", "version", "--format", "{{.Server.Version}}")
+    print(f"Runtime tested Podman engine {version}")
     github_output(
-        podman_version=output("podman", "version", "--format", "{{.Client.Version}}"),
+        podman_version=version,
         tested_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         run_url=f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}/attempts/{env['GITHUB_RUN_ATTEMPT']}",
     )

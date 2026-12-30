@@ -155,7 +155,8 @@ def exercise(root):
         assert not mode.exists() and not profile.exists()
         records.write_bytes(valid + b"extra\t\xff\0")
 
-    call("--no-editor")
+    assert "glibc" not in call("--no-editor", EDITOR_LIBC="glibc 2.27 x86_64")
+    assert "watcher-check" not in trace.read_text()
     assert mode.read_text() == "headless\n" and not profile.exists()
     # Fail the settings write after creating the profile directory. The other
     # fixture files fit under this limit, including the captured environment.
@@ -174,7 +175,12 @@ def exercise(root):
     for name in ("codium", "code"):
         if name == "code":
             (tools / "codium").rename(root / "codium")
-        diagnostic = call(status=44, FAKE_EDITOR_STATUS="44")
+        assert "could not identify" in call(EDITOR_LIBC="secret\x1b[31m")
+        assert trace.read_text().endswith(f"watcher-check\nlaunch:{name}\n")
+        assert "could not identify" in call(WATCHER_STATUS="255")
+        assert trace.read_text().endswith(f"watcher-check\nlaunch:{name}\n")
+        diagnostic = call(status=44, FAKE_EDITOR_STATUS="44", EDITOR_LIBC="glibc 2.27 x86_64")
+        assert diagnostic.index("glibc 2.27") < diagnostic.index("Could not open")
         assert f"Could not open {name}" in diagnostic
         assert "sandbox is running" in diagnostic and "jailbox shell" in diagnostic
         assert trace.read_text().splitlines() == [

@@ -35,14 +35,20 @@ Use `DEV_IMAGE=localhost/project-dev` in place of the stage selection. Jailbox u
 ## Requirements
 
 - Use a Linux amd64 or arm64 image that your Podman engine can run. Provide a working shell for probes and builds, preferably `/bin/sh`, and put the package manager and system utilities on `PATH`. Probes try `/bin/sh` and Bash. The wrapper also uses shell-form `RUN` instructions.
-- Debian-family images need `apt-get`, Alpine needs `apk`, and Fedora or related images need `dnf` or `yum`. Root must be able to install packages from working repositories. The wrapper installs OpenSSH with server `SetEnv` support (7.8+), Bash at `/bin/bash`, Git, curl, certificates, tar, process tools and distribution-specific libraries. Even headless launches build this wrapper. Minimal and distroless final stages often lack these prerequisites.
+- Debian-family images need `apt-get`, Alpine needs `apk`, and Fedora or related images need `dnf` or `yum`. Root must be able to install packages from working repositories. The wrapper checks that the installed SSH server accepts `SetEnv`, introduced in OpenSSH 7.8. It installs OpenSSH, Bash at `/bin/bash`, Git, curl, certificates, tar, process tools and distribution-specific libraries. Even headless launches build this wrapper. Minimal and distroless final stages often lack these prerequisites.
 - Allow account creation and leave the `jailbox` user and group names free. Jailbox preserves other users and chooses an unused numeric ID for both user and group. Podman maps the host user to this non-root account. Jailbox selects and verifies `/home/jailbox` as its home even when the image uses a different default for new accounts. Account creation must honor this path. Podman can populate a new empty volume from image files under `/home/jailbox`. A retained home keeps its contents across image changes and masks the new image’s files there. Keep tools accessible outside private homes.
 - Jailbox starts SSH instead of your `ENTRYPOINT` and `CMD`. Probes and wrapper setup start at `/`. Image `WORKDIR`, automatic `VOLUME` mounts, health checks and stop signals do not control the sandbox. Jailbox uses SIGTERM, checks readiness itself and publishes only SSH on host loopback. Move required initialization into the development build or [home setup](development.md#reproducible-home-setup). An ignored volume gives no writable storage.
 - Install shared tools and system dependencies at build time. The root filesystem is read-only. Use the managed home for persistent downloads and preferences, writable project paths for build output and `/tmp` for disposable files. Work from any checkout location. Jailbox mounts the workspace at `/home/jailbox/project` and starts `shell`, `exec` and home setup there. A plain SSH login starts in the home.
 
 Jailcore stages the embedded Linux program for the development image’s architecture in a private build directory. For the proxy it uses the Podman engine’s architecture. Podman can reuse the wrapper’s package installation step across a source checkout and an installed copy of jailbox. Reuse requires the same development image and declared environment, container program, user ID and jailbox version. A new jailbox version reruns setup, including OpenSSH installation.
 
-Editor support also depends on the remote server and native libraries. Use VSCodium on Alpine. See the [tested image and editor matrix](development.md#tested-configurations) for actual coverage. A working headless session alone establishes no editor compatibility.
+## Editor requirements
+
+Both editor servers check for glibc 2.28 or newer on glibc images. On x86-64, use glibc 2.30 or newer for VSCodium. Its native file watcher needs 2.30 and its SQLite module needs 2.29. On Alpine, use `EDITOR=codium` with musl 1.2.3 or newer. VS Code Remote SSH does not support Alpine SSH hosts.
+
+Jailbox checks over SSH before opening the editor. An old or unidentified C library triggers a warning and launch continues. Shell startup settings can affect detection. If the editor fails, use `jailbox shell` or update the development image. Terminal sessions have no editor library requirement.
+
+These thresholds reflect the [tested editor builds](development.md#tested-configurations). Other builds and extensions can need different libraries. The check does not verify every native dependency.
 
 ## Recommendations
 

@@ -66,6 +66,7 @@ final relaunch proof for equivalent contracts.
 | Contract | Current evidence |
 |---|---|
 | Machine defaults, environment grammar, compatibility digest and path validation | [Go configuration tests](../cmd/jailcore/internal/configuration/), `validate_command.py` and `schema_consumer.py` |
+| Minimum Podman engine version | `podman_version.py` checks the first engine call, failed queries and exemptions across public commands. `TestCheckVersion` covers numeric boundaries and vendor suffixes. Runtime exercises real launch and filtered networking. |
 | Host paths and tools | `TestPhysical` checks resolution and `project_boundary.py` checks refusal before Podman. `release_install.py` exercises installed commands with system tools on macOS and a restricted PATH on Linux. `bundle_install.py` checks that an incompatible sort leaves the installed release intact. |
 | Project identity and SSH state layout | Go project naming tests, `project_state.py`, `lifecycle.py` and `machine_inventory.py` compare against independent fixture names and check failed helper output before Podman |
 | Setup, retention defaults and reporting through both launch interfaces | `home_setup.py`, connection records and launch summaries, headless and editor workflows |

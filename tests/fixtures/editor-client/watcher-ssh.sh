@@ -7,5 +7,6 @@ if [[ -n ${WATCHER_HANG_PID:-} ]]; then
     trap '' TERM
     exec sleep 60
 fi
-printf '%s\n' "${WATCHER_LIMIT-524288}"
+printf '%s\0' "${WATCHER_LIMIT-524288}"
+printf '%s\n' "${EDITOR_LIBC-glibc 2.36 x86_64}"
 exit "${WATCHER_STATUS:-0}"

@@ -17,7 +17,7 @@ choose an image, configure access, and troubleshoot your session.
 
 ## Requirements
 
-- **Linux or macOS on amd64 or arm64** with **Podman** (rootless preferred)
+- **Linux or macOS on amd64 or arm64** with **Podman 4.9.3 or newer** (rootless preferred)
 - **Bash 3.2 or newer** for the installer
 - `podman`, `ssh` and `ssh-keygen`. The installer uses `sha256sum` or `shasum`
   to verify downloads.
@@ -27,6 +27,14 @@ choose an image, configure access, and troubleshoot your session.
 - A project with a `Containerfile`/`Dockerfile` — or a compatible development
   image (see [Project image requirements](#project-image-requirements) and
   [Recipes](#recipes))
+
+Jailbox checks the Podman engine before launch, `shell` and `exec`. On macOS
+or a remote connection, check the server with `podman version --format '{{.Server.Version}}'`.
+Every development container maps your account to the image user with
+`--userns=keep-id:uid=…,gid=…` (Podman 4.3). Filtered networking also assigns a
+fixed address with `--network name:ip=…` (4.0). The supported minimum is the
+oldest version we can exercise in Linux runtime CI, including filtering.
+See [tested configurations](#tested-configurations) for release records.
 
 **Releases run portable and installation tests on macOS. Container and editor
 integration on a Mac remain unverified.** Our hosted Mac CI runners cannot start the Linux VM
@@ -706,6 +714,10 @@ EGRESS_ALLOW=github.com,githubusercontent.com,api.github.com,claude.ai
 READONLY_PATHS=Makefile,.husky,scripts/deploy.sh
 REVIEW_REQUIRED_PATHS=.github/workflows
 ```
+
+Before connecting, jailbox warns if the editor server may be incompatible
+with the image’s C library. See [editor requirements](image-compatibility.md#editor-requirements).
+Jailbox still tries to open the editor and leaves the sandbox running.
 
 Alpine-based dev images require `EDITOR=codium`: VS Code Remote SSH does not
 support Alpine SSH hosts. See the [tested configurations](#tested-configurations)

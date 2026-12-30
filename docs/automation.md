@@ -284,6 +284,13 @@ must cooperate: jailbox provides neither a lock nor an atomic multi-command
 transaction. Successful attachment does not protect a long-lived session from
 later lifecycle changes.
 
+Only `jailcore up`, `exec` and `shell` enforce the Podman 4.9.3 minimum.
+They fail before sandbox inspection or changes if the engine is too old or
+its version cannot be read. The server version counts for remote engines.
+Other commands remain available for inspection, validation, review and cleanup.
+`connection-info` still checks readiness before printing connection instructions.
+It opens no user session. Only the editor frontend checks the image’s C library.
+
 `jailcore validate` also consumes only environment configuration, ignoring even
 a malformed `jailbox.conf`. It checks defaults, declarations, local paths and
 protected launch inputs. Without `DEV_IMAGE`, a Containerfile and accessible
