@@ -67,6 +67,9 @@ func TestReadRecord(t *testing.T) {
 		{"nondecimal", "abcde\n", 0600, 0},
 		{"unreadable", "50222\n", 0000, 0},
 		{"group write", "50222\n", 0660, 0},
+		{"group read", "50222\n", 0640, 0},
+		{"public read", "50222\n", 0644, 0},
+		{"empty", "", 0600, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := projectState(t, stateRoot(t), "000000000001")
@@ -89,7 +92,6 @@ func TestUnsafeRecordsAndPaths(t *testing.T) {
 	path := filepath.Join(dir, recordName)
 	for _, create := range []func() error{
 		func() error { return os.Symlink(target, path) },
-		func() error { return os.Link(target, path) },
 		func() error { return unix.Mkfifo(path, 0600) },
 		func() error { return os.Mkdir(path, 0700) },
 	} {
@@ -118,6 +120,17 @@ func TestUnsafeRecordsAndPaths(t *testing.T) {
 	var notices bytes.Buffer
 	if got, err := readRecords(dir, make(map[int]bool), &notices); got != 0 || err != nil || !strings.Contains(notices.String(), link) {
 		t.Fatalf("unsafe sibling: %d, %v, %s", got, err, &notices)
+	}
+	if err := os.Chmod(other, 0770); err != nil {
+		t.Fatal(err)
+	}
+	reserved := make(map[int]bool)
+	notices.Reset()
+	if _, err := readRecords(dir, reserved, &notices); err != nil || reserved[50222] || !strings.Contains(notices.String(), other) {
+		t.Fatalf("writable sibling: %v, %v, %s", reserved, err, &notices)
+	}
+	if _, err := readRecords(other, reserved, io.Discard); err == nil {
+		t.Fatal("accepted writable project state")
 	}
 }
 

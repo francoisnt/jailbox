@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
@@ -117,7 +118,7 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 			return err
 		}
 	} else {
-		data, err := readPrivateFile(filepath.Join(incoming, branchSnapshotFile), 32)
+		data, err := privatefile.Read(filepath.Join(incoming, branchSnapshotFile), 32)
 		if err != nil || string(data) != "complete\n" {
 			return errors.New("no sandbox branch snapshot is available for stopped review fetch")
 		}
@@ -219,7 +220,7 @@ func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchMani
 		return ctx.Err()
 	}
 	if err == nil {
-		return writePrivateFile(incoming, branchSnapshotFile, []byte("complete\n"), 0600)
+		return privatefile.Write(incoming, branchSnapshotFile, []byte("complete\n"), 0600)
 	}
 	return writeFailure("could not refresh the sandbox's branches; no new review state was published", err)
 }

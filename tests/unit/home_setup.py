@@ -52,7 +52,7 @@ printf '%s\\n' {name} >> "$SETUP_TEST_ROOT/calls"
             path.chmod(0o755)
 
     def private_cleanup(self):
-        for pattern in (".setup-*", ".home-setup-complete.*"):
+        for pattern in (".setup-*", ".home-setup-complete-*"):
             self.assertFalse(list(self.record.parent.glob(pattern)))
 
     def failed(self, message, command="up", status=1, **env):

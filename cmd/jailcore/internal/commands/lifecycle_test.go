@@ -640,6 +640,26 @@ printf '%064d %064d\n' "$n" 1
 	}
 }
 
+func TestSetupRecordRefusesSymlink(t *testing.T) {
+	l := fixtureLaunch(t, nil)
+	l.paths.dir = l.project
+	l.home.id = strings.Repeat("a", 64)
+	t.Setenv("PATH", l.project)
+	if err := os.WriteFile(l.project+"/ssh", []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	record := l.project + "/home-setup-complete"
+	if err := os.Symlink("missing", record); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.setup(); err == nil || !strings.Contains(err.Error(), "unsafe home setup completion path") {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(record); err != nil || target != "missing" {
+		t.Fatal(target, err)
+	}
+}
+
 func TestForwardingDiagnostics(t *testing.T) {
 	l := fixtureLaunch(t, nil)
 	l.paths.generation = l.project

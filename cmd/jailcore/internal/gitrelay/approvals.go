@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 )
 
 const maxApprovalRecordBytes = 8 << 20
@@ -53,7 +55,7 @@ func readApproval(directory, token string, idLength int) (reviewApproval, bool) 
 	if _, _, ok := parseReviewToken(token, idLength); !ok {
 		return record, false
 	}
-	data, err := readPrivateFile(filepath.Join(directory, token), maxApprovalRecordBytes)
+	data, err := privatefile.Read(filepath.Join(directory, token), maxApprovalRecordBytes)
 	if err != nil || json.Unmarshal(data, &record) != nil {
 		return record, false
 	}
@@ -113,5 +115,5 @@ func (state StateLayout) saveApproval(record reviewApproval) error {
 	if err != nil {
 		return err
 	}
-	return writePrivateFile(directory.root, record.Token, data, 0600)
+	return privatefile.Write(directory.root, record.Token, data, 0600)
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"golang.org/x/sys/unix"
 )
@@ -111,7 +112,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 	if err != nil {
 		return refuseTransfer(output, err)
 	}
-	if err := writePrivateFile(incoming, checkHistoryFile, data, 0600); err != nil {
+	if err := privatefile.Write(incoming, checkHistoryFile, data, 0600); err != nil {
 		return refuseTransfer(output, err)
 	}
 	defer func() {
@@ -255,7 +256,7 @@ func checkPushedHistory(ctx context.Context, state StateLayout, m LaunchManifest
 	incoming, err := state.CachePath(IncomingCache, "")
 	var history checkHistory
 	if err == nil {
-		data, readErr := readPrivateFile(filepath.Join(incoming, checkHistoryFile), 8<<20)
+		data, readErr := privatefile.Read(filepath.Join(incoming, checkHistoryFile), 8<<20)
 		if readErr != nil || json.Unmarshal(data, &history) != nil {
 			err = errors.New("could not read the Git check's trusted history")
 		}

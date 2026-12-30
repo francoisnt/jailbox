@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/fault"
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/processexit"
 )
@@ -138,26 +139,13 @@ func (l *launch) setup() (result error) {
 	if err := fault.Do("setup-execution", cmd.Run); err != nil {
 		return setupFailure("HOME_SETUP_SCRIPT", err)
 	}
-	record := l.paths.dir + "/home-setup-complete"
-	if info, err := os.Lstat(record); err == nil && !info.Mode().IsRegular() || err != nil && !os.IsNotExist(err) {
-		return errors.New("unsafe home setup completion path")
-	}
-	f, err := os.CreateTemp(l.paths.dir, ".home-setup-complete.")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := os.Remove(f.Name()); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintln(os.Stderr, "Error: could not remove temporary home setup material:", err)
+	err := privatefile.WriteWithRename(l.paths.dir, "home-setup-complete", []byte(l.home.id+"\n"), 0600, func(from, to string) error {
+		if info, err := os.Lstat(to); err == nil && !info.Mode().IsRegular() || err != nil && !os.IsNotExist(err) {
+			return errors.New("unsafe home setup completion path")
 		}
-	}()
-	_, err = fmt.Fprintln(f, l.home.id)
-	if closeErr := f.Close(); err != nil {
-		return err
-	} else if closeErr != nil {
-		return closeErr
-	}
-	if err = fault.Do("setup-record-publication", func() error { return os.Rename(f.Name(), record) }); err != nil {
+		return fault.Do("setup-record-publication", func() error { return os.Rename(from, to) })
+	})
+	if err != nil {
 		return err
 	}
 	l.home.active = false

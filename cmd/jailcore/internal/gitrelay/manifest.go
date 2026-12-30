@@ -5,14 +5,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
-
-	"golang.org/x/sys/unix"
 )
 
 const manifestFile = "manifest.json"
@@ -65,7 +62,7 @@ func (m LaunchManifest) sessionDir() string {
 }
 
 func (m *LaunchManifest) loadSession() error {
-	data, err := readPrivateFile(filepath.Join(m.sessionDir(), "scope.json"), 1<<20)
+	data, err := privatefile.Read(filepath.Join(m.sessionDir(), "scope.json"), 1<<20)
 	var session launchSession
 	if err != nil || json.Unmarshal(data, &session) != nil || session.Generation != m.SSHGeneration ||
 		len(session.Addresses) != len(m.Remotes) || (m.ProjectConfig || m.Mode == ModeDirect) && len(session.Scope) != 64 {
@@ -127,57 +124,6 @@ func (m LaunchManifest) valid() bool {
 		filepath.IsAbs(string(m.Git)) && validObjectID(m.Commit) && len(m.SSHGeneration) == 64 && validObjectID(m.SSHGeneration)
 }
 
-// readPrivateFile reads a small regular file that only this user can access.
-// A missing file returns nil data and no error.
-func readPrivateFile(path string, limit int64) ([]byte, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err == unix.ENOENT {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("could not open %s", filepath.Base(path))
-	}
-	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil || info.Mode&unix.S_IFMT != unix.S_IFREG ||
-		info.Mode&0077 != 0 || info.Uid != uint32(os.Getuid()) {
-		return nil, fmt.Errorf("unsafe %s", filepath.Base(path))
-	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil || int64(len(data)) > limit {
-		return nil, fmt.Errorf("could not read %s", filepath.Base(path))
-	}
-	if data == nil {
-		data = []byte{}
-	}
-	return data, nil
-}
-
-// writePrivateFile publishes complete contents atomically.
-func writePrivateFile(directory, name string, data []byte, mode os.FileMode) (err error) {
-	file, err := os.CreateTemp(directory, "."+name+"-")
-	if err != nil {
-		return fmt.Errorf("could not prepare %s: %w", name, err)
-	}
-	temporary := file.Name()
-	defer func() {
-		if cleanupErr := os.Remove(temporary); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
-			err = errors.Join(err, fmt.Errorf("could not clean up %s: %w", name, cleanupErr))
-		}
-	}()
-	_, writeErr := file.Write(data)
-	chmodErr := file.Chmod(mode)
-	closeErr := file.Close()
-	if err := errors.Join(writeErr, chmodErr, closeErr); err != nil {
-		return err
-	}
-	if err := os.Rename(temporary, filepath.Join(directory, name)); err != nil {
-		return fmt.Errorf("could not publish %s: %w", name, err)
-	}
-	return nil
-}
-
 func (state StateLayout) writeManifest(m LaunchManifest) error {
 	if !m.valid() {
 		return errors.New("invalid Git relay launch manifest")
@@ -186,12 +132,12 @@ func (state StateLayout) writeManifest(m LaunchManifest) error {
 	if err != nil {
 		return err
 	}
-	return writePrivateFile(state.root, manifestFile, data, 0600)
+	return privatefile.Write(state.root, manifestFile, data, 0600)
 }
 
 func (state StateLayout) readManifest() (LaunchManifest, error) {
 	var m LaunchManifest
-	data, err := readPrivateFile(filepath.Join(state.root, manifestFile), 1<<20)
+	data, err := privatefile.Read(filepath.Join(state.root, manifestFile), 1<<20)
 	if err != nil {
 		return m, err
 	}

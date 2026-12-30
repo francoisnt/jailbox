@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
@@ -932,11 +933,11 @@ func TestApprovalPublicationAcrossEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetch("review-required path")
-	if err := writePrivateFile(r.state.approvalsPath(), p.Token, []byte("{"), 0600); err != nil {
+	if err := privatefile.Write(r.state.approvalsPath(), p.Token, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	fetch("review-required path")
-	if err := writePrivateFile(r.state.approvalsPath(), p.Token, data, 0600); err != nil {
+	if err := privatefile.Write(r.state.approvalsPath(), p.Token, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	fetch("")

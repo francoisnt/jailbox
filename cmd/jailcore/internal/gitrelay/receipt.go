@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 )
 
 const reviewReceiptFile = "review-registration"
@@ -40,7 +42,7 @@ func (state StateLayout) ReadReviewReceipt() (*ReviewReceipt, error) {
 	if state.root == "" {
 		return nil, errors.New("Git relay state is not initialized")
 	}
-	data, err := readPrivateFile(filepath.Join(state.root, reviewReceiptFile), 64*1024)
+	data, err := privatefile.Read(filepath.Join(state.root, reviewReceiptFile), 64*1024)
 	if err != nil {
 		return nil, errors.New("could not read Git review registration receipt")
 	}
@@ -92,7 +94,7 @@ func (state StateLayout) writeReceipt(receipt ReviewReceipt) error {
 	if err != nil {
 		return err
 	}
-	return writePrivateFile(state.root, reviewReceiptFile, data, 0600)
+	return privatefile.Write(state.root, reviewReceiptFile, data, 0600)
 }
 
 // forgetReviewRegistration removes the receipt after its remote was removed

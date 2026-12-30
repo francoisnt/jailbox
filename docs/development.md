@@ -792,8 +792,10 @@ Use a development stage with a shell, a supported package manager and shared too
 
 ## Troubleshooting
 
-A fresh launch reuses the project's last SSH port when it is free. If the
-port is in use, jailbox picks a free one and prints both numbers. The SSH
+A fresh launch reuses the project's last SSH port when it is free and the
+saved record is usable. Jailbox warns and ignores an invalid record,
+including one readable by other users. If the port is in use, jailbox
+picks a free one and prints both numbers. The SSH
 alias and configuration file path stay the same, so editor connections
 follow the change. A stopped container keeps its port when it resumes.
 The saved port survives `jailbox stop` and `jailbox reset`. `jailbox --clean` removes it.

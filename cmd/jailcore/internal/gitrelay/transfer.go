@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"golang.org/x/sys/unix"
 )
@@ -219,7 +220,7 @@ func hookEnvironment(path string) (hookUpstream, error) {
 	var snapshot hookUpstream
 	// Allow the entire executable environment, including JSON escaping.
 	// The file is owned by the host, not the client.
-	data, err := readPrivateFile(path, 64<<20)
+	data, err := privatefile.Read(path, 64<<20)
 	if err != nil || json.Unmarshal(data, &snapshot) != nil || !filepath.IsAbs(string(snapshot.Dir)) ||
 		len(snapshot.FetchURL) == 0 || len(snapshot.PushURL) == 0 {
 		return hookUpstream{}, errors.New("invalid Git relay hook environment")

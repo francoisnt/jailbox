@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"golang.org/x/sys/unix"
 )
@@ -57,7 +58,7 @@ func (u *upstream) addressFingerprint(ctx context.Context, fetch, push string) (
 	// independent random ID reaches the durable view. The mirror lock
 	// serializes this binding, and a new generation cannot reuse it.
 	name := filepath.Base(u.mirror) + ".binding"
-	data, err := readPrivateFile(filepath.Join(u.session, name), 128)
+	data, err := privatefile.Read(filepath.Join(u.session, name), 128)
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +68,7 @@ func (u *upstream) addressFingerprint(ctx context.Context, fetch, push string) (
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	id := hex.EncodeToString(nonce[:])
-	return id, writePrivateFile(u.session, name, []byte(digest+id), 0600)
+	return id, privatefile.Write(u.session, name, []byte(digest+id), 0600)
 }
 
 func readMirrorView(mirror string) (_ *mirrorView, err error) {
@@ -76,7 +77,7 @@ func readMirrorView(mirror string) (_ *mirrorView, err error) {
 			err = cacheInspectionError{mirror, err}
 		}
 	}()
-	data, err := readPrivateFile(filepath.Join(mirror, mirrorViewFile), 4<<20)
+	data, err := privatefile.Read(filepath.Join(mirror, mirrorViewFile), 4<<20)
 	if err != nil || data == nil {
 		return nil, err
 	}
@@ -101,7 +102,7 @@ func recordMirrorView(ctx context.Context, git, mirror, address string) error {
 	if err != nil {
 		return err
 	}
-	return writePrivateFile(mirror, mirrorViewFile, data, 0600)
+	return privatefile.Write(mirror, mirrorViewFile, data, 0600)
 }
 
 // Check receive-pack can use mirror objects as thin-pack bases and Git may

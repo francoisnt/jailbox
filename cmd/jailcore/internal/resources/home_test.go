@@ -37,7 +37,7 @@ func TestHomeEligibility(t *testing.T) {
 		mode os.FileMode
 		want string
 	}{
-		{generation, 0600, "pending"}, {generation + "\n", 0644, "pending"}, {generation + "\n", 0600, "ok"},
+		{generation, 0600, "pending"}, {generation + "\n", 0644, "pending"}, {generation + "\n", 0600, "ok"}, {generation + "\n", 0400, "pending"},
 	} {
 		if err := os.WriteFile(record, []byte(tc.data), 0600); err != nil {
 			t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/service"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
@@ -372,11 +373,11 @@ func (m LaunchManifest) prepareSession(ctx context.Context, remotes []hostRemote
 	if err != nil {
 		return err
 	}
-	if err := writePrivateFile(dir, "scope.json", data, 0600); err != nil {
+	if err := privatefile.Write(dir, "scope.json", data, 0600); err != nil {
 		return err
 	}
 	config := filepath.Join(dir, "remotes")
-	if err := writePrivateFile(dir, "remotes", nil, 0600); err != nil {
+	if err := privatefile.Write(dir, "remotes", nil, 0600); err != nil {
 		return err
 	}
 	run := func(args ...string) error {
@@ -442,7 +443,7 @@ func (state StateLayout) writeHooks(core string) error {
 	}
 	quoted := "'" + strings.ReplaceAll(core, "'", `'\''`) + "'"
 	script := fmt.Sprintf("#!/bin/sh\nexec %s %s\n", quoted, strings.Join(service.Args("git-proc-receive"), " "))
-	return writePrivateFile(hooks, "proc-receive", []byte(script), 0700)
+	return privatefile.Write(hooks, "proc-receive", []byte(script), 0700)
 }
 
 // registerReview registers the host review remote, replacing an owned
@@ -541,7 +542,7 @@ func writeSandboxRemoteNames(serverDir string, remotes []string) error {
 	if err != nil {
 		return err
 	}
-	return writePrivateFile(serverDir, forwardproto.RelayRemotesFile, data, 0644)
+	return privatefile.Write(serverDir, forwardproto.RelayRemotesFile, data, 0644)
 }
 
 // RemoveReview removes the recorded review remote. Explicit project cleanup
