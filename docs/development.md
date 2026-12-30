@@ -283,7 +283,13 @@ git config --global user.name "$name"
 git config --global user.email "$email"
 ```
 
-A new sandbox clone needs complete history. In a shallow host checkout,
+A new sandbox clone needs complete history. A partial host clone works
+if Git can copy the required contents locally. If creation fails, use a
+full clone. If your host Git supports `--refetch`, you can instead run
+`git fetch --refetch --no-filter origin` in the host checkout and retry.
+Replace `origin` with the remote that has the missing contents.
+
+In a shallow host checkout,
 run `git fetch --unshallow REMOTE` or use a complete clone. Replace
 `REMOTE` with a remote that has the missing history. For example, if
 the cut came from `fork`, run `git fetch --unshallow fork` once that
@@ -515,6 +521,15 @@ Jailbox uses your global and system Git difftool settings and caller
 private temporary repository, isolated from the project's local and
 worktree configuration. Both views use the same commit and parent
 comparisons as the terminal and show the original paths.
+
+Review can display up to 16 MiB of file contents. Both sides of each
+change count, with identical contents counted once across the review.
+Required changes take priority. If they alone exceed the limit, jailbox
+names the largest required change by its combined before and after size.
+To review earlier commits first, run `git branch part COMMIT` in the
+sandbox with the last commit of a smaller batch, then `jailbox review part`
+on the host. Approve that batch and retry the original branch. If a single
+change exceeds the limit, make it on the host.
 
 Before each approval prompt, jailbox lists ordinary file contents it could
 not show, with each path and omitted byte size. The viewer reports these

@@ -1227,3 +1227,26 @@ func TestApprovalIgnoresPartialSnapshot(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestReviewLimitNamesLargestRequiredChange(t *testing.T) {
+	f := newHistoryFixture(t)
+	name := "review/last\n\x1b\xff"
+	base := f.commit(map[string]string{name: strings.Repeat("a", 5<<20)})
+	// The largest required change comes after the overflow, and
+	// neither side alone is as large as the first file.
+	candidate := f.commit(map[string]string{
+		"review/first":  strings.Repeat("b", 9<<20),
+		"review/first2": strings.Repeat("e", 8<<20),
+		name:            strings.Repeat("c", 6<<20),
+		"ordinary":      strings.Repeat("d", 12<<20),
+	}, base)
+	policy := pathpolicy.PathPolicy{RootWritable: true, Review: []string{"review"}}
+	checked, err := CheckHistory(t.Context(), f.git, f.repo, candidate, []string{base}, policy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = describeReview(t.Context(), f.git, f.repo, policy, checked, &reviewprotocol.Prepared{})
+	if err == nil || !strings.Contains(err.Error(), `"review/last\n\x1b\xff" (11534336 bytes`) || !strings.Contains(err.Error(), "Review earlier commits first or make the change on the host") {
+		t.Fatalf("overflow advice: %v", err)
+	}
+}

@@ -122,10 +122,8 @@ func readReviewBlobs(ctx context.Context, git, repository string, prepared *revi
 		}
 		sizes = rest
 		blob := reviewBlob{id, size, required[id]}
-		if blob.required {
-			if blob.size > remaining {
-				return fmt.Errorf("review-required contents exceed the %d MiB display limit", reviewBlobLimit>>20)
-			}
+		// After overflow we still need all sizes to identify the largest change.
+		if blob.required && remaining >= 0 {
 			remaining -= blob.size
 		}
 		batch = append(batch, blob)
@@ -134,6 +132,9 @@ func readReviewBlobs(ctx context.Context, git, repository string, prepared *revi
 		return errors.New("unexpected Git review blob sizes")
 	}
 
+	if remaining < 0 {
+		return reviewDisplayError(prepared, batch)
+	}
 	included := batch[:0]
 	var wants strings.Builder
 	for _, blob := range batch {
@@ -170,6 +171,32 @@ func readReviewBlobs(ctx context.Context, git, repository string, prepared *revi
 		return errors.New("unexpected Git review blob contents")
 	}
 	return nil
+}
+
+func reviewDisplayError(prepared *reviewprotocol.Prepared, batch []reviewBlob) error {
+	sizes := make(map[string]uint64)
+	for _, blob := range batch {
+		if blob.required {
+			sizes[blob.id] = uint64(blob.size)
+		}
+	}
+	var largest uint64
+	var path []byte
+	for _, commit := range prepared.Commits {
+		for _, change := range commit.Changes {
+			if !change.Review {
+				continue
+			}
+			size := sizes[change.Before.ID]
+			if change.After.ID != change.Before.ID {
+				size += sizes[change.After.ID]
+			}
+			if size > largest {
+				largest, path = size, change.Path
+			}
+		}
+	}
+	return fmt.Errorf("review-required contents exceed the %d MiB display limit. Largest required change: %+q (%d bytes before and after combined, counting identical contents once). Review earlier commits first or make the change on the host", reviewBlobLimit>>20, path, largest)
 }
 
 func reviewBlobSize(line []byte, id string) (int64, error) {

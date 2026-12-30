@@ -148,14 +148,20 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 	clone := gitCommand(ctx, git, temporary, "file", "--no-replace-objects", "clone", "--no-local", "--single-branch", "--no-tags",
 		"--no-hardlinks", "--template=", "--no-recurse-submodules", "--origin="+cloneSource,
 		"--branch="+checkout.Branch, "--", root, temporary)
-	if err := fault.Do("unpublished-clone", clone.runWrite); err != nil {
+	repos := repositoryCopy{git: git, source: root, destination: temporary}
+	err := fault.Do("unpublished-clone", clone.runWrite)
+	if err != nil {
+		err = writeFailure("could not create independent sandbox clone", err)
+	} else {
+		err = repos.importRefs(ctx, remotes, diagnostics)
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return writeFailure("could not create independent sandbox clone", err)
-	}
-	repos := repositoryCopy{git: git, source: root, destination: temporary}
-	if err := repos.importRefs(ctx, remotes, diagnostics); err != nil {
+		if partialClone(ctx, git, root) {
+			return fmt.Errorf("%w\nThe host checkout is configured as a partial clone. Use a full clone or download the missing contents on the host and retry", err)
+		}
 		return err
 	}
 	if err := requireComplete(ctx, git, temporary); err != nil {
@@ -170,6 +176,24 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 		return nil
 	}
 	return repos.copyBranchUpstream(ctx, checkout.Branch, remotes)
+}
+
+// This is a hint after a failed clone. Missing or unreadable settings
+// cannot establish the cause and must leave the original error intact.
+func partialClone(ctx context.Context, git, root string) bool {
+	if data, err := optionalConfig(localInspection(ctx, git, root, "config", "--get", "extensions.partialClone")); err == nil && len(data) > 0 {
+		return true
+	}
+	data, err := optionalConfig(localInspection(ctx, git, root, "config", "--null", "--bool", "--get-regexp", `^remote\..+\.promisor$`))
+	if err != nil {
+		return false
+	}
+	for line := range strings.SplitSeq(string(data), "\x00") {
+		if strings.HasSuffix(line, "\ntrue") {
+			return true
+		}
+	}
+	return false
 }
 
 // copyBranchUpstream reads only the host repository's own branch settings.

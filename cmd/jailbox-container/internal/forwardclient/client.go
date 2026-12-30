@@ -19,6 +19,8 @@ type signalExit struct{ name string }
 
 func (e *signalExit) Error() string { return "Git transfer terminated by " + e.name }
 
+var errConnectionLost = errors.New("lost Git relay connection")
+
 type sender func(byte, []byte) error
 
 // Relay runs a Git transfer for a host remote through the forwarding
@@ -103,7 +105,7 @@ func forwardWith(conn net.Conn, payload string, refuse func([]byte) error) (int,
 	}
 	if err != nil {
 		message := "Git relay connection interrupted. Transfer outcome is unknown."
-		if !started.Load() {
+		if errors.Is(err, errConnectionLost) {
 			message += " Relay " + forwardproto.Unavailable
 		}
 		return 1, errors.New(message)
@@ -157,13 +159,13 @@ func streamFrames(conn net.Conn, payload string, stdin io.Reader, stdout, stderr
 	// A stale listener can accept a connection while its SSH channel is
 	// stalled. Bound the wait for admission without timing out running work.
 	if err := conn.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
-		return 1, err
+		return 1, errors.Join(errConnectionLost, err)
 	}
 	if err := send('R', []byte(payload)); err != nil {
 		if reason, ok := forwardproto.EarlyRefusal(conn); ok {
 			return 125, refuse(reason)
 		}
-		return 1, err
+		return 1, errors.Join(errConnectionLost, err)
 	}
 	credit := make(chan struct{}, 1)
 	defer close(credit)
@@ -171,12 +173,12 @@ func streamFrames(conn net.Conn, payload string, stdin io.Reader, stdout, stderr
 	for {
 		kind, data, err := forwardproto.Receive(conn, forwardproto.Chunk)
 		if err != nil {
-			return 1, err
+			return 1, errors.Join(errConnectionLost, err)
 		}
 		switch {
 		case kind == 'S' && len(data) == 0 && !started:
 			if err := conn.SetDeadline(time.Time{}); err != nil {
-				return 1, err
+				return 1, errors.Join(errConnectionLost, err)
 			}
 			started = true
 			onStart()

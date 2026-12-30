@@ -454,3 +454,48 @@ func TestCloneSelectsHostHistory(t *testing.T) {
 		t.Fatal("lost upstream")
 	}
 }
+
+func TestPartialCloneAdviceOnlyAfterFailure(t *testing.T) {
+	for key, value := range map[string]string{"extensions.partialClone": "somewhere", "remote.another.name.promisor": "true", "remote.disabled.promisor": "false"} {
+		t.Run(key, func(t *testing.T) {
+			f := newCloneFixture(t)
+			checkout := f.checkout(f.project)
+			f.run(f.project, "config", key, value)
+			if err := CreateClone(t.Context(), f.git, checkout, filepath.Join(f.root, "success"), nil); err != nil {
+				t.Fatal(err)
+			}
+			checkout.Branch = "missing"
+			err := CreateClone(t.Context(), f.git, checkout, filepath.Join(f.root, "failure"), nil)
+			if err == nil || !strings.Contains(err.Error(), "could not create independent sandbox clone") || strings.Contains(err.Error(), "partial clone. Use a full clone or download the missing contents") != (value != "false") {
+				t.Fatalf("clone failure: %v", err)
+			}
+		})
+	}
+}
+
+func TestPartialCloneMissingTrackingBranchContents(t *testing.T) {
+	f := newCloneFixture(t)
+	f.run(f.project, "config", "uploadpack.allowFilter", "true")
+	f.run(f.project, "switch", "-c", "feature")
+	f.write(f.project, "tracked", "feature only")
+	f.run(f.project, "add", "tracked")
+	f.commit(f.project)
+	f.run(f.project, "switch", "main")
+
+	// Checkout downloads main's contents. Disconnect the local source so
+	// even older Git cannot fill in the missing feature blob during import.
+	host := filepath.Join(f.root, "partial")
+	clone := gitCommand(t.Context(), f.git, f.root, "file", "clone", "--no-local", "--filter=blob:none", "--", f.project, host)
+	clone.Env = append(clone.Env, "GIT_NO_LAZY_FETCH=0")
+	if output, err := clone.CombinedOutput(); err != nil {
+		t.Fatalf("partial clone: %v: %s", err, output)
+	}
+	f.run(host, "remote", "set-url", "origin", filepath.Join(f.root, "offline"))
+	checkout := f.checkout(host)
+	dst := filepath.Join(f.root, "sandbox")
+	err := CreateClone(t.Context(), f.git, checkout, dst, []string{"origin"})
+	if err == nil || !strings.Contains(err.Error(), "could not seed independent Git relay repository") || !strings.Contains(err.Error(), "partial clone. Use a full clone or download the missing contents") {
+		t.Fatalf("tracking branch import: %v", err)
+	}
+	expectMissing(t, dst)
+}

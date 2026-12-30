@@ -3,6 +3,8 @@ package relayconfig
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +51,11 @@ func TestCommitCheckUsesTemporaryIndexAndAllParents(t *testing.T) {
 	shim := filepath.Join(remotes, "relay-fixture")
 	write(shim, `#!/bin/sh
 set -eu
+if [ -n "${CHECK_TEST_RESPONSE:-}" ]; then
+    printf '%s' "$CHECK_TEST_DIAGNOSTIC" >&2
+    printf '%s' "$CHECK_TEST_RESPONSE"
+    exit 1
+fi
 if [ "$1" = "$CHECK_TEST_ORIGIN" ]; then
 	: > "$CHECK_TEST_REDIRECTED"
 fi
@@ -130,6 +137,35 @@ esac
 	if got := run("rev-parse", "HEAD"); got != head {
 		t.Errorf("commit check moved HEAD: %s", got)
 	}
+	t.Setenv("CHECK_TEST_DIAGNOSTIC", "remote: café 🐈\rprogress\r\nnext\x1b\xff\xe2\n")
+	const want = "remote: café 🐈\nprogress\nnext\\x1b\\xff\\xe2\n"
+	for _, reason := range []string{
+		"the Git relay is busy; retry the check",
+		"the jailbox-check-history record exceeds 64 MiB",
+		"invalid relay state",
+		"unsafe\x1b[31m\u202e",
+	} {
+		line := "ERR " + reason + "\n"
+		t.Setenv("CHECK_TEST_RESPONSE", fmt.Sprintf("%04x%s", len(line)+4, line))
+		var log bytes.Buffer
+		err := checkCommit(git, checkURL, &log)
+		if err == nil {
+			t.Fatal("accepted remote error")
+		}
+		reportCommitCheckFailure(&log, err)
+		msg := log.String()
+		prefix, _, _ := strings.Cut(reason, "\x1b")
+		if !strings.HasPrefix(msg, want) || strings.Count(msg, prefix) != 1 || strings.ContainsAny(msg, "\x1b\u202e") ||
+			!strings.Contains(msg, "--no-verify") || strings.Contains(msg, "reconnect") || strings.Contains(msg, "jailbox stop") {
+			t.Errorf("wrong remote error: %q", msg)
+		}
+	}
+	reader, writer := io.Pipe()
+	reader.Close()
+	defer writer.Close()
+	if err := checkCommit(git, checkURL, writer); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("lost diagnostic write error: %v", err)
+	}
 }
 
 func TestCommitCheckDistinguishesRefusalFromFailure(t *testing.T) {
@@ -161,10 +197,8 @@ func TestCommitCheckDistinguishesRefusalFromFailure(t *testing.T) {
 				if strings.Count(message, pathpolicy.RulesFile) != 1 || !strings.Contains(message, "fixing an earlier commit") || strings.Contains(message, "reconnect") {
 					t.Fatalf("incorrect refusal guidance: %s", message)
 				}
-			} else if !strings.Contains(message, "reconnects on its own") || !strings.Contains(message, "jailbox stop") ||
-				!strings.Contains(message, "deletes ephemeral homes") || !strings.Contains(message, "original launch") ||
-				!strings.Contains(message, "--config") || !strings.Contains(message, "matching machine environment") {
-				t.Fatalf("incorrect recovery guidance: %s", message)
+			} else if strings.Contains(message, "reconnect") || strings.Contains(message, "jailbox stop") {
+				t.Fatalf("hook guessed a connection failure: %s", message)
 			}
 		})
 	}

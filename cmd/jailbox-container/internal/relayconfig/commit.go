@@ -13,6 +13,7 @@ import (
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/gitendpoint"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
+	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
 func CheckCommit(diagnostics io.Writer) error {
@@ -35,14 +36,13 @@ func (commitCheckRefused) Error() string {
 func reportCommitCheckFailure(diagnostics io.Writer, err error) {
 	var refusal commitCheckRefused
 	if errors.As(err, &refusal) {
-		fmt.Fprintln(diagnostics, refusal.reason)
+		fmt.Fprintln(diagnostics, reviewprotocol.TerminalText([]byte(refusal.reason)))
 		if !strings.Contains(refusal.reason, pathpolicy.RulesFile) {
 			fmt.Fprintln(diagnostics, "See", pathpolicy.RulesFile)
 		}
 		fmt.Fprintln(diagnostics, "Use git commit --no-verify to commit anyway, including when fixing an earlier commit.")
 		return
 	}
-	fmt.Fprintln(diagnostics, "If the relay is unavailable, it reconnects on its own. If it stays unavailable:", forwardproto.Recovery)
 	fmt.Fprintln(diagnostics, "Use git commit --no-verify to commit anyway.")
 }
 
@@ -126,9 +126,19 @@ func checkCommit(git, target string, diagnostics io.Writer) error {
 		"--no-verify", "--no-follow-tags", "--no-signed", "--recurse-submodules=no",
 		"--", endpoint, commit+":refs/heads/"+forwardproto.CheckRemote)
 	push.Env = append(env, "LC_ALL=C", forwardproto.CheckTipEnv+"="+commit)
-	var porcelain bytes.Buffer
-	push.Stdout, push.Stderr = &porcelain, diagnostics
-	if err := push.Run(); err != nil {
+	var porcelain, stderr bytes.Buffer
+	push.Stdout, push.Stderr = &porcelain, &stderr
+	err = push.Run()
+	if stderr.Len() != 0 {
+		// Sanitize complete diagnostics so pipe reads cannot split UTF-8.
+		// Show progress on separate lines instead of overwriting remote text.
+		text := bytes.ReplaceAll(stderr.Bytes(), []byte("\r\n"), []byte("\n"))
+		text = bytes.ReplaceAll(text, []byte("\r"), []byte("\n"))
+		if _, writeErr := io.WriteString(diagnostics, reviewprotocol.TerminalText(text)); writeErr != nil {
+			return errors.Join(err, fmt.Errorf("could not print Git commit check diagnostics: %w", writeErr))
+		}
+	}
+	if err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
 			return fmt.Errorf("could not run Git for the jailbox commit check: %w", err)
@@ -141,7 +151,7 @@ func checkCommit(git, target string, diagnostics io.Writer) error {
 		}
 		for line := range strings.Lines(porcelain.String()) {
 			if strings.HasPrefix(line, "!\t") {
-				fmt.Fprint(diagnostics, line)
+				fmt.Fprint(diagnostics, reviewprotocol.TerminalText([]byte(line)))
 			}
 		}
 		return errors.New("the jailbox commit check did not pass")

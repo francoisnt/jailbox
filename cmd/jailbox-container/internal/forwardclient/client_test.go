@@ -407,7 +407,7 @@ func TestConnectionLost(t *testing.T) {
 			if status == 0 || err == nil || !strings.Contains(err.Error(), "Transfer outcome is unknown") {
 				t.Fatalf("lost connection: %d %v", status, err)
 			}
-			if name == "before acknowledgement" && !strings.Contains(err.Error(), forwardproto.Unavailable) {
+			if strings.Count(err.Error(), forwardproto.Unavailable) != 1 {
 				t.Fatalf("lost connection without recovery guidance: %v", err)
 			}
 		})

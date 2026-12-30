@@ -1,8 +1,9 @@
 """Exercise the check remote and configured commit hook in both relay modes."""
 
+import fcntl
 import json
 
-from lifecycle_reconnection import Reconnection
+from lifecycle_reconnection import Reconnection, wait_for
 from relay_additional import seed_case
 from relay_fixture import write_file
 from relay_retained import refused, require, same_host
@@ -198,6 +199,35 @@ git config --file "$HOME/.config/git/config" hook.jailbox-path-permissions.comma
     case.cli("--clean")
 
 
+def interrupt_commit(tunnel, relay, commit):
+    # Hold a mirror view until the check owns the review lock. This puts
+    # the disconnect after admission and before Git can accept the commit.
+    view = next(relay.glob("mirror-*.view.lock"))
+    with view.open("rb") as mirror, (relay / "review.lock").open("rb") as review:
+        fcntl.flock(mirror, fcntl.LOCK_EX)
+
+        def checking():
+            try:
+                fcntl.flock(review, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(review, fcntl.LOCK_UN)
+            return False
+
+        with tunnel.request("git", *commit) as request:
+            wait_for(checking, "commit check did not start")
+            dropped = tunnel.drop()
+            require(request.wait(timeout=10) != 0, "interrupted commit check succeeded")
+    output = tunnel.interrupted_output
+    require(
+        output.count("jailbox stop") == 1
+        and "--no-verify" in output
+        and "outcome is unknown" in output,
+        output,
+    )
+    return dropped
+
+
 def exercise_checks(fixture):
     exercise_image_settings(fixture)
     exercise_setup_conflict(fixture)
@@ -288,7 +318,11 @@ def exercise_checks(fixture):
             "pinned check transport",
         )
         before = case.value("git", "rev-parse", "HEAD")
-        dropped = tunnel.drop()
+        dropped = (
+            interrupt_commit(tunnel, state / "git-relay", commit)
+            if mode == "hold"
+            else tunnel.drop()
+        )
         try:
             # Direct Podman execution bypasses SSH's filtering of Fedora's
             # repository overrides. Keep the global file for the commit author.
@@ -316,6 +350,15 @@ def exercise_checks(fixture):
                 audit=True,
             )
             refused(failure, "the jailbox commit check did not pass")
+            require(
+                failure.stderr.count("jailbox stop") == 1
+                and "deletes ephemeral homes" in failure.stderr
+                and "--config" in failure.stderr
+                and "matching machine environment" in failure.stderr
+                and "may be reconnecting" in failure.stderr
+                and "--no-verify" in failure.stderr,
+                failure.stderr,
+            )
         finally:
             tunnel.recover(*dropped)
         require(before == case.value("git", "rev-parse", "HEAD"), "offline commit succeeded")
@@ -415,14 +458,11 @@ def exercise_checks(fixture):
         )
         refused(unavailable, "the jailbox commit check did not pass")
         require(
-            "jailbox stop" in unavailable.stderr
-            and "deletes ephemeral homes" in unavailable.stderr
-            and "--config" in unavailable.stderr
-            and "matching machine environment" in unavailable.stderr
-            and "reconnects on its own" in unavailable.stderr
+            "jailbox stop" not in unavailable.stderr
+            and "reconnect" not in unavailable.stderr
             and "--no-verify" in unavailable.stderr
             and case.value("git", "rev-parse", "HEAD") == merged,
-            "unavailable check did not block the commit with recovery guidance",
+            "disabled transport should block the commit without connection advice",
         )
         case.git(
             "-c",
