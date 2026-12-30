@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/fault"
+	"github.com/francoisnt/jailbox/internal/gitversion"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
@@ -23,17 +22,7 @@ type Checkout struct {
 	Commit string
 }
 
-var gitVersion = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)(\.|\s|$)`)
-
-func supportedGitVersion(output string) bool {
-	match := gitVersion.FindStringSubmatch(output)
-	if match == nil {
-		return false
-	}
-	major, majorErr := strconv.Atoi(match[1])
-	minor, minorErr := strconv.Atoi(match[2])
-	return majorErr == nil && minorErr == nil && (major > 2 || major == 2 && minor >= 34)
-}
+func relayGitSupported(output []byte) bool { return gitversion.AtLeast(output, 2, 34) }
 
 const gitVersionAdvice = "Git relay requires host Git 2.34 or newer; install or upgrade Git and check PATH"
 
@@ -66,7 +55,7 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 		return nil, errors.New("host Git resolves inside the project; fix PATH")
 	}
 	version, err := gitCommand(ctx, git, root, "", "--version").Output()
-	if err != nil || !supportedGitVersion(string(version)) {
+	if err != nil || !relayGitSupported(version) {
 		return nil, errors.New(gitVersionAdvice)
 	}
 	top, err := gitCommand(ctx, git, root, "", "rev-parse", "--show-toplevel").Output()

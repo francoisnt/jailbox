@@ -5,12 +5,12 @@ import (
 	"io"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/francoisnt/jailbox/cmd/jailbox-container/internal/imagegit"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/gitversion"
 )
 
 const permissionsHook = "hook.jailbox-path-permissions"
@@ -24,18 +24,6 @@ type configuredHook struct {
 var configuredHooks = []configuredHook{
 	{permissionsHook, "reconcile-permissions", []string{"post-checkout", "post-merge", "post-rewrite", "post-commit"}},
 	{"hook.jailbox-commit-check", "check-commit", []string{"pre-commit"}},
-}
-
-var gitVersion = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)(?:\.|\s|$)`)
-
-func supportsConfiguredHooks(version []byte) bool {
-	fields := gitVersion.FindSubmatch(version)
-	if fields == nil {
-		return false
-	}
-	major, majorErr := strconv.Atoi(string(fields[1]))
-	minor, minorErr := strconv.Atoi(string(fields[2]))
-	return majorErr == nil && minorErr == nil && (major > 2 || major == 2 && minor >= 54)
 }
 
 func (hook configuredHook) commandLine() string {
@@ -71,7 +59,7 @@ func syncHooks(git, project string, conflicts map[string]bool, diagnostics io.Wr
 		return fmt.Errorf("could not check sandbox Git version: %w", err)
 	}
 
-	supported := supportsConfiguredHooks(version)
+	supported := gitversion.AtLeast(version, 2, 54)
 	return updateConfig(git, project, func(file configFile) error {
 		return file.syncHooks(supported, conflicts, diagnostics)
 	})

@@ -10,11 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/internal/gitversion"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
@@ -120,7 +120,8 @@ func integrateReviewedCommit(ctx context.Context, project string, p reviewprotoc
 		}
 		// The branch may be checked out after our inspection. Git 2.35+
 		// checks linked worktrees during fetch before updating the branch.
-		if !git.fetchChecksLinkedWorktrees(ctx) {
+		version, err := git.command(ctx, "--version").Output()
+		if err != nil || !gitversion.AtLeast(version, 2, 35) {
 			fmt.Fprintln(output, "Automatically fast-forwarding an unchecked-out branch requires Git 2.35 or newer.")
 			printIntegrationCommands(output, project, "", remote, branch, p.Candidate, true)
 			return nil
@@ -169,22 +170,6 @@ func (git integrationGit) run(ctx context.Context, output, diagnostics io.Writer
 		return fmt.Errorf("git %s failed: %w", args[0], err)
 	}
 	return nil
-}
-
-var integrationGitVersion = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)(\.|\s|$)`)
-
-func (git integrationGit) fetchChecksLinkedWorktrees(ctx context.Context) bool {
-	version, err := git.command(ctx, "--version").Output()
-	if err != nil {
-		return false
-	}
-	match := integrationGitVersion.FindSubmatch(version)
-	if match == nil {
-		return false
-	}
-	major, majorErr := strconv.Atoi(string(match[1]))
-	minor, minorErr := strconv.Atoi(string(match[2]))
-	return majorErr == nil && minorErr == nil && (major > 2 || major == 2 && minor >= 35)
 }
 
 func (git integrationGit) mergeConflicted(ctx context.Context, mergeErr error) bool {

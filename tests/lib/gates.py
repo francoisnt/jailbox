@@ -76,7 +76,7 @@ def relay_prerequisites():
         version = subprocess.check_output(["git", "--version"], text=True)
     except (OSError, subprocess.CalledProcessError):
         raise ValueError("could not determine host Git version for the relay gate") from None
-    # Match gitrelay.supportedGitVersion before any native tools are built.
+    # Match gitversion.AtLeast and the relay minimum before any native tools are built.
     match = re.match(r"git version ([0-9]+)\.([0-9]+)(?:\.|\s|$)", version)
     if not match or tuple(map(int, match.groups())) < (2, 34):
         raise ValueError("host Git 2.34 or newer is required for the relay gate")

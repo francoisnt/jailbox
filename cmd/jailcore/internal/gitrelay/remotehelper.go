@@ -58,7 +58,7 @@ func RunReviewHelper(ctx context.Context, args []string, directory, stateHome st
 		return errors.New("unsafe host Git executable for review")
 	}
 	version, err := gitCommand(ctx, git, directory, "", "--version").Output()
-	if err != nil || !supportedGitVersion(string(version)) {
+	if err != nil || !relayGitSupported(version) {
 		return errors.New("host Git 2.34 or newer is required for review")
 	}
 	top, err := gitCommand(ctx, git, directory, "", "rev-parse", "--show-toplevel").Output()
