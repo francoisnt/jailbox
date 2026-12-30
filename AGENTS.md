@@ -181,7 +181,10 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Write the commit message to describe only what the commit's own diff does to
   tracked files.
 - Never stage, inspect, print, or commit `.env` files unless the user explicitly
-  identifies a specific file and asks for that action.
+  identifies a specific file and asks for that action. `versions.env` is an
+  ordinary tracked file that agents may read. Change its version values only
+  through `just update` or `scripts/apply-updates.py`, never by hand. Its
+  comments may be edited directly.
 - Move tracked files with `git mv` so Git records their history cleanly. Always
   use `git mv` when moving completed plans into `plans/archive/`.
 - Preserve unrelated worktree changes. Do not reset, restore, or overwrite user
