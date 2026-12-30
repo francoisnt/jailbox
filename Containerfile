@@ -4,8 +4,8 @@ FROM debian:trixie
 # ShellCheck: lints every shell script (scripts/lint.py and the dev gate).
 COPY --from=docker.io/koalaman/shellcheck:v0.11.0 /bin/shellcheck /usr/local/bin/shellcheck
 # Go: builds the helper programs; includes gofmt and go vet. Use the latest
-# patch of the Go series named in src/go.mod; scripts/apply-updates.py
-# updates this line together with src/go.mod.
+# patch of the Go series named in go.mod; scripts/apply_updates.py
+# updates this line together with go.mod.
 COPY --from=docker.io/library/golang:1.27-trixie /usr/local/go /usr/local/go
 
 # Ruff: lints every Python file (the lint gate and the dev gate).
@@ -19,7 +19,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
         bash \
         # TLS root certificates for curl and git over HTTPS.
         ca-certificates \
-        # Dependency version lookups and downloads (scripts/plan-updates.py).
+        # Dependency version lookups and downloads (scripts/plan_updates.py).
         curl \
         # Tests and repository tooling.
         python3 \
