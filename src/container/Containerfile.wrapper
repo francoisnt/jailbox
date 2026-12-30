@@ -4,12 +4,10 @@ USER root
 WORKDIR /
 
 ARG USER_ID=1000
-ARG JAILBOX_INSTALL_CACHE_BUST=""
 ARG JAILBOX_VERSION
 
 COPY image-env.json jailbox-container /tmp/jailbox-container/lib/jailbox/
-RUN : "$JAILBOX_INSTALL_CACHE_BUST" && \
-    /tmp/jailbox-container/lib/jailbox/jailbox-container "$JAILBOX_VERSION" setup "$USER_ID" && \
+RUN /tmp/jailbox-container/lib/jailbox/jailbox-container "$JAILBOX_VERSION" setup "$USER_ID" && \
     /usr/local/lib/jailbox/jailbox-container "$JAILBOX_VERSION" version && \
     rm -rf /tmp/jailbox-container
 

@@ -2,11 +2,9 @@ package resources
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,38 +120,7 @@ func (o operations) ManagedID(ctx context.Context, image string) (string, error)
 	return uid, nil
 }
 
-// WalkDir provides deterministic order. The helper itself is a separate COPY
-// layer, so Podman also invalidates setup when its compiled bytes change.
-func cacheKey(root string) (string, error) {
-	root, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	err = fs.WalkDir(os.DirFS(root), ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		switch name {
-		case "cmd", "internal":
-			return fs.SkipDir
-		}
-		if d.Type().IsRegular() {
-			data, err := os.ReadFile(root + "/" + name)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(h, "%s\x00%x", name, sha256.Sum256(data))
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
-}
-
-func (o operations) wrapper(ctx context.Context, image imageInfo, release, root, tag, uid, cache, sources string) error {
+func (o operations) wrapper(ctx context.Context, image imageInfo, release, root, tag, uid, sources string) error {
 	arch := image.Architecture
 	if arch != "amd64" && arch != "arm64" {
 		return fmt.Errorf("unsupported development image architecture: %s (expected amd64 or arm64).", arch)
@@ -170,7 +137,7 @@ func (o operations) wrapper(ctx context.Context, image imageInfo, release, root,
 		}
 		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile.wrapper", "--pull=never", "--arch", arch,
 			"--build-arg", "DEV_IMAGE="+image.ID, "--build-arg", "USER_ID="+uid,
-			"--build-arg", "JAILBOX_INSTALL_CACHE_BUST="+cache, "--build-arg", "JAILBOX_VERSION="+release, stage)
+			"--build-arg", "JAILBOX_VERSION="+release, stage)
 	})
 }
 
@@ -234,10 +201,6 @@ func (o operations) Prepare(ctx context.Context, release string, w Wrapper) erro
 		return err
 	}
 	root, name, tag, uid, stage, manager := w.Root, w.Image, w.Tag, w.UID, w.Stage, w.Manager
-	cache, err := cacheKey(root + "/container")
-	if err != nil {
-		return err
-	}
 	exists, err := podman.Exists(ctx, o.engine, "image", name)
 	if err != nil {
 		podman.WriteDiagnostics(o.diagnostic, err)
@@ -257,7 +220,7 @@ func (o operations) Prepare(ctx context.Context, release string, w Wrapper) erro
 		return err
 	}
 	fmt.Fprintln(o.out, "📦 Building jailbox image...")
-	if err := o.wrapper(ctx, base, release, root, tag, uid, cache, root+"/container"); err != nil {
+	if err := o.wrapper(ctx, base, release, root, tag, uid, root+"/container"); err != nil {
 		if stage != "" {
 			stage = "\n  Stage:           " + stage
 		}

@@ -48,15 +48,11 @@ func wrapperInputs(t *testing.T, count int) (operations, []string) {
 func TestWrapperStageBuild(t *testing.T) {
 	o, a := wrapperInputs(t, 4)
 	root, id, tag, sources := a[0], a[1], a[2], a[3]
-	cache, err := cacheKey(root + "/container")
-	if err != nil {
-		t.Fatal(err)
-	}
 	image, err := o.inspectImage(t.Context(), id)
 	if err != nil || image.ID != id {
 		t.Fatalf("wrapper base changed: %v %v", image, err)
 	}
-	if err = o.wrapper(t.Context(), image, "dev", root, tag, strconv.Itoa(os.Getuid()), cache, sources); err != nil {
+	if err = o.wrapper(t.Context(), image, "dev", root, tag, strconv.Itoa(os.Getuid()), sources); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -241,11 +237,7 @@ func TestWrapperPrograms(t *testing.T) {
 			}
 			return nil, nil
 		}}
-		cache, err := cacheKey(root + "/container")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := o.wrapper(t.Context(), imageInfo{ID: "base", Architecture: pair[0]}, version, root, "wrapper", "1000", cache, root+"/container"); err != nil {
+		if err := o.wrapper(t.Context(), imageInfo{ID: "base", Architecture: pair[0]}, version, root, "wrapper", "1000", root+"/container"); err != nil {
 			t.Fatal(err)
 		}
 		if err := o.ProxyImage(t.Context(), ProxyBuild{Release: version, Tag: "proxy", Root: root}); err != nil {

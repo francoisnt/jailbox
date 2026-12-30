@@ -65,29 +65,6 @@ func writeFixture(t *testing.T, file, data string, mode os.FileMode) {
 	}
 }
 
-func TestWrapperCache(t *testing.T) {
-	dir := t.TempDir()
-	root := dir + "/image-[inputs]"
-	writeFixture(t, root+"/Containerfile.wrapper", "setup", 0600)
-	link := dir + "/container"
-	if err := os.Symlink(root, link); err != nil {
-		t.Fatal(err)
-	}
-	before, err := cacheKey(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"cmd/program.go", "internal/pkg/package.go", "Containerfile.wrapper", "tinyproxy/Containerfile"} {
-		writeFixture(t, root+"/"+name, "changed", 0600)
-		after, err := cacheKey(link)
-		excluded := strings.HasSuffix(name, ".go")
-		if err != nil || (after == before) != excluded {
-			t.Fatalf("cache for %s: %v", name, err)
-		}
-		before = after
-	}
-}
-
 func TestWrapperBuild(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -127,6 +104,10 @@ exit 42
 			if !strings.Contains(out.String(), part) {
 				t.Fatalf("missing %q in %q", part, out.String())
 			}
+		}
+		// Extra build arguments can invalidate setup across checkout and installed layouts.
+		if strings.Count(out.String(), "\n--build-arg\n") != 3 {
+			t.Fatalf("unexpected wrapper build arguments in %q", out.String())
 		}
 		files, err := filepath.Glob(dir + "/jailbox-wrapper.*")
 		if err != nil || len(files) > 0 {

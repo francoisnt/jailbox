@@ -40,6 +40,8 @@ Use `DEV_IMAGE=localhost/project-dev` in place of the stage selection. Jailbox u
 - Jailbox starts SSH instead of your `ENTRYPOINT` and `CMD`. Probes and wrapper setup start at `/`. Image `WORKDIR`, automatic `VOLUME` mounts, health checks and stop signals do not control the sandbox. Jailbox uses SIGTERM, checks readiness itself and publishes only SSH on host loopback. Move required initialization into the development build or [home setup](development.md#reproducible-home-setup). An ignored volume gives no writable storage.
 - Install shared tools and system dependencies at build time. The root filesystem is read-only. Use the managed home for persistent downloads and preferences, writable project paths for build output and `/tmp` for disposable files. Work from any checkout location. Jailbox mounts the workspace at `/home/jailbox/project` and starts `shell`, `exec` and home setup there. A plain SSH login starts in the home.
 
+Podman can reuse the wrapper’s package installation step across a source checkout and an installed copy of jailbox. Reuse requires the same development image and declared environment, container program, user ID and jailbox version. A new jailbox version reruns setup, including OpenSSH installation.
+
 Editor support also depends on the remote server and native libraries. Use VSCodium on Alpine. See the [tested image and editor matrix](development.md#tested-configurations) for actual coverage. A working headless session alone establishes no editor compatibility.
 
 ## Recommendations

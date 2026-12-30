@@ -43,3 +43,15 @@ Reinstallations distort the current case times, so balancing first would give th
 #### R3. Package layer
 
 A separate package layer would reinstall less often, but upgrading jailbox would then stop bringing in newer OpenSSH packages.
+
+## Implementation report
+
+**Result.** Podman now uses the development image, copied program and environment, user ID and jailbox version to decide when to reinstall packages. Removing the source fingerprint lets a checkout and an installed copy share that step. No departures. Balancing the jobs awaits two CI measurements of this change.
+
+**Review.** No findings or objections. A regression test checks that the wrapper build passes only the three required build arguments.
+
+**Convergence.** Codex gpt-6.3-astra and Claude claude-opus-5-6 accepted the cache change in one review round without disagreement.
+
+**Decisions.** The user published the existing local commit before the run. No design decisions, provisional choices or changes awaiting host review.
+
+**Checks and limits.** All 77 suites in `tests/run dev wrapper-cache bundle-install container-start relay-fixtures` passed with `TMPDIR=/var/tmp` after the smaller `/tmp` filled up. Podman was unavailable locally. All six CI gates and the relay logs must confirm the result.
