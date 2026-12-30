@@ -4,21 +4,30 @@
 
 Run after the maintainer review in 17.1.3, publication of v0.6.0 and completion of 17.2. Plan 12 remains deferred. Neither VM support nor the planned orchestrator is a prerequisite.
 
-Help developers give an agent a real task while they keep working in their own checkout. Make jailbox easy to try and useful in everyday work. Developers should be able to predict what a command will do, see what happened and know what to do next without learning how jailbox works internally. Put the example where developers already look for tools like jailbox.
+Help developers do their everyday work in a sandbox with their coding agents, while the host keeps the Git credentials and decides what gets published. Handing an agent one task while continuing in the host checkout is the second use, not the lead. [R5](#r5-lead-with-working-in-the-sandbox) Make jailbox easy to try and useful in everyday work. Developers should be able to predict what a command will do, see what happened and know what to do next without learning how jailbox works internally. Put the example where developers already look for tools like jailbox.
 
 Prefer improvements that stay useful with little upkeep. Reuse existing guides, examples and release checks. Identify the benefit and ongoing work before taking on another distribution channel or integration. [R4](#r4-maintenance)
 
 ### Acceptance
 
-1. From a clean installation, a developer can follow one short written example through a passing test and a reviewed commit. No editor, paid agent or project of their own is required. [R1](#r1-first-session)
-2. Verify the workflow on an existing project with its own tools. Fix avoidable setup steps, confusing instructions and misleading diagnostics found along the way. Repeat the affected steps and document any remaining workarounds. Preserve permission prompts and security defaults. [R2](#r2-everyday-use)
-3. Using built-in help and prompts, a returning developer can tell which checkout the agent edits, what survives a stop and whether approving a change will update a host branch. When the relay withholds a change, the message explains why and how to review it. [R2](#r2-everyday-use)
-4. A short demonstration shows what the agent can do, where the relay stops it and how the developer brings the work back. Every claim matches the release people can install.
-5. Make the example easy to find from the repository. Prepare and, with explicit maintainer authorization, publish tailored introductions in relevant communities. Hand over the published links and any drafts awaiting publication. [R3](#r3-discovery)
-6. Verify installation, upgrade and removal on a disposable host. Provide a copyable project setup, tested recipes and a diagram of the Git workflow. Check that both a person and a coding assistant can follow the public instructions without private project knowledge.
-7. Assess Homebrew early and record the smallest practical next step. Package submission, acceptance and ongoing maintenance are outside this plan. [R4](#r4-maintenance)
+1. Before the recipes, recorded demonstration and announcements, two or three independent developers try jailbox on their own project. Record where they stop, what they normally use instead and whether they choose jailbox again for later work. The findings decide what comes next. If the evidence is incomplete four weeks after the search for participants starts, report what is known and missing, and continue as the maintainer decides. [R6](#r6-early-trials)
+2. From a clean installation, a developer can follow one short written example through a passing test and a reviewed commit. No editor, paid agent or project of their own is required. [R1](#r1-first-session)
+3. Verify the workflow on an existing project with its own tools. Fix avoidable setup steps, confusing instructions and misleading diagnostics found along the way. Repeat the affected steps and document any remaining workarounds. Preserve permission prompts and security defaults. [R2](#r2-everyday-use)
+4. Using built-in help and prompts, a returning developer can tell which checkout the agent edits, what survives a stop and whether approving a change will update a host branch. When the relay withholds a change, the message explains why and how to review it. [R2](#r2-everyday-use)
+5. A short demonstration shows what the agent can do, where the relay stops it and how the developer brings the work back. Every claim matches the release people can install.
+6. Make the example easy to find from the repository. Prepare and, with explicit maintainer authorization, publish tailored introductions in relevant communities. Hand over the published links and any drafts awaiting publication. [R3](#r3-discovery)
+7. Verify installation, upgrade and removal on a disposable host. Provide a copyable project setup, tested recipes and a diagram of the Git workflow. Check that both a person and a coding assistant can follow the public instructions without private project knowledge.
+8. Assess Homebrew alongside the installation walkthrough, without delaying the trials, and record the smallest practical next step. Package submission, acceptance and ongoing maintenance are outside this plan. [R4](#r4-maintenance)
 
 ## Implementation detail
+
+### Order of work
+
+Prepare the written walkthrough in section 1 first, then run the trials. Use what they show to correct the walkthrough and to choose and order sections 2 to 5. Record the demonstration after those corrections.
+
+### Early trials
+
+Look for developers who already use a coding agent on a project with its own tools, and record the date the search starts. The maintainer approves each invitation. Give them only the public guides, then let them use jailbox for a task of their own. Watch or ask where they got stuck. Follow up after they have had another occasion to use it, and ask what they would miss without it. Record failed and abandoned attempts too, without names, private code or telemetry. Evidence is incomplete when fewer than two people take part, someone has had no further occasion to use jailbox, or someone stops responding. Report each of these separately. None of them shows that a person rejected the tool. A few people can reveal problems but cannot measure demand.
 
 ### 1. Shorten the path to a working example
 
@@ -30,7 +39,9 @@ Before installation, make it easy to see what jailbox installs, what it can acce
 
 Use a small disposable Git project with a committed failing test, a compatible development image, a review-required path and an unrelated unfinished host edit. Supply the project ready to run. Give a short agent prompt and equivalent manual steps. Include how to check Git identity, stop and resume, and clean up the example safely.
 
-Record the walkthrough using the same steps. Show the host diff, fix the test on a sandbox branch, run the tests and commit. Show the relay withholding the branch because a protected file changed. Inspect and approve the change on the host, then bring the commit into a separate host branch. Show that the unfinished edit survived. Keep the written example usable on its own.
+Lead the README opening and the example with a session in which the developer and agent both work in the sandbox. Show handing off a single task as the second example. State there that the clone starts from the current host commit and that later host commits reach it only through a shared remote.
+
+After the trials, record the corrected walkthrough using the same steps. In both the written and recorded versions, show the host diff, fix the test on a sandbox branch, run the tests and commit. Show the relay withholding the branch because a protected file changed. Inspect and approve the change on the host, then bring the commit into a separate host branch. Show that the unfinished edit survived. Keep the written example usable on its own.
 
 ### 2. Make everyday work easy to understand and repeat
 
@@ -96,3 +107,11 @@ A concrete demonstration gives people a reason to try jailbox. A searchable exam
 #### R4. Maintenance
 
 Familiar package managers can simplify updates, but every package needs someone to keep it working across releases. Assessing feasibility early exposes long lead times without making distribution a prerequisite for a useful first session.
+
+#### R5. Lead with working in the sandbox
+
+The maintainer works this way every day, so it is the use with the most practice behind it. The clone stays current because the work happens there. When the developer keeps committing on the host instead, the next task may need commits that only a push can deliver, which weakens the promise that they decide when to publish. The cost is a less familiar first idea than handing off a task, so the task remains the second example.
+
+#### R6. Early trials
+
+Every other criterion could pass while nobody chooses jailbox twice. Learning that before writing recipes and announcements avoids polishing the wrong thing. The cost is a delay and the effort of finding willing people. Four weeks gives most participants another occasion to use jailbox while keeping the plan from waiting indefinitely. It is a judgement, not a measured figure.
