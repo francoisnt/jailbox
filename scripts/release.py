@@ -122,7 +122,8 @@ def main():
         end="",
     )
     if not args.yes and not args.first_major:
-        print(f"Automatic bump: {release.automatic}.")
+        if release.automatic:
+            print(f"Automatic bump: {release.automatic}.")
         if minimum:
             print(f"Requested minimum bump: {minimum}.")
         print(f"Selected version after applying the minimum: {version}.")

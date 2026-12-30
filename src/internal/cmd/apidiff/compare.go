@@ -53,32 +53,6 @@ func members(s configapi.Surface) map[string]string {
 func compare(old, new configapi.Surface) changes {
 	var c changes
 	before, after := members(old), members(new)
-	if old.Schema == 0 {
-		// A move can leave a file-driven command under its old name.
-		for _, cmd := range old.Jailbox {
-			name := cmd.Name
-			if _, moved := after["jailcore "+name]; !moved {
-				continue
-			}
-			detail := ""
-			switch name {
-			case "--clean":
-				detail = ". Unattended cleanup deletes the sandbox clone and home without prompting. Save your work first."
-			case "validate", "exec", "shell":
-				detail = ". Use jailcore to keep reading configuration from the environment."
-			default:
-				if _, retained := after["jailbox "+name]; retained {
-					continue
-				}
-			}
-			c.breaking("for automation replace `jailbox %s` with `jailcore %s`%s", name, name, detail)
-			delete(before, "jailbox "+name)
-			delete(after, "jailbox "+name)
-		}
-		for _, result := range new.Results {
-			delete(after, "review-apply "+result)
-		}
-	}
 	for _, name := range slices.Sorted(maps.Keys(before)) {
 		if kind, ok := after[name]; !ok {
 			c.breaking("removed `%s`", name)
@@ -91,11 +65,9 @@ func compare(old, new configapi.Surface) changes {
 			c.added(name)
 		}
 	}
-	if old.Schema != 0 {
-		for _, name := range slices.Sorted(maps.Keys(new.Outputs)) {
-			if _, ok := old.Outputs[name]; !ok {
-				c.added(name + " output")
-			}
+	for _, name := range slices.Sorted(maps.Keys(new.Outputs)) {
+		if _, ok := old.Outputs[name]; !ok {
+			c.added(name + " output")
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(old.Outputs)) {

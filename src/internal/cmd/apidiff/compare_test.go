@@ -104,26 +104,6 @@ func TestReaderRules(t *testing.T) {
 	expect(t, compare(old, s), "breaking", "git_relay")
 }
 
-func TestCombinedCLI(t *testing.T) {
-	data, err := os.ReadFile("testdata/v0.5.2.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, err := legacy(string(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(old.Keys) != 13 || len(old.Jailbox) != 16 {
-		t.Fatalf("unexpected declarations %+v", old)
-	}
-	split := configapi.Public
-	split.Keys = old.Keys
-	expect(t, compare(old, split), "breaking", "jailcore up", "jailcore shell", "jailcore exec", "jailcore validate", "jailcore --clean")
-	if _, err := legacy(string(data[:100])); err == nil {
-		t.Error("accepted incomplete declarations")
-	}
-}
-
 func TestPastTree(t *testing.T) {
 	sourceRoot, err := filepath.Abs("../../..")
 	if err != nil {
@@ -160,11 +140,11 @@ func TestPastTree(t *testing.T) {
 	if err := os.Remove("src/internal/configapi/api.go"); err != nil {
 		t.Fatal(err)
 	}
-	s, err := at(commit, true)
+	s, err := at(commit)
 	if err != nil || s.Revision != commit || len(s.Keys) != len(configapi.Public.Keys) {
 		t.Fatalf("past tree %v %v", s, err)
 	}
-	if _, err := at(strings.Repeat("0", 40), true); err == nil {
+	if _, err := at(strings.Repeat("0", 40)); err == nil {
 		t.Error("accepted missing revision")
 	}
 	data, _ := json.Marshal(s)

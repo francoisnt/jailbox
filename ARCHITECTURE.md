@@ -27,6 +27,8 @@ declarations. The package's `cmd/print` program emits versioned JSON for
 documentation and tests. The Go maintenance command in
 `src/internal/cmd/apidiff/` runs that printer from each release revision
 and uses one comparison for version selection and release notes.
+The [release instructions](CONTRIBUTING.md#release-requests) cover the
+one-time exception for v0.5.2.
 
 Bare launch and `--no-editor` share file policy, host permission checks,
 public `up` and `connection-info` children, and the launch summary. The frontend

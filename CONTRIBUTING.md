@@ -287,8 +287,7 @@ This covers one image with one editor.
   detached children, relay checkout snapshots and relay disconnection.
   Inline shell fragments supply test commands, hooks and executable stand-ins.
 - Workflow steps and `just` recipes launch commands, pass arguments and
-  report outcomes to Actions. Release comparison reads older Bash declarations
-  as data. Python owns the current release and scheduling rules.
+  report outcomes to Actions. Python owns the current release and scheduling rules.
 
 ShellCheck and syntax checks discover scripts under `src/`, `scripts/` and
 `tests/`. They recognize Bash and POSIX sh shebangs even on files without
@@ -559,9 +558,15 @@ editor check has its own test history. See the [version compatibility policy](do
 
 Use local Go from the series in `src/go.mod` for release tooling. The comparator
 reads the previous release tag and the candidate commit, including the printer
-from each Go revision. The first comparison reads the combined CLI's Bash
-declarations as data. Moving automation to `jailcore` breaks compatibility even
-when the frontend still accepts a command of the same name.
+from each Go revision. Unreadable declarations stop the release even with an
+explicit bump.
+
+Only when the previous tag is `v0.5.2`, the tools validate the candidate alone
+and report the skipped comparison in the notes. Choose the bump explicitly.
+Preview with `python3 scripts/release.py --dry-run --bump minor` for `v0.6.0`
+and use the same bump for dispatch. In Actions select `minor` instead of `auto`.
+Check the [migration notes](plans/research/v0.6.0-release-notes.md) against the
+[saved comparison](plans/research/v0.6.0-interface-comparison.md).
 
 The automatic minimum is a patch unless structural changes require more.
 Before 1.0, breaking changes require a minor bump. From 1.0, additions require a

@@ -17,7 +17,7 @@ import time
 
 from compatibility_history import SHA, TAG, release_row
 from dependency_updates import PINNED_IMAGE_FILES, parse_env
-from public_api import compare
+from release_selection import compare_release
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY_URL = "https://github.com/francoisnt/jailbox"
@@ -326,7 +326,7 @@ def draft_highlights(release):
         summaries.append(entry)
     commits = "\n\n".join(summaries)
     interface = release.changes or "None"
-    minimum = f"Previous version {release.tag or 'initial'}, automatic minimum {release.automatic}."
+    minimum = f"Previous version {release.tag or 'initial'}, automatic minimum {release.automatic or 'unavailable'}."
     dependencies = "\n".join(dependency_changes(previous, pins_at(target))) or "None"
     prompt = f"""Write the Highlights section for users upgrading jailbox.
 Put required upgrade actions first. Say who needs to act, in what situation, and
@@ -474,12 +474,6 @@ def markdown_text(text):
     return re.sub(r"([\\`*_[\]<>])", r"\\\1", text)
 
 
-def interface_changes(previous, target, preview=None):
-    if preview is not None:
-        return preview
-    return compare(ROOT, previous, target)[1]
-
-
 def dependency_changes(previous, pins):
     old_pins = pins_at(previous)
     changes = []
@@ -529,9 +523,11 @@ def render(version, previous_tag, previous, target, highlights, verified, previe
         install.append(
             f"- [Full Git comparison]({REPOSITORY_URL}/compare/{previous_tag}...{target})"
         )
+    if preview is None:
+        _, preview = compare_release(previous_tag, previous, target)
     sections = [
         ("Highlights", highlights),
-        ("Interface changes", interface_changes(previous, target, preview)),
+        ("Interface changes", preview),
         ("Dependency changes", "\n".join(dependency_changes(previous, pins))),
         ("Verified with", "\n".join(verification(row))),
         ("Install or upgrade", "\n".join(install)),

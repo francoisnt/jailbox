@@ -410,23 +410,68 @@ class ReleaseNotesTests(unittest.TestCase):
             self.run_cmd("python3", "scripts/release.py", "--print-version").stdout, "v2.0.0\n"
         )
 
-    def test_combined_cli_transition(self):
-        fixture = "src/internal/cmd/apidiff/testdata/v0.5.2.txt"
+    def test_manual_bump_only_after_v052(self):
         self.git("tag", "-d", "v1.2.3", "v0.9.0")
-        shutil.rmtree(self.repo / "src/internal/configapi")
-        self.put("src/public-api.sh", (ROOT / fixture).read_text())
-        self.commit("Combined CLI")
+        original = (self.repo / self.api).read_text()
+        (self.repo / self.api).unlink()
+        previous = self.commit("No readable declarations")
         self.git("tag", "v0.5.2")
-        (self.repo / "src/public-api.sh").unlink()
-        shutil.copytree(ROOT / "src/internal/configapi", self.repo / "src/internal/configapi")
-        self.commit("Split CLI")
-        preview = self.run_cmd("python3", "scripts/release.py", "--dry-run", "--yes").stdout
+        self.put(self.api, original)
+        release = ["python3", "scripts/release.py"]
+        select = ["python3", "scripts/select-release-request.py"]
+        minor = ["--bump", "minor"]
+        # The candidate must still have readable committed declarations.
+        invalid = self.run_cmd(*release, "--print-version", *minor, check=False)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertEqual(invalid.stdout, "")
+        target = self.commit("Split CLI")
+        refused = self.run_cmd(*release, "--print-version", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("--bump minor", refused.stderr)
+        workflow = {"RELEASE_EVENT": "workflow_dispatch"}
+        self.assertNotEqual(
+            self.run_cmd(*select, check=False, BUMP="auto", **workflow).returncode, 0
+        )
+        self.assertEqual(self.run_cmd(*select, BUMP="minor", **workflow).stdout, "v0.6.0\n")
+        preview = self.run_cmd(*release, "--dry-run", "--yes", *minor).stdout
         self.assertIn("Selected version: v0.6.0", preview)
-        for command in ("up", "exec", "shell", "validate", "--clean"):
-            self.assertIn(f"replace `jailbox {command}` with `jailcore {command}`", preview)
-            self.assertIn(f"Added `jailcore {command}`", preview)
-            self.assertNotIn(f"Added `jailbox {command}`", preview)
-        self.assertNotIn("review-apply applied", preview)
+        render = ["python3", "scripts/lib/release_notes.py", "render", "v0.6.0"]
+        body = self.run_cmd(*render, "v0.5.2", previous, target).stdout
+        for output in (preview, body):
+            self.assertIn(
+                "## Interface changes\n\nSkipped automatic interface comparison with v0.5.2", output
+            )
+
+        # The very same unreadable commit must fail under any other version.
+        self.git("tag", "v0.5.3", previous)
+        for command in (
+            [*release, "--print-version"],
+            [*release, "--print-version", *minor],
+            [*render, "v0.5.3", previous, target],
+        ):
+            result = self.run_cmd(*command, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+
+    def test_automatic_comparison_after_transition(self):
+        self.git("tag", "-d", "v1.2.3", "v0.9.0")
+        self.git("tag", "v0.6.0")
+        original = (self.repo / self.api).read_text()
+        self.put(
+            self.api,
+            original.replace('{"ORIGINAL",', '{"EXTRA", "scalar", "machine", ""},\n{"ORIGINAL",'),
+        )
+        self.commit("Add setting")
+        preview = ["python3", "scripts/release.py", "--dry-run", "--yes"]
+        added = self.run_cmd(*preview).stdout
+        self.assertIn("Selected version: v0.6.1", added)
+        self.assertIn("- Added `EXTRA`", added)
+        self.git("tag", "v0.6.1")
+        self.put(self.api, original)
+        self.commit("Remove setting")
+        removed = self.run_cmd(*preview).stdout
+        self.assertIn("Selected version: v0.7.0", removed)
+        self.assertIn("- **Breaking** — removed `EXTRA`", removed)
 
     def test_missing_committed_declarations(self):
         original = (self.repo / self.api).read_text()

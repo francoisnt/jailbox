@@ -33,6 +33,8 @@ class Release:
                 raise ValueError("--first-major requires a pre-1.0 release and no --bump")
             level = "major"
             reason = "First stable major release requested"
+        elif not level:
+            raise ValueError("after v0.5.2 choose an explicit bump (use --bump minor for v0.6.0)")
         elif level != self.automatic:
             reason = f"Requested minimum bump {level} (policy: {reason})"
         version = {
@@ -48,6 +50,14 @@ class Release:
         else:
             raise ValueError(f"tag already exists: {version}")
         return version, reason
+
+
+def compare_release(tag, previous, target):
+    if tag == "v0.5.2":
+        # Validate the candidate alone, just as for an initial release.
+        compare(ROOT, "", target)
+        return "manual", "Skipped automatic interface comparison with v0.5.2."
+    return compare(ROOT, previous, target)
 
 
 def inspect_release(*, require_published=False):
@@ -67,9 +77,10 @@ def inspect_release(*, require_published=False):
                     f"local release tag is not on origin: {tag} (delete it with: git tag -d {tag})"
                 )
     previous = commit("refs/tags/" + latest) if latest else ""
-    change, notes = compare(ROOT, previous, target)
+    change, notes = compare_release(latest, previous, target)
     stable = bool(latest and not latest.startswith("v0."))
     level, reason = {
+        "manual": ("", notes),
         "initial": ("minor", "Initial public release"),
         "unchanged": ("patch", "Public API items were unchanged"),
         "breaking": ("major" if stable else "minor", "Breaking public API changes"),

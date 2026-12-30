@@ -62,3 +62,12 @@ A command that carries its data cannot find a missing, outdated or modified file
 #### R5. Manual version
 
 v0.5.2 declared its interface in Bash, so comparing with it needs a separate reader and test data that would be used for one release. The interface changes are already known and v0.6.0 is a minor release, so the maintainer can choose the version and check the notes by hand. Limiting the exception to that release keeps a later comparison failure from being bypassed by hand. The cost is that mistakes in those notes are not caught automatically this once. Comparison resumes with the release after v0.6.0. Testing it on the new layout now matters because the tool reads the declarations from inside the older release, which cannot be changed once published.
+
+## Implementation report
+
+### Step 1. Release comparison
+
+- **Result.** Saved the last comparison with v0.5.2 and drafted migration notes before removing the Bash reader. Only that tag requires a manual bump. The candidate is still checked. No departures.
+- **Review and convergence.** Codex gpt-6.3-astra and Claude claude-opus-5-6 accepted in one round. No findings or disagreements. Claude reproduced the saved comparison.
+- **Decisions.** No user answers, provisional choices or deferrals.
+- **Checks and limits.** Dev and release suites passed. The preview selected v0.6.0 with `--bump minor` and refused automatic selection. Fixtures cover missing declarations and later automatic comparisons. CI pending.
