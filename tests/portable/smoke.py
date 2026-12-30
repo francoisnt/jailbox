@@ -14,7 +14,7 @@ from distribution import installation, unpack, platform as native_platform
 from syntax import ROOT, check
 
 VERSION = "v9.9.9"
-INSTALL = ROOT / "src/install.sh"
+INSTALL = ROOT / "install.sh"
 
 
 def build():
@@ -28,15 +28,19 @@ def build():
     for path in (
         "jailcore",
         "jailbox",
-        "libexec/jailbox",
-        "libexec/jailcore",
-        "libexec/linux-amd64/jailbox-container",
-        "libexec/linux-arm64/jailbox-container",
+        "linux-amd64/jailbox-container",
+        "linux-arm64/jailbox-container",
         "install.sh",
     ):
         assert Path(path) in paths, path
     for path in paths:
-        assert not path.parts or path.parts[0] not in {"src", "scripts", "tests", "plans"}, path
+        assert not path.parts or path.parts[0] not in {
+            "cmd",
+            "internal",
+            "scripts",
+            "tests",
+            "plans",
+        }, path
         assert path.suffix not in {".go", ".py"} and path.name not in {"go.mod", "go.sum"}, path
     verify(archive.parent, VERSION, platform)
     return archive
@@ -89,13 +93,13 @@ class Install(unittest.TestCase):
             "linux-amd64/jailbox-container",
             "linux-arm64/jailbox-container",
         ):
-            self.assertTrue(os.access(target / "libexec" / path, os.X_OK))
+            self.assertTrue(os.access(target / path, os.X_OK))
         self.assertTrue((self.root / "bin/git-remote-jailbox").is_symlink())
         self.assertFalse((target / "go.mod").exists())
         for path in (
-            "container/Containerfile.wrapper",
-            "libexec/images/Containerfile",
-            "libexec/images/Containerfile.template",
+            "images/Containerfile.wrapper",
+            "images/Containerfile",
+            "images/Containerfile.template",
         ):
             self.assertTrue(os.access(target / path, os.R_OK))
         self.version("dev")
@@ -123,9 +127,9 @@ class Install(unittest.TestCase):
             self.assertEqual((target / name).read_bytes(), (bundle / name).read_bytes())
         subprocess.run(["diff", "-r", bundle / "docs", target / "docs"], check=True)
         # Replace the inode to avoid stale macOS code signatures.
-        core = bundle / "libexec/jailcore"
+        core = bundle / "jailcore"
         replacement = core.with_suffix(".new")
-        shutil.copy2(ROOT / "src/libexec/jailcore", replacement)
+        shutil.copy2(ROOT / "bin/jailcore", replacement)
         replacement.replace(core)
         self.refuse("incompatible jailbox program", bundle / "install.sh")
         self.version("9.9.9")

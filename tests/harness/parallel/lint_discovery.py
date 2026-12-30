@@ -31,19 +31,19 @@ class Discovery(Lint):
         self.scripts = [
             "tests/harness/parallel/future.sh",
             "tests/harness/exclusive/future.sh",
-            "src/host/future.sh",
-            "src/container/fixtures/future.sh",
-            "src/container/fixtures/extensionless",
+            "cmd/jailcore/future.sh",
+            "cmd/jailbox-container/fixtures/future.sh",
+            "cmd/jailbox-container/fixtures/extensionless",
             "tests/extensionless",
             "tests/libexec/future.sh",
             "scripts/libexec/future.sh",
             "tests/future.sh",
         ]
-        for name in [*self.scripts, "src/install.sh"]:
+        for name in [*self.scripts, "install.sh"]:
             self.put(name, BASH)
-        self.put("src/container/fixtures/portable.sh", "#!/bin/sh\ntrue\n")
-        self.put("src/libexec/built.sh", BROKEN)
-        (self.project / "src/jailbox").symlink_to("libexec/built.sh")
+        self.put("cmd/jailbox-container/fixtures/portable.sh", "#!/bin/sh\ntrue\n")
+        self.put("bin/built.sh", BROKEN)
+        (self.project / "bin/jailbox").symlink_to("built.sh")
 
     def test_routing(self):
         self.lint(record=True)
@@ -51,15 +51,17 @@ class Discovery(Lint):
         self.assertNotIn("tests/run", calls)
         for script in self.scripts:
             self.assertRegex(calls, rf"(?m)--shell=bash .*{re.escape(script)}($| )")
-        self.assertRegex(calls, r"(?m)--shell=sh .*src/container/fixtures/portable\.sh($| )")
-        self.assertNotRegex(calls, r"src/jailbox|src/libexec")
+        self.assertRegex(
+            calls, r"(?m)--shell=sh .*cmd/jailbox-container/fixtures/portable\.sh($| )"
+        )
+        self.assertNotRegex(calls, r"bin/(jailbox|built.sh)")
 
     def test_diagnostics(self):
         self.assertIn("ShellCheck passed", self.lint())
-        self.put("src/install.sh", BROKEN)
+        self.put("install.sh", BROKEN)
         self.put("tests/later.sh", BROKEN)
         output = self.lint("--format", "gcc", success=False)
-        for name in ("src/install.sh", "tests/later.sh"):
+        for name in ("install.sh", "tests/later.sh"):
             self.assertRegex(output, rf"(?m)^{re.escape(name)}:.*SC2086")
 
     def test_cancellation(self):
@@ -102,7 +104,7 @@ class Discovery(Lint):
             self.assertFalse((self.project / "dist").exists())
             return result.stdout + result.stderr
 
-        file = "src/container/future"
+        file = "cmd/jailbox-container/future"
         for shell in ("bash", "sh"):
             path = self.put(file, "#!/bin/" + shell)
             syntax(0)

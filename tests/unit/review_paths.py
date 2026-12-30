@@ -42,7 +42,7 @@ def check(project):
     (project / "-option/*[literal]").touch()
     default = project / "jailbox.conf"
     default.write_text("UNKNOWN=invalid\n")
-    core = ROOT / "src/jailcore"
+    core = ROOT / "bin/jailcore"
     settings = {"JAILBOX_CONFIG_DEV_IMAGE": "fixture", "JAILBOX_CONFIG_GIT_RELAY": "off"}
     run(
         core,
@@ -65,7 +65,7 @@ def check(project):
         "validate",
         settings=settings,
     )
-    frontend = ROOT / "src/libexec/jailbox"
+    frontend = ROOT / "bin/jailbox"
     for row in (
         "WRITABLE_PATHS=open,open",
         "WRITABLE_PATHS=jailbox.conf",

@@ -1,6 +1,6 @@
 # Test dev images for the jailbox integration test suite.
 # Each stage is a plain OS base that tests/integration/wrapper_images.py wraps with
-# container/Containerfile.wrapper and exercises a distinct scenario.
+# cmd/jailcore/Containerfile.wrapper and exercises a distinct scenario.
 
 # Base image pins live only in versions.env; wrapper_images.py passes them as
 # build args. There are no defaults, so a missing pin fails the build.

@@ -55,14 +55,14 @@ Each entry gives the symptom, the reason for the choice, and the specific change
 
 ### D. Image volumes
 
-- **Expectation.** An inherited `VOLUME` can add a mount the user never requested. [Podman normally creates an anonymous volume](https://docs.podman.io/en/latest/markdown/podman-run.1.html). Jailbox [rejects unrecognized destinations](../../src/host/core/internal/compatibility/container.go) when checking the container. A declaration alone can therefore cause a mismatch.
+- **Expectation.** An inherited `VOLUME` can add a mount the user never requested. [Podman normally creates an anonymous volume](https://docs.podman.io/en/latest/markdown/podman-run.1.html). Jailbox [rejects unrecognized destinations](../../cmd/jailcore/internal/compatibility/container.go) when checking the container. A declaration alone can therefore cause a mismatch.
 - **Why.** Explicit mount checks let jailbox verify the storage and protections it agreed to use (`f9f0618`). There is no evidence that rejecting images with incidental volume metadata was a goal.
 - **Relief.** Suppress incidental image mounts using Podman's existing ignore option and check creation, probes and reuse. This is the easy case. Images needing the storage itself still face C or L. Do not accept arbitrary extra mounts.
 
 ### E. Build arguments
 
 - **Expectation.** The project must build with a file, context and optional target stage. Arguments without usable defaults, additional contexts, custom build options and orchestration supplied only by Compose or Dev Container settings are absent. A separately built `DEV_IMAGE` skips this step.
-- **Why.** The [build command](../../src/host/core/resources/images.sh) is assembled from a few data fields. A small set keeps inputs predictable across configuration, validation and reuse **(inferred)**. No evidence suggests ordinary parameterized builds were deliberately excluded.
+- **Why.** The [build command](../../cmd/jailcore/internal/resources/images.go) is assembled from a few data fields. A small set keeps inputs predictable across configuration, validation and reuse **(inferred)**. No evidence suggests ordinary parameterized builds were deliberately excluded.
 - **Relief.** Support ordinary non-secret build parameters. Configuration, quoting, changes that require recreation and diagnostics must agree. This score excludes arbitrary command execution, full Compose support and H.
 
 ### F. Image refresh
@@ -86,7 +86,7 @@ Each entry gives the symptom, the reason for the choice, and the specific change
 ### I. Distribution packages
 
 - **Expectation.** The probe and wrapper recognize `apt-get`, `apk`, `dnf` or `yum`. The chosen manager must resolve the expected package names and versions, with working repositories, trust roots and network or local sources as needed. An image with all tools preinstalled still faces the manager check. Minimal Red Hat images with only `microdnf` are one example.
-- **Why.** The [installer](../../src/container/setup.sh) relies on distro packages to provide SSH, Bash, Git, curl, certificates, utilities and native libraries compatible with the image. Delegating dependency resolution to the distribution avoids maintaining a separate runtime for each base **(inferred)**.
+- **Why.** The [installer](../../cmd/jailbox-container/internal/wrapper/setup.go) relies on distro packages to provide SSH, Bash, Git, curl, certificates, utilities and native libraries compatible with the image. Delegating dependency resolution to the distribution avoids maintaining a separate runtime for each base **(inferred)**.
 - **Relief.** Remove the need for a recognized working manager when prerequisites can be supplied otherwise. Verifying existing tools or supplying them independently changes version, update and compatibility responsibilities. Adding one package manager is a smaller, narrower change.
 
 ### J. Startup
@@ -110,13 +110,13 @@ Each entry gives the symptom, the reason for the choice, and the specific change
 ### M. Inherited settings
 
 - **Expectation.** Clearing the entrypoint leaves other image metadata to the builder and runtime. A retained `HEALTHCHECK` may test an application that never starts. A custom `STOPSIGNAL` may target the wrong process. `EXPOSE` does not publish application ports to the host. Jailbox publishes SSH on loopback and users can forward application ports.
-- **Why.** The [wrapper](../../src/container/Containerfile.wrapper) and [launch arguments](../../src/host/core/resources/container.sh) specifically establish the SSH command and endpoint. No recorded intent was found for retaining health checks or stop signals. Their effect depends on the image format and [Podman's image defaults](https://github.com/containers/podman/blob/main/pkg/specgen/generate/container.go).
+- **Why.** The [wrapper](../../cmd/jailcore/Containerfile.wrapper) and [launch arguments](../../cmd/jailcore/internal/resources/container.go) specifically establish the SSH command and endpoint. No recorded intent was found for retaining health checks or stop signals. Their effect depends on the image format and [Podman's image defaults](https://github.com/containers/podman/blob/main/pkg/specgen/generate/container.go).
 - **Relief.** Make health checks and shutdown predictable for the actual SSH process. Local overrides are relatively straightforward. Reproducing an application's health contract or automatically exposing its ports would be different work.
 
 ### N. Resource budgets
 
 - **Expectation.** Builds and services inside the running sandbox share default limits of `4g` memory, 2 CPUs and 256 processes. These are configurable. Temporary storage has separate explicit limits of 512 MiB at `/tmp` and 64 MiB at `/run`. Large extracts can exhaust temporary space even with memory available.
-- **Why.** Bounding a workload limits its impact on the host **(inferred)**. The [defaults](../../src/internal/configapi/) preserve earlier behavior. Temporary storage permits runtime writes without changing the root. Commit `0428115` allowed execution in `/tmp` after native unpacking tools failed.
+- **Why.** Bounding a workload limits its impact on the host **(inferred)**. The [defaults](../../internal/configapi/) preserve earlier behavior. Temporary storage permits runtime writes without changing the root. Commit `0428115` allowed execution in `/tmp` after native unpacking tools failed.
 - **Relief.** Make temporary storage sizing as adaptable as existing resource limits. This is narrow and existing tools can sometimes move temporary work to the home. No evidence establishes the current sizes as universal requirements.
 
 ### O. Shell probes
@@ -128,13 +128,13 @@ Each entry gives the symptom, the reason for the choice, and the specific change
 ### P. CPU targets
 
 - **Expectation.** The Linux image must be amd64 or arm64 and runnable by the Podman host, natively or with working emulation. A host capable of running some other architecture does not supply the missing jailbox program.
-- **Why.** Shipping a compiled, version-matched container helper removed a Python runtime dependency (`40ca951`). The [wrapper build](../../src/host/core/resources/images.sh) selects the program by image architecture. The exact two-target cutoff appears to reflect supported builds and tests **(inferred)**.
+- **Why.** Shipping a compiled, version-matched container helper removed a Python runtime dependency (`40ca951`). The [wrapper build](../../cmd/jailcore/internal/resources/images.go) selects the program by image architecture. The exact two-target cutoff appears to reflect supported builds and tests **(inferred)**.
 - **Relief.** Add one viable target across compilation, bundle contents, selection and runtime verification. This helps a specific platform audience. Cross-compilation alone gives no runtime evidence.
 
 ### Q. Build paths
 
 - **Expectation.** Use a prebuilt image or a readable regular build file and accessible directory context. Discovery prefers Containerfile then Dockerfile in the root, then the same pair in `.devcontainer`. Explicit paths and stage selection are supported. Symlink components and control characters in selected paths are refused. Launch uses the trusted host checkout, so edits only in the sandbox clone do not select new build inputs.
-- **Why.** The selected file is executable build input. Commit `984ae91` addressed an editable custom Containerfile influencing the next build. [Path checks](../../src/host/core/project/paths.sh) and [project policy](../../docs/path-policy.md) keep the file reviewed or protected in the relevant mode.
+- **Why.** The selected file is executable build input. Commit `984ae91` addressed an editable custom Containerfile influencing the next build. [Path checks](../../cmd/jailcore/internal/configuration/paths.go) and [project policy](../../docs/path-policy.md) keep the file reviewed or protected in the relevant mode.
 - **Relief.** Accommodate common alternate layouts that use links while proving the same trusted file is selected, protected and built. Explicit paths already cover many layouts. Discovery of a Dockerfile does not interpret a devcontainer configuration.
 
 ### R. SSH server
@@ -146,13 +146,13 @@ Each entry gives the symptom, the reason for the choice, and the specific change
 ### S. Wrapper layout
 
 - **Expectation.** The image must work as a base for a second build, including a root setup step. Inherited [ONBUILD instructions](https://docs.docker.com/reference/dockerfile/#onbuild) can expect project files absent from the staged wrapper context. Custom build shells and working directories can affect setup. The image must tolerate writes under `/etc/ssh`, `/etc/profile.d`, `/usr/local/bin` and `/usr/local/lib`, and staging in `/tmp`. Conflicting files may be replaced or rejected, including symlink destinations checked by the installer.
-- **Why.** Layering keeps the project toolchain and adds versioned programs without requiring a project-specific jailbox recipe. The [runtime tree installer](../../src/container/setup.sh) avoids recursive permission changes to unrelated base files. A separate build context limits what the wrapper needs from the checkout.
+- **Why.** Layering keeps the project toolchain and adds versioned programs without requiring a project-specific jailbox recipe. The [runtime tree installer](../../cmd/jailbox-container/internal/wrapper/setup.go) avoids recursive permission changes to unrelated base files. A separate build context limits what the wrapper needs from the checkout.
 - **Relief.** Reduce dependence on inherited build behavior and shared paths. Supplying components outside that layer would change packaging, mount validation, initialization and updates. There is little evidence about how often these particular collisions occur.
 
 ### T. Git integration
 
 - **Expectation.** The wrapper installs Git and records its absolute executable path. Relay setup and permission reconciliation use that copy even with host forwarding. Older image Git lacks the optional configured hooks used from Git 2.54 for staged checks and restoring advisory permissions. A generated read-only `.gitconfig` can cover the home file, so tools cannot assume global Git settings are writable there.
-- **Why.** The [hook implementation](../../src/container/internal/relayconfig/hooks.go) helps catch mistakes locally while the host enforces publication. The [identity mount](../../src/host/core/resources/runtime-files.sh) shares selected name and email settings without copying the user's entire Git configuration. The version threshold applies to optional behavior, not general launch.
+- **Why.** The [hook implementation](../../cmd/jailbox-container/internal/relayconfig/hooks.go) helps catch mistakes locally while the host enforces publication. The identity mount at the time of the survey shares selected name and email settings without copying the user's entire Git configuration. The version threshold applies to optional behavior, not general launch.
 - **Relief.** Offer comparable feedback on older Git while respecting existing hooks and identity settings. This affects a subset of relay workflows and creates ongoing Git compatibility work. Restoring image Git environment overrides in A could change which identity or configuration Git actually uses.
 
 ## Expectations that protect the sandbox
@@ -167,7 +167,7 @@ These decisions also restrict images. Removing them would change the security co
 | Pinned SSH and explicit host access | Key-only access, no SSH agent or X11 forwarding, no remote TCP listeners, no automatic publishing of image ports. Host command forwarding is optional, requires an inactive relay and takes precedence on the command path when enabled. | Avoid giving sandbox code ambient host credentials or services. SSH forwarding of selected ports and explicitly approved commands meet narrower needs. |
 | Optional network filtering | With filtering enabled, clients must use the allowed HTTP(S) proxy. No direct external route or external DNS is available. Editor launch adds bootstrap hosts. Headless launch does not. The default network is unrestricted. | Restrict destinations when selected. Tool downloads and home setup must work under that policy. The policy does not govern image builds or host relay traffic. |
 
-See the [security guide](../../docs/security.md), [live checks](../../src/container/checks/validate-session.sh), [SSH startup](../../src/container/runtime/bin/jailbox-start) and [development guide](../../docs/development.md). The reasons for these boundaries are documented. Their exact implementation can evolve.
+See the [security guide](../../docs/security.md), [live checks](../../cmd/jailbox-container/internal/readiness/session.go), [SSH startup](../../cmd/jailbox-container/internal/wrapper/start.go) and [development guide](../../docs/development.md). The reasons for these boundaries are documented. Their exact implementation can evolve.
 
 ## What would change the ranking
 
@@ -178,4 +178,4 @@ See the [security guide](../../docs/security.md), [live checks](../../src/contai
 
 ## Technical summary
 
-The primary evidence is the [image selection and probe code](../../src/host/core/resources/images.sh), [wrapper](../../src/container/Containerfile.wrapper), [setup](../../src/container/setup.sh), [container launch](../../src/host/core/resources/container.sh), [compatibility checks](../../src/host/core/internal/compatibility/container.go) and [runtime fixtures](../../tests/integration/dev-images.Containerfile). Existing fixtures include Debian, Alpine, Fedora, a conflicting numeric ID, a failing entrypoint and a reserved username. These examples establish test intent. This survey used source and history review only. It did not execute images, establish failure rates or test the proposed changes.
+The primary evidence is the [image selection and probe code](../../cmd/jailcore/internal/resources/images.go), [wrapper](../../cmd/jailcore/Containerfile.wrapper), [setup](../../cmd/jailbox-container/internal/wrapper/setup.go), [container launch](../../cmd/jailcore/internal/resources/container.go), [compatibility checks](../../cmd/jailcore/internal/compatibility/container.go) and [runtime fixtures](../../tests/integration/dev-images.Containerfile). Existing fixtures include Debian, Alpine, Fedora, a conflicting numeric ID, a failing entrypoint and a reserved username. These examples establish test intent. This survey used source and history review only. It did not execute images, establish failure rates or test the proposed changes.

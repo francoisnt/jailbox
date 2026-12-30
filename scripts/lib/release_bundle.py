@@ -22,24 +22,10 @@ PACKAGE_ERRORS = (
     zlib.error,
 )
 HOST_PROGRAMS = {
-    "jailcore": "host/core/cmd/jailcore",
-    "jailbox": "host/frontend/cmd/jailbox",
+    "jailcore": "cmd/jailcore",
+    "jailbox": "cmd/jailbox",
 }
-COMMANDS = {"jailcore": "libexec/jailcore", "jailbox": "libexec/jailbox"}
-CONTAINER_FILES = {
-    "container/Containerfile.wrapper",
-    "container/tinyproxy/tinyproxy.conf",
-}
-BUILD_ONLY = {
-    "go.mod",
-    "go.sum",
-    "internal",
-    "container/cmd",
-    "container/internal",
-    "host/core/cmd",
-    "host/core/internal",
-    "host/frontend/cmd",
-} | {name.removeprefix("src/") for name in PINNED_IMAGE_FILES}
+BUILD_ONLY = {"go.mod", "go.sum", "internal", "cmd"}
 
 
 def check_version(version):
@@ -74,28 +60,35 @@ def verify_program(binary, data, platform, package, stamp):
 def image_files():
     root = Path(__file__).resolve().parents[2]
     pins = read_env(root / "versions.env")
-    files = {}
+    files = {
+        "images/" + Path(source).name: (root / source).read_bytes()
+        for source in (
+            "cmd/jailcore/Containerfile.wrapper",
+            "cmd/jailcore/tinyproxy/tinyproxy.conf",
+            "cmd/jailbox/jailbox.conf.template",
+        )
+    }
     for source, (key, registry) in PINNED_IMAGE_FILES.items():
         image = validate_pin(key, pins.get(key))
         template = (root / source).read_bytes()
         rendered = template.replace(f"@{key}@".encode(), image.encode())
         if rendered.splitlines().count(f"FROM {registry}{image}".encode()) != 1:
             raise ValueError(f"invalid base image in {source}")
-        files["libexec/images/" + Path(source).name] = rendered
+        files["images/" + Path(source).name] = rendered
     return files
 
 
 def verify_archive(path, platform, version, installer, binary, images):
     stamp = version[1:]
     root = f"jailbox-{version}"
-    programs = {f"libexec/{name}": (platform, package) for name, package in HOST_PROGRAMS.items()}
+    programs = {name: (platform, package) for name, package in HOST_PROGRAMS.items()}
     for target in CONTAINERS:
-        programs[f"libexec/{target}/jailbox-container"] = (
+        programs[f"{target}/jailbox-container"] = (
             target,
-            "container/cmd/jailbox-container",
+            "cmd/jailbox-container",
         )
     contents = {"VERSION": f"{stamp}\n".encode(), "install.sh": installer, **images}
-    required = CONTAINER_FILES.union(programs, COMMANDS, contents)
+    required = programs.keys() | contents.keys()
     seen = set()
     with gzip.open(path) as stream, tarfile.open(fileobj=stream, mode="r:") as archive:
         for member in archive:
@@ -111,10 +104,7 @@ def verify_archive(path, platform, version, installer, binary, images):
                 or any(str(parent) in BUILD_ONLY for parent in relative.parents)
             ):
                 raise ValueError(f"unexpected release payload: {name}")
-            if name in COMMANDS:
-                if not member.issym() or member.linkname != COMMANDS[name]:
-                    raise ValueError(f"missing or invalid public command: {name}")
-            elif name in required:
+            if name in required:
                 if not member.isfile():
                     raise ValueError(f"invalid release file: {name}")
                 if name in programs:

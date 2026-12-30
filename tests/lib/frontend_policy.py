@@ -11,9 +11,8 @@ root = Path(__file__).resolve().parents[2]
 project, selected = sys.argv[1:]
 with tempfile.TemporaryDirectory() as tmp:
     runtime = Path(tmp)
-    (runtime / "libexec").mkdir()
-    cli = runtime / "libexec/jailbox"
-    shutil.copy(root / "src/libexec/jailbox", cli)
+    cli = runtime / "jailbox"
+    shutil.copy(root / "bin/jailbox", cli)
     shutil.copy(root / "tests/fixtures/frontend_core.py", runtime / "jailcore")
     (runtime / "jailcore").chmod(0o700)
     output = runtime / "policy"

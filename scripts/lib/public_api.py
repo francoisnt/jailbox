@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def run_go(root, *args):
     return subprocess.check_output(
         ["go", "run", "-buildvcs=false", "-mod=readonly", *args],
-        cwd=root / "src",
+        cwd=root,
         env=dict(os.environ, GOWORK="off", GOTOOLCHAIN="local", CGO_ENABLED="0", GOPROXY="off"),
         text=True,
     )
@@ -36,7 +36,7 @@ def compare(root, previous, target):
 
 def surface(root=ROOT):
     # Bind even uncommitted test and documentation inputs to this checkout.
-    package = root / "src/internal/configapi"
+    package = root / "internal/configapi"
     digest = hashlib.sha256()
     for path in sorted(package.rglob("*.go")):
         if not path.name.endswith("_test.go"):

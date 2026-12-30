@@ -12,14 +12,14 @@ class Release(Tools):
         super().setUp()
         for key in ("GITHUB_OUTPUT", "RELEASE_BRANCH", "REQUEST_TAG", "FIRST_MAJOR", "BUMP"):
             self.env.pop(key, None)
-        self.copy("scripts/release.py", "scripts/select_release_request.py", "src/go.mod")
-        for folder in ("scripts/lib", "src/internal/configapi", "src/internal/cmd/apidiff"):
+        self.copy("scripts/release.py", "scripts/select_release_request.py", "go.mod")
+        for folder in ("scripts/lib", "internal/configapi", "internal/cmd/apidiff"):
             shutil.copytree(
                 ROOT / folder, self.project / folder, ignore=shutil.ignore_patterns("__pycache__")
             )
-        self.api = self.project / "src/internal/configapi/api.go"
+        self.api = self.project / "internal/configapi/api.go"
         self.git("init", "-q", "-b", "master")
-        self.git("add", "scripts", "src")
+        self.git("add", "scripts", "go.mod", "internal")
         self.git("commit", "-qm", "baseline")
 
     def version(self, expected, *args):

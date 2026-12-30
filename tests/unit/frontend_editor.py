@@ -43,9 +43,9 @@ def exercise(root):
     project_id = hashlib.sha256(os.fsencode(project)).hexdigest()[:12]
     config = project / "jailbox.conf"
     runtime = root / "runtime"
-    cli = runtime / "libexec/jailbox"
+    cli = runtime / "jailbox"
     cli.parent.mkdir(parents=True)
-    shutil.copy(ROOT / "src/libexec/jailbox", cli)
+    shutil.copy(ROOT / "bin/jailbox", cli)
     core = runtime / "jailcore"
     tools = root / "tools"
     tools.mkdir()

@@ -141,7 +141,7 @@ def attachment(f, live=False):
 
     def probe():
         check = f.run(
-            ROOT / "src/libexec/jailcore",
+            ROOT / "bin/jailcore",
             "service",
             "dev",
             "check",

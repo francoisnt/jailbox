@@ -180,7 +180,6 @@ def source_path(value):
             return None
         if path.suffix not in (".sh", ".go", ".py", ".md") and relative not in (
             "tests/run",
-            "src/jailbox",
             "Containerfile",
         ):
             return None

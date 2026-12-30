@@ -22,8 +22,8 @@ class Project(unittest.TestCase):
         self.state = self.root / "state with spaces"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("JAILBOX_CONFIG_")}
         self.env["XDG_STATE_HOME"] = str(self.state)
-        self.core = ROOT / "src/jailcore"
-        self.frontend = ROOT / "src/jailbox"
+        self.core = ROOT / "bin/jailcore"
+        self.frontend = ROOT / "bin/jailbox"
 
     def command(self, *args, cwd=None, env=None, status=0, data=b"", timeout=None):
         result = subprocess.run(
@@ -80,12 +80,11 @@ class FaultMachine(Machine):
         super().setUp()
 
         runtime = self.root / "runtime"
-        (runtime / "libexec").mkdir(parents=True)
-        shutil.copy(os.environ["CONVERGENCE_TEST_CORE"], runtime / "libexec/jailcore")
+        runtime.mkdir(parents=True)
+        shutil.copy(os.environ["CONVERGENCE_TEST_CORE"], runtime / "jailcore")
         self.core = runtime / "jailcore"
-        self.core.symlink_to("libexec/jailcore")
-        for path in ("container", "libexec/images", "libexec/linux-amd64", "libexec/linux-arm64"):
-            (runtime / path).symlink_to(ROOT / "src" / path)
+        for path in ("images", "linux-amd64", "linux-arm64"):
+            (runtime / path).symlink_to(ROOT / "bin" / path)
         self.volume = self.engine / f"volume.{self.name}-home"
         self.container = self.engine / f"container.{self.name}"
         self.proxy = self.engine / f"container.{self.name}-proxy"

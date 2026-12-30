@@ -15,7 +15,7 @@ while IFS= read -r target || [[ -n "$target" ]]; do
     if [[ "$target" = linux-* ]]; then container_platforms+=("$target"); fi
 done < "$ROOT/scripts/release-platforms.txt"
 [[ -n "${container_platforms[*]-}" ]] || die 'no Linux targets in scripts/release-platforms.txt'
-images=(images/Containerfile images/Containerfile.template)
+images=(images/Containerfile images/Containerfile.template images/Containerfile.wrapper images/tinyproxy.conf images/jailbox.conf.template)
 host_programs=(jailcore jailbox)
 
 checkout_platform() {
@@ -54,9 +54,9 @@ sha256_stream() {
 # Ignore generated binaries and private local environment files.
 build_inputs() (
     cd "$1" || return 1
-    find src -path src/libexec -prune -o -name .env -prune -o -name '.env.*' -prune -o \
+    find cmd internal -name .git -prune -o -name .env -prune -o -name '.env.*' -prune -o \
         \( -type f -o -type l \) -print0 || return 1
-    printf '%s\0' Containerfile scripts/build-programs.sh scripts/go-series.sh \
+    printf '%s\0' go.mod go.sum Containerfile scripts/build-programs.sh scripts/go-series.sh \
         scripts/release-platforms.txt scripts/lib/render-image.awk versions.env
 )
 
@@ -85,6 +85,7 @@ checkout_receipt() {
     for path in "${container_platforms[@]}" native; do
         programs+=("$path/jailbox-container")
     done
+    [[ -L "$directory/git-remote-jailbox" && $(readlink "$directory/git-remote-jailbox") = jailcore ]] || return 1
     printf '%s\n' "$fingerprint"
     for path in "${programs[@]}"; do
         [[ -x "$directory/$path" ]] || return 1
@@ -113,35 +114,37 @@ compile_programs() (
     mkdir -p -- "$destination" || return 1
     destination=$(cd "$destination" && pwd -P) || return 1
     mkdir "$destination/images" || return 1
+    cp "$ROOT/cmd/jailcore/Containerfile.wrapper" "$ROOT/cmd/jailcore/tinyproxy/tinyproxy.conf" \
+        "$ROOT/cmd/jailbox/jailbox.conf.template" "$destination/images/" || return 1
     LC_ALL=C awk -v key=BASE_IMAGE_ALPINE -f "$ROOT/scripts/lib/render-image.awk" \
-        "$ROOT/versions.env" "$ROOT/src/container/tinyproxy/Containerfile" > "$destination/images/Containerfile" ||
+        "$ROOT/versions.env" "$ROOT/cmd/jailcore/tinyproxy/Containerfile" > "$destination/images/Containerfile" ||
         die 'invalid BASE_IMAGE_ALPINE or proxy Containerfile template'
     LC_ALL=C awk -v key=BASE_IMAGE_DEBIAN -v prefix=docker.io/library/ -f "$ROOT/scripts/lib/render-image.awk" \
-        "$ROOT/versions.env" "$ROOT/src/host/frontend/Containerfile.template" > "$destination/images/Containerfile.template" ||
+        "$ROOT/versions.env" "$ROOT/cmd/jailbox/Containerfile.template" > "$destination/images/Containerfile.template" ||
         die 'invalid BASE_IMAGE_DEBIAN or project Containerfile template'
-    cd "$ROOT/src" || return 1
+    cd "$ROOT" || return 1
     build() {
         GOOS=${1%-*} GOARCH=${1#*-} go build -mod=readonly -trimpath \
             -ldflags "-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:$version:" -o "$destination/$2" "$3"
     }
     for target in "${container_platforms[@]}"; do
         mkdir "$destination/$target" || return 1
-        build "$target" "$target/jailbox-container" ./container/cmd/jailbox-container || return 1
+        build "$target" "$target/jailbox-container" ./cmd/jailbox-container || return 1
     done
     if [[ "$platform" != release && "$check_platforms" = false ]]; then
         core_targets=("$platform")
     fi
     for target in "${core_targets[@]}"; do
         mkdir -p "$destination/core/$target" || return 1
-        build "$target" "core/$target/jailcore" ./host/core/cmd/jailcore || return 1
-        build "$target" "core/$target/jailbox" ./host/frontend/cmd/jailbox || return 1
+        build "$target" "core/$target/jailcore" ./cmd/jailcore || return 1
+        build "$target" "core/$target/jailbox" ./cmd/jailbox || return 1
     done
     if [[ "$platform" != release ]]; then
         mkdir "$destination/native" || return 1
         if [[ "$platform" = linux-* ]]; then
             cp "$destination/$platform/jailbox-container" "$destination/native/jailbox-container" || return 1
         else
-            build "$platform" native/jailbox-container ./container/cmd/jailbox-container || return 1
+            build "$platform" native/jailbox-container ./cmd/jailbox-container || return 1
         fi
         for program in "${host_programs[@]}"; do
             mv -- "$destination/core/$platform/$program" "$destination/" || return 1
@@ -164,7 +167,7 @@ go_build_image() {
     ' "$ROOT/Containerfile") || die 'could not identify one Go build image in Containerfile'
     tag=${image#docker.io/library/golang:}
     [[ "$tag" = "$series-"* && "$tag" =~ ^[0-9]+\.[0-9]+-[A-Za-z0-9._-]+$ ]] ||
-        die 'Go image in Containerfile does not match the Go series in src/go.mod'
+        die 'Go image in Containerfile does not match the Go series in go.mod'
     printf '%s\n' "$image"
 }
 
@@ -195,17 +198,17 @@ main() (
     # target and owns the unpublished output directory.
     if [[ ${1:-} = --wrapper-tests && $# = 2 ]]; then
         output=$2
-        cd "$ROOT/src" || return 1
+        cd "$ROOT" || return 1
         CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -c -mod=readonly -trimpath -tags jailbox_integration \
-            -o "$output" ./host/core/internal/resources || return 1
+            -o "$output" ./cmd/jailcore/internal/resources || return 1
         return
     fi
     if [[ ${1:-} = --matrix-core && $# = 2 ]]; then
         output=$2
-        cd "$ROOT/src" || return 1
+        cd "$ROOT" || return 1
         CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go build -mod=readonly -trimpath -tags jailbox_matrix \
             -ldflags '-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:dev:' \
-            -o "$output" ./host/core/cmd/jailcore || return 1
+            -o "$output" ./cmd/jailcore || return 1
         return
     fi
     if [[ ${1:-} = --compile && $# = 3 ]]; then
@@ -230,7 +233,7 @@ main() (
             esac
         done
         platform=$(checkout_platform) || return 1
-        output="$ROOT/src/libexec"
+        output="$ROOT/bin"
         # The sandbox has its own Go installation and must never attempt a
         # nested Podman build. CI calls the explicit local build path.
         if [[ -d /run/jailbox-sshd ]]; then local_build=true; fi
@@ -262,6 +265,7 @@ main() (
     if [[ "$platform" != release ]]; then
         current=$(source_fingerprint "$ROOT" "$platform") || return 1
         [[ "$current" = "$fingerprint" ]] || die 'checkout changed during the build; retry'
+        ln -s jailcore "$stage/programs/git-remote-jailbox" || return 1
         checkout_receipt "$fingerprint" "$stage/programs" > "$stage/fingerprint" || die 'incomplete checkout build'
         # Invalidate the old receipt before replacing any binaries. Publish
         # the new receipt only after the entire new output is in place.
@@ -280,7 +284,7 @@ main() (
         rm -rf -- "$output/core" || return 1
         mv -- "$stage/programs/core" "$output/core" || return 1
     else
-        for program in "${host_programs[@]}"; do
+        for program in "${host_programs[@]}" git-remote-jailbox; do
             mv -f -- "$stage/programs/$program" "$output/" || return 1
         done
         mv -f -- "$stage/fingerprint" "$output/.build-fingerprint" || return 1

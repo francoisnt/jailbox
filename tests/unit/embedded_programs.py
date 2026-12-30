@@ -45,7 +45,7 @@ class Programs(Wrapper):
         self.assertEqual(check("absent"), 0)
         url = "http://127.0.0.1:8888"
         subprocess.run(
-            [ROOT / "src/libexec/native/jailbox-container", "dev", "downloader", "enable", url],
+            [ROOT / "bin/native/jailbox-container", "dev", "downloader", "enable", url],
             env=env,
             check=True,
         )

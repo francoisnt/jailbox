@@ -52,14 +52,14 @@ class Updates(Tools):
             "scripts/lib/release_git.py",
         )
         self.pins = self.put("versions.env", PINS)
-        self.mod = self.put("src/go.mod", "module example\n\ngo 1.27\n")
+        self.mod = self.put("go.mod", "module example\n\ngo 1.27\n")
         self.put(
             "Containerfile",
             "FROM debian:trixie\nCOPY --from=docker.io/library/golang:1.27-trixie /usr/local/go /usr/local/go\n",
         )
-        self.put("src/container/tinyproxy/Containerfile", "FROM alpine:3.24\n")
+        self.put("cmd/jailcore/tinyproxy/Containerfile", "FROM alpine:3.24\n")
         self.put(
-            "src/host/frontend/Containerfile.template",
+            "cmd/jailbox/Containerfile.template",
             "# Template\nFROM docker.io/library/debian:12\nRUN true\n",
         )
         self.put(

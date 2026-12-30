@@ -113,7 +113,7 @@ class Attachment(Machine):
             "DEV_IMAGE=localhost/convergence\nHIDDEN_PATHS=private\n"
         )
         for _ in range(2):
-            self.command(ROOT / "src/libexec/jailbox", "--config", "custom.conf", "--no-editor")
+            self.command(ROOT / "bin/jailbox", "--config", "custom.conf", "--no-editor")
             argv = (self.engine / f"container.{self.name}.argv").read_bytes().split(b"\0")
             self.assertIn(b"mask=/home/jailbox/project/private", argv)
             self.observe(
@@ -126,10 +126,9 @@ class Attachment(Machine):
         self.launch("up")
         self.observe(public=True)
         installed = self.root / "installed"
-        (installed / "libexec").mkdir(parents=True)
-        shutil.copy(ROOT / "src/libexec/jailcore", installed / "libexec")
-        (installed / "jailcore").symlink_to("libexec/jailcore")
-        (installed / "container").symlink_to(ROOT / "src/container")
+        installed.mkdir(parents=True)
+        shutil.copy(ROOT / "bin/jailcore", installed)
+        (installed / "images").symlink_to(ROOT / "bin/images")
         self.observe(cli=installed / "jailcore")
 
     def test_foreign_network_member(self):
@@ -142,7 +141,7 @@ class Attachment(Machine):
         before = self.snapshot()
         self.log.write_bytes(b"")
         result = self.command(
-            ROOT / "src/libexec/jailbox", "--config", "jailbox.conf", "connection-info", status=None
+            ROOT / "bin/jailbox", "--config", "jailbox.conf", "connection-info", status=None
         )
         self.assertFalse(result.stdout or self.log.read_bytes())
         self.assertEqual(before, self.snapshot())

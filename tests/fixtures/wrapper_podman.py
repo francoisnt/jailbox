@@ -12,7 +12,7 @@ if args[0] == "build":
         ctx = Path(args[-1])
         assert args[args.index("--arch") + 1] == "arm64" and "JAILBOX_VERSION=dev" in args
         assert (ctx / "jailbox-container").read_bytes() == (
-            Path(os.environ["SOURCE"]) / "src/libexec/linux-arm64/jailbox-container"
+            Path(os.environ["SOURCE"]) / "bin/linux-arm64/jailbox-container"
         ).read_bytes()
         with (root / "builds").open("a") as log:
             print("wrapper", file=log)

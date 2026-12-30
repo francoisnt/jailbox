@@ -13,7 +13,7 @@ from dependency_updates import format_update
 
 ROOT = Path(__file__).resolve().parents[2]
 PINS = "versions.env"
-MODULE = "src/go.mod"
+MODULE = "go.mod"
 IMAGE = "Containerfile"
 
 
@@ -29,7 +29,7 @@ def update_module(text, series):
         text,
         r"^([ \t]*go[ \t]+)\S+",
         rf"\g<1>{series}",
-        "could not update the go directive in src/go.mod",
+        "could not update the go directive in go.mod",
     )
     # An older toolchain adds nothing once the go directive requires a newer series.
     minor = int(series.split(".")[1])

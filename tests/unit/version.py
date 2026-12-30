@@ -16,8 +16,6 @@ class Versions(Project):
     def setUp(self):
         super().setUp()
         self.source = source_tree(self.root / "source")
-        self.core = self.source / "src/jailcore"
-        self.stamp = self.source / "src/VERSION"
         (self.project / "jailbox.conf").write_text(
             "invalid configuration $(touch should-not-exist)\n"
         )
@@ -29,6 +27,10 @@ class Versions(Project):
         self.env.update(PATH=f"{tools}:{os.environ['PATH']}", JAILBOX_CONFIG_UNDECLARED="invalid")
 
     def test_checkout(self):
+        checkout = self.source / "bin"
+        checkout.mkdir()
+        self.core = Path(shutil.copy(self.core, checkout))
+        stamp = checkout / "VERSION"
         dev = self.launch("--version")
         self.assertEqual(dev.stdout, b"jailbox dev\n")
         self.assertFalse(dev.stderr or (self.project / "should-not-exist").exists())
@@ -51,13 +53,13 @@ class Versions(Project):
             b"1.2.3\n",
         ):
             with self.subTest(value=value):
-                self.stamp.write_bytes(value)
+                stamp.write_bytes(value)
                 invalid()
         self.assertIn(
             b"existing VERSION stamp", build(self.source, "v1.2.4", self.env, reject=True)
         )
-        self.stamp.unlink()
-        self.stamp.symlink_to("/missing-stamp")
+        stamp.unlink()
+        stamp.symlink_to("/missing-stamp")
         invalid()
         build(self.source, "v1.2.4", self.env, reject=True)
 
@@ -87,18 +89,16 @@ class Versions(Project):
             GO_BUILD_TRACE=str(self.root / "trace"),
             GO_BUILD_MARKER="test",
         )
-        for path in ("src/host/future.go", "docs/tool.py", "src/container/tool.pyc"):
+        for path in ("docs/future.go", "docs/tool.py", "docs/tool.pyc"):
             with self.subTest(path=path):
                 unexpected = self.source / path
                 unexpected.touch()
                 error = build(self.source, "v1.2.3", env, reject=True)
-                self.assertIn(
-                    f"unexpected release payload: {path.removeprefix('src/')}".encode(), error
-                )
+                self.assertIn(f"unexpected release payload: {path}".encode(), error)
                 unexpected.unlink()
                 unchanged()
 
-        with (self.source / "src/install.sh").open("a") as script:
+        with (self.source / "install.sh").open("a") as script:
             script.write('\nRELEASE_VERSION="v1.2.4"\n')
         error = build(self.source, "v1.2.3", env, reject=True)
         self.assertIn(b"release installer pin differs", error)
@@ -113,10 +113,10 @@ class Versions(Project):
         self.assertEqual(list((self.source / "dist").iterdir()), [])
 
     def test_artifacts(self):
-        future = self.source / "src/host/future.sh"
+        future = self.source / "docs/future.sh"
         future.write_text("#!/bin/bash\ntrue\n")
         build(self.source, "v1.2.3", self.env)
-        self.assertFalse(self.stamp.exists())
+        self.assertFalse((self.source / "bin").exists())
         dist = self.source / "dist"
         expected = {
             f"jailbox-{tag}-{platform}.tar.gz"
@@ -129,8 +129,8 @@ class Versions(Project):
         checksums = dist / "SHA256SUMS"
         unpack(archive, self.root)
         tree = self.root / "jailbox-v1.2.3"
-        self.assertEqual(future.read_bytes(), (tree / "host/future.sh").read_bytes())
-        for name in ("src", "scripts", "tests"):
+        self.assertEqual(future.read_bytes(), (tree / "docs/future.sh").read_bytes())
+        for name in ("cmd", "internal", "scripts", "tests"):
             self.assertFalse((tree / name).exists())
 
         def update_checksums():
@@ -163,22 +163,22 @@ class Versions(Project):
             ("Containerfile", "alpine:3.24"),
             ("Containerfile.template", "docker.io/library/debian:12"),
         ):
-            path = tree / "libexec/images" / name
+            path = tree / "images" / name
             original = path.read_text()
             self.assertIn("FROM " + base, original.splitlines())
             path.write_text(original.replace(base, "other:1"))
-            self.assertIn(f"libexec/images/{name} differs".encode(), validate())
+            self.assertIn(f"images/{name} differs".encode(), validate())
             path.write_text(original)
-        wrapper = tree / "container/Containerfile.wrapper"
+        wrapper = tree / "images/Containerfile.wrapper"
         wrapper.rename(self.root / "wrapper")
         self.assertIn(
-            b"missing from jailbox-v1.2.3-linux-amd64.tar.gz: container/Containerfile.wrapper",
+            b"missing from jailbox-v1.2.3-linux-amd64.tar.gz: images/Containerfile.wrapper",
             validate(),
         )
         (self.root / "wrapper").rename(wrapper)
-        build_only = tree / "container/internal"
+        build_only = tree / "cmd"
         build_only.touch()
-        self.assertIn(b"unexpected release payload: container/internal", validate())
+        self.assertIn(b"unexpected release payload: cmd", validate())
         build_only.unlink()
 
         stamp = tree / "VERSION"
@@ -188,24 +188,24 @@ class Versions(Project):
             stamp.write_text(value + "\n")
             validate()
         stamp.write_text("1.2.3\n")
-        (tree / "jailbox").unlink()
+        frontend = tree / "jailbox"
+        saved = self.root / "frontend"
+        frontend.rename(saved)
         validate()
-        (tree / "jailbox").symlink_to("libexec/jailbox")
+        saved.replace(frontend)
         core = tree / "jailcore"
         core.chmod(0o644)
         validate()
         core.chmod(0o755)
-        frontend = tree / "libexec/jailbox"
-        saved = self.root / "frontend"
         frontend.rename(saved)
-        shutil.copy(tree / "libexec/jailcore", frontend)
+        shutil.copy(tree / "jailcore", frontend)
         validate()
         saved.replace(frontend)
-        core.unlink()
-        core.symlink_to("libexec/jailbox")
+        core.rename(saved)
+        core.symlink_to("jailbox")
         validate()
         core.unlink()
-        core.symlink_to("libexec/jailcore")
+        saved.replace(core)
         validate(valid=True)
         installer = dist / "install.sh"
         original = installer.read_bytes()
@@ -220,9 +220,9 @@ class Versions(Project):
         installer.write_bytes(original)
         shutil.copy(installer, tree / "install.sh")
         validate(valid=True)
-        helper = tree / "libexec/linux-arm64/jailbox-container"
+        helper = tree / "linux-arm64/jailbox-container"
         original = helper.read_bytes()
-        shutil.copyfile(tree / "libexec/linux-amd64/jailbox-container", helper)
+        shutil.copyfile(tree / "linux-amd64/jailbox-container", helper)
         self.assertIn(b"invalid build settings for linux-arm64", validate())
         helper.write_bytes(original + b"LIFECYCLE_FAULT_AT")
         self.assertIn(b"includes lifecycle test hooks", validate())

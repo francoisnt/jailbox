@@ -7,7 +7,7 @@ import sys
 
 
 def main(project, config, container, stage):
-    jailbox = Path(__file__).resolve().parents[2] / "src/jailbox"
+    jailbox = Path(__file__).resolve().parents[2] / "bin/jailbox"
     cli = [jailbox, "--config", "config/runtime.conf", "exec", "--"]
     ssh = ["ssh", "-T", "-F", config, container]
 

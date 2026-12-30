@@ -15,8 +15,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 from cli_fixture import prepare as cli_tools
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CLI = ROOT / "src/jailbox"
-CORE = ROOT / "src/jailcore"
+CLI = ROOT / "bin/jailbox"
+CORE = ROOT / "bin/jailcore"
 
 
 def exercise(root):
@@ -62,6 +62,11 @@ def exercise(root):
     run(git, "add", "tracked")
     run(git, "commit", "-qm", "initial")
     base = oid("HEAD")
+    nested = project / "jailcore"
+    shutil.copy(CORE, nested)
+    refused = subprocess.run([nested, "validate"], cwd=project, env=env, capture_output=True)
+    assert refused.returncode and b"outside the forwarded project tree" in refused.stderr, refused
+    nested.unlink()
     # Fetch locally so review publishes real mirror views. Only the push
     # address contains a credential, either explicit or from a global rewrite.
     secrets = (b"embedded-PRIVATE", b"rewrite-PRIVATE")
@@ -98,7 +103,6 @@ def exercise(root):
                 assert not any(value in data for value in forbidden), path.relative_to(state)
 
     # Only fail Git when serving a fetch from the local relay mirror.
-    worker = ROOT / "src/libexec/jailcore"
     wrapper = root / "git"
     wrapper.write_text(
         '#!/bin/sh\ncase "$FAIL_TRANSFER:$*" in yes:*" upload-pack --strict "*) exit 42;; esac\n'
@@ -116,7 +120,7 @@ def exercise(root):
                     "-c",
                     'exec "$@" 3<&0 4</dev/null </dev/null',
                     "worker",
-                    worker,
+                    CORE,
                     "service",
                     "dev",
                     "git-transfer",
@@ -141,7 +145,7 @@ def exercise(root):
         assert b"ERR unknown host Git remote" in transfer("unknown", 128)
         assert transfer("embedded", 42) == b""
         invalid = subprocess.run(
-            [worker, "service", "dev", "git-transfer"], env=env, capture_output=True
+            [CORE, "service", "dev", "git-transfer"], env=env, capture_output=True
         )
         assert invalid.returncode == 1 and b"invalid Git check transfer arguments" in invalid.stderr
         [session] = generation.glob("git-relay-*")
@@ -163,11 +167,15 @@ def exercise(root):
         run(git, "commit", "-qm", "candidate", cwd=clone)
         candidate = oid("HEAD", cwd=clone)
 
-        helper = root / "git-remote-jailbox"
-        helper.symlink_to(ROOT / "src/libexec/jailcore")
+        original_path = os.pathsep.join(
+            entry
+            for entry in env["PATH"].split(os.pathsep)
+            if not os.access(pathlib.Path(entry) / "git-remote-jailbox", os.X_OK)
+        )
+        env["PATH"] = f"{CORE.parent}{os.pathsep}{original_path}"
 
         def prepare(*branch):
-            raw = run(ROOT / "src/jailcore", "review-prepare", *branch)
+            raw = run(CORE, "review-prepare", *branch)
             assert raw.endswith(b"\n") and raw.count(b"\n") == 1
             result = json.loads(raw)
             assert base64.b64decode(result["branch"]) == b"sandbox"
@@ -189,15 +197,15 @@ def exercise(root):
 
         def apply(token):
             before = host_snapshot()
-            raw = run(ROOT / "src/jailcore", "review-apply", "sandbox", candidate, token)
+            raw = run(CORE, "review-apply", "sandbox", candidate, token)
             assert raw.endswith(b"\n") and raw.count(b"\n") == 1
             reply = json.loads(raw)
             assert reply["result"] == "applied", reply
             assert host_snapshot() == before
 
-        run(ROOT / "src/jailcore", "review-prepare", "a", "b", status=2)
+        run(CORE, "review-prepare", "a", "b", status=2)
         run(CLI, "review", "a", "b", status=2)
-        run(ROOT / "src/jailcore", "review-apply", "sandbox", candidate, "", "old-token", status=2)
+        run(CORE, "review-apply", "sandbox", candidate, "", "old-token", status=2)
         assert not run(git, "ls-remote", "jailbox", "refs/heads/sandbox")
         result = prepare()
         assert result["launch_inputs"] and result["token"]
@@ -214,8 +222,8 @@ def exercise(root):
         assert result["files"] == [{"path": change["path"], "status": "touched"}]
 
         run(git, "switch", "--detach", cwd=clone)
-        run(ROOT / "src/jailcore", "review-prepare", status=1)
-        run(ROOT / "src/jailcore", "review-prepare", "absent", status=1)
+        run(CORE, "review-prepare", status=1)
+        run(CORE, "review-prepare", "absent", status=1)
         token = prepare("sandbox")["token"]
         reject = run(CLI, "review", "sandbox", stdin=b"reject\n")
         assert b"Review rejected." in reject and oid("HEAD") == base
@@ -239,12 +247,12 @@ def exercise(root):
         )
         assert not (project / "jailbox.conf").exists()
         assert prepare()["commits"] == []
-        helper.unlink()
-        without_remote = json.loads(run(ROOT / "src/jailcore", "review-prepare"))
+        env["PATH"] = original_path
+        without_remote = json.loads(run(CORE, "review-prepare"))
         assert without_remote["remote"] == ""
         recorded = run(CLI, "review", stdin=b"approve\n")
         assert b"no usable review remote" in recorded and b"[y/N]" not in recorded
-        helper.symlink_to(ROOT / "src/libexec/jailcore")
+        env["PATH"] = f"{CORE.parent}{os.pathsep}{original_path}"
 
         run(git, "switch", "-qc", "ordinary", cwd=clone)
         for i in range(20):
@@ -263,7 +271,7 @@ def exercise(root):
         # It retains the result independently of Git's review object store.
         assert len(list(relay.glob("mirror-*/jailbox-upstream-view"))) == 2
         check_retained_state(session)
-        run(ROOT / "src/jailcore", "stop")
+        run(CORE, "stop")
         assert not generation.exists()
         check_retained_state(session)
         before = run(git, "for-each-ref")

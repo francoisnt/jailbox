@@ -306,8 +306,7 @@ the user drops it.
 
 Never bypass the protection, publish the change another way or claim that a
 deferred requirement is done. Files the sandbox can publish follow the normal
-rules. List changes to `.github/workflows`, the `src/jailbox` and
-`src/jailcore` links, the installer and the build scripts with their inputs in
+rules. List changes to `.github/workflows`, the installer and the build scripts with their inputs in
 the summary even then, so the user can check them later.
 
 ## 5. Commit and push

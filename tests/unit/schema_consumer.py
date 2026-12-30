@@ -9,7 +9,7 @@ import tempfile
 
 
 def main():
-    cli = [Path(__file__).resolve().parents[2] / "src/jailcore"]
+    cli = [Path(__file__).resolve().parents[2] / "bin/jailcore"]
     prefix = "JAILBOX_CONFIG_"
     environment = {k: v for k, v in os.environ.items() if not k.startswith(prefix)}
     with tempfile.TemporaryDirectory(prefix="jailbox-schema-consumer.") as directory:

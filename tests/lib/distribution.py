@@ -25,14 +25,14 @@ def image_pins(target):
 def source_tree(target):
     target.mkdir()
     image_pins(target)
-    for name in ("src", "scripts", "docs"):
+    for name in ("cmd", "internal", "scripts", "docs"):
         shutil.copytree(
             ROOT / name,
             target / name,
             symlinks=True,
             ignore=shutil.ignore_patterns(".env", ".env.*", "__pycache__"),
         )
-    for name in ("LICENSE", "README.md", "Containerfile"):
+    for name in ("LICENSE", "README.md", "Containerfile", "install.sh", "go.mod", "go.sum"):
         shutil.copy2(ROOT / name, target / name)
     return target
 

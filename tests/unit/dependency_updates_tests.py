@@ -47,8 +47,8 @@ class Dependencies(Updates):
         for path, line in [
             (self.pins, 'BASE_IMAGE_DEBIAN="debian:13"'),
             (self.pins, f'CODIUM_COMMIT="{commit}"   # kept comment'),
-            ("src/container/tinyproxy/Containerfile", "FROM alpine:3.24"),
-            ("src/host/frontend/Containerfile.template", "FROM docker.io/library/debian:12"),
+            ("cmd/jailcore/tinyproxy/Containerfile", "FROM alpine:3.24"),
+            ("cmd/jailbox/Containerfile.template", "FROM docker.io/library/debian:12"),
             (self.mod, "go 1.28"),
             ("docs/development.md", "| Debian 13 | ✅ | ✅ |"),
         ]:
@@ -85,11 +85,11 @@ OTHER="keep"
             "FROM debian:trixie\nCOPY --from=docker.io/library/golang:1.28-trixie /usr/local/go /usr/local/go\n",
         )
         self.assertEqual(
-            (self.project / "src/host/frontend/Containerfile.template").read_text(),
+            (self.project / "cmd/jailbox/Containerfile.template").read_text(),
             "# Template\nFROM docker.io/library/debian:12\nRUN true\n",
         )
         self.assertEqual(
-            (self.project / "src/container/tinyproxy/Containerfile").read_text(),
+            (self.project / "cmd/jailcore/tinyproxy/Containerfile").read_text(),
             "FROM alpine:3.24\n",
         )
         guide = (self.project / "docs/development.md").read_text()

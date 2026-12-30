@@ -679,7 +679,7 @@ class RelayFixture:
         write_file(self.store, self.credential)
 
     def install(self):
-        self.run("bash", ROOT / "src/install.sh", cwd=ROOT, timeout=300, audit=self.audit_auth)
+        self.run("bash", ROOT / "install.sh", cwd=ROOT, timeout=300, audit=self.audit_auth)
         version = self.run(
             self.root / "bin/jailbox", "--version", audit=self.audit_auth
         ).stdout.strip()

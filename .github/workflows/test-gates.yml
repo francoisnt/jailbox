@@ -30,7 +30,7 @@ on:
         type: string
         default: ""
       go_version:
-        description: Exact Go release for every gate; empty uses the newest patch of the src/go.mod series
+        description: Exact Go release for every gate; empty uses the newest patch of the go.mod series
         type: string
         default: ""
     outputs:
@@ -87,7 +87,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.go-version.outputs.version }}
-          cache-dependency-path: src/go.sum
+          cache-dependency-path: go.sum
 
       - name: Install ShellCheck 0.11.0
         shell: bash
@@ -129,7 +129,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.go-version.outputs.version }}
-          cache-dependency-path: src/go.sum
+          cache-dependency-path: go.sum
 
       - name: Set up portable test host
         run: python3 tests/ci/ci_step.py portable setup-host python3 tests/ci/setup.py portable
@@ -170,7 +170,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.go-version.outputs.version }}
-          cache-dependency-path: src/go.sum
+          cache-dependency-path: go.sum
 
       - name: Set up host
         run: python3 tests/ci/ci_step.py runtime setup-host python3 tests/ci/setup.py linux
@@ -212,7 +212,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.go-version.outputs.version }}
-          cache-dependency-path: src/go.sum
+          cache-dependency-path: go.sum
 
       - name: Set up host
         run: python3 tests/ci/ci_step.py relay setup-host python3 tests/ci/setup.py linux
@@ -252,7 +252,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.go-version.outputs.version }}
-          cache-dependency-path: src/go.sum
+          cache-dependency-path: go.sum
 
       - name: Set up host
         run: python3 tests/ci/ci_step.py matrix setup-host python3 tests/ci/setup.py linux
@@ -291,7 +291,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.go-version.outputs.version }}
-          cache-dependency-path: src/go.sum
+          cache-dependency-path: go.sum
 
       - name: Download matrix logs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -324,7 +324,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.go-version.outputs.version }}
-          cache-dependency-path: src/go.sum
+          cache-dependency-path: go.sum
 
       - name: Set up host with editors
         run: python3 tests/ci/editor_gate.py setup

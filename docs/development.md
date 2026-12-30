@@ -34,7 +34,7 @@ that Podman requires. See [Tested Configurations](#tested-configurations).
 
 The installer does not install system packages or edit shell startup files.
 
-Release archives include the host program and the Linux programs for amd64 and
+Release archives include both host commands and the Linux programs for amd64 and
 arm64 development images. Jailbox selects the program for the development
 image's architecture, including when the host emulates that architecture.
 For filtered networking, the separate proxy image uses the Podman engine's
@@ -45,13 +45,15 @@ image needs no Go compiler to run jailbox.
 Building or installing from a checkout requires Bash 3.2 or newer and a host `sort` that
 supports `-z` to check whether the programs need rebuilding. If your `sort`
 lacks this option, put a compatible version on `PATH` or install a release.
-To install a source checkout, run `bash src/install.sh`. It builds missing or
+To install a source checkout, run `bash install.sh`. It builds missing or
 outdated programs automatically, using Podman on the host (with a running
 Podman machine on macOS) or the development image's Go inside jailbox. The host needs
-neither Go nor Python for this build. The build uses the Go series named in `src/go.mod`,
+neither Go nor Python for this build. The build uses the Go series named in `go.mod`,
 such as 1.27.x for `go 1.27`. To build without installing, run
-`bash scripts/build-programs.sh`; existing binaries are replaced only after
-compilation succeeds. Release installations use prebuilt programs.
+`bash scripts/build-programs.sh`. Existing binaries are replaced only after
+compilation succeeds. From the checkout root, run `export PATH="$PWD/bin:$PATH"`
+to use the built commands and their Git helper in the current shell.
+Release installations use prebuilt programs.
 
 ## Everyday use
 

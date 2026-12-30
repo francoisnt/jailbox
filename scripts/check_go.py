@@ -8,13 +8,14 @@ import sys
 
 
 def check():
-    source = Path(__file__).resolve().parents[1] / "src"
+    source = Path(__file__).resolve().parents[1]
     env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOWORK="off")
-    paths = subprocess.check_output(["gofmt", "-l", "."], cwd=source, env=env, text=True)
+    paths = subprocess.check_output(
+        ["gofmt", "-l", "cmd", "internal"], cwd=source, env=env, text=True
+    )
     if paths:
         raise ValueError(
-            "Run gofmt on these files:\n"
-            + "\n".join(f"  src/{name}" for name in paths.splitlines())
+            "Run gofmt on these files:\n" + "\n".join(f"  {name}" for name in paths.splitlines())
         )
     subprocess.run(["go", "vet", "-mod=readonly", "./..."], cwd=source, env=env, check=True)
 

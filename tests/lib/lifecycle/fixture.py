@@ -70,20 +70,17 @@ class Fixture(Commands):
         for tool in ("podman", "ssh"):
             (real / tool).symlink_to(shutil.which(tool))
         runtime = self.cli.parent
-        (runtime / "libexec").mkdir(parents=True)
-        self.cli.symlink_to("libexec/jailcore")
+        runtime.mkdir(parents=True)
         for name in (
-            "host",
-            "container",
-            "libexec/images",
-            "libexec/linux-amd64",
-            "libexec/linux-arm64",
+            "images",
+            "linux-amd64",
+            "linux-arm64",
         ):
-            (runtime / name).symlink_to(ROOT / "src" / name)
-        shutil.copy2(core, runtime / "libexec/jailcore")
+            (runtime / name).symlink_to(ROOT / "bin" / name)
+        shutil.copy2(core, runtime / "jailcore")
         self.git("init", "-q")
         append(self.project / ".git/info/exclude", "writable-lane/hidden/\nwritable-file")
-        result = self.run(ROOT / "src/jailbox", "init", check=False, merge=True)
+        result = self.run(ROOT / "bin/jailbox", "init", check=False, merge=True)
         (self.log / "init").write_bytes(
             b"".join(timestamp(line) + b"\n" for line in result.stdout.splitlines())
         )
@@ -109,7 +106,7 @@ class Fixture(Commands):
 
     def reset(self):
         if (self.state / "forwarding").is_dir():
-            self.run(ROOT / "src/jailcore", "stop")
+            self.run(ROOT / "bin/jailcore", "stop")
         for kind, names in (
             ("container", (self.dev, self.proxy)),
             ("network", (*self.networks, self.extra)),

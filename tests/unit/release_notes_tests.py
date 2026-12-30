@@ -134,7 +134,7 @@ class ReleaseNotesTests(unittest.TestCase):
         for name in (
             "scripts/release.py",
             "scripts/select_release_request.py",
-            "src/go.mod",
+            "go.mod",
             "scripts/record_compatibility.py",
             "scripts/lib/compatibility_branch.py",
             "scripts/lib/release_git.py",
@@ -148,13 +148,13 @@ class ReleaseNotesTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, path)
         for package in ("configapi", "cmd/apidiff"):
-            path = Path("src/internal") / package
+            path = Path("internal") / package
             shutil.copytree(ROOT / path, self.repo / path)
-        self.api = Path("src/internal/configapi/api.go")
+        self.api = Path("internal/configapi/api.go")
         self.put(self.api, (ROOT / self.api).read_text().replace('"DEV_IMAGE"', '"ORIGINAL"'))
         self.put("README.md", "# Example\n" + CI_BADGE.format(""))
         self.write_pins(BASE_PINS)
-        self.put("src/host/frontend/Containerfile.template", "FROM docker.io/library/debian:12\n")
+        self.put("cmd/jailbox/Containerfile.template", "FROM docker.io/library/debian:12\n")
         self.put("docs/development.md", MATRIX.format("fedora:44"))
         self.base = self.commit("First shipped file")
         self.git("tag", "v1.2.3")
@@ -222,7 +222,7 @@ class ReleaseNotesTests(unittest.TestCase):
     def test_exact_range_interface_dependencies_and_observations(self):
         pins = dict(BASE_PINS, BASE_IMAGE_DEBIAN="debian:13", BASE_IMAGE_FEDORA="fedora:45")
         self.write_pins(pins)
-        self.put("src/host/frontend/Containerfile.template", "FROM docker.io/library/debian:13\n")
+        self.put("cmd/jailbox/Containerfile.template", "FROM docker.io/library/debian:13\n")
         self.put("docs/development.md", MATRIX.format("fedora:45"))
         self.commit("Pin-only commit with generated files")
         self.put("README.md", "# Example\n" + CI_BADGE.format("?event=pull_request"))
@@ -230,13 +230,13 @@ class ReleaseNotesTests(unittest.TestCase):
         self.commit("Documentation updates for maintainers")
         self.put("README.md", "# First launch\n" + CI_BADGE.format("?event=push"))
         self.commit("Explain how to launch jailbox")
-        self.put("src/host/core/internal/example/run.go", "package example\n")
+        self.put("cmd/jailcore/internal/example/run.go", "package example\n")
         self.commit("Build input changed")
         self.put("tests/example.sh", "# fixture change\n")
-        self.put("src/host/core/internal/example/run_test.go", "package example\n")
+        self.put("cmd/jailcore/internal/example/run_test.go", "package example\n")
         self.commit("Test-only commit")
-        self.put("src/internal/cmd/apidiff/testdata/example.txt", "fixture\n")
-        self.put("src/internal/configapi/cmd/print/README.md", "Printer instructions\n")
+        self.put("internal/cmd/apidiff/testdata/example.txt", "fixture\n")
+        self.put("internal/configapi/cmd/print/README.md", "Printer instructions\n")
         self.commit("Release tooling only")
         self.git("switch", "-c", "feature")
         self.put(
@@ -355,7 +355,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 public_api.surface(self.repo)
 
     def test_one_local_recommendation_before_selection(self):
-        self.put("src/jailbox", "update\n")
+        self.put("cmd/jailbox/main.go", "update\n")
         target = self.commit("Reject old values")
         self.env.update(CODEX_BUMP="major", CODEX_REASON="Older inputs fail.")
         for answer, expected in (("\n", "v1.2.4"), ("minor\n", "v1.3.0")):
@@ -453,6 +453,25 @@ class ReleaseNotesTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")
 
+    def test_module_move_keeps_earlier_runtime_changes(self):
+        self.put("src/host/core/main.go", "package main\n")
+        self.put("src/go.mod", "module example\ngo 1.25\n")
+        self.put("src/host/frontend/Containerfile.template", "FROM docker.io/library/debian:12\n")
+        self.commit("Earlier runtime")
+        self.put("src/host/core/main.go", "package main\n// change\n")
+        self.commit("Earlier command")
+        self.put("src/internal/cmd/helper.go", "package main\n")
+        self.put("src/internal/configapi/cmd/print/main.go", "package main\n")
+        self.put("src/go.mod", "module example\ngo 1.26\n")
+        self.write_pins(dict(BASE_PINS, BASE_IMAGE_DEBIAN="debian:13"))
+        self.put("src/host/frontend/Containerfile.template", "FROM docker.io/library/debian:13\n")
+        self.commit("Earlier maintenance")
+        self.put("cmd/jailcore/main.go", "package main\n")
+        body = self.render(self.commit("Current command"))
+        self.assertIn("- Earlier command", body)
+        self.assertIn("- Current command", body)
+        self.assertNotIn("Earlier maintenance", body)
+
     def test_build_script_history_across_renames(self):
         for name in ("build_tarball", "go_version"):
             for era, stem in (("old", name.replace("_", "-")), ("new", name)):
@@ -528,7 +547,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual((self.work / "calls").read_text(), "draft\n")
 
     def test_local_request_direct_dispatch_and_reused_ref(self):
-        self.put("src/jailbox", "update\n")
+        self.put("cmd/jailbox/main.go", "update\n")
         summary = "The installer explains how to update an existing sandbox."
         plan_text = "The installer should show which release it installed."
         self.put("plans/archive/fixture.md", f"# Fixture plan\n\n{plan_text}\n")
@@ -562,7 +581,7 @@ class ReleaseNotesTests(unittest.TestCase):
         preview = self.run_cmd(
             "bash",
             "-c",
-            "cd src && python3 ../scripts/release.py --dry-run",
+            "cd internal && python3 ../scripts/release.py --dry-run",
             input_text="minor\n",
             GIT_TRACE=str(trace),
             **wrapper_env,
@@ -659,7 +678,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertTrue(self.git("--git-dir", str(remote), "rev-parse", "--verify", ref))
 
     def test_offline_and_invalid_codex_drafts(self):
-        self.put("src/jailbox", "update\n")
+        self.put("cmd/jailbox/main.go", "update\n")
         target = self.commit("Git fallback")
         self.git("remote", "add", "origin", str(self.work / "missing.git"))
         preview = self.run_cmd("python3", "scripts/release.py", "--dry-run", "--yes")

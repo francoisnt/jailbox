@@ -18,7 +18,7 @@ def checkout(target):
         path = Path(os.fsdecode(raw))
         (target / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / path, target / path, follow_symlinks=False)
-    for name in ("README.md", "LICENSE"):
+    for name in ("README.md", "LICENSE", "install.sh"):
         shutil.copy2(ROOT / name, target / name)
     shutil.copytree(ROOT / "docs", target / "docs", symlinks=True)
 
@@ -45,7 +45,7 @@ def install(root):
         path.chmod(0o755)
 
     def run_install():
-        output = subprocess.check_output(["bash", source / "src/install.sh"], env=env, text=True)
+        output = subprocess.check_output(["bash", source / "install.sh"], env=env, text=True)
         assert not calls.exists(), calls.read_text()
         assert (
             subprocess.check_output([bin_dir / "jailbox", "--version"], env=env, text=True).strip()
@@ -57,10 +57,10 @@ def install(root):
         block(tool)
     print(run_install())
     for arch in ("amd64", "arm64"):
-        assert os.access(target / f"libexec/linux-{arch}/jailbox-container", os.X_OK)
+        assert os.access(target / f"linux-{arch}/jailbox-container", os.X_OK)
     assert (bin_dir / "git-remote-jailbox").is_symlink()
-    assert (source / "src/libexec/.build-fingerprint").is_file()
-    assert not (target / "libexec/.build-fingerprint").exists()
+    assert (source / "bin/.build-fingerprint").is_file()
+    assert not (target / ".build-fingerprint").exists()
     block("podman")
     assert "Checkout programs are up to date." in run_install()
 

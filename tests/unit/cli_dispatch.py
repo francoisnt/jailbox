@@ -14,18 +14,17 @@ from public_api import surface, command_names
 class Dispatch(Project):
     def test_local(self):
         tool = self.root / "tool"
-        frontend = tool / "libexec/jailbox"
+        frontend = tool / "jailbox"
         frontend.parent.mkdir(parents=True)
-        shutil.copy(ROOT / "src/libexec/jailbox", frontend)
-        assets = tool / "host/frontend"
+        shutil.copy(ROOT / "bin/jailbox", frontend)
+        assets = tool / "images"
         assets.mkdir(parents=True)
-        for template in (ROOT / "src/host/frontend").glob("*.template"):
-            shutil.copy(template, assets)
+        shutil.copy(ROOT / "cmd/jailbox/jailbox.conf.template", assets)
         self.assertIn(b"--no-editor", self.command(frontend, "--help").stdout)
         failure = self.command(frontend, "init", status=None)
         self.assertIn(b"scripts/build-programs.sh", failure.stderr)
         self.assertFalse((self.project / "jailbox.conf").exists())
-        shutil.copytree(ROOT / "src/libexec/images", frontend.parent / "images")
+        shutil.copy(ROOT / "bin/images/Containerfile.template", assets)
         self.command(frontend, "init")
         self.assertEqual(
             (self.project / "Containerfile").read_bytes(),

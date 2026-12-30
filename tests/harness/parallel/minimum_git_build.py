@@ -32,8 +32,8 @@ with TemporaryDirectory() as directory, patch.object(subprocess, "run") as run:
         exercise(root)
         exercise(root)
     assert [call.args[0][-1] for call in run.call_args_list] == [
-        "./host/core/internal/gitrelay",
-        "./host/frontend/cmd/jailbox",
+        "./cmd/jailcore/internal/gitrelay",
+        "./cmd/jailbox",
     ] * 2
     for call in run.call_args_list:
         assert call.args[0][:4] == ["go", "test", "-mod=readonly", "-count=1"]

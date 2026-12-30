@@ -44,8 +44,19 @@ def verify(dist, version, platform):
         install = ["/bin/bash", root / f"jailbox-{version}/install.sh"]
         target = root / "share/jailbox"
         subprocess.run(install, env=env, check=True)
-        previous = target / "previous"
-        previous.write_text("old\n")
+        leftover = target / "previous"
+        leftover.touch()
+        subprocess.run(install, env=env, check=True)
+        assert not leftover.exists()
+        # Model the managed v0.5.2 installation with its single command link.
+        uninstall(root, env)
+        target.mkdir(parents=True)
+        (target / ".jailbox-install").write_text("jailbox\n")
+        (target / "jailbox").write_text("old launcher\n")
+        (root / "bin/jailbox").symlink_to(target / "jailbox")
+        previous = target / "host"
+        previous.mkdir()
+        (previous / "old.sh").touch()
         subprocess.run(install, env=env, check=True)
         assert not previous.exists()
         subprocess.run(
@@ -65,7 +76,7 @@ def verify(dist, version, platform):
         subprocess.run(
             [root / "bin/jailcore", "config-schema"], stdout=subprocess.DEVNULL, env=env, check=True
         )
-        core = target / "libexec/jailcore"
+        core = target / "jailcore"
         assert os.readlink(root / "bin/git-remote-jailbox") == str(core)
         result = subprocess.run(
             [core, "service", stamp, "resource", "ssh-instructions", "/unused", "fixture"],
@@ -74,7 +85,7 @@ def verify(dist, version, platform):
         )
         assert result.returncode, "release exposes test resource operations"
         for arch in ("amd64", "arm64"):
-            assert os.access(target / f"libexec/linux-{arch}/jailbox-container", os.X_OK)
+            assert os.access(target / f"linux-{arch}/jailbox-container", os.X_OK)
         uninstall(root, env)
 
 

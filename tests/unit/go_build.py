@@ -18,26 +18,31 @@ class Build(unittest.TestCase):
         self.tree = self.root / "tree"
         self.tools = self.root / "tools"
         self.build = self.tree / "scripts/build-programs.sh"
-        self.output = self.tree / "src/libexec"
-        for folder in (self.tools, self.build.parent, self.output.parent):
+        self.output = self.tree / "bin"
+        for folder in (self.tools, self.build.parent):
             folder.mkdir(parents=True)
         for name in (
             "scripts/build-programs.sh",
             "scripts/go-series.sh",
             "scripts/release-platforms.txt",
             "scripts/lib/render-image.awk",
-            "src/container/tinyproxy/Containerfile",
-            "src/host/frontend/Containerfile.template",
-            "src/go.mod",
+            "cmd/jailcore/tinyproxy/Containerfile",
+            "cmd/jailbox/Containerfile.template",
+            "cmd/jailcore/Containerfile.wrapper",
+            "cmd/jailcore/tinyproxy/tinyproxy.conf",
+            "cmd/jailbox/jailbox.conf.template",
+            "go.sum",
+            "go.mod",
             "Containerfile",
         ):
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.tree / name)
+        (self.tree / "internal").mkdir()
         self.pins = image_pins(self.tree)
         for tool, source in [("go", "go_build_command.py"), ("podman", "go_build_podman.py")]:
             shutil.copy(ROOT / "tests/fixtures" / source, self.tools / tool)
             (self.tools / tool).chmod(0o755)
-        self.source = self.tree / "src/input with space"
+        self.source = self.tree / "internal/input with space"
         self.source.write_text("original")
         self.trace = self.root / "trace"
         self.containers = self.root / "containers"
@@ -63,9 +68,9 @@ class Build(unittest.TestCase):
     def layout(self, marker="initial", target=None, output=None):
         directory = output or self.output
         for path, program in [
-            ("jailcore", "host/core/cmd/jailcore"),
-            ("jailbox", "host/frontend/cmd/jailbox"),
-            ("native/jailbox-container", "container/cmd/jailbox-container"),
+            ("jailcore", "cmd/jailcore"),
+            ("jailbox", "cmd/jailbox"),
+            ("native/jailbox-container", "cmd/jailbox-container"),
         ]:
             self.assertEqual(
                 (directory / path).read_text(), f"{target or self.native} ./{program} {marker}\n"
@@ -80,12 +85,13 @@ class Build(unittest.TestCase):
             (directory / "images/Containerfile.template").read_text().splitlines(),
         )
         if not output:
+            self.assertEqual(os.readlink(directory / "git-remote-jailbox"), "jailcore")
             self.assertFalse((directory / "core").exists())
             self.assertTrue((directory / ".build-fingerprint").is_file())
             self.assertFalse(list(directory.glob(".build.*")))
 
     def test_checkout(self):
-        container = "./container/cmd/jailbox-container"
+        container = "./cmd/jailbox-container"
         for option, targets in [
             ("--local", [self.native]),
             ("--check-platforms", ["linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"]),
@@ -95,8 +101,8 @@ class Build(unittest.TestCase):
             for target in targets:
                 expected.extend(
                     [
-                        f"{target} ./host/core/cmd/jailcore",
-                        f"{target} ./host/frontend/cmd/jailbox",
+                        f"{target} ./cmd/jailcore",
+                        f"{target} ./cmd/jailbox",
                     ]
                 )
             if self.native.startswith("darwin"):
@@ -132,6 +138,7 @@ class Build(unittest.TestCase):
             "linux-arm64/jailbox-container",
             "jailcore",
             ".build-fingerprint",
+            "git-remote-jailbox",
         ):
             path = self.output / name
             if name == "jailcore":
@@ -140,7 +147,7 @@ class Build(unittest.TestCase):
                 path.unlink()
             self.invoke(*rebuild)
             self.layout()
-        (self.tree / "src/another-input").write_text("new input")
+        (self.tree / "internal/another-input").write_text("new input")
         unchanged_after_failure(self.native, *rebuild[1:])
         self.invoke(*rebuild, GO_BUILD_MARKER="retry")
         self.layout("retry")
@@ -185,7 +192,7 @@ class Build(unittest.TestCase):
             ("Containerfile.template", "docker.io/library/debian:13"),
         ):
             self.assertIn("FROM " + base, (self.output / "images" / name).read_text().splitlines())
-        template = self.tree / "src/container/tinyproxy/Containerfile"
+        template = self.tree / "cmd/jailcore/tinyproxy/Containerfile"
         template.write_text("FROM alpine:latest\n")
         self.assertIn(b"BASE_IMAGE_ALPINE", self.invoke(*args, fail=True))
 
@@ -207,7 +214,7 @@ class Build(unittest.TestCase):
                 GO_BUILD_EXPECTED_IMAGE=f"docker.io/library/golang:{self.series}-{variant}",
             )
             self.layout(target="darwin-arm64", output=stage / "programs")
-            self.assertFalse((stage / "source/src/libexec").exists())
+            self.assertFalse((stage / "source/bin").exists())
         self.assertEqual(self.containers.read_text().splitlines(), ["darwin-arm64"] * 2)
         file.write_text(original.replace(f"golang:{self.series}-trixie", "golang:1.0-bookworm"))
         self.assertIn(

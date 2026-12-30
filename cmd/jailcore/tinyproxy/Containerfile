@@ -1,0 +1,9 @@
+# scripts/build-programs.sh supplies BASE_IMAGE_ALPINE from versions.env
+# when it renders the proxy Containerfile under images.
+FROM @BASE_IMAGE_ALPINE@
+RUN apk add --no-cache tinyproxy
+COPY tinyproxy.conf /etc/tinyproxy/tinyproxy.conf
+ARG JAILBOX_VERSION
+COPY jailbox-container /usr/local/lib/jailbox/jailbox-container
+RUN /usr/local/lib/jailbox/jailbox-container "$JAILBOX_VERSION" version
+CMD ["tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf"]

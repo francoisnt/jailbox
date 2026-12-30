@@ -88,17 +88,18 @@ run to finish.
 
 ## Repository map
 
-- `src/jailbox` and `src/jailcore`: links to the built human and machine commands.
-- `src/install.sh`: installer shipped with the runtime bundle.
-- `src/host/`: Go frontend and machine implementation.
-- `src/container/`: wrapper and proxy image files and Go container program.
+- `bin/` holds the checkout commands and the Git remote helper link.
+- `install.sh` installs from a checkout or a runtime bundle.
+- `cmd/jailbox/` holds the frontend and project templates.
+- `cmd/jailcore/` holds the machine command and wrapper and proxy image files.
+- `cmd/jailbox-container/` holds the Go container program.
 - `scripts/`: repository, release, and generated-file tooling.
 - `tests/`: unit, distribution, runtime, editor, and relay tests.
 - `.github/workflows/test-gates.yml`: reusable definition of the six CI gates.
-- `src/internal/configapi/`: public configuration, CLI, output and review declarations.
+- `internal/configapi/`: public configuration, CLI, output and review declarations.
 
 Commands, flags, and configuration-key membership must come from
-`src/internal/configapi/`. Derive consuming lists from those declarations. Where a
+`internal/configapi/`. Derive consuming lists from those declarations. Where a
 consumer needs per-member behavior or metadata, validate that its mapping covers
 every applicable declaration exactly; missing mappings must fail explicitly.
 Keep regression tests proving that new declarations propagate or fail for a
@@ -115,10 +116,10 @@ Derive lifecycle test membership directly from that public category.
 Lifecycle commands also require validated test contracts and fault scenarios
 in `tests/lib/lifecycle/contracts.py` before the matrix schedules them.
 
-Keep host orchestration in `src/host/`, container behavior in `src/container/`,
+Keep host orchestration in `cmd/jailbox/` and `cmd/jailcore/`, container behavior in `cmd/jailbox-container/`,
 maintenance scripts in `scripts/`, and test code in `tests/`.
-Frontend implementation lives in `src/host/frontend/`, machine implementation in
-`src/host/core/`. Core handlers, launch attempts and rollback live in
+Frontend implementation lives in `cmd/jailbox/`, machine implementation in
+`cmd/jailcore/`. Core handlers, launch attempts and rollback live in
 `internal/commands/`. Keep explicit operations in `internal/resources/` and
 `internal/inventory/`, engine access in `internal/podman/`, machine configuration,
 resource naming, path validation and digests in `internal/configuration/`,
@@ -126,9 +127,9 @@ and cross-resource validation in `internal/compatibility/` and
 `internal/readiness/`. Resource packages do not call command handlers.
 Shared detectors preserve command-specific inspection scope: status is inventory,
 not attachment readiness, and recovery does not require valid launch policy.
-Both host programs import the declarations directly. Keep `src/internal/configapi/`
+Both host programs import the declarations directly. Keep `internal/configapi/`
 self-contained with standard library imports so release tooling can print past
-revisions. Go maintenance commands live under `src/internal/cmd/` or inside the
+revisions. Go maintenance commands live under `internal/cmd/` or inside the
 self-contained package they print. Repository tests and documentation tools read
 the versioned JSON through `scripts/lib/public_api.py`.
 The native frontend checks the exact bundled core version before delegation. Frontend code invokes core only through public CLI child
@@ -143,11 +144,10 @@ the rules. Cover the declared outcomes with an explicit case grid in tests.
 Jailbox runtime must not patch or modify externally installed editor extensions
 to work around upstream bugs.
 
-Runtime sources and the installer live under `src/`; tests, maintenance tools,
-plans, and documentation remain at the repository root. Packaging copies runtime
-files to the bundle root and adds `README.md`, `LICENSE`, and `docs/`. Checkout and installed
-paths differ: source callers use `src/jailbox` or `src/jailcore`, while installed runtime paths
-remain relative to the executable. Keep both layouts covered by tests.
+Packaging copies the built commands and runtime files to the bundle root and
+adds `install.sh`, `README.md`, `LICENSE`, and `docs/`. Source callers use
+`bin/jailbox` or `bin/jailcore`. Installed command links point directly to the
+programs. Keep both layouts covered by tests.
 
 ## Git and release safety
 
@@ -204,7 +204,7 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Prefer pure decision helpers with explicit inputs where they simplify code.
   Keep external effects apparent and separate from decisions.
 - Keep substantive embedded programs in ordinary source files: container
-  programs in `src/container/`, test machinery in `tests/lib/`, simulated behavior
+  programs in `cmd/jailbox-container/`, test machinery in `tests/lib/`, simulated behavior
   in `tests/fixtures/`, and Python helpers in `.py` files. Group related test
   helpers by subsystem and related fixtures by scenario; keep single-file
   fixtures flat. Tiny commands and expressions may remain inline. Pass inputs
@@ -215,8 +215,8 @@ remain relative to the executable. Keep both layouts covered by tests.
   and live checks. Run session checks over SSH and proxy checks inside the
   sidecar. Keep editor test settings in the editor fixtures.
 - Declare mutable host state in the module that owns its lifecycle. Keep shared
-  project ID calculation in `src/internal/hostinputs/`, and editor state in
-  `src/host/frontend/cmd/jailbox/editor.go`.
+  project ID calculation in `internal/hostinputs/`, and editor state in
+  `cmd/jailbox/editor.go`.
 - Treat configuration and project identity as read-only once finalized. Give
   operation state, including attempted creations and rollback inventory, one
   clear owner with explicit updates.
@@ -238,12 +238,12 @@ remain relative to the executable. Keep both layouts covered by tests.
 
 ## Go code
 
-- Keep one Go module rooted at `src/`. Put a role's entry point under its
-  existing layer's `cmd/` and its private packages under that layer's
-  `internal/`. Common packages under `src/internal/` import no role code.
+- Keep one Go module at the repository root. Put each program in `cmd/NAME/`
+  and its private packages in `cmd/NAME/internal/`. Common packages under
+  `internal/` import no role code.
   Core and container import only their own and shared packages. The frontend
   reaches core through the public CLI.
-- The first two numbers of the `go` directive in `src/go.mod` name the Go
+- The first two numbers of the `go` directive in `go.mod` name the Go
   series (`go 1.27` or `go 1.27.0` both mean 1.27), read by
   `scripts/go-series.sh`. Leave the directive and any `toolchain` line in
   whatever form Go's tools write. CI, releases, and the root `Containerfile`
@@ -256,7 +256,7 @@ remain relative to the executable. Keep both layouts covered by tests.
   CI and release tooling select the local toolchain explicitly. The runtime
   checkout-install smoke test exercises the separate Podman build path without
   replacing the controlled gate binaries.
-  Checkout builds stamp `dev` and write to the ignored `src/libexec/`.
+  Checkout builds stamp `dev` and write to the ignored `bin/`.
 - Use `gofmt` and `go vet`. Put Go unit tests alongside their packages.
   Exclude Go sources and tests from runtime bundles. Keep Python in repository
   tooling and tests.
@@ -365,7 +365,7 @@ verification. Record actual checks and platform/tool versions before claiming
 manual Mac coverage; distinguish a smoke check from a full gate.
 
 - `lint`: full ShellCheck, Ruff, Go formatting, and `go vet`. CI runs it once
-  on Linux. Requires ShellCheck, Ruff, and Go from the series in `src/go.mod`.
+  on Linux. Requires ShellCheck, Ruff, and Go from the series in `go.mod`.
   Ruff checks every Python file with the bug-finding rules in `ruff.toml`
   and requires Ruff formatting; run `ruff format` before committing Python.
   Its version is pinned in the root `Containerfile` and the CI lint job; keep
@@ -491,16 +491,16 @@ new test scripts cannot silently escape ShellCheck.
   workflows should pass inputs instead of duplicating test jobs.
 - Run `python3 scripts/gen_tested_matrix.py --check` after changing tested versions or
   matrix inputs; the portable gate also performs this check.
-- Changes to `src/internal/configapi/` affect release-version selection. Review the
+- Changes to `internal/configapi/` affect release-version selection. Review the
   generated public API diff and documentation when changing config keys or CLI
   flags.
 
 The path policy set at launch decides which changes need host approval before
 publication. Defer those changes as described under "User interaction". When
-the policy lets `.github/workflows`, the `src/jailbox` and `src/jailcore`
-links, the installer or the build scripts and their inputs through without approval, commit them normally and list them at
+the policy lets `.github/workflows`, the installer or the build scripts and
+their inputs through without approval, commit them normally and list them at
 handoff. Before release and before running a checkout build such as
-`src/jailbox` on the host, the maintainer reviews all changes to them and to
+`bin/jailbox` on the host, the maintainer reviews all changes to them and to
 the program source as one combined diff.
 
 When a protected path is actually mounted read-only, do not bypass that protection. Write the replacement

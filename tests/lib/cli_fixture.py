@@ -48,7 +48,7 @@ def prepare(directory, project):
         CONVERGENCE_PROXY_IMAGE="2" * 64,
         JAILBOX_CONFIG_DEV_IMAGE="localhost/convergence",
         CONVERGENCE_TOOLS=str(TOOLS),
-        CONVERGENCE_CONTAINER_PROGRAM=str(ROOT / "src/libexec/native/jailbox-container"),
+        CONVERGENCE_CONTAINER_PROGRAM=str(ROOT / "bin/native/jailbox-container"),
         CONVERGENCE_GENERATION=str(generation),
         CONVERGENCE_EXEC_PROJECT=str(engine),
         CONVERGENCE_FORWARD_ROOT=str(ROOT),

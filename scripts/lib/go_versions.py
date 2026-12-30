@@ -9,7 +9,7 @@ import subprocess
 from dependency_updates import validate, version_tuple
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE = ROOT / "src/go.mod"
+MODULE = ROOT / "go.mod"
 
 
 class UnsupportedSeries(ValueError):

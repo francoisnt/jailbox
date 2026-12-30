@@ -107,7 +107,7 @@ def editor_prerequisites(args):
 
 def prerequisites(gates, args):
     require(("python3",), "test gates")
-    require(("go",), "test gates (see src/go.mod for the Go series)")
+    require(("go",), "test gates (see go.mod for the Go series)")
     if "lint" in gates:
         require(("shellcheck", "ruff"), "the lint gate")
     if "portable" in gates:
@@ -163,7 +163,7 @@ def run_gate(results, directory, editor, suites, cancellation):
 
     def go(label, *commands, **target):
         env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOWORK="off", **target)
-        suite(label, *commands, cwd=ROOT / "src", env=env)
+        suite(label, *commands, cwd=ROOT, env=env)
 
     if gate != "lint":
         option = "--check-platforms" if gate == "dev" else "--local"
@@ -182,7 +182,7 @@ def run_gate(results, directory, editor, suites, cancellation):
                 "-tags",
                 "jailbox_matrix",
                 "-count=1",
-                "./host/core/internal/fault",
+                "./cmd/jailcore/internal/fault",
             ],
         )
         if gate == "dev":
@@ -194,7 +194,7 @@ def run_gate(results, directory, editor, suites, cancellation):
             suite("minimum-git", ["python3", tests / "ci/check_minimum_git.py"])
         go(
             "windows-shared-build",
-            ["go", "build", "-mod=readonly", "./internal/...", "./host/frontend/..."],
+            ["go", "build", "-mod=readonly", "./internal/...", "./cmd/jailbox/..."],
             GOOS="windows",
             GOARCH="amd64",
         )

@@ -38,9 +38,8 @@ def exercise(root):
     )
     config = project / "jailbox.conf"
 
-    (root / "libexec").mkdir()
-    cli = root / "libexec/jailbox"
-    shutil.copy(ROOT / "src/libexec/jailbox", cli)
+    cli = root / "jailbox"
+    shutil.copy(ROOT / "bin/jailbox", cli)
 
     # Replay the frontend's exact request with ordinary jailcore. Stop at
     # the first image probe so no host script or remote transfer can run.
@@ -64,7 +63,7 @@ def exercise(root):
         actions = Path(tools["CONVERGENCE_LOG"])
         actions.write_text("")
         result = subprocess.run(
-            [ROOT / "src/jailcore", "up"], cwd=project, env=run_env, capture_output=True
+            [ROOT / "bin/jailcore", "up"], cwd=project, env=run_env, capture_output=True
         )
         assert result.returncode == 1 and b"SENSITIVE" not in result.stderr
         if b"host permission inputs changed before launch" in result.stderr:

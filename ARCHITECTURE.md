@@ -21,11 +21,11 @@ live in [docs/](docs/development.md), and
 ## 1. Current behavior
 
 The machine commands and editor frontend are separate layers. Machine modules
-live in `src/host/core/`, frontend modules in `src/host/frontend/`, and shared public
-interface declarations in `src/internal/configapi/`. Both programs import the same
+live in `cmd/jailcore/`, frontend modules in `cmd/jailbox/`, and shared public
+interface declarations in `internal/configapi/`. Both programs import the same
 declarations. The package's `cmd/print` program emits versioned JSON for
 documentation and tests. The Go maintenance command in
-`src/internal/cmd/apidiff/` runs that printer from each release revision
+`internal/cmd/apidiff/` runs that printer from each release revision
 and uses one comparison for version selection and release notes.
 The [release instructions](CONTRIBUTING.md#release-requests) cover the
 one-time exception for v0.5.2.
@@ -71,11 +71,11 @@ clone. Host Git checks hidden paths against effective ignore rules, the index
 and selected commit before launch, including reuse.
 See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) and the [relay trust boundary](docs/security.md#git-relay).
 
-Runtime sources and the Go module live under `src/`. The core program handles
+One Go module at the repository root contains all three programs. The core program handles
 the Git relay and the host review remote, and encodes SSH command
 arguments. The container program decodes those arguments and serves the
 sandbox Git relay interface. Both use the
-shared codec in `src/internal/` and require the caller's release version to
+shared codec in `internal/` and require the caller's release version to
 match. The Go frontend runs only the bundled Go `jailcore` through its public CLI, checking exact versions before delegation.
 
 This is one repository, two installed commands (`jailbox` and `jailcore`), and one release.
@@ -104,13 +104,13 @@ orchestrator is planned.
 
 | Owner | Responsibilities | Implementation location |
 |---|---|---|
-| Frontend | Parse files; select and check the editor; compose policy; obtain connection records; create isolated editor settings; launch the editor; create initial config | `src/host/frontend/` |
-| Core | Validate environment policy; identify resources; build/select images; enforce lifecycle, mounts, network, SSH, Git relay and attachment rules | `src/host/core/` |
-| Shared public declarations | Configuration keys, defaults, command membership, help, machine outputs and review results | `src/internal/configapi/` |
-| Container programs | Install wrapper dependencies, start SSH, check live sessions and proxy routes, support remote execution | `src/container/` |
+| Frontend | Parse files; select and check the editor; compose policy; obtain connection records; create isolated editor settings; launch the editor; create initial config | `cmd/jailbox/` |
+| Core | Validate environment policy; identify resources; build/select images; enforce lifecycle, mounts, network, SSH, Git relay and attachment rules | `cmd/jailcore/` |
+| Shared public declarations | Configuration keys, defaults, command membership, help, machine outputs and review results | `internal/configapi/` |
+| Container programs | Install wrapper dependencies, start SSH, check live sessions and proxy routes, support remote execution | `cmd/jailbox-container/` |
 | Maintenance and tests | Package releases, check declarations, construct fixtures, verify behavior | `scripts/` and `tests/` |
 
-Under `src/host/core/internal/`, `commands` owns dispatch, sequencing and rollback. Each launch records attempted creations before mutation. Refreshing observations never clears that list. On failure the same launch checks which resources survived before removing dependencies.
+Under `cmd/jailcore/internal/`, `commands` owns dispatch, sequencing and rollback. Each launch records attempted creations before mutation. Refreshing observations never clears that list. On failure the same launch checks which resources survived before removing dependencies.
 
 `inventory` handles status and recovery, `resources` handles launch operations and `podman` supplies structured engine data. `compatibility` checks the project snapshot and `readiness` probes live services. `configuration` reads the environment, derives resource names, validates project paths and computes the compatibility digest. The schema command needs no engine or launch configuration.
 
@@ -637,9 +637,9 @@ run relevant cases under both `0022` and `0002` umasks.
 - [Container security/image tests](tests/integration/wrapper_images.py),
   [headless workflow](tests/e2e/headless.py), and
   [real editor workflow](tests/e2e/editor_smoke.py).
-- [Machine configuration, digest and project path tests](src/host/core/internal/configuration/),
-  [file parsing](src/host/frontend/cmd/jailbox/policy_test.go), and
-  [settings publication](src/host/frontend/cmd/jailbox/editor_test.go).
+- [Machine configuration, digest and project path tests](cmd/jailcore/internal/configuration/),
+  [file parsing](cmd/jailbox/policy_test.go), and
+  [settings publication](cmd/jailbox/editor_test.go).
 
 ## 9. Installation, versioning, and release
 

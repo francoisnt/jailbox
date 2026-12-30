@@ -54,4 +54,4 @@ The original comparison of A through D used Git 2.47.3 on Linux x86_64 as a non-
 
 The probes compared effective configuration, global writes, `git var` and `git remote get-url --push --all`. Three additional fixtures varied identity include order. Only the follow-up for E created commits. Neither experiment involved pushes, hook execution, Podman launches, SSH sessions or editor tests. The system entries were markers. The tests establish which settings Git read, without measuring how often images supply them or how individual clients react.
 
-See [Git's file selection and write rules](https://git-scm.com/docs/git-config#_files), [includes](https://git-scm.com/docs/git-config#_includes) and the identity mount in `src/host/core/resources/runtime-files.sh` at checkout `23b3462`.
+See [Git's file selection and write rules](https://git-scm.com/docs/git-config#_files), [includes](https://git-scm.com/docs/git-config#_includes) and the identity mount in `runtime-files.sh` at checkout `23b3462`.

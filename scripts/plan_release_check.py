@@ -29,7 +29,7 @@ def plan(rows):
         raise ValueError(f"{tag} is missing a regular {GATE}")
     with TemporaryDirectory() as directory:
         module = Path(directory) / "go.mod"
-        module.write_text(git("show", f"{revision}:src/go.mod") + "\n")
+        module.write_text(git("show", f"{revision}:go.mod") + "\n")
         try:
             version = go_versions.resolve(module)
         except go_versions.UnsupportedSeries as error:

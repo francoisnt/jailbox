@@ -21,8 +21,8 @@ class Headless(unittest.TestCase):
         self.project.mkdir()
 
     def test_status(self):
-        (self.root / "src").mkdir()
-        cli = self.root / "src/jailbox"
+        (self.root / "bin").mkdir()
+        cli = self.root / "bin/jailbox"
         cli.write_text("#!/bin/sh\necho absent\n")
         cli.chmod(0o755)
         stubs = self.root / "stubs"

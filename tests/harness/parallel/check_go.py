@@ -16,10 +16,10 @@ check = runpy.run_path(str(ROOT / "scripts/check_go.py"))["check"]
 class Go(unittest.TestCase):
     def test_formatting(self):
         with (
-            patch("subprocess.check_output", return_value="host/main.go\n"),
+            patch("subprocess.check_output", return_value="cmd/jailcore/main.go\n"),
             patch("subprocess.run") as vet,
         ):
-            with self.assertRaisesRegex(ValueError, "src/host/main.go"):
+            with self.assertRaisesRegex(ValueError, "cmd/jailcore/main.go"):
                 check()
             vet.assert_not_called()
 
@@ -42,7 +42,7 @@ class Go(unittest.TestCase):
             self.assertEqual(vet.call_args.args[0], ["go", "vet", "-mod=readonly", "./..."])
             options = vet.call_args.kwargs
             self.assertTrue(options["check"])
-            self.assertEqual(options["cwd"], ROOT / "src")
+            self.assertEqual(options["cwd"], ROOT)
             for key, value in dict(GOTOOLCHAIN="local", GOWORK="off", CGO_ENABLED="0").items():
                 self.assertEqual(options["env"][key], value)
 

@@ -13,7 +13,7 @@ class Worktree(Lint):
             "scripts/unstaged.sh",
             "scripts/deleted.sh",
             "scripts/old.sh",
-            "src/install.sh",
+            "install.sh",
         ):
             self.put(name, BASH)
         self.put("scripts/unchanged.sh", BROKEN)
@@ -28,10 +28,10 @@ class Worktree(Lint):
         self.put("scripts/unstaged.sh", BASH + "# unstaged\n")
         self.git("mv", "scripts/old.sh", "scripts/new name.sh")
         (self.project / "scripts/deleted.sh").unlink()
-        self.put("src/install.sh", BASH + "# changed installer\n")
-        (self.project / "src/jailbox").symlink_to("install.sh")
-        self.put("src/host/new.sh", BASH)
-        self.put("src/container/portable", "#!/bin/sh\ntrue\n")
+        self.put("install.sh", BASH + "# changed installer\n")
+        (self.project / "installer-link").symlink_to("install.sh")
+        self.put("cmd/jailcore/new.sh", BASH)
+        self.put("cmd/jailbox-container/portable", "#!/bin/sh\ntrue\n")
         self.copy("tests/run")
         new = self.put("tests/untracked.sh", BASH)
         self.put("ignored.sh", BROKEN)
@@ -42,14 +42,14 @@ class Worktree(Lint):
             "scripts/staged.sh",
             "scripts/unstaged.sh",
             "scripts/new name.sh",
-            "src/install.sh",
-            "src/host/new.sh",
-            "--external-sources --shell=sh -- src/container/portable",
+            "install.sh",
+            "cmd/jailcore/new.sh",
+            "--external-sources --shell=sh -- cmd/jailbox-container/portable",
             "tests/untracked.sh",
         ):
             self.assertIn(value, calls)
         self.assertNotRegex(
-            calls, r"src/jailbox|unchanged|deleted|old\.sh|ignored|README|tests/run"
+            calls, r"installer-link|unchanged|deleted|old\.sh|ignored|README|tests/run"
         )
         staged.write_text(BROKEN)
         self.git("add", staged)

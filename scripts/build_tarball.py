@@ -15,24 +15,14 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 from release_assets import CONTAINERS, archives, asset_names, checksum
-from release_bundle import BUILD_ONLY, HOST_PROGRAMS, PACKAGE_ERRORS, check_version, validate
+from release_bundle import HOST_PROGRAMS, PACKAGE_ERRORS, check_version, validate
 import shell_syntax
 
-SOURCE = ROOT / "src"
-# The installer and binaries are replaced with their release versions.
-SKIP_SOURCE = BUILD_ONLY | {"libexec", "install.sh"}
 ignore_local = shutil.ignore_patterns(".env", ".env.*", "__pycache__")
 
 
-def excluded(directory, names):
-    base = Path(directory).relative_to(SOURCE)
-    return ignore_local(directory, names) | {
-        name for name in names if str(base / name) in SKIP_SOURCE
-    }
-
-
 def prepare(tree, version):
-    shutil.copytree(SOURCE, tree, symlinks=True, ignore=excluded)
+    tree.mkdir()
     for name in ("README.md", "LICENSE"):
         shutil.copy2(ROOT / name, tree)
     shutil.copytree(
@@ -46,7 +36,7 @@ def prepare(tree, version):
     pinned, count = re.subn(
         rb'(?m)^RELEASE_VERSION=""$',
         f'RELEASE_VERSION="{version}"'.encode(),
-        (SOURCE / "install.sh").read_bytes(),
+        (ROOT / "install.sh").read_bytes(),
     )
     if count != 1:
         raise ValueError("expected one unpinned installer version")
@@ -57,7 +47,7 @@ def prepare(tree, version):
 
 def build(version):
     check_version(version)
-    if any(os.path.lexists(base / "VERSION") for base in (ROOT, SOURCE)):
+    if any(os.path.lexists(base / "VERSION") for base in (ROOT, ROOT / "bin")):
         raise ValueError("refusing to package an existing VERSION stamp")
     shell_syntax.check()
     dist = ROOT / "dist"
@@ -73,14 +63,13 @@ def build(version):
         with subprocess.Popen(command, cwd=ROOT) as compiler:
             if status := compiler.wait():
                 raise subprocess.CalledProcessError(status, command)
-        libexec = tree / "libexec"
-        shutil.copytree(programs / "images", libexec / "images")
+        shutil.copytree(programs / "images", tree / "images")
         for target in CONTAINERS:
-            (libexec / target).mkdir(parents=True)
-            shutil.copy(programs / target / "jailbox-container", libexec / target)
+            (tree / target).mkdir(parents=True)
+            shutil.copy(programs / target / "jailbox-container", tree / target)
         for platform, archive, latest in archives(version):
             for name in HOST_PROGRAMS:
-                shutil.copy(programs / "core" / platform / name, libexec)
+                shutil.copy(programs / "core" / platform / name, tree)
             with tarfile.open(stage / archive, "w:gz", compresslevel=6) as bundle:
                 bundle.add(tree, arcname=tree.name)
             shutil.copyfile(stage / archive, stage / latest)

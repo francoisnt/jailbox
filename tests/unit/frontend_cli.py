@@ -23,7 +23,7 @@ EDITORS = {
 class Frontend(Machine):
     def setUp(self):
         super().setUp()
-        self.frontend = ROOT / "src/libexec/jailbox"
+        self.frontend = ROOT / "bin/jailbox"
         self.config = self.project / "jailbox.conf"
         self.trace = self.root / "editor-trace"
         home = self.root / "home"
@@ -233,8 +233,8 @@ class Frontend(Machine):
 
     def test_permission_change(self):
         tool = self.root / "tool"
-        (tool / "libexec").mkdir(parents=True)
-        shutil.copy(self.frontend, tool / "libexec")
+        tool.mkdir(parents=True)
+        shutil.copy(self.frontend, tool)
         shutil.copy(ROOT / "tests/fixtures/change_workspace.py", tool / "jailcore")
         (tool / "jailcore").chmod(0o755)
         git = self.project / ".git"
@@ -250,7 +250,7 @@ class Frontend(Machine):
                     git.mkdir()
                 self.log.write_bytes(b"")
                 result = self.command(
-                    tool / "libexec/jailbox",
+                    tool / "jailbox",
                     "--no-editor",
                     env=dict(CHANGE_WORKSPACE=mode, REAL_CORE=str(self.core)),
                     status=None,

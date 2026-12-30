@@ -1,6 +1,6 @@
 dist/
 testlog/
 __pycache__/
-/src/libexec/
+/bin/
 prototype/
 .vscode/settings.json

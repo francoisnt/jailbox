@@ -30,9 +30,25 @@ SHIPPED_PINS = {
     "BASE_IMAGE_ALPINE": "Egress proxy base",
 }
 # Exclude tests and maintenance commands that do not ship with the runtime.
-# Include build inputs outside src/ and paths used by older releases.
+# Keep earlier paths until the first release with the root module.
+IMAGE_PATHS = {
+    **PINNED_IMAGE_FILES,
+    "src/container/tinyproxy/Containerfile": PINNED_IMAGE_FILES[
+        "cmd/jailcore/tinyproxy/Containerfile"
+    ],
+    "src/host/frontend/Containerfile.template": PINNED_IMAGE_FILES[
+        "cmd/jailbox/Containerfile.template"
+    ],
+}
+MODULES = ("go.mod", "src/go.mod")
 SHIPPED_PATHS = (
+    "cmd",
+    "internal",
+    *MODULES,
+    "go.sum",
     "src",
+    ":(exclude)src/internal/cmd",
+    ":(exclude)src/internal/configapi/cmd",
     "README.md",
     "LICENSE",
     "docs",
@@ -54,8 +70,8 @@ SHIPPED_PATHS = (
     "host",
     "container",
     "lib",
-    ":(exclude)src/internal/cmd",
-    ":(exclude)src/internal/configapi/cmd",
+    ":(exclude)internal/cmd",
+    ":(exclude)internal/configapi/cmd",
     ":(exclude,glob)**/*_test.go",
 )
 TESTED_MATRIX = re.compile(
@@ -92,11 +108,11 @@ def without_maintenance_output(path, contents, pins):
         return None
     if path == "README.md":
         return CI_BADGE.sub(b"", contents)
-    if path == "src/go.mod":
+    if path in MODULES:
         return re.sub(rb"^(?:go|toolchain) [^\n]*\n", b"", contents, flags=re.M)
     if path == "docs/development.md":
         return TESTED_MATRIX.sub(b"", contents, count=1)
-    key, registry = PINNED_IMAGE_FILES[path]
+    key, registry = IMAGE_PATHS[path]
     if pins.get(key):
         image = re.escape((registry + pins[key]).encode("utf-8"))
         return re.sub(rb"^FROM " + image + rb"(?=\s|$)", b"FROM", contents, count=1, flags=re.M)
@@ -128,10 +144,10 @@ def release_commits(previous, target):
         for path in os.fsdecode(paths).split("\0"):
             if not path:
                 continue
-            if path in PINNED_IMAGE_FILES or path in (
+            if path in IMAGE_PATHS or path in (
                 "README.md",
                 "docs/development.md",
-                "src/go.mod",
+                *MODULES,
             ):
                 parent = (
                     git("show", "-s", "--no-show-signature", "--format=%P", commit)
@@ -139,7 +155,7 @@ def release_commits(previous, target):
                     .strip()
                 )
                 old_pins, new_pins = pins_at(parent), pins_at(commit)
-                if path not in PINNED_IMAGE_FILES or old_pins != new_pins:
+                if path not in IMAGE_PATHS or old_pins != new_pins:
                     old = without_maintenance_output(path, file_at(parent, path), old_pins)
                     new = without_maintenance_output(path, file_at(commit, path), new_pins)
                     if old == new:

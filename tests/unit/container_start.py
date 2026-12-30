@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-helper = ROOT / "src/libexec/native/jailbox-container"
+helper = ROOT / "bin/native/jailbox-container"
 # Omit the proxy input so validation stops before touching keys or starting sshd.
 for version, expected in (
     ("dev", "missing jailbox SSH proxy configuration"),

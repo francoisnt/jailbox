@@ -63,7 +63,7 @@ def exercise(project, container, output, stage, image):
         else ()
     )
     env.update({f"JAILBOX_CONFIG_EGRESS_ALLOW_{i}": host for i, host in enumerate(hosts)})
-    cli = [ROOT / "src/jailbox", "--config", "config/runtime.conf"]
+    cli = [ROOT / "bin/jailbox", "--config", "config/runtime.conf"]
 
     def run(*args, **options):
         return subprocess.run(args, cwd=project, env=clean, check=True, **options)
@@ -89,7 +89,7 @@ def exercise(project, container, output, stage, image):
         data = b"binary\0stdin\xff\n"
         assert run(*cli, "exec", "cat", input=data, stdout=subprocess.PIPE).stdout == data
         output += ".shell"
-    proxy = read_proxy(project, ROOT / "src/jailcore", Path(output + ".connection-info"), env)
+    proxy = read_proxy(project, ROOT / "bin/jailcore", Path(output + ".connection-info"), env)
     Path(output + ".proxy").write_text(proxy + "\n")
     if not frontend:
         run(*cli, "exec", "--", "test", "-d", "/home/jailbox/project")

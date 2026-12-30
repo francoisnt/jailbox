@@ -14,8 +14,8 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 from dependency_updates import read_env, validate
 from image_stages import IMAGES
 
-CLI = ROOT / "src/jailbox"
-CORE = ROOT / "src/jailcore"
+CLI = ROOT / "bin/jailbox"
+CORE = ROOT / "bin/jailcore"
 FIXTURES = ROOT / "tests/fixtures"
 LIB = ROOT / "tests/lib"
 

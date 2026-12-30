@@ -6,8 +6,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-INSTALLER = Path("src/install.sh")
-BUILT = ROOT / "src/libexec"
+INSTALLER = Path("install.sh")
 SHELLS = {
     f"#!{prefix}{shell}".encode(): shell
     for prefix in ("/bin/", "/usr/bin/env ")
@@ -20,9 +19,10 @@ def fail(error):
 
 
 def sources(*folders):
-    for folder in ("src", "scripts", *folders):
+    yield INSTALLER
+    for folder in ("cmd", "internal", "scripts", *folders):
         for base, dirs, names in os.walk(ROOT / folder, onerror=fail):
-            dirs[:] = sorted(d for d in dirs if d != "__pycache__" and Path(base) / d != BUILT)
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__")
             for name in sorted(names):
                 yield (Path(base) / name).relative_to(ROOT)
 

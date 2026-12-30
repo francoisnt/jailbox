@@ -64,9 +64,9 @@ def build(stage, mode):
                     ],
                 )
                 identity = stage.run("podman", "image", "inspect", dev, "--format", "{{.Id}}")
-            command = wrapper("StageBuild", ROOT / "src", identity, image)
+            command = wrapper("StageBuild", ROOT / "bin", identity, image)
             with stage.phase("wrapper-image-build"):
-                compile_image(log, [*command, ROOT / "src/container"], name == "user-conflict")
+                compile_image(log, [*command, ROOT / "bin/images"], name == "user-conflict")
                 if name == "user-conflict":
                     return
                 stage.check(True, "images build")

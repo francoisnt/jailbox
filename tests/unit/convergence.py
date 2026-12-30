@@ -228,7 +228,11 @@ class Convergence(FaultMachine):
 
     def test_missing_proxy_containerfile(self):
         self.enable_egress()
-        (self.core.parent / "libexec/images").unlink()
+        images = self.core.parent / "images"
+        original = images.resolve()
+        images.unlink()
+        shutil.copytree(original, images)
+        (images / "Containerfile").unlink()
         self.refuse_up("scripts/build-programs.sh")
         self.assertFalse(self.proxy.exists() or self.container.exists())
 

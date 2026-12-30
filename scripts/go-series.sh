@@ -4,7 +4,7 @@
 # line. Jailbox builds with the newest patch release of the series either way.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-module=${1:-"$ROOT/src/go.mod"}
+module=${1:-"$ROOT/go.mod"}
 
 version=$(awk '$1 == "go" { print $2; exit }' "$module") || {
     printf 'Error: could not read %s\n' "$module" >&2

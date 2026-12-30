@@ -53,7 +53,7 @@ class Session:
         run("podman", "build", "--format=docker", "-t", self.tag, self.project)
 
     def core(self, *args, **kwargs):
-        return run(ROOT / "src/jailcore", *args, cwd=self.project, env=self.env, **kwargs)
+        return run(ROOT / "bin/jailcore", *args, cwd=self.project, env=self.env, **kwargs)
 
     def up(self):
         result = self.core("up")

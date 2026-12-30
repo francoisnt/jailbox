@@ -128,7 +128,7 @@ is gone. If the answer affects later plans, include it in their messages too.
 ## Finish
 
 After `LAST`, stop even if more plans remain, and name the next one. List each plan with its result, final commit and CI
-link. Point to each plan's provisional decision log in `notes.md`. Check every plan in the queue for unmet acceptance criteria. If any remain, say the queue is finished except for them, not complete. List together every change waiting for host review, with its patch, and every published change to `.github/workflows`, the `src/jailbox` and `src/jailcore` links, the installer and the build scripts with their inputs. Add the
+link. Point to each plan's provisional decision log in `notes.md`. Check every plan in the queue for unmet acceptance criteria. If any remain, say the queue is finished except for them, not complete. List together every change waiting for host review, with its patch, and every published change to `.github/workflows`, the installer and the build scripts with their inputs. Add the
 limitations and follow-ups the leads reported, any plans not
 completed and why, and any umbrella plan whose members are now all archived so
 the user can decide whether to archive it.

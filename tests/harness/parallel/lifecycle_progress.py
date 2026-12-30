@@ -15,9 +15,9 @@ from runner_fixture import copy_runner
 LOCAL = "scripts/build-programs|--local"
 GO = [
     "go|test -mod=readonly -count=1 ./...",
-    "go|test -mod=readonly -tags jailbox_matrix -count=1 ./host/core/internal/fault",
+    "go|test -mod=readonly -tags jailbox_matrix -count=1 ./cmd/jailcore/internal/fault",
 ]
-WINDOWS = "go|build -mod=readonly ./internal/... ./host/frontend/..."
+WINDOWS = "go|build -mod=readonly ./internal/... ./cmd/jailbox/..."
 RUFF = ["ruff|check --no-cache .", "ruff|format --no-cache --check ."]
 SHARED = [
     "scripts/gen_tested_matrix|--check",
@@ -74,7 +74,6 @@ class Dispatch(unittest.TestCase):
             JAILBOX_TEST_LOG_ACTIVE="false",
         )
         for path in (
-            "src",
             "bin",
             "tests/lib",
             "scripts/lib",

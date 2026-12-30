@@ -161,7 +161,7 @@ printf '%s\\n' {name} >> "$SETUP_TEST_ROOT/calls"
                     "".join(f"{k.removeprefix('JAILBOX_CONFIG_')}={v}\n" for k, v in env.items())
                 )
                 self.log.write_bytes(b"")
-                result = self.command(ROOT / "src/libexec/jailbox", "--no-editor", data=consent)
+                result = self.command(ROOT / "bin/jailbox", "--no-editor", data=consent)
                 if scripts:
                     consent = b""
                     self.protected()

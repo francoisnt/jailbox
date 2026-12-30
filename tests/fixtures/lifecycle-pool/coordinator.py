@@ -66,6 +66,6 @@ else:
     if sys.platform != "linux":
         pool.prepare = lambda cancel, log: cancel.run(
             log,
-            [os.environ["WRAPPER_TESTS"], "-test.run", "^TestWrapperProxy$", "--", ROOT / "src"],
+            [os.environ["WRAPPER_TESTS"], "-test.run", "^TestWrapperProxy$", "--", ROOT / "bin"],
         )
     pool.main(sys.argv[1:])

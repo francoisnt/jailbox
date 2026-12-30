@@ -8,47 +8,55 @@ glossary.
 
 ```text
 .
-├── src/
-│   ├── jailbox              # Link to the built human command
-│   ├── jailcore             # Link to the built machine command
-│   ├── install.sh           # Installer for the jailbox bundle
-│   ├── internal/            # Shared Go packages and Go maintenance commands
-│   ├── host/                # Host frontend/ and core/
-│   └── container/           # Files copied into wrapper/proxy images
+├── go.mod                   # Go module for all three programs
+├── cmd/
+│   ├── jailbox/             # Human command and project templates
+│   ├── jailcore/            # Machine command and image files
+│   └── jailbox-container/   # Container program
+├── internal/                # Shared packages and Go maintenance commands
+├── install.sh               # Checkout and release installer
 ├── scripts/                 # Repository tooling (lint, release, tarball)
 ├── tests/                   # Unit, integration, and e2e tests
 └── README.md
 ```
 
 Run `bash scripts/build-programs.sh` before using the checkout CLI as
-`src/jailbox`. On the host it builds with the same official Go image referenced
-by the root `Containerfile`, checked against the series in `src/go.mod`;
+`bin/jailbox`. On the host it builds with the same official Go image referenced
+by the root `Containerfile`, checked against the series in `go.mod`;
 inside jailbox it uses the development image's Go.
-Use `src/jailcore` for environment-driven callers. Rebuild after changing any Go program. The frontend uses HuJSON to preserve editor preferences and comments. Release and source installations link directly to the native frontend and ship its matching standalone core. The build writes to the ignored
-`src/libexec/` directory. `bash src/install.sh` automatically builds a checkout
+Add the checkout's `bin/` to your path with `export PATH="$PWD/bin:$PATH"`
+so Git finds the matching helper for `git fetch jailbox`.
+Use `bin/jailcore` for environment-driven callers. Rebuild after changing Go
+code, image files or project templates. The build writes to the ignored
+`bin/` directory. Release and source installations link directly to the
+two programs. The Git helper link also points to `jailcore`.
+
+`bash install.sh` automatically builds a checkout
 if the recorded inputs or outputs have changed. Checking those inputs requires
 `sort -z` on the build host. Test and release tooling
 selects local Go explicitly (`--local`, `--check-platforms`, or `--release`).
 Releases package the runtime files and
 platform binaries with `README.md`, `LICENSE`, and `docs/`.
 
-The `src/host/` tree runs on the developer machine. The `src/container/` tree is
-copied into images or executed inside containers. Repository scripts stay under `scripts/`, Go maintenance commands under
-`src/internal/cmd/` or the package they print, and test suites under `tests/`.
+Run `go vet ./...` and `go test ./...` from the repository root. Each program
+keeps private packages in its own `internal/` directory.
+Repository scripts stay under `scripts/`, Go maintenance commands under
+`internal/cmd/` or the package they print, and test suites under `tests/`.
 Implement image setup, startup, downloader settings and session or proxy checks
-in `src/container/internal/`. Both images use `cmd/jailbox-container` built by
+in `cmd/jailbox-container/internal/`. Both images use `cmd/jailbox-container` built by
 `scripts/build-programs.sh`. The wrapper follows the development image's
 architecture and the proxy follows the Podman engine. Keep test-only editor
-preferences in `tests/fixtures/editor-smoke/`.
+preferences in `tests/fixtures/editor-smoke/`. The frontend uses HuJSON to
+preserve editor preferences and comments.
 
 Setup installs the compiled container program and the image's recorded
 environment under `/usr/local/lib/jailbox/`.
 
-Both host programs import `src/internal/configapi/`. Declare keys and defaults,
+Both host programs import `internal/configapi/`. Declare keys and defaults,
 commands and flags for each executable, machine output fields, reader rules and
 review results there. Keep the package self-contained so a past release can
 print its declarations offline. To see the versioned JSON, run
-`(cd src && go run ./internal/configapi/cmd/print)`. Keep command handlers,
+`go run ./internal/configapi/cmd/print`. Keep command handlers,
 option targets and configuration mappings complete. After changing a command
 or its help, run `python3 scripts/lib/public_api.py --write` to refresh
 `docs/automation.md`. The portable gate runs `--check` and checks every key
@@ -57,7 +65,7 @@ and its non-empty default against the table in `docs/development.md`.
 Run `python3 scripts/gen_tested_matrix.py --write` to refresh the tested
 versions in that guide. After changing base image pins in `versions.env`,
 run `scripts/build-programs.sh` to render the proxy and starter Containerfiles
-under `src/libexec/images/`. The build reads the pins as data. Keep the
+under `bin/images/`. The build reads the pins as data. Keep the
 placeholders in the source templates.
 
 Keep the standalone installer and the release workflow's install jobs in sync with
@@ -227,7 +235,7 @@ Run `tests/run` directly. The runner uses Python 3 for every gate.
 The gates also use Python for bounded pseudoterminal
 tests, proof extension packaging and Git server fixtures.
 CI setup uses the runner’s Python 3. The gates also use the latest Go release of
-the `src/go.mod` series for formatting, analysis, tests, and helper builds. Runtime binaries ship
+the `go.mod` series for formatting, analysis, tests, and helper builds. Runtime binaries ship
 with each release.
 
 In Linux CI, portable verifies the Git 2.34.0 source checksum,
@@ -272,7 +280,7 @@ This covers one image with one editor.
 
 ### Where shell still runs
 
-- `src/install.sh`, `scripts/build-programs.sh` and `scripts/go-series.sh`
+- `install.sh`, `scripts/build-programs.sh` and `scripts/go-series.sh`
   install or build native programs before
   Python or Go is available on the host. Python calls the same Go series
   reader so the checkout and CI agree.
@@ -289,7 +297,8 @@ This covers one image with one editor.
 - Workflow steps and `just` recipes launch commands, pass arguments and
   report outcomes to Actions. Python owns the current release and scheduling rules.
 
-ShellCheck and syntax checks discover scripts under `src/`, `scripts/` and
+ShellCheck and syntax checks cover `install.sh` and discover scripts under
+`cmd/`, `internal/`, `scripts/` and
 `tests/`. They recognize Bash and POSIX sh shebangs even on files without
 extensions. Other `.sh` files default to Bash.
 Packaging uses the same syntax checks for the source and tooling trees.
@@ -557,7 +566,7 @@ editor check has its own test history. See the [version compatibility policy](do
 
 ### Release requests
 
-Use local Go from the series in `src/go.mod` for release tooling. The comparator
+Use local Go from the series in `go.mod` for release tooling. The comparator
 reads the previous release tag and the candidate commit, including the printer
 from each Go revision. Unreadable declarations stop the release even with an
 explicit bump.
@@ -620,7 +629,7 @@ each native platform. It uploads the archives, their platform-specific
 `latest` aliases, `install.sh`, and checksums to the draft. A failed upload
 leaves the version untagged, and a retry replaces the draft. If writing
 `releases.csv` fails after publication, rerun the failed reporting job.
-Packaging stamps `src/install.sh` with the selected release version. The
+Packaging stamps `install.sh` with the selected release version. The
 standalone installer and the archive’s installer are identical and download
 assets from that fixed release by default. The README’s latest URL selects the
 installer; later releases do not change its download target. Unstamped source

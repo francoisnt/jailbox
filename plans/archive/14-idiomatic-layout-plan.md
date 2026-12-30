@@ -78,3 +78,10 @@ v0.5.2 declared its interface in Bash, so comparing with it needs a separate rea
 - **Review.** The lead and reviewer found a test still assembling dashed filenames. It now lists both fixtures explicitly. The reviewer found modules hiding their own helpers or Python’s logging library. Nine moves fixed those imports.
 - **Convergence.** The same agents agreed in two rounds. No disputes or user decisions.
 - **Checks and limits.** Dev with all 77 named suites passed. Two script names remain in comments in the protected Containerfile until the host reviews the patch. Refresh it when the Go module moves. CI pending for this step.
+
+### Step 3. Root Go module
+
+- **Result.** Moved the programs and their private packages under `cmd/`. Checkout commands share `bin/`. Installed links point directly at programs. Uninstall older unreleased development builds before installing over them because their Git helper points to the old location.
+- **Review.** The lead and reviewer reproduced Go reading unrelated logs. The module now ignores `testlog/`. The reviewer found the maintainer’s review command missed the new installer. It now includes `install.sh`.
+- **Convergence.** The same agents accepted in two rounds, with no disputes or user decisions. The protected Containerfile and jailbox.conf comments await host review. Their old references remain until both patches are applied.
+- **Checks and limits.** All 86 local checks passed, including checkout review fetch. On Linux, upgrading from the v0.5.2 tag and uninstalling succeeded. Command help and generated API matched the baseline. The proxy recipe changed only a comment. CI and macOS release checks remain pending.

@@ -82,16 +82,16 @@ def publication(release, pr, gates):
     assert sorted(platforms) == sorted(PLATFORMS), (
         f".github/workflows/release.yml install matrix differs from scripts/release-platforms.txt: {platforms}"
     )
-    installer = (ROOT / "src/install.sh").read_text()
-    helpers = re.findall(r"libexec/([a-z0-9-]+)/jailbox-container", installer)
+    installer = (ROOT / "install.sh").read_text()
+    helpers = re.findall(r" ([a-z0-9-]+)/jailbox-container", installer)
     assert sorted(helpers) == sorted(CONTAINERS), (
-        f"src/install.sh container platforms differ from scripts/release-platforms.txt: {helpers}"
+        f"install.sh container platforms differ from scripts/release-platforms.txt: {helpers}"
     )
     systems = set(re.findall(r"\) system=([a-z0-9]+) ", installer))
     machines = set(re.findall(r"\) machine=([a-z0-9]+) ", installer))
     assert sorted(f"{system}-{machine}" for system in systems for machine in machines) == sorted(
         PLATFORMS
-    ), "src/install.sh release platforms differ from scripts/release-platforms.txt"
+    ), "install.sh release platforms differ from scripts/release-platforms.txt"
     assert not re.search(
         r'git tag|git push origin "\$VERSION"|uses: softprops/action-gh-release', release
     )

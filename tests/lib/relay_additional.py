@@ -709,7 +709,7 @@ def uninstall(fixture, cases, answer, *, unsafe=False):
     """Uninstall publicly; exactly the given cases' review remotes must be listed."""
     result = fixture.run(
         "bash",
-        ROOT / "src/install.sh",
+        ROOT / "install.sh",
         "--uninstall",
         cwd=ROOT,
         input_text=answer + "\n",

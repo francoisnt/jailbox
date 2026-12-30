@@ -77,20 +77,20 @@ def exercise(prefix):
         raise ValueError(f"expected Git {VERSION}, got {actual}")
     print(actual, flush=True)
     for phase, args in (
-        ("relay", ["./host/core/internal/gitrelay"]),
+        ("relay", ["./cmd/jailcore/internal/gitrelay"]),
         (
             "review",
             [
                 "-run",
                 "TestIntegration|TestReviewStreamsMergeEditorOutput",
-                "./host/frontend/cmd/jailbox",
+                "./cmd/jailbox",
             ],
         ),
     ):
         with timing(phase):
             subprocess.run(
                 ["go", "test", "-mod=readonly", "-count=1", *args],
-                cwd=ROOT / "src",
+                cwd=ROOT,
                 env=env,
                 check=True,
             )

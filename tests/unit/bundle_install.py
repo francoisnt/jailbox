@@ -56,7 +56,7 @@ class Bundle(unittest.TestCase):
         return f"{folder}:{self.env['PATH']}"
 
     def docs(self, base):
-        subprocess.run(["diff", "-r", ROOT / "docs", base / "docs"], check=True)
+        subprocess.run(["diff", "-r", self.source / "docs", base / "docs"], check=True)
         self.assertEqual((ROOT / "LICENSE").read_bytes(), (base / "LICENSE").read_bytes())
         for name in ("ARCHITECTURE.md", "CONTRIBUTING.md"):
             self.assertFalse((base / name).exists())
@@ -79,28 +79,29 @@ class Bundle(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.source = source_tree(self.root / "source")
-        self.checkout = self.source / "src/install.sh"
+        nested = self.source / "docs/extra/guide.md"
+        nested.parent.mkdir()
+        nested.write_text("Extra documentation\n")
+        self.checkout = self.source / "install.sh"
         self.bin = self.root / "bin"
         self.target = self.root / "share/jailbox"
         self.env = installation(self.root)
         self.bash = "/bin/bash" if sys.platform == "darwin" else "bash"
         self.dist = self.source / "dist"
-        self.future = Path("container/future.data")
-        file = self.source / "src" / self.future
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text("future runtime dependency\n")
+        self.wrapper_file = Path("images/Containerfile.wrapper")
+        file = self.source / "cmd/jailcore/Containerfile.wrapper"
         build(self.source, "v9.8.7")
         unpack(self.dist / f"jailbox-v9.8.7-{platform()}.tar.gz", self.root)
         self.bundle = self.root / "jailbox-v9.8.7"
         self.installer = self.bundle / "install.sh"
         self.docs(self.bundle)
-        self.wrapper(ROOT / "src", "dev")
-        self.assertEqual(file.read_bytes(), (self.bundle / self.future).read_bytes())
+        self.wrapper(ROOT / "bin", "dev")
+        self.assertEqual(file.read_bytes(), (self.bundle / self.wrapper_file).read_bytes())
         self.assertNotRegex(
             (self.bundle / "README.md").read_text(), r"ARCHITECTURE\.md|CONTRIBUTING\.md"
         )
         subprocess.run([sys.executable, ROOT / "scripts/lib/public_api.py", "--check"], check=True)
-        help_text = subprocess.check_output([ROOT / "src/jailbox", "--help"])
+        help_text = subprocess.check_output([ROOT / "bin/jailbox", "--help"])
         self.assertRegex(
             help_text,
             b"reset .*Save needed home files first.*permanently delete all home contents.*sandbox Git clone",
@@ -110,25 +111,27 @@ class Bundle(unittest.TestCase):
             help_text,
             b"--clean .*Save work first.*home.*runtime state.*sandbox Git clone.*uncommitted work.*unpublished commits",
         )
-        host = self.bundle / "host"
-        host.rename(self.root / "saved-host")
-        self.install(self.installer, fail="installer bundle is missing required directory: host")
+        images = self.bundle / "images"
+        images.rename(self.root / "saved-images")
+        self.install(self.installer, fail="missing images/Containerfile")
         self.assertFalse(self.target.parent.exists() or self.bin.exists())
-        (self.root / "saved-host").rename(host)
+        (self.root / "saved-images").rename(images)
         for mask in MASKS:
             self.install(self.installer, mask=mask)
             self.assertEqual(
                 os.readlink(self.bin / "git-remote-jailbox"),
-                str(self.target / "libexec/jailcore"),
+                str(self.target / "jailcore"),
             )
             core = self.bin / "jailcore"
-            self.assertTrue(core.is_symlink())
+            for name in ("jailbox", "jailcore"):
+                self.assertEqual(os.readlink(self.bin / name), str(self.target / name))
+                self.assertFalse((self.target / name).is_symlink())
             schema = subprocess.check_output([core, "config-schema"])
-            frontend = self.target / "libexec/jailbox"
+            frontend = self.target / "jailbox"
             frontend.rename(self.root / "frontend")
             self.assertEqual(schema, subprocess.check_output([core, "config-schema"]))
             (self.root / "frontend").rename(frontend)
-            for name in (self.future, "README.md"):
+            for name in (self.wrapper_file, "README.md"):
                 self.assertEqual(
                     (self.bundle / name).read_bytes(), (self.target / name).read_bytes()
                 )
@@ -143,7 +146,7 @@ class Bundle(unittest.TestCase):
             )
             self.assertEqual(
                 (project / "jailbox.conf").read_bytes(),
-                (ROOT / "src/host/frontend/jailbox.conf.template").read_bytes(),
+                (ROOT / "cmd/jailbox/jailbox.conf.template").read_bytes(),
             )
         subprocess.run(
             [sys.executable, ROOT / "tests/lib/image_guide.py", ROOT, self.target], check=True
@@ -154,8 +157,8 @@ class Bundle(unittest.TestCase):
         self.rollback()
 
     def rebuild(self, file):
-        output = self.source / "src/libexec"
-        shutil.rmtree(output)
+        output = self.source / "bin"
+        self.assertFalse(output.exists())
         for body in ("cat", r'printf "a\0b\0"; exit 42'):
             path = self.tools("build-tools", sort=body)
             self.assertIn("PATH", self.install(self.checkout, PATH=path, fail="sort -z"))
@@ -173,14 +176,15 @@ class Bundle(unittest.TestCase):
         self.assertFalse((output / "jailcore").exists())
         self.install(self.checkout, PATH=path, SHELL="/bin/bash")
         for name in ("jailcore", "jailbox"):
-            self.assertTrue(os.access(self.target / "libexec" / name, os.X_OK))
-        self.assertFalse((self.target / "host/frontend/cmd").exists())
+            self.assertTrue(os.access(self.target / name, os.X_OK))
+        self.assertFalse((self.target / "cmd").exists())
         self.assertTrue((output / ".build-fingerprint").is_file())
-        self.assertFalse((self.target / "libexec/.build-fingerprint").exists())
+        self.assertFalse((self.target / ".build-fingerprint").exists())
+        (output / "images/stale").touch()
         original = file.read_bytes()
         file.write_text("changed runtime dependency\n")
         self.install(self.checkout, PATH=failed, fail="could not build the checkout programs")
-        self.assertEqual((self.target / self.future).read_bytes(), original)
+        self.assertEqual((self.target / "images/Containerfile.wrapper").read_bytes(), original)
         file.write_bytes(original)
         text = self.install(self.checkout, PATH=failed, SHELL="/bin/bash")
         self.assertIn("Checkout programs are up to date.", text)
@@ -204,8 +208,9 @@ class Bundle(unittest.TestCase):
         self.assertNotIn(
             "not in PATH", self.install(self.checkout, PATH=f"{self.bin}:{self.env['PATH']}")
         )
-        self.assertTrue(os.access(self.target / "libexec/linux-amd64/jailbox-container", os.X_OK))
-        self.assertFalse((self.target / "libexec/native").exists())
+        self.assertTrue(os.access(self.target / "linux-amd64/jailbox-container", os.X_OK))
+        self.assertFalse((self.target / "native").exists())
+        self.assertFalse((self.target / "images/stale").exists())
         self.docs(self.target)
 
     def downloads(self):
@@ -236,7 +241,7 @@ class Bundle(unittest.TestCase):
             )
 
         for mask in MASKS:
-            download("9.8.7", data=pinned, mask=mask, cwd=self.source / "src")
+            download("9.8.7", data=pinned, mask=mask, cwd=self.source)
             self.assertEqual(pinned, (self.target / "install.sh").read_bytes())
             self.docs(self.target)
         download("9.8.8", data=latest)
@@ -271,7 +276,7 @@ class Bundle(unittest.TestCase):
             self.assertEqual(
                 requests.read_text().splitlines(),
                 [f"{ASSETS}/v9.8.7/jailbox-latest-{expected}.tar.gz"],
-                "src/install.sh selected the wrong release platform",
+                "install.sh selected the wrong release platform",
             )
         for system, arch in (("FreeBSD", "x86_64"), ("Linux", "riscv64")):
             requests.write_bytes(b"")
