@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -46,89 +47,91 @@ func TestDrainReportsInspectionFailureAndWaitsForCertainty(t *testing.T) {
 }
 
 func TestShutdownStatusVisibleToLifecycleAndMirrorWaiters(t *testing.T) {
-	state := testStateLayout(t, t.TempDir())
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	admission, err := BeginTransfer(ctx, state.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admission.Close()
-	holder, err := state.CacheLock(ctx, MirrorCache, "origin", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer holder.Close()
+	synctest.Test(t, func(t *testing.T) {
+		state := testStateLayout(t, t.TempDir())
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		admission, err := BeginTransfer(ctx, state.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer admission.Close()
+		holder, err := state.CacheLock(ctx, MirrorCache, "origin", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer holder.Close()
 
-	// A disposable fixture models the status recorded by a cancelled
-	// operation. No real unkillable process or broken system is needed.
-	writeShutdownStatus(holder, shutdownWaiting, 1234)
-	notices := make(chan string, 4)
-	lifecycleDone := make(chan error, 1)
-	go func() {
-		lock, err := state.quiesce(ctx, noticeWriter{notices})
-		if lock != nil {
-			lock.Close()
-		}
-		lifecycleDone <- err
-	}()
-	mirrorDone := make(chan error, 1)
-	go func() {
-		lock, err := state.CacheLock(ctx, MirrorCache, "origin", func(message string) {
-			notices <- message
-		})
-		if lock != nil {
-			lock.Close()
-		}
-		mirrorDone <- err
-	}()
-	for count := 0; count < 2; {
-		select {
-		case message := <-notices:
-			// The general wait notice precedes advisory status lookup.
-			if message == "" || strings.Contains(message, "waiting for active Git relay operations") {
-				continue
+		// A disposable fixture models the status recorded by a cancelled
+		// operation. No real unkillable process or broken system is needed.
+		writeShutdownStatus(holder, shutdownWaiting, 1234)
+		notices := make(chan string, 4)
+		lifecycleDone := make(chan error, 1)
+		go func() {
+			lock, err := state.quiesce(ctx, noticeWriter{notices})
+			if lock != nil {
+				lock.Close()
 			}
-			if !strings.Contains(message, "process group 1234 to stop") {
-				t.Fatalf("unexpected wait notice: %q", message)
+			lifecycleDone <- err
+		}()
+		mirrorDone := make(chan error, 1)
+		go func() {
+			lock, err := state.CacheLock(ctx, MirrorCache, "origin", func(message string) {
+				notices <- message
+			})
+			if lock != nil {
+				lock.Close()
 			}
-			count++
-		case <-ctx.Done():
-			t.Fatal("no shutdown wait notice")
+			mirrorDone <- err
+		}()
+		for count := 0; count < 2; {
+			select {
+			case message := <-notices:
+				// The general wait notice precedes advisory status lookup.
+				if message == "" || strings.Contains(message, "waiting for active Git relay operations") {
+					continue
+				}
+				if !strings.Contains(message, "process group 1234 to stop") {
+					t.Fatalf("unexpected wait notice: %q", message)
+				}
+				count++
+			case <-ctx.Done():
+				t.Fatal("no shutdown wait notice")
+			}
 		}
-	}
 
-	// Both waiters must fail explicitly, without releasing the owner's lock.
-	writeShutdownStatus(holder, shutdownUnverified, 1234)
-	for _, done := range []chan error{mirrorDone, lifecycleDone} {
-		select {
-		case err := <-done:
-			if err == nil || !strings.Contains(err.Error(), "cannot verify") {
-				t.Fatalf("inspection failure was not reported: %v", err)
+		// Both waiters must fail explicitly, without releasing the owner's lock.
+		writeShutdownStatus(holder, shutdownUnverified, 1234)
+		for _, done := range []chan error{mirrorDone, lifecycleDone} {
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "cannot verify") {
+					t.Fatalf("inspection failure was not reported: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("waiter did not report the inspection failure")
 			}
-		case <-ctx.Done():
-			t.Fatal("waiter did not report the inspection failure")
 		}
-	}
-	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer stop()
-	if lock, err := state.CacheLock(short, MirrorCache, "origin", nil); !errors.Is(err, context.DeadlineExceeded) {
-		if lock != nil {
-			lock.Close()
+		short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer stop()
+		if lock, err := state.CacheLock(short, MirrorCache, "origin", nil); !errors.Is(err, context.DeadlineExceeded) {
+			if lock != nil {
+				lock.Close()
+			}
+			t.Fatalf("waiter released the active owner's mirror lock: %v", err)
 		}
-		t.Fatalf("waiter released the active owner's mirror lock: %v", err)
-	}
-	// A stale diagnostic left after a process exits must not prevent recovery.
-	holder.Close()
-	admission.Close()
-	if message, err := state.transferShutdownStatus(unix.Flock); message != "" || err != nil {
-		t.Fatalf("stale status reported: %q, %v", message, err)
-	}
-	lock, err := state.quiesce(ctx, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lock.Close()
+		// A stale diagnostic left after a process exits must not prevent recovery.
+		holder.Close()
+		admission.Close()
+		if message, err := state.transferShutdownStatus(unix.Flock); message != "" || err != nil {
+			t.Fatalf("stale status reported: %q, %v", message, err)
+		}
+		lock, err := state.quiesce(ctx, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lock.Close()
+	})
 }
 
 type noticeWriter struct{ messages chan<- string }
@@ -141,38 +144,40 @@ func (writer noticeWriter) Write(data []byte) (int, error) {
 // Even if inspection finds no live group member, the supervisor must wait
 // for the leader's exit notification before it can finish its cancellation.
 func TestDrainReportsStalledLeader(t *testing.T) {
-	state := testStateLayout(t, t.TempDir())
-	lock, err := state.CacheLock(context.Background(), MirrorCache, "origin", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close()
-	exited := make(chan error, 1)
-	pauses := 0
-	err = drainRelayGroup(1234, lock, exited, func(int) (bool, error) {
-		return false, nil
-	}, func(int) {}, func(delay time.Duration) {
-		pauses++
-		switch pauses {
-		case 1:
-			// Model a leader that cannot exit within the notice period.
-			time.Sleep(lockWaitNotice)
-		case 2:
-			message, err := readShutdownStatus(lock)
-			if err != nil || !strings.Contains(message, "process group 1234 to stop") {
-				t.Errorf("stalled leader not reported: %q, %v", message, err)
+	synctest.Test(t, func(t *testing.T) {
+		state := testStateLayout(t, t.TempDir())
+		lock, err := state.CacheLock(context.Background(), MirrorCache, "origin", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		exited := make(chan error, 1)
+		pauses := 0
+		err = drainRelayGroup(1234, lock, exited, func(int) (bool, error) {
+			return false, nil
+		}, func(int) {}, func(delay time.Duration) {
+			pauses++
+			switch pauses {
+			case 1:
+				// Model a leader that cannot exit within the notice period.
+				time.Sleep(lockWaitNotice)
+			case 2:
+				message, err := readShutdownStatus(lock)
+				if err != nil || !strings.Contains(message, "process group 1234 to stop") {
+					t.Errorf("stalled leader not reported: %q, %v", message, err)
+				}
+				if delay < time.Second {
+					t.Errorf("stalled leader polled too quickly: %s", delay)
+				}
+				exited <- nil
+			default:
+				t.Fatal("did not finish draining after leader exited")
 			}
-			if delay < time.Second {
-				t.Errorf("stalled leader polled too quickly: %s", delay)
-			}
-			exited <- nil
-		default:
-			t.Fatal("did not finish draining after leader exited")
+		})
+		if err != nil || pauses != 2 {
+			t.Fatalf("drain ignored leader or did not complete: %d pauses, %v", pauses, err)
 		}
 	})
-	if err != nil || pauses != 2 {
-		t.Fatalf("drain ignored leader or did not complete: %d pauses, %v", pauses, err)
-	}
 }
 
 func TestTransferShutdownStatusSkipsEmptyLocks(t *testing.T) {

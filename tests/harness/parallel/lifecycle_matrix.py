@@ -323,22 +323,31 @@ class Matrix(unittest.TestCase):
         f = self.f
         f.defaults()
         f.exists = lambda kind, name: kind == "volume" and name == f.volume
-        self.assertEqual(faults.inventory(f), "stopped")
+        self.assertEqual(faults.inventory(f, False, ""), "stopped")
         f.generation.mkdir(parents=True)
         (f.generation / "container-id").write_text("fixture-id")
         (f.generation / "ssh_config").touch()
         f.exists = lambda kind, name: name == f.dev
-        f.podman = lambda *a: "true" if "Running" in a[-1] else "fixture-id"
+        f.podman = Mock(return_value="true fixture-id")
         f.ssh = Mock(return_value=Mock(returncode=0, stdout=b"expected"))
-        self.assertEqual(faults.attachment(f), "allow")
+        self.assertEqual(faults.attachment(f, "fixture-id"), "allow")
+        with patch.object(faults, "observe") as observe:
+            faults.observe_fault(f, "phase")
+            f.podman.assert_called_once()
+            observe.assert_called_once_with(f, "phase", "running", "allow", "full")
+            observe.reset_mock()
+            f.podman.side_effect = RuntimeError("inspect failed")
+            with self.assertRaisesRegex(RuntimeError, "inspect failed"):
+                faults.observe_fault(f, "phase")
+            observe.assert_not_called()
         for mode in ("hold", "direct"):
             f.configure(GIT_RELAY=mode)
-            self.assertEqual(faults.attachment(f), "refuse")
+            self.assertEqual(faults.attachment(f, "fixture-id"), "refuse")
         f.run = Mock(return_value=Mock(returncode=0, stdout=b"challenge expected"))
-        self.assertEqual(faults.attachment(f, True), "allow")
+        self.assertEqual(faults.attachment(f, "fixture-id", True), "allow")
         f.ssh.return_value.stdout = b"wrong"
         with patch("time.sleep"):
-            self.assertEqual(faults.attachment(f, True), "refuse")
+            self.assertEqual(faults.attachment(f, "fixture-id", True), "refuse")
         self.assertTrue(reports_state("fixture-dev remains running", "fixture-dev", "running"))
         self.assertFalse(
             reports_state(

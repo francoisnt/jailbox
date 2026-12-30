@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
@@ -426,15 +427,19 @@ func TestSensitiveMirrorTrustEndsWithSession(t *testing.T) {
 
 func TestCheckWaitingForReviewReturnsBusy(t *testing.T) {
 	r := newRelayFixture(t, ModeHold, false)
-	ctx, cancel := context.WithTimeout(context.Background(), checkWaitLimit+5*time.Second)
-	defer cancel()
-	lock, err := r.state.CacheLock(ctx, ServedCache, "", nil)
+	lock, err := r.state.CacheLock(t.Context(), ServedCache, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	output, err := r.tryContext(ctx, r.state.ClonePath(), "push", "jailbox-check", "HEAD")
-	r.expectRefused(output, err, "the Git relay is busy")
+	synctest.Test(t, func(t *testing.T) {
+		var output strings.Builder
+		start := time.Now()
+		err := Transfer(t.Context(), r.state.root, forwardproto.CheckRemote, "git-receive-pack", strings.NewReader(""), &output, io.Discard)
+		if err == nil || !strings.Contains(output.String(), "the Git relay is busy") || time.Since(start) != 10*time.Second {
+			t.Fatalf("check after %v: %v: %s", time.Since(start), err, output.String())
+		}
+	})
 }
 
 func TestCheckRejectsOversizedUpload(t *testing.T) {

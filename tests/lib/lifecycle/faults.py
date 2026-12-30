@@ -94,18 +94,13 @@ def baseline(f, contract, policy):
         raise ValueError(f"No starting state defined for {contract}:{policy}")
 
 
-def running(f, name):
-    return (
-        f.exists("container", name)
-        and f.podman("container", "inspect", name, "--format", "{{.State.Running}}") == "true"
-    )
-
-
-def inventory(f):
-    if running(f, f.dev):
+def inventory(f, running, container_id):
+    if running:
         return "running"
+    if container_id:
+        return "stopped"
     for kind, names in (
-        ("container", (f.dev, f.proxy)),
+        ("container", (f.proxy,)),
         ("network", f.networks),
         ("volume", (f.volume,)),
     ):
@@ -123,8 +118,14 @@ def retry(probe):
     return False
 
 
-def attachment(f, live=False):
-    if not running(f, f.dev) or (f.egress and not running(f, f.proxy)):
+def attachment(f, actual, live=False):
+    if not actual or (
+        f.egress
+        and (
+            not f.exists("container", f.proxy)
+            or f.podman("container", "inspect", f.proxy, "--format", "{{.State.Running}}") != "true"
+        )
+    ):
         return "refuse"
     receipt = f.generation / "container-id"
     if not receipt.is_file() or not (f.generation / "ssh_config").is_file():
@@ -142,7 +143,6 @@ def attachment(f, live=False):
         and not (f.state / "home-setup-complete").is_file()
     ):
         return "refuse"
-    actual = identifier(f, f.dev)
     if receipt.read_text().strip() != actual:
         return "refuse"
 
@@ -187,7 +187,21 @@ def attachment(f, live=False):
 
 
 def observe_fault(f, phase, workload="full", live=False):
-    observe(f, phase, inventory(f), attachment(f, live), workload)
+    running = False
+    container_id = ""
+    if f.exists("container", f.dev):
+        state, container_id = f.podman(
+            "container", "inspect", f.dev, "--format", "{{.State.Running}} {{.Id}}"
+        ).split()
+        require(state in ("true", "false"), "invalid development container state")
+        running = state == "true"
+    observe(
+        f,
+        phase,
+        inventory(f, running, container_id),
+        attachment(f, container_id if running else "", live),
+        workload,
+    )
 
 
 def partial_cleanup(f, contract, policy):
