@@ -17,6 +17,7 @@ import (
 
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/configapi"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
@@ -267,7 +268,7 @@ func (in invocation) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	env = append(env, "_JAILBOX_LAUNCH_CHECK="+checksum)
+	env = append(env, hostinputs.LaunchCheckEnv+"="+string(checksum))
 	conn, err := launch(project, mode, p, hosts, invoke, os.Stdout)
 	if err != nil || mode == "headless" {
 		return err

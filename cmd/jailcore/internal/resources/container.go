@@ -11,14 +11,22 @@ import (
 	"github.com/francoisnt/jailbox/internal/sandbox"
 )
 
+// Limits holds the development container's Podman resource limits.
+type Limits struct {
+	Memory, CPU, PIDs string
+}
+
 // Config receives the parent-first overlays from the resolved mount policy.
 // Operation flags and the image are deliberately outside its argument list.
 type Config struct {
-	Name, Generation, Label, UID, Network, Proxy, Volume, User, Port string
-	Source, Remote, Memory, CPU, PIDs                                string
-	Writable                                                         bool
-	Overlays                                                         []pathpolicy.Rule
-	Hidden                                                           []string
+	Name, Generation, Label string
+	UID, User, Volume       string
+	Network, Proxy, Port    string
+	Source, Remote          string
+	Limits                  Limits
+	Writable                bool
+	Overlays                []pathpolicy.Rule
+	Hidden                  []string
 }
 
 func (c Config) mounts() ([]string, string, error) {
@@ -97,7 +105,7 @@ func (c Config) Arguments() ([]string, error) {
 	if mask != "" {
 		args = append(args, "--security-opt", mask)
 	}
-	return append(args, "--memory="+c.Memory, "--cpus="+c.CPU, "--pids-limit="+c.PIDs, "--cap-drop=ALL", "--security-opt=no-new-privileges"), nil
+	return append(args, "--memory="+c.Limits.Memory, "--cpus="+c.Limits.CPU, "--pids-limit="+c.Limits.PIDs, "--cap-drop=ALL", "--security-opt=no-new-privileges"), nil
 }
 
 func (o operations) Launch(ctx context.Context, c Config, image string) error {

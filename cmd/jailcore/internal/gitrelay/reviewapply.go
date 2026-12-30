@@ -10,7 +10,7 @@ type reviewAgain string
 
 func (r reviewAgain) Error() string { return string(r) }
 
-func (project reviewProject) apply(ctx context.Context, branch, candidate, token string, diagnostics io.Writer) error {
+func (project reviewProject) apply(ctx context.Context, request ReviewRequest, diagnostics io.Writer) error {
 	admission, err := BeginTransfer(ctx, project.relayDir)
 	if err != nil {
 		return reviewAgain("Git relay state is unavailable; launch the sandbox with the Git relay")
@@ -20,13 +20,14 @@ func (project reviewProject) apply(ctx context.Context, branch, candidate, token
 	if err != nil {
 		return reviewAgain(err.Error())
 	}
+	candidate := request.Candidate
 	if !validObjectID(candidate) || len(candidate) != len(m.Commit) {
 		return reviewAgain("the candidate commit ID is invalid")
 	}
 	// A relay-off launch must be able to drain admitted reviews. Refuse
 	// pending approvals for that generation before waiting on another review.
 	if _, err := reviewSandboxState(m); err != nil {
-		if state.hasApproval(branch, candidate, token) {
+		if state.hasApproval(request) {
 			return nil
 		}
 		return reviewAgain(err.Error())
@@ -37,7 +38,7 @@ func (project reviewProject) apply(ctx context.Context, branch, candidate, token
 	}
 	defer lock.Close()
 	ctx = superviseTransfers(ctx, lock)
-	if state.hasApproval(branch, candidate, token) {
+	if state.hasApproval(request) {
 		return nil
 	}
 
@@ -55,7 +56,7 @@ func (project reviewProject) apply(ctx context.Context, branch, candidate, token
 	} else if missing {
 		return reviewAgain("the reviewed candidate is unavailable")
 	}
-	review, err := loadReview(ctx, git, retained, branch, candidate, token)
+	review, err := loadReview(ctx, git, retained, request)
 	if err != nil {
 		return reviewAgain(err.Error())
 	}
@@ -66,7 +67,7 @@ func (project reviewProject) apply(ctx context.Context, branch, candidate, token
 	if err := verifyRetainedObjects(ctx, git, retained, candidate); err != nil {
 		return reviewAgain("the reviewed candidate's objects are missing or damaged")
 	}
-	state.warnReviewMovement(ctx, m, retained, branch, candidate, diagnostics)
+	state.warnReviewMovement(ctx, m, retained, request.Branch, candidate, diagnostics)
 	if err := state.verifyReviewHistory(ctx, m, candidate, review.Comparisons); err != nil {
 		return err
 	}
@@ -74,7 +75,7 @@ func (project reviewProject) apply(ctx context.Context, branch, candidate, token
 		return err
 	}
 	return state.saveApproval(reviewApproval{
-		reviewSelection: review.reviewSelection, Branch: review.Branch, Candidate: candidate, Token: token,
+		reviewSelection: review.reviewSelection, Branch: review.Branch, Candidate: candidate, Token: request.Token,
 	})
 }
 

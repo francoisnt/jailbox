@@ -230,8 +230,9 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 		var best CommitComparison
 		bestOutcome := historyRefused
 		for i, parent := range parents {
-			_, approved := covered[reviewComparison{Commit: commit, Parent: parent}]
-			violations, outcome, err := compareCommit(ctx, git, repository, parent, commit, classifier, approved)
+			pair := reviewComparison{Commit: commit, Parent: parent}
+			_, approved := covered[pair]
+			violations, outcome, err := compareCommit(ctx, git, repository, pair, classifier, approved)
 			if err != nil {
 				return nil, err
 			}
@@ -270,18 +271,18 @@ func historyRevisions(ctx context.Context, git, repository string, include, excl
 
 // commitDiffArgs gives both policy inspection and rendering the same
 // pathname and parent comparison. Each caller chooses its output format.
-func commitDiffArgs(parent, commit string, format ...string) []string {
+func (pair reviewComparison) commitDiffArgs(format ...string) []string {
 	args := []string{"diff-tree", "--root", "-r", "--no-commit-id", "-z",
 		"--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"}
 	args = append(args, format...)
-	if parent != "" {
-		args = append(args, parent)
+	if pair.Parent != "" {
+		args = append(args, pair.Parent)
 	}
-	return append(args, commit, "--")
+	return append(args, pair.Commit, "--")
 }
 
-func compareCommit(ctx context.Context, git, repository, parent, commit string, classifier pathpolicy.Classifier, approved bool) ([]Violation, historyOutcome, error) {
-	paths, err := localGit(ctx, git, repository, "", commitDiffArgs(parent, commit, "--name-only")...)
+func compareCommit(ctx context.Context, git, repository string, pair reviewComparison, classifier pathpolicy.Classifier, approved bool) ([]Violation, historyOutcome, error) {
+	paths, err := localGit(ctx, git, repository, "", pair.commitDiffArgs("--name-only")...)
 	if err != nil {
 		return nil, historyRefused, err
 	}

@@ -61,13 +61,13 @@ func readApproval(directory, token string, idLength int) (reviewApproval, bool) 
 		len(record.Candidate) == idLength && validObjectID(record.Candidate) && record.reviewSelection.valid(idLength)
 }
 
-func (state StateLayout) hasApproval(branch, candidate, token string) bool {
+func (state StateLayout) hasApproval(request ReviewRequest) bool {
 	directory, err := OpenStateLayout(state.approvalsPath())
 	if err != nil {
 		return false
 	}
-	record, ok := readApproval(directory.root, token, len(candidate))
-	return ok && string(record.Branch) == branch && record.Candidate == candidate
+	record, ok := readApproval(directory.root, request.Token, len(request.Candidate))
+	return ok && string(record.Branch) == request.Branch && record.Candidate == request.Candidate
 }
 
 func (state StateLayout) approvals(idLength int) approvalIndex {

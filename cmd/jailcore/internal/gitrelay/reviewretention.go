@@ -91,17 +91,17 @@ func (state StateLayout) pruneReviews(ctx context.Context, m LaunchManifest, now
 	return err
 }
 
-func copyReviewObjects(ctx context.Context, git, source, destination, candidate string) error {
-	fetch := gitCommand(ctx, git, destination, "file")
-	alias, env, err := gitendpoint.Pin(fetch.Env, source)
+func (r repositoryCopy) copyReviewObjects(ctx context.Context, candidate string) error {
+	fetch := gitCommand(ctx, r.git, r.destination, "file")
+	alias, env, err := gitendpoint.Pin(fetch.Env, r.source)
 	if err != nil {
 		return err
 	}
-	fetch = gitCommand(ctx, git, destination, "file", "--no-replace-objects", "fetch", "--no-tags",
+	fetch = gitCommand(ctx, r.git, r.destination, "file", "--no-replace-objects", "fetch", "--no-tags",
 		"--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "--", alias, candidate)
 	fetch.Env = env
 	fetchErr := fetch.runWrite()
-	if fetchErr == nil && reviewObjectsReadable(ctx, git, destination, candidate) {
+	if fetchErr == nil && reviewObjectsReadable(ctx, r.git, r.destination, candidate) {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -110,9 +110,9 @@ func copyReviewObjects(ctx context.Context, git, source, destination, candidate 
 
 	// A damaged unrelated retention ref can prevent fetch negotiation.
 	// Copy the exact object's graph without consulting any other ref.
-	pack := gitCommand(ctx, git, source, "", "--no-replace-objects", "pack-objects", "--stdout", "--revs")
+	pack := gitCommand(ctx, r.git, r.source, "", "--no-replace-objects", "pack-objects", "--stdout", "--revs")
 	pack.Stdin = strings.NewReader(candidate + "\n")
-	index := gitCommand(ctx, git, destination, "", "index-pack", "--stdin")
+	index := gitCommand(ctx, r.git, r.destination, "", "index-pack", "--stdin")
 	reader, writer := io.Pipe()
 	pack.Stdout, index.Stdin = writer, reader
 	packed := make(chan error, 1)
@@ -127,7 +127,7 @@ func copyReviewObjects(ctx context.Context, git, source, destination, candidate 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if indexErr != nil || packErr != nil || !reviewObjectsReadable(ctx, git, destination, candidate) {
+	if indexErr != nil || packErr != nil || !reviewObjectsReadable(ctx, r.git, r.destination, candidate) {
 		return writeFailure("could not copy the checked Git review objects", errors.Join(fetchErr, indexErr, packErr))
 	}
 	return nil
@@ -221,13 +221,13 @@ func parseReviewToken(token string, idLength int) (time.Time, string, bool) {
 		strconv.FormatInt(nanos, 10) == stamp && len(id) == idLength && validObjectID(id)
 }
 
-func loadReview(ctx context.Context, git, repository, branch, candidate, token string) (retainedReview, error) {
+func loadReview(ctx context.Context, git, repository string, request ReviewRequest) (retainedReview, error) {
 	var retained retainedReview
-	_, tag, valid := parseReviewToken(token, len(candidate))
+	_, tag, valid := parseReviewToken(request.Token, len(request.Candidate))
 	if !valid {
 		return retained, errors.New("the review token is invalid")
 	}
-	ref := retainedRefPrefix + token
+	ref := retainedRefPrefix + request.Token
 	out, err := localGit(ctx, git, repository, "", "rev-parse", "--verify", ref)
 	if err != nil || string(out) != tag+"\n" {
 		return retained, errors.New("the reviewed candidate or its token is unavailable")
@@ -238,8 +238,8 @@ func loadReview(ctx context.Context, git, repository, branch, candidate, token s
 	}
 	hash, err := localGit(ctx, git, repository, string(out), "hash-object", "-t", "tag", "--stdin")
 	header, data, ok := strings.Cut(string(out), "\n\n")
-	if err != nil || string(hash) != tag+"\n" || !ok || !strings.HasPrefix(header, "object "+candidate+"\ntype commit\n") ||
-		json.Unmarshal([]byte(data), &retained) != nil || string(retained.Branch) != branch || !retained.reviewSelection.valid(len(candidate)) {
+	if err != nil || string(hash) != tag+"\n" || !ok || !strings.HasPrefix(header, "object "+request.Candidate+"\ntype commit\n") ||
+		json.Unmarshal([]byte(data), &retained) != nil || string(retained.Branch) != request.Branch || !retained.reviewSelection.valid(len(request.Candidate)) {
 		return retained, errors.New("the reviewed candidate does not match the approval or its record is damaged")
 	}
 	return retained, nil

@@ -112,19 +112,20 @@ func TestMembershipFailureOnlyRefusesPresentNetworks(t *testing.T) {
 	state := snapshot{Networks: map[string]podman.Observation{
 		"net": {}, "net-internal": {}, "net-external": {},
 	}}
-	if _, err := networkPolicy(state, "dev", "proxy", "net"); err != nil {
+	names := Names{Dev: "dev", Proxy: "proxy", Network: "net"}
+	if _, err := networkPolicy(state, names); err != nil {
 		t.Fatal(err)
 	}
 	state.Networks["net"] = podman.Observation{Data: json.RawMessage(`{"name":"net","driver":"bridge","internal":false}`)}
-	if _, err := networkPolicy(state, "dev", "proxy", "net"); err == nil || err.Error() != "could not inspect members of network 'net'" {
+	if _, err := networkPolicy(state, names); err == nil || err.Error() != "could not inspect members of network 'net'" {
 		t.Fatalf("expected a failed membership check, got %v", err)
 	}
 	state.Members = map[string][]string{"net": nil}
-	if _, err := networkPolicy(state, "dev", "proxy", "net"); err != nil {
+	if _, err := networkPolicy(state, names); err != nil {
 		t.Fatal(err)
 	}
 	state.Members["net"] = []string{"foreign"}
-	if _, err := networkPolicy(state, "dev", "proxy", "net"); err == nil || !strings.Contains(err.Error(), "unexpected container 'foreign'") {
+	if _, err := networkPolicy(state, names); err == nil || !strings.Contains(err.Error(), "unexpected container 'foreign'") {
 		t.Fatalf("expected a foreign member refusal, got %v", err)
 	}
 }

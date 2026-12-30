@@ -133,7 +133,7 @@ func saveGrant(dir, path, value string) error {
 
 func projectID(project string) string { return hostinputs.ProjectID(project) }
 
-func (p policy) permissions(ctx context.Context, project string) (string, error) {
+func (p policy) permissions(ctx context.Context, project string) (hostinputs.LaunchDigest, error) {
 	provider, recipient := p.get("SETUP_INPUT_SCRIPT"), p.get("HOME_SETUP_SCRIPT")
 	mode, programs, allow := p.get("GIT_RELAY"), p.get("GIT_RELAY_PROJECT_CONFIG"), p.get("GIT_RELAY_ALLOW")
 	workspace, err := hostinputs.Workspace(project, mode)
@@ -217,5 +217,8 @@ func (p policy) permissions(ctx context.Context, project string) (string, error)
 	if err := authorize(ctx, project, id, requests, os.Stdin, os.Stderr); err != nil {
 		return "", err
 	}
-	return hostinputs.Digest(project, workspace, pair, relay, mode, programs, allow), nil
+	return hostinputs.LaunchInputs{
+		Project: project, Workspace: workspace, SetupDigest: pair, RelayScope: relay,
+		RelayMode: mode, ProjectConfig: programs, Allow: allow,
+	}.Digest(), nil
 }

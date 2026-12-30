@@ -154,7 +154,10 @@ func TestProxyPolicyRefusal(t *testing.T) {
 }
 
 func TestProxyArguments(t *testing.T) {
-	got := Proxy{"proxy", "digest", "outside", "inside", "10.240.1.2", "/filter", "/conf", "image", nil}.arguments()
+	got := Proxy{
+		Name: "proxy", Label: "digest", External: "outside", Internal: "inside", IP: "10.240.1.2",
+		Files: ProxyFiles{Filter: "/filter", Conf: "/conf"}, Image: "image",
+	}.arguments()
 	want := []string{
 		"--name", "proxy", "--label", "digest",
 		"--network", "outside", "--network", "inside:ip=10.240.1.2",

@@ -85,12 +85,12 @@ type sshRefusal string
 func (r sshRefusal) Error() string { return string(r) }
 
 // A partial launch can create missing dependencies only before their consumers.
-func dependencies(s snapshot, dev, proxy, network, home string, egress bool) error {
-	d, p := s.Containers[dev].Data != nil, s.Containers[proxy].Data != nil
+func dependencies(s snapshot, names Names, egress bool) error {
+	d, p := s.Containers[names.Dev].Data != nil, s.Containers[names.Proxy].Data != nil
 	if !d && !p {
 		return nil
 	}
-	selected := network
+	selected := names.Network
 	if egress {
 		selected += "-internal"
 	} else if p {
@@ -99,19 +99,19 @@ func dependencies(s snapshot, dev, proxy, network, home string, egress bool) err
 	if s.Networks[selected].Data == nil {
 		return refused("required network is missing beneath a surviving container")
 	}
-	if egress && s.Networks[network+"-external"].Data == nil {
+	if egress && s.Networks[names.Network+"-external"].Data == nil {
 		return refused("external proxy network is missing beneath a surviving container")
 	}
-	if d && s.Volumes[home].Data == nil {
+	if d && s.Volumes[names.Home].Data == nil {
 		return refused("development container has no home volume")
 	}
 	return nil
 }
 
-func networkPolicy(state snapshot, dev, proxy, network string) (string, error) {
-	names := []string{network, network + "-internal", network + "-external"}
+func networkPolicy(state snapshot, resources Names) (string, error) {
+	networks := resources.Networks()
 	var subnet string
-	for _, name := range names {
+	for _, name := range networks {
 		n, err := podman.Decode[podman.Network](state.Networks[name])
 		if err != nil {
 			return "", fmt.Errorf("could not inspect network '%s'", name)
@@ -123,7 +123,7 @@ func networkPolicy(state snapshot, dev, proxy, network string) (string, error) {
 			return "", fmt.Errorf("could not inspect members of network '%s'", name)
 		}
 		for _, member := range state.Members[name] {
-			if member != dev && member != proxy {
+			if member != resources.Dev && member != resources.Proxy {
 				return "", fmt.Errorf("network '%s' has unexpected container '%s'; disconnect that container from this network before retrying", name, member)
 			}
 		}
@@ -133,7 +133,7 @@ func networkPolicy(state snapshot, dev, proxy, network string) (string, error) {
 		if n.Internal == nil {
 			return "", fmt.Errorf("could not inspect network '%s'", name)
 		}
-		if name != network+"-internal" {
+		if name != resources.Network+"-internal" {
 			if *n.Internal {
 				return "", refused("network '%s' has incompatible routing", name)
 			}
@@ -205,15 +205,15 @@ func networkMembers(ctx context.Context, engine podman.Engine, names []string) (
 
 // Check all network roles, including survivors of a different egress mode.
 // The home has a separate retention policy and carries no configuration digest.
-func checkDigest(s snapshot, want, dev, proxy, network string) error {
+func (s snapshot) CheckDigest(want string, names Names) error {
 	if !digest.MatchString(want) {
 		return errors.New("invalid configuration digest")
 	}
 	var reasons []string
-	for _, name := range []string{dev, proxy, network, network + "-internal", network + "-external"} {
+	for _, name := range append([]string{names.Dev, names.Proxy}, names.Networks()...) {
 		kind := "network"
 		entries := s.Networks
-		if name == dev || name == proxy {
+		if name == names.Dev || name == names.Proxy {
 			kind = "container"
 			entries = s.Containers
 		}
@@ -261,24 +261,36 @@ type Snapshot = snapshot
 type Refusal = refusal
 type SSHRefusal = sshRefusal
 
-type Names struct{ Dev, Proxy, Network string }
+// Names identifies the project's Podman resources. Network is the base for all network roles.
+type Names struct{ Dev, Proxy, Network, Home string }
 
-func Observe(ctx context.Context, engine podman.Engine, n Names, volumes ...string) Snapshot {
-	dev, proxy, network := n.Dev, n.Proxy, n.Network
-	return observe(ctx, engine, os.Stderr, []string{dev, proxy}, []string{network, network + "-internal", network + "-external"}, volumes)
+// Networks includes the plain network and both egress roles in inspection order.
+func (n Names) Networks() []string {
+	return []string{n.Network, n.Network + "-internal", n.Network + "-external"}
 }
 
-func (s snapshot) CheckDigest(want string, n Names) error {
-	return checkDigest(s, want, n.Dev, n.Proxy, n.Network)
+// ObservationScope controls whether to inspect home retention and network membership.
+type ObservationScope int
+
+const (
+	FullInventory ObservationScope = iota
+	PostStart
+)
+
+func Observe(ctx context.Context, engine podman.Engine, n Names, scope ObservationScope) Snapshot {
+	var volumes []string
+	if scope != PostStart {
+		volumes = []string{n.Home}
+	}
+	return observe(ctx, engine, os.Stderr, []string{n.Dev, n.Proxy}, n.Networks(), volumes)
 }
 
-func (s snapshot) Network(n Names, home string, egress bool) (string, error) {
-	dev, proxy, network := n.Dev, n.Proxy, n.Network
-	subnet, err := networkPolicy(s, dev, proxy, network)
+func (s snapshot) Network(n Names, egress bool) (string, error) {
+	subnet, err := networkPolicy(s, n)
 	if err != nil {
 		return "", err
 	}
-	return subnet, dependencies(s, dev, proxy, network, home, egress)
+	return subnet, dependencies(s, n, egress)
 }
 
 func (s snapshot) Port(name string) (int, error) {

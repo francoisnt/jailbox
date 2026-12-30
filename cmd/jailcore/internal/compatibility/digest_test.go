@@ -11,7 +11,7 @@ import (
 func TestDigestAcrossSurvivors(t *testing.T) {
 	want := strings.Repeat("a", 64)
 	s := snapshot{Containers: map[string]podman.Observation{"dev": {}, "proxy": {}}, Networks: map[string]podman.Observation{"net": {}, "net-internal": {}, "net-external": {}}}
-	check := func() error { return checkDigest(s, want, "dev", "proxy", "net") }
+	check := func() error { return s.CheckDigest(want, Names{Dev: "dev", Proxy: "proxy", Network: "net"}) }
 	if err := check(); err != nil {
 		t.Fatal(err)
 	}

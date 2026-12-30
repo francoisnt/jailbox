@@ -35,11 +35,17 @@ func helper(operation string, args ...string) (*exec.Cmd, error) {
 	return command, nil
 }
 
-func start(state, generation, config, host string, rawMounts []byte) error {
-	if !generationID.MatchString(generation) {
+// forwardingTarget identifies one generation and its SSH endpoint for startup and probing.
+type forwardingTarget struct {
+	state, generation string
+	config, host      string
+}
+
+func (t forwardingTarget) start(rawMounts []byte) error {
+	if !generationID.MatchString(t.generation) {
 		return errors.New("invalid forwarding container identity")
 	}
-	if err := inspectState(state); err != nil {
+	if err := inspectState(t.state); err != nil {
 		return err
 	}
 	saved, err := loadManifest()
@@ -67,7 +73,7 @@ func start(state, generation, config, host string, rawMounts []byte) error {
 		return err
 	}
 	defer log.Close()
-	command, err := helper("serve", generation, config, host)
+	command, err := helper("serve", t.generation, t.config, t.host)
 	if err != nil {
 		return err
 	}
@@ -386,15 +392,15 @@ func startRequest(conn *net.UnixConn, lifetime *os.File, generation string) (*ch
 }
 
 // A newly started tunnel must answer a fresh challenge through the sandbox.
-func waitForwarding(state, generation, config, host string) error {
+func (t forwardingTarget) waitForwarding() error {
 	for range 25 {
-		proof, err := check(state, generation)
+		proof, err := check(t.state, t.generation)
 		if err == nil {
 			challenge, expected, ok := strings.Cut(proof, " ")
 			if !ok || expected == "" {
 				return errors.New("invalid relay proof")
 			}
-			cmd := exec.Command("ssh", "-F", config, "-T", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=2", host, "/usr/local/lib/jailbox/jailbox-container "+buildversion.Version+" probe "+challenge)
+			cmd := exec.Command("ssh", "-F", t.config, "-T", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=2", t.host, "/usr/local/lib/jailbox/jailbox-container "+buildversion.Version+" probe "+challenge)
 			if verifyProof(cmd, expected) {
 				return nil
 			}

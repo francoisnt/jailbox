@@ -16,7 +16,12 @@ import (
 
 func TestContainerArguments(t *testing.T) {
 	label := "jailbox.config-digest=" + strings.Repeat("b", 64)
-	c := Config{Name: "dev", Generation: "/state", Label: label, UID: "1001", Network: "private", Volume: "home", User: "jailbox", Port: "50222", Source: "/work tree", Remote: "/project", Memory: "4g", CPU: "2", PIDs: "256", Writable: true}
+	c := Config{
+		Name: "dev", Generation: "/state", Label: label, UID: "1001",
+		Network: "private", Volume: "home", User: "jailbox", Port: "50222",
+		Source: "/work tree", Remote: "/project", Writable: true,
+		Limits: Limits{Memory: "4g", CPU: "2", PIDs: "256"},
+	}
 	want := []string{"--name", "dev", "--cidfile", "/state/container-id", "--http-proxy=false", "--env", "JAILBOX_SSH_PROXY_URL=", "--label", label,
 		"--userns=keep-id:uid=1001,gid=1001", "--user", "1001:1001", "--network", "private", "--read-only", "--workdir=/", "--image-volume=ignore", "--no-healthcheck", "--stop-signal=SIGTERM",
 		"--tmpfs", "/tmp:rw,size=512m", "--mount", "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true",
@@ -39,7 +44,7 @@ func TestContainerArguments(t *testing.T) {
 	c.Overlays = []pathpolicy.Rule{{Class: pathpolicy.Writable, Path: "app"}, {Class: pathpolicy.ReadOnly, Path: "app/bin"}, {Class: pathpolicy.Writable, Path: "app/bin/out"}}
 	c.Hidden = []string{"-option/*[literal]", "dir,comma", "app/private"}
 	c.Proxy = "http://10.240.32.2:8888"
-	c.Memory, c.CPU, c.PIDs = "1.5g", "0.5", "1024"
+	c.Limits = Limits{Memory: "1.5g", CPU: "0.5", PIDs: "1024"}
 	want[6] = "JAILBOX_SSH_PROXY_URL=http://10.240.32.2:8888"
 	want = append(want[:len(want)-6], "/work tree:/project:Z,ro,rprivate",
 		"-v", "/work tree/app:/project/app:Z,rw,rprivate", "-v", "/work tree/app/bin:/project/app/bin:Z,ro,rprivate",

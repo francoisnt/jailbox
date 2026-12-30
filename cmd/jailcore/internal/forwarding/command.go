@@ -52,14 +52,16 @@ func Run(operation string, args []string) error {
 	case "check":
 		response, err := check(args[0], args[1])
 		return printResult(response, err)
-	case "wait-forwarding":
-		return waitForwarding(args[0], args[1], args[2], args[3])
-	case "start":
+	case "wait-forwarding", "start":
+		target := forwardingTarget{state: args[0], generation: args[1], config: args[2], host: args[3]}
+		if operation == "wait-forwarding" {
+			return target.waitForwarding()
+		}
 		mounts, err := readInputLimit(os.Stdin, 1<<20)
 		if err != nil {
 			return err
 		}
-		return start(args[0], args[1], args[2], args[3], mounts)
+		return target.start(mounts)
 	case "serve":
 		return serve(args[0], args[1], args[2])
 	case "request":

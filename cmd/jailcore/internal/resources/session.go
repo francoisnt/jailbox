@@ -10,6 +10,7 @@ import (
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 type LocalProblem string
@@ -34,10 +35,12 @@ func (o operations) Batch(ctx context.Context, target readiness.Target, b readin
 }
 
 type Session struct {
-	Mode, Remote, Proxy, Source, Project, Setup, Provider string
-	Writable, CheckDisabled                               bool
-	Write, Hidden, ReadOnly                               []string
-	Proof                                                 *readiness.Proof
+	Mode, Remote, Proxy     string
+	Source, Project         string
+	Setup                   hostinputs.SetupScripts
+	Writable, CheckDisabled bool
+	Write, Hidden, ReadOnly []string
+	Proof                   *readiness.Proof
 }
 
 func (o operations) Session(ctx context.Context, target readiness.Target, s Session) error {
@@ -66,7 +69,7 @@ func (o operations) Session(ctx context.Context, target readiness.Target, s Sess
 	for _, path := range s.ReadOnly {
 		dst := s.Remote + "/" + path
 		// Only a genuinely missing setup input may be absent during read-only checks.
-		if (s.Mode == "full" || s.Mode == "reuse") && (path == s.Setup || path == s.Provider) {
+		if (s.Mode == "full" || s.Mode == "reuse") && (path == s.Setup.Recipient || path == s.Setup.Provider) {
 			if _, err := os.Lstat(s.Project + "/" + path); errors.Is(err, os.ErrNotExist) {
 				check.Optional = append(check.Optional, dst)
 				continue

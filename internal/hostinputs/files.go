@@ -47,10 +47,15 @@ func FileDigest(project, path string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
+// SetupScripts pairs the host input provider with its sandbox recipient.
+type SetupScripts struct {
+	Provider, Recipient string
+}
+
 // SetupPair binds the original project-relative names to the bytes of
 // either the selected sources or the two private copies core will use.
-func SetupPair(project, provider, recipient, stagedProvider, stagedRecipient string) (string, error) {
-	if provider == "" {
+func SetupPair(project string, selected, staged SetupScripts) (string, error) {
+	if selected.Provider == "" {
 		return "", nil
 	}
 	hash := func(path, staged string) (string, error) {
@@ -59,13 +64,13 @@ func SetupPair(project, provider, recipient, stagedProvider, stagedRecipient str
 		}
 		return FileDigest(project, path)
 	}
-	a, err := hash(provider, stagedProvider)
+	a, err := hash(selected.Provider, staged.Provider)
 	if err != nil {
 		return "", fmt.Errorf("SETUP_INPUT_SCRIPT: %w", err)
 	}
-	b, err := hash(recipient, stagedRecipient)
+	b, err := hash(selected.Recipient, staged.Recipient)
 	if err != nil {
 		return "", fmt.Errorf("HOME_SETUP_SCRIPT: %w", err)
 	}
-	return Digest(provider, a, recipient, b), nil
+	return Digest(selected.Provider, a, selected.Recipient, b), nil
 }

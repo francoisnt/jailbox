@@ -21,24 +21,45 @@ import (
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
+// launchPermissions binds the frontend check to the host inputs core verifies.
+type launchPermissions struct {
+	expected, verified hostinputs.LaunchDigest
+	scope              string
+}
+
+// homeSetup tracks the SSH command, staged provider and completion record for a new home.
+type homeSetup struct {
+	frame, provider, id string
+	active, retain      bool
+}
+
+// rollbackInventory records attempted changes even when creation reports an error.
+type rollbackInventory struct {
+	attempted             []inventory.Target
+	paths                 []string
+	tags                  map[string]string
+	registration          gitrelay.Registration
+	forwarding, collision bool
+}
+
 type launch struct {
 	*sandbox
-	registration                                                          gitrelay.Registration
-	attempted                                                             []inventory.Target
-	paths                                                                 []string
-	tags                                                                  map[string]string
-	forwarding, collision, setupActive, retainHome                        bool
-	check, scope, inputs, manifest, commit, uid, frame, provider, setupID string
+	permissions launchPermissions
+	home        homeSetup
+	changes     rollbackInventory
+	manifest    string
+	commit      string
+	uid         string
 }
 
 func up(m *machine, _ []string) error {
-	check := os.Getenv("_JAILBOX_LAUNCH_CHECK")
-	os.Unsetenv("_JAILBOX_LAUNCH_CHECK")
+	check := hostinputs.LaunchDigest(os.Getenv(hostinputs.LaunchCheckEnv))
+	os.Unsetenv(hostinputs.LaunchCheckEnv)
 	s, err := m.load("launch")
 	if err != nil {
 		return err
 	}
-	l := &launch{sandbox: s, check: check}
+	l := &launch{sandbox: s, permissions: launchPermissions{expected: check}}
 	if err = l.prepare(); err != nil {
 		return err
 	}
@@ -59,10 +80,10 @@ func up(m *machine, _ []string) error {
 		}
 		return gitrelay.ExitStatus(1)
 	}
-	l.registration.FinishRegistration(l.ctx, l.relay, l.git, os.Stderr)
+	l.changes.registration.FinishRegistration(l.ctx, l.paths.relay, l.git, os.Stderr)
 	// Port publication is advisory once the sandbox is ready.
 	if err = fault.Do("store-ssh-port", func() error {
-		return sshport.Store(l.ctx, l.dir, l.port, os.Stderr)
+		return sshport.Store(l.ctx, l.paths.dir, l.port, os.Stderr)
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not store local SSH port %s; the sandbox is ready.\n", l.port)
 	}
@@ -70,8 +91,10 @@ func up(m *machine, _ []string) error {
 	return nil
 }
 
-func (l *launch) inputDigest(provider, recipient string) (string, error) {
-	pair, err := hostinputs.SetupPair(l.project, l.Scalars["SETUP_INPUT_SCRIPT"], l.Scalars["HOME_SETUP_SCRIPT"], provider, recipient)
+func (l *launch) inputDigest(staged hostinputs.SetupScripts) (hostinputs.LaunchDigest, error) {
+	pair, err := hostinputs.SetupPair(l.project, hostinputs.SetupScripts{
+		Provider: l.Scalars["SETUP_INPUT_SCRIPT"], Recipient: l.Scalars["HOME_SETUP_SCRIPT"],
+	}, staged)
 	if err != nil {
 		return "", err
 	}
@@ -82,26 +105,30 @@ func (l *launch) inputDigest(provider, recipient string) (string, error) {
 	if (workspace == "clone") != (l.git != "") {
 		return "", errors.New("workspace changed before launch. Review it and launch again")
 	}
-	return hostinputs.Digest(l.project, workspace, pair, l.scope, l.Scalars["GIT_RELAY"], l.Scalars["GIT_RELAY_PROJECT_CONFIG"], strings.Join(l.Arrays["GIT_RELAY_ALLOW"], ",")), nil
+	return hostinputs.LaunchInputs{
+		Project: l.project, Workspace: workspace, SetupDigest: pair, RelayScope: l.permissions.scope,
+		RelayMode: l.Scalars["GIT_RELAY"], ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"],
+		Allow: strings.Join(l.Arrays["GIT_RELAY_ALLOW"], ","),
+	}.Digest(), nil
 }
 
 func (l *launch) checkInputs() error {
 	// Podman will bind by path, while this process stays in the original directory.
-	if l.check != "" {
+	if l.permissions.expected != "" {
 		cwd, err := os.Stat(".")
 		target, targetErr := os.Stat(l.project)
 		if err != nil || targetErr != nil || !os.SameFile(cwd, target) {
 			return errors.New("project changed before launch. Review it and launch again")
 		}
 	}
-	inputs, err := l.inputDigest("", "")
+	inputs, err := l.inputDigest(hostinputs.SetupScripts{})
 	if err != nil {
 		return err
 	}
-	if l.check != "" && l.check != inputs {
+	if l.permissions.expected != "" && l.permissions.expected != inputs {
 		return errors.New("host permission inputs changed before launch. Review them and launch again")
 	}
-	l.inputs = inputs
+	l.permissions.verified = inputs
 	return nil
 }
 
@@ -116,7 +143,7 @@ func (l *launch) prepare() error {
 		return err
 	}
 	var err error
-	if l.devState != "absent" && l.devState != "running" {
+	if l.state.dev != "absent" && l.state.dev != "running" {
 		free, e := l.available()
 		if e != nil {
 			return e
@@ -131,20 +158,20 @@ func (l *launch) prepare() error {
 	projectConfig := l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true"
 	if l.git != "" && (l.mode() == "direct" || projectConfig) {
 		existing := ""
-		if l.devState != "absent" {
-			existing = l.relay
+		if l.state.dev != "absent" {
+			existing = l.paths.relay
 		}
-		l.scope, err = gitrelay.Scope(l.ctx, l.git, l.project, projectConfig, l.mode(), existing)
+		l.permissions.scope, err = gitrelay.Scope(l.ctx, l.git, l.project, projectConfig, gitrelay.Mode(l.mode()), existing)
 		if err != nil {
 			return err
 		}
 	}
-	if l.check != "" {
+	if l.permissions.expected != "" {
 		if err = l.checkInputs(); err != nil {
 			return err
 		}
 	}
-	if l.git != "" && (l.devState == "absent" || l.recovery) {
+	if l.git != "" && (l.state.dev == "absent" || l.recovery) {
 		if !l.recovery {
 			if err = gitrelay.ValidateRemotes(l.ctx, l.git, l.project); err != nil {
 				return err
@@ -160,13 +187,13 @@ func (l *launch) prepare() error {
 			}
 		}
 	}
-	if l.devState == "absent" {
-		if l.retention == "" && l.Scalars["HOME_SETUP_SCRIPT"] != "" {
-			l.frame, err = argv.Encode("jailcore up home setup", []string{"/run/jailbox-sshd/home-setup"})
+	if l.state.dev == "absent" {
+		if l.state.retention == "" && l.Scalars["HOME_SETUP_SCRIPT"] != "" {
+			l.home.frame, err = argv.Encode("jailcore up home setup", []string{"/run/jailbox-sshd/home-setup"})
 			if err != nil {
 				return err
 			}
-			if l.Scalars["SETUP_INPUT_SCRIPT"] != "" && l.inputs == "" {
+			if l.Scalars["SETUP_INPUT_SCRIPT"] != "" && l.permissions.verified == "" {
 				if err = l.checkInputs(); err != nil {
 					return err
 				}
@@ -176,15 +203,15 @@ func (l *launch) prepare() error {
 			return err
 		}
 	}
-	if l.egress() && l.proxyState == "absent" {
-		if err = l.ops.ProxyImage(l.ctx, resources.ProxyBuild{Release: version, Tag: l.proxy}); err != nil {
+	if l.egress() && l.state.proxy == "absent" {
+		if err = l.ops.ProxyImage(l.ctx, resources.ProxyBuild{Release: version, Tag: l.names.Proxy}); err != nil {
 			return err
 		}
 	}
 	if err = l.health(false); err != nil {
 		return err
 	}
-	if l.devState == "absent" {
+	if l.state.dev == "absent" {
 		l.port, err = l.selectPort()
 		if err != nil {
 			return err
@@ -194,30 +221,30 @@ func (l *launch) prepare() error {
 }
 
 func (l *launch) images() error {
-	image, stage, wrapper := l.Scalars["DEV_IMAGE"], l.Scalars["DEV_TARGET_STAGE"], l.dev+"-image"
+	image, stage, wrapper := l.Scalars["DEV_IMAGE"], l.Scalars["DEV_TARGET_STAGE"], l.names.Dev+"-image"
 	external := image != ""
 	if l.git != "" {
 		names := []string{wrapper}
 		if !external {
-			names = append(names, l.dev+"-dev")
+			names = append(names, l.names.Dev+"-dev")
 		}
-		if l.egress() && l.proxyState == "absent" {
-			names = append(names, l.proxy)
+		if l.egress() && l.state.proxy == "absent" {
+			names = append(names, l.names.Proxy)
 		}
-		l.tags = make(map[string]string)
+		l.changes.tags = make(map[string]string)
 		for _, name := range names {
 			tag := "localhost/" + name + ":latest"
 			id, err := l.ops.ImageTag(l.ctx, tag)
 			if err != nil {
 				return fmt.Errorf("could not inspect project image tag '%s' before launch", tag)
 			}
-			l.tags[tag] = id
+			l.changes.tags[tag] = id
 		}
 	}
 	if external {
 		fmt.Println("📦 Using dev image:", image)
 	} else {
-		image = l.dev + "-dev"
+		image = l.names.Dev + "-dev"
 		build, err := l.Build(l.project, "build")
 		if err != nil {
 			return err
@@ -250,16 +277,16 @@ func (l *launch) images() error {
 }
 
 func (l *launch) runtimeDir() error {
-	if missing(l.dir) {
-		l.paths = append(l.paths, l.dir)
+	if missing(l.paths.dir) {
+		l.changes.paths = append(l.changes.paths, l.paths.dir)
 	}
-	return resources.CreateState(l.ctx, l.dir)
+	return resources.CreateState(l.ctx, l.paths.dir)
 }
 
 func (l *launch) networkSetup() error {
-	if l.snapshot.Networks[l.networkName].Data == nil {
-		l.attempted = append(l.attempted, inventory.Network(l.networkName))
-		n := resources.Network{Name: l.networkName, Label: l.label()}
+	if l.snapshot.Networks[l.route.network].Data == nil {
+		l.changes.attempted = append(l.changes.attempted, inventory.Network(l.route.network))
+		n := resources.Network{Name: l.route.network, Label: l.label()}
 		if !l.egress() {
 			return l.ops.CreatePlainNetwork(l.ctx, n)
 		}
@@ -270,21 +297,21 @@ func (l *launch) networkSetup() error {
 	if !l.egress() {
 		return nil
 	}
-	external := l.network + "-external"
+	external := l.names.Network + "-external"
 	if l.snapshot.Networks[external].Data == nil {
-		l.attempted = append(l.attempted, inventory.Network(external))
+		l.changes.attempted = append(l.changes.attempted, inventory.Network(external))
 		if err := l.ops.CreateExternalNetwork(l.ctx, resources.Network{Name: external, Label: l.label()}); err != nil {
 			return err
 		}
 	}
-	subnet, err := l.ops.Subnet(l.ctx, l.networkName)
+	subnet, err := l.ops.Subnet(l.ctx, l.route.network)
 	if err != nil {
-		return fmt.Errorf("could not determine subnet of internal network %s: %w", l.networkName, err)
+		return fmt.Errorf("could not determine subnet of internal network %s: %w", l.route.network, err)
 	}
 	if err = l.setProxy(subnet); err != nil {
 		return err
 	}
-	switch l.proxyState {
+	switch l.state.proxy {
 	case "running":
 		return nil
 	case "absent":
@@ -294,19 +321,19 @@ func (l *launch) networkSetup() error {
 		files := l.proxyFiles(subnet)
 		for _, path := range []string{files.Filter, files.Conf} {
 			if missing(path) {
-				l.paths = append(l.paths, path)
+				l.changes.paths = append(l.changes.paths, path)
 			}
 		}
 		if err = files.Write(l.ctx); err != nil {
 			return err
 		}
-		l.attempted = append(l.attempted, inventory.Container(l.proxy))
+		l.changes.attempted = append(l.changes.attempted, inventory.Container(l.names.Proxy))
 		return l.ops.RunProxy(l.ctx, resources.Proxy{
-			Name: l.proxy, Label: l.label(), External: external, Internal: l.networkName, IP: l.ip,
-			Filter: files.Filter, Conf: files.Conf, Image: l.proxy, Hosts: files.Hosts,
+			Name: l.names.Proxy, Label: l.label(), External: external, Internal: l.route.network, IP: l.route.proxyIP,
+			Files: files, Image: l.names.Proxy,
 		})
 	default:
-		return l.ops.StartProxy(l.ctx, l.proxy)
+		return l.ops.StartProxy(l.ctx, l.names.Proxy)
 	}
 }
 
@@ -314,7 +341,7 @@ func (l *launch) create() error {
 	if err := l.runtimeDir(); err != nil {
 		return err
 	}
-	l.paths = append(l.paths, l.generation)
+	l.changes.paths = append(l.changes.paths, l.paths.generation)
 	if err := l.ops.CreateSSH(l.ctx, l.credentials()); err != nil {
 		return err
 	}
@@ -322,7 +349,7 @@ func (l *launch) create() error {
 		return err
 	}
 	mode := "bind"
-	if l.frame != "" {
+	if l.home.frame != "" {
 		mode = "initialize"
 	}
 	if err := l.resolve(mode); err != nil {
@@ -330,22 +357,22 @@ func (l *launch) create() error {
 	}
 	if err := fault.Do("path-policy-file", func() error {
 		return pathpolicy.PublishFile(l.policy, os.Stderr, pathpolicy.Launch{
-			Directory: l.generation + "/path-policy", Mode: l.mode(), Digest: l.digest, Commit: l.commit,
+			Directory: l.paths.generation + "/path-policy", Mode: l.mode(), Digest: l.digest, Commit: l.commit,
 			Project: l.project, Source: l.source(),
 		})
 	}); err != nil {
 		return err
 	}
-	if l.retention == "" {
+	if l.state.retention == "" {
 		generation := "plain"
-		if l.frame != "" {
+		if l.home.frame != "" {
 			if err := l.stageSetup(); err != nil {
 				return err
 			}
-			generation = l.setupID
+			generation = l.home.id
 		}
-		l.attempted = append(l.attempted, inventory.Volume(l.home))
-		if err := l.inventory().CreateHome(inventory.Home{Name: l.home, Ephemeral: l.Scalars["EPHEMERAL_HOME"], Generation: generation}); err != nil {
+		l.changes.attempted = append(l.changes.attempted, inventory.Volume(l.names.Home))
+		if err := l.inventory().CreateHome(inventory.Home{Name: l.names.Home, Ephemeral: l.Scalars["EPHEMERAL_HOME"], Generation: generation}); err != nil {
 			return preserve(err)
 		}
 	}
@@ -359,23 +386,25 @@ func (l *launch) create() error {
 }
 
 func (l *launch) start() error {
-	switch l.devState {
+	switch l.state.dev {
 	case "running":
 		return nil
 	case "absent":
 		c := resources.Config{
-			Name: l.dev, Generation: l.generation, Label: l.label(), UID: l.uid,
-			Network: l.networkName, Proxy: l.url, Volume: l.home, User: "jailbox", Port: l.port,
-			Source: l.source(), Remote: remote, Memory: l.Scalars["MEMORY_LIMIT"],
-			CPU: l.Scalars["CPU_LIMIT"], PIDs: l.Scalars["PIDS_LIMIT"],
+			Name: l.names.Dev, Generation: l.paths.generation, Label: l.label(), UID: l.uid,
+			Network: l.route.network, Proxy: l.route.proxyURL, Volume: l.names.Home, User: "jailbox", Port: l.port,
+			Source: l.source(), Remote: remote,
+			Limits: resources.Limits{
+				Memory: l.Scalars["MEMORY_LIMIT"], CPU: l.Scalars["CPU_LIMIT"], PIDs: l.Scalars["PIDS_LIMIT"],
+			},
 			Writable: l.policy.Writable, Overlays: l.policy.Overlays, Hidden: l.policy.Hidden,
 		}
 		fmt.Println("🚢 Starting jailbox...")
-		l.attempted = append(l.attempted, inventory.Container(l.dev))
-		return preserve(l.ops.Launch(l.ctx, c, l.dev+"-image"))
+		l.changes.attempted = append(l.changes.attempted, inventory.Container(l.names.Dev))
+		return preserve(l.ops.Launch(l.ctx, c, l.names.Dev+"-image"))
 	default:
-		if err := l.ops.StartDevelopment(l.ctx, l.dev); err != nil {
-			return l.refuse("could not start development container '" + l.dev + "'")
+		if err := l.ops.StartDevelopment(l.ctx, l.names.Dev); err != nil {
+			return l.refuse("could not start development container '" + l.names.Dev + "'")
 		}
 		return nil
 	}
@@ -393,12 +422,12 @@ func (l *launch) converge() error {
 	if err := l.networkSetup(); err != nil {
 		return err
 	}
-	if l.devState == "absent" {
+	if l.state.dev == "absent" {
 		if err := l.create(); err != nil {
 			return err
 		}
 	}
-	if l.check != "" {
+	if l.permissions.expected != "" {
 		if err := l.checkInputs(); err != nil {
 			return err
 		}
@@ -406,8 +435,8 @@ func (l *launch) converge() error {
 	if err := l.start(); err != nil {
 		return err
 	}
-	l.snapshot = compatibility.Observe(l.ctx, l.engine, l.names())
-	port, err := l.snapshot.Port(l.dev)
+	l.snapshot = compatibility.Observe(l.ctx, l.engine, l.names, compatibility.PostStart)
+	port, err := l.snapshot.Port(l.names.Dev)
 	if err != nil {
 		return l.problem(err)
 	}
@@ -421,7 +450,7 @@ func (l *launch) converge() error {
 		return err
 	}
 	mode := "launch"
-	if l.devState == "running" {
+	if l.state.dev == "running" {
 		mode = "reuse"
 	}
 	if err = l.session(resources.Session{Mode: mode}); err != nil {
@@ -432,7 +461,7 @@ func (l *launch) converge() error {
 			return err
 		}
 	}
-	if err = l.ops.Downloader(l.ctx, version, l.dev, l.url); err != nil {
+	if err = l.ops.Downloader(l.ctx, version, l.names.Dev, l.route.proxyURL); err != nil {
 		return preserve(err)
 	}
 	if l.egress() {
@@ -449,17 +478,17 @@ func (l *launch) converge() error {
 	if mode == "reuse" {
 		l.reconcile()
 	}
-	if l.forwarding {
+	if l.changes.forwarding {
 		if err = l.startForwarding(); err != nil {
 			return err
 		}
 	}
-	if l.setupID != "" {
+	if l.home.id != "" {
 		if err = l.setup(); err != nil {
 			return err
 		}
 		l.reconcile()
-		if l.forwarding && l.forwardHealth(false) != nil {
+		if l.changes.forwarding && l.forwardHealth(false) != nil {
 			return l.refuse("host forwarding is unavailable after home setup")
 		}
 	}
@@ -470,7 +499,7 @@ func (l *launch) converge() error {
 }
 
 func (l *launch) realSelectPort() (string, error) {
-	port, err := sshport.Select(l.ctx, l.engine, l.dir, os.Stderr)
+	port, err := sshport.Select(l.ctx, l.engine, l.paths.dir, os.Stderr)
 	if err != nil {
 		return "", err
 	}

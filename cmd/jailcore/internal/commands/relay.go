@@ -46,19 +46,19 @@ func (s *sandbox) describe() (string, error) {
 }
 
 func (m *machine) quiesce() error {
-	if missing(m.relay) {
+	if missing(m.paths.relay) {
 		return nil
 	}
-	return fault.Do("git-quiesce", func() error { return gitrelay.Quiesce(m.ctx, m.relay, os.Stderr) })
+	return fault.Do("git-quiesce", func() error { return gitrelay.Quiesce(m.ctx, m.paths.relay, os.Stderr) })
 }
 
 func (m *machine) retire() error {
-	present, err := resources.ForwardingExists(m.ctx, m.dir)
+	present, err := resources.ForwardingExists(m.ctx, m.paths.dir)
 	if err != nil {
 		return err
 	}
 	if present {
-		if _, err = m.transport("", "retire", m.forward); err != nil {
+		if _, err = m.transport("", "retire", m.paths.forward); err != nil {
 			return err
 		}
 	}
@@ -70,11 +70,11 @@ func validProof(value string) bool {
 }
 
 func (s *sandbox) forwardHealth(deferProof bool) error {
-	id, err := resources.Receipt(s.ctx, s.generation)
+	id, err := resources.Receipt(s.ctx, s.paths.generation)
 	if err != nil {
 		return err
 	}
-	response, err := s.transport("", "check", s.forward, id)
+	response, err := s.transport("", "check", s.paths.forward, id)
 	if err != nil {
 		return err
 	}
@@ -93,23 +93,23 @@ func (s *sandbox) forwardHealth(deferProof bool) error {
 }
 
 func (s *sandbox) checkForwarding() error {
-	present, err := resources.ForwardingExists(s.ctx, s.dir)
+	present, err := resources.ForwardingExists(s.ctx, s.paths.dir)
 	if err != nil {
 		return err
 	}
-	needed := s.git != "" && s.devState != "absent"
+	needed := s.git != "" && s.state.dev != "absent"
 	switch {
 	case !present && !needed:
 		return nil
 	case present && !needed:
 		return s.refuse("orphaned host forwarding state")
-	case present && s.devState == "running":
-		if err = s.forwardHealth(!s.egress() || s.proxyState == "running"); err != nil {
+	case present && s.state.dev == "running":
+		if err = s.forwardHealth(!s.egress() || s.state.proxy == "running"); err != nil {
 			return s.refuse(forwardingFailure)
 		}
 		return nil
-	case present && (s.devState == "stopped" || s.devState == "exited"):
-		if _, err = s.transport("", "recovery-plan", s.forward, s.git, s.project); err == nil {
+	case present && (s.state.dev == "stopped" || s.state.dev == "exited"):
+		if _, err = s.transport("", "recovery-plan", s.paths.forward, s.git, s.project); err == nil {
 			s.recovery = true
 			return nil
 		}
@@ -118,7 +118,7 @@ func (s *sandbox) checkForwarding() error {
 }
 
 func (l *launch) storage() error {
-	home, err := l.inventory().Storage(l.home)
+	home, err := l.inventory().Storage(l.names.Home)
 	if err != nil {
 		return err
 	}
@@ -127,8 +127,8 @@ func (l *launch) storage() error {
 }
 
 func (l *launch) publish() error {
-	l.forwarding = true
-	_, err := l.transport(l.manifest, "publish", l.project, l.forward, l.git)
+	l.changes.forwarding = true
+	_, err := l.transport(l.manifest, "publish", l.project, l.paths.forward, l.git)
 	return err
 }
 
@@ -138,23 +138,23 @@ func (l *launch) prepareRelay() error {
 	}
 	old := syscall.Umask(0077)
 	defer syscall.Umask(old)
-	fresh := missing(l.relay)
+	fresh := missing(l.paths.relay)
 	if fresh {
 		if err := fault.Do("relay-directory", func() error {
-			if err := os.Mkdir(l.relay, 0700); err != nil {
+			if err := os.Mkdir(l.paths.relay, 0700); err != nil {
 				return err
 			}
-			l.paths = append(l.paths, l.relay)
+			l.changes.paths = append(l.changes.paths, l.paths.relay)
 			return nil
 		}); err != nil {
 			return err
 		}
 	}
 	if missing(l.source()) {
-		l.paths = append(l.paths, l.source())
+		l.changes.paths = append(l.changes.paths, l.source())
 	}
 	if err := fault.Do("git-clone", func() error {
-		return gitrelay.PrepareSandboxClone(l.ctx, l.relay, l.git, l.project, os.Stderr, l.Arrays["HIDDEN_PATHS"]...)
+		return gitrelay.PrepareSandboxClone(l.ctx, l.paths.relay, l.git, l.project, os.Stderr, l.Arrays["HIDDEN_PATHS"]...)
 	}); err != nil {
 		return err
 	}
@@ -163,10 +163,15 @@ func (l *launch) prepareRelay() error {
 		return err
 	}
 	core := l.program
-	settings := gitrelay.LaunchSettings{ExpectedScope: l.scope, Mode: gitrelay.Mode(l.mode()), ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true", Allow: allow, ProjectID: l.id, Container: l.dev, SSHConfig: l.ssh, ServerDir: l.generation + "/server", Core: core, Policy: l.policy.Publication}
+	settings := gitrelay.LaunchSettings{
+		ExpectedScope: l.permissions.scope, Mode: gitrelay.Mode(l.mode()),
+		ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true", Allow: allow,
+		ProjectID: l.id, Container: l.names.Dev, SSHConfig: l.paths.ssh,
+		ServerDir: l.paths.generation + "/server", Core: core, Policy: l.policy.Publication,
+	}
 	if err = fault.Do("git-prepare", func() error {
 		var e error
-		l.commit, l.registration, e = gitrelay.PrepareLaunch(l.ctx, l.relay, l.git, l.project, settings, os.Stderr)
+		l.commit, l.changes.registration, e = gitrelay.PrepareLaunch(l.ctx, l.paths.relay, l.git, l.project, settings, os.Stderr)
 		return e
 	}); err != nil {
 		return err
@@ -181,34 +186,35 @@ func (l *launch) prepareRelay() error {
 
 func (l *launch) startForwarding() error {
 	if !l.recovery {
-		if err := l.ops.ConfigureGit(l.ctx, version, l.dev); err != nil {
+		if err := l.ops.ConfigureGit(l.ctx, version, l.names.Dev); err != nil {
 			var exit *exec.ExitError
 			if errors.As(err, &exit) && exit.ExitCode() == 3 {
-				l.collision = true
+				l.changes.collision = true
 				return err
 			}
 			return errors.New("could not synchronize sandbox Git remotes; check the clone .git/config")
 		}
 	}
-	id, err := resources.Receipt(l.ctx, l.generation)
+	id, err := resources.Receipt(l.ctx, l.paths.generation)
 	if err != nil {
 		return err
 	}
-	mounts, err := l.inventory().Mounts(l.dev)
+	mounts, err := l.inventory().Mounts(l.names.Dev)
 	if err != nil {
 		return err
 	}
-	if _, err = l.transport(mounts, "start", l.forward, id, l.ssh, l.dev); err != nil {
+	target := []string{l.paths.forward, id, l.paths.ssh, l.names.Dev}
+	if _, err = l.transport(mounts, "start", target...); err != nil {
 		return err
 	}
-	if _, err = l.transport("", "wait-forwarding", l.forward, id, l.ssh, l.dev); err != nil {
+	if _, err = l.transport("", "wait-forwarding", target...); err != nil {
 		return l.refuse("host forwarding did not become ready")
 	}
 	return nil
 }
 
 func (l *launch) reconcile() {
-	if l.git != "" && l.ops.ReconcilePermissions(l.ctx, version, l.dev) != nil {
+	if l.git != "" && l.ops.ReconcilePermissions(l.ctx, version, l.names.Dev) != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not reconcile sandbox project file permissions.")
 	}
 }

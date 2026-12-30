@@ -107,24 +107,31 @@ func attachments(c *podman.Container, state snapshot, networks []string, proxyIP
 	return containerProperty(c.Name, "proxy address", len(networks) != 2 || !*c.State.Running || endpoints[networks[0]].IPAddress == proxyIP)
 }
 
+// mountExpectation pairs the container destination with the required host path or volume name.
+type mountExpectation struct {
+	destination, kind, source string
+	writable                  bool
+	propagation               string
+}
+
 // Compare raw mount paths here. A path containing shell record separators
 // cannot change the meaning of the comparison or become shell input.
-func checkMount(c *podman.Container, dst, kind, source string, rw bool, propagation string) error {
+func checkMount(c *podman.Container, want mountExpectation) error {
 	count := 0
 	for _, m := range c.Mounts {
-		if m.Destination != dst {
+		if m.Destination != want.destination {
 			continue
 		}
 		count++
-		sourceOK := m.Name == source
-		if kind == "bind" {
-			sourceOK = is(m.Source, source)
+		sourceOK := m.Name == want.source
+		if want.kind == "bind" {
+			sourceOK = is(m.Source, want.source)
 		}
-		if m.Type != kind || !sourceOK || !is(m.RW, rw) || (propagation != "" && !is(m.Propagation, propagation)) {
-			return containerProperty(c.Name, "mount '"+dst+"'", false)
+		if m.Type != want.kind || !sourceOK || !is(m.RW, want.writable) || (want.propagation != "" && !is(m.Propagation, want.propagation)) {
+			return containerProperty(c.Name, "mount '"+want.destination+"'", false)
 		}
 	}
-	return containerProperty(c.Name, "mount '"+dst+"'", count == 1)
+	return containerProperty(c.Name, "mount '"+want.destination+"'", count == 1)
 }
 
 // Trim the final component without collapsing a preceding link/.. pair.
@@ -144,7 +151,7 @@ func authMounts(c *podman.Container, generation, runtime, url string) string {
 	if c.Mounts == nil {
 		return "mount inspection failed"
 	}
-	if checkMount(c, "/run/jailbox-sshd", "bind", runtime, false, "") != nil {
+	if checkMount(c, mountExpectation{destination: "/run/jailbox-sshd", kind: "bind", source: runtime}) != nil {
 		return "has unsafe authentication mounts"
 	}
 	for _, m := range c.Mounts {
@@ -227,10 +234,10 @@ func (state snapshot) CheckProxy(w ProxyFiles) error {
 	if err != nil {
 		return err
 	}
-	if err := checkMount(c, "/etc/tinyproxy/filter", "bind", w.Filter, false, ""); err != nil {
+	if err := checkMount(c, mountExpectation{destination: "/etc/tinyproxy/filter", kind: "bind", source: w.Filter}); err != nil {
 		return err
 	}
-	if err := checkMount(c, "/etc/tinyproxy/tinyproxy.conf", "bind", w.Conf, false, ""); err != nil {
+	if err := checkMount(c, mountExpectation{destination: "/etc/tinyproxy/tinyproxy.conf", kind: "bind", source: w.Conf}); err != nil {
 		return err
 	}
 	for _, m := range c.Mounts {
@@ -270,9 +277,11 @@ func developmentIdentity(c *podman.Container) error {
 }
 
 type Development struct {
-	Name, Network, Source, Remote, Home, Volume, Generation, Proxy, Mask string
-	Writable                                                             bool
-	ReadOnly, Write                                                      []string
+	Name, Network, Generation, Proxy string
+	Source, Remote, Mask             string
+	Home, Volume                     string
+	Writable                         bool
+	ReadOnly, Write                  []string
 }
 
 func (state snapshot) CheckDevelopment(w Development) error {
@@ -286,30 +295,29 @@ func (state snapshot) CheckDevelopment(w Development) error {
 	if err := attachments(c, state, []string{w.Network}, ""); err != nil {
 		return err
 	}
-	source, remote, home, volume, generation, mask := w.Source, w.Remote, w.Home, w.Volume, w.Generation, w.Mask
 	if err := developmentIdentity(c); err != nil {
 		return err
 	}
-	if err := checkMount(c, remote, "bind", source, w.Writable, "rprivate"); err != nil {
+	if err := checkMount(c, mountExpectation{destination: w.Remote, kind: "bind", source: w.Source, writable: w.Writable, propagation: "rprivate"}); err != nil {
 		return err
 	}
-	if err := checkMount(c, home, "volume", volume, true, ""); err != nil {
+	if err := checkMount(c, mountExpectation{destination: w.Home, kind: "volume", source: w.Volume, writable: true}); err != nil {
 		return err
 	}
-	if reason := authMounts(c, generation, generation+"/server", w.Proxy); reason != "" {
+	if reason := authMounts(c, w.Generation, w.Generation+"/server", w.Proxy); reason != "" {
 		return sshRefusal(reason)
 	}
-	if err := checkMount(c, pathpolicy.RuntimeDirectory, "bind", generation+"/path-policy", false, ""); err != nil {
+	if err := checkMount(c, mountExpectation{destination: pathpolicy.RuntimeDirectory, kind: "bind", source: w.Generation + "/path-policy"}); err != nil {
 		return err
 	}
-	allowed := map[string]bool{pathpolicy.RuntimeDirectory: true, remote: true, home: true, "/run/jailbox-sshd": true}
+	allowed := map[string]bool{pathpolicy.RuntimeDirectory: true, w.Remote: true, w.Home: true, "/run/jailbox-sshd": true}
 	for _, group := range []struct {
 		paths    []string
 		writable bool
 	}{{w.ReadOnly, false}, {w.Write, true}} {
 		for _, path := range group.paths {
-			dst := remote + "/" + path
-			if err := checkMount(c, dst, "bind", source+"/"+path, group.writable, "rprivate"); err != nil {
+			dst := w.Remote + "/" + path
+			if err := checkMount(c, mountExpectation{destination: dst, kind: "bind", source: w.Source + "/" + path, writable: group.writable, propagation: "rprivate"}); err != nil {
 				return err
 			}
 			allowed[dst] = true
@@ -317,10 +325,10 @@ func (state snapshot) CheckDevelopment(w Development) error {
 	}
 	// Podman exposes native masks in neither Mounts nor SecurityOpt. The
 	// creation argv records intent; the live session checks the actual masks.
-	if mask != "" {
+	if w.Mask != "" {
 		count := 0
 		for i := 1; i < len(c.Config.CreateCommand); i++ {
-			if c.Config.CreateCommand[i-1] == "--security-opt" && c.Config.CreateCommand[i] == mask {
+			if c.Config.CreateCommand[i-1] == "--security-opt" && c.Config.CreateCommand[i] == w.Mask {
 				count++
 			}
 		}

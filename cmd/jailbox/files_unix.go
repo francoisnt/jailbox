@@ -28,5 +28,5 @@ func openRegular(path string) (*os.File, error) {
 }
 
 func setupPair(project, provider, recipient string) (string, error) {
-	return hostinputs.SetupPair(project, provider, recipient, "", "")
+	return hostinputs.SetupPair(project, hostinputs.SetupScripts{Provider: provider, Recipient: recipient}, hostinputs.SetupScripts{})
 }

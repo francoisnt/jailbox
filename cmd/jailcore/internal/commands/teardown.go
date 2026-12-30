@@ -24,24 +24,24 @@ func (m *machine) teardown(action string) error {
 	clean := action == "--clean"
 	targets := m.targets()
 	if clean {
-		targets = append(targets, inventory.Image(m.dev+"-image"), inventory.Image(m.proxy), inventory.Image(m.dev+"-dev"))
+		targets = append(targets, inventory.Image(m.names.Dev+"-image"), inventory.Image(m.names.Proxy), inventory.Image(m.names.Dev+"-dev"))
 	}
 	present, err := m.inventory().Present(targets)
 	if err != nil {
 		return err
 	}
 	keep := false
-	if !clean && slices.Contains(present, inventory.Volume(m.home)) {
-		policy, err := m.inventory().Retention(m.home)
+	if !clean && slices.Contains(present, inventory.Volume(m.names.Home)) {
+		policy, err := m.inventory().Retention(m.names.Home)
 		if err != nil {
 			return err
 		}
 		keep = action == "stop" && policy != "true"
 		if keep {
 			if policy == "corrupt" {
-				fmt.Fprintf(os.Stderr, "Warning: home '%s' has corrupt retention metadata; preserving it.\n", m.home)
+				fmt.Fprintf(os.Stderr, "Warning: home '%s' has corrupt retention metadata; preserving it.\n", m.names.Home)
 			}
-			present = slices.DeleteFunc(present, func(target inventory.Target) bool { return target == inventory.Volume(m.home) })
+			present = slices.DeleteFunc(present, func(target inventory.Target) bool { return target == inventory.Volume(m.names.Home) })
 		}
 	}
 	if clean {
@@ -67,8 +67,8 @@ func (m *machine) teardown(action string) error {
 	}
 	// Plain container removal (or confirmed absence) precedes any host Git.
 	if clean {
-		if !missing(m.relay) {
-			if err = fault.Do("git-clean", func() error { return gitrelay.RemoveReview(m.ctx, m.relay, gitrelay.HostGit(), true, os.Stderr) }); err != nil {
+		if !missing(m.paths.relay) {
+			if err = fault.Do("git-clean", func() error { return gitrelay.RemoveReview(m.ctx, m.paths.relay, gitrelay.HostGit(), true, os.Stderr) }); err != nil {
 				return err
 			}
 		}
@@ -76,7 +76,7 @@ func (m *machine) teardown(action string) error {
 			if err := m.ctx.Err(); err != nil {
 				return err
 			}
-			return os.RemoveAll(m.dir)
+			return os.RemoveAll(m.paths.dir)
 		}); err != nil {
 			return err
 		}
@@ -84,12 +84,12 @@ func (m *machine) teardown(action string) error {
 		return nil
 	}
 	if !keep {
-		if err = resources.RemoveHomeRecord(m.ctx, m.dir); err != nil {
+		if err = resources.RemoveHomeRecord(m.ctx, m.paths.dir); err != nil {
 			return err
 		}
 	}
 	if len(present) == 0 {
-		exists, err := resources.SSHExists(m.dir)
+		exists, err := resources.SSHExists(m.paths.dir)
 		if err != nil {
 			return err
 		}
@@ -98,7 +98,7 @@ func (m *machine) teardown(action string) error {
 			return nil
 		}
 	}
-	if err = resources.RemoveSSH(m.ctx, m.dir); err != nil {
+	if err = resources.RemoveSSH(m.ctx, m.paths.dir); err != nil {
 		return err
 	}
 	if len(present) == 0 {

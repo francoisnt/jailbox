@@ -99,12 +99,17 @@ func PrepareReview(ctx context.Context, dir, root, branch string) (resultErr err
 	return json.NewEncoder(os.Stdout).Encode(prepared)
 }
 
-func ApplyReview(ctx context.Context, dir, root, branch, candidate, token string) (resultErr error) {
+// ReviewRequest identifies the retained review the host chose to approve.
+type ReviewRequest struct {
+	Branch, Candidate, Token string
+}
+
+func ApplyReview(ctx context.Context, dir, root string, request ReviewRequest) (resultErr error) {
 	defer func() { resultErr = storageError(resultErr) }()
 	old := unix.Umask(0077)
 	defer unix.Umask(old)
 	project := reviewProject{relayDir: dir, root: root}
-	err := project.apply(ctx, branch, candidate, token, os.Stderr)
+	err := project.apply(ctx, request, os.Stderr)
 	result := reviewprotocol.Result{Result: reviewprotocol.Applied, Message: "review approval recorded"}
 	var refusal reviewAgain
 	if errors.As(err, &refusal) {
@@ -143,8 +148,8 @@ func ValidateRemotes(ctx context.Context, git, project string) error {
 	}
 	return nil
 }
-func Scope(ctx context.Context, git, project string, projectConfig bool, mode, existing string) (string, error) {
-	inputs, err := hostinputs.InspectGit(ctx, git, project, projectConfig, mode == "direct")
+func Scope(ctx context.Context, git, project string, projectConfig bool, mode Mode, existing string) (string, error) {
+	inputs, err := hostinputs.InspectGit(ctx, git, project, projectConfig, mode == ModeDirect)
 	if err != nil {
 		return "", err
 	}
@@ -158,7 +163,7 @@ func Scope(ctx context.Context, git, project string, projectConfig bool, mode, e
 		if err != nil {
 			return "", err
 		}
-		if m.Scope != digest || m.ProjectConfig != projectConfig || string(m.Mode) != mode {
+		if m.Scope != digest || m.ProjectConfig != projectConfig || m.Mode != mode {
 			return "", errScope
 		}
 	}

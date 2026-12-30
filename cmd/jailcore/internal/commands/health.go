@@ -9,6 +9,7 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
 	"github.com/francoisnt/jailbox/internal/configapi"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 func (s *sandbox) setProxy(subnet string) error {
@@ -16,38 +17,40 @@ func (s *sandbox) setProxy(subnet string) error {
 	if err != nil {
 		return err
 	}
-	s.ip = ip
-	s.url = "http://" + ip + ":" + configapi.ProxyPort
+	s.route.proxyIP = ip
+	s.route.proxyURL = "http://" + ip + ":" + configapi.ProxyPort
 	return nil
 }
 
 func (s *sandbox) proxyFiles(subnet string) resources.ProxyFiles {
-	return resources.ProxyFiles{Filter: s.dir + "/tinyproxy-filter", Conf: s.dir + "/tinyproxy.conf", Subnet: subnet, Hosts: s.Arrays["EGRESS_ALLOW"]}
+	return resources.ProxyFiles{Filter: s.paths.dir + "/tinyproxy-filter", Conf: s.paths.dir + "/tinyproxy.conf", Subnet: subnet, Hosts: s.Arrays["EGRESS_ALLOW"]}
 }
 
 func (s *sandbox) structure() error {
-	for _, name := range []string{s.dev, s.proxy} {
+	for _, name := range []string{s.names.Dev, s.names.Proxy} {
 		row, ok := s.snapshot.Containers[name]
-		if !ok || row.Error != "" || row.Data == nil && (s.converging && (name == s.dev || s.egress())) {
+		if !ok || row.Error != "" || row.Data == nil && (s.converging && (name == s.names.Dev || s.egress())) {
 			return fmt.Errorf("could not determine whether container '%s' exists with Podman", name)
 		}
 		if row.Data == nil {
 			continue
 		}
-		if name == s.dev {
+		if name == s.names.Dev {
 			mask := resources.Config{Remote: remote, Hidden: s.policy.Hidden}.Mask()
 			err := s.snapshot.CheckDevelopment(compatibility.Development{
-				Name: name, Network: s.networkName, Source: s.source(), Remote: remote, Home: "/home/jailbox", Volume: s.home,
-				Writable: s.policy.Writable, Generation: s.generation, Proxy: s.url, Mask: mask, ReadOnly: s.policy.ReadOnly, Write: s.policy.Write,
+				Name: name, Network: s.route.network, Source: s.source(), Remote: remote, Home: "/home/jailbox", Volume: s.names.Home,
+				Writable: s.policy.Writable, Generation: s.paths.generation, Proxy: s.route.proxyURL, Mask: mask, ReadOnly: s.policy.ReadOnly, Write: s.policy.Write,
 			})
 			if err != nil {
 				return s.problem(err)
 			}
 		} else {
-			if err := s.snapshot.CheckProxyNetwork(compatibility.ProxyNetwork{Name: name, Internal: s.networkName, External: s.network + "-external", IP: s.ip}); err != nil {
+			if err := s.snapshot.CheckProxyNetwork(compatibility.ProxyNetwork{
+				Name: name, Internal: s.route.network, External: s.names.Network + "-external", IP: s.route.proxyIP,
+			}); err != nil {
 				return s.problem(err)
 			}
-			n, err := podman.Decode[podman.Network](s.snapshot.Networks[s.networkName])
+			n, err := podman.Decode[podman.Network](s.snapshot.Networks[s.route.network])
 			if err != nil || n == nil || len(n.Subnets) != 1 {
 				return errors.New("could not inspect proxy subnet")
 			}
@@ -83,35 +86,41 @@ func (s *sandbox) validation(err error) error {
 }
 
 func (s *machine) target() readiness.Target {
-	return readiness.Target{Config: s.ssh, Host: s.dev, Release: version}
+	return readiness.Target{Config: s.paths.ssh, Host: s.names.Dev, Release: version}
 }
 
 func (s *sandbox) session(check resources.Session) error {
-	check.Remote, check.Proxy, check.Source, check.Project = remote, s.url, s.source(), s.project
-	check.Setup, check.Provider = s.Scalars["HOME_SETUP_SCRIPT"], s.Scalars["SETUP_INPUT_SCRIPT"]
+	check.Remote = remote
+	check.Proxy = s.route.proxyURL
+	check.Source = s.source()
+	check.Project = s.project
+	check.Setup = hostinputs.SetupScripts{Recipient: s.Scalars["HOME_SETUP_SCRIPT"], Provider: s.Scalars["SETUP_INPUT_SCRIPT"]}
 	check.Writable, check.Write, check.Hidden, check.ReadOnly = s.policy.Writable, s.policy.Write, s.policy.Hidden, s.policy.ReadOnly
 	return s.validation(s.ops.Session(s.ctx, s.target(), check))
 }
 
 func (s *sandbox) proxyReady() error {
-	return s.validation(s.ops.ProxyReady(s.ctx, version, resources.ProxyProbe{Gateway: s.snapshot.Gateway(s.proxy, s.network+"-external"), Name: s.proxy, URL: s.url, Hosts: s.Arrays["EGRESS_ALLOW"]}))
+	return s.validation(s.ops.ProxyReady(s.ctx, version, resources.ProxyProbe{
+		Gateway: s.snapshot.Gateway(s.names.Proxy, s.names.Network+"-external"),
+		Name:    s.names.Proxy, URL: s.route.proxyURL, Hosts: s.Arrays["EGRESS_ALLOW"],
+	}))
 }
 
 func (s *sandbox) checkEgress(phase string) error {
-	return s.validation(s.ops.Egress(s.ctx, s.target(), resources.Egress{Phase: phase, State: s.proxyState, URL: s.url, Allowed: s.Arrays["EGRESS_ALLOW"]}))
+	return s.validation(s.ops.Egress(s.ctx, s.target(), resources.Egress{Phase: phase, State: s.state.proxy, URL: s.route.proxyURL, Allowed: s.Arrays["EGRESS_ALLOW"]}))
 }
 
 func (s *sandbox) health(attach bool) error {
-	if s.devState == "running" {
+	if s.state.dev == "running" {
 		if err := s.session(resources.Session{Mode: "full", Proof: s.proof, CheckDisabled: attach && !s.egress()}); err != nil {
 			return err
 		}
 	}
-	if s.proxyState == "running" {
+	if s.state.proxy == "running" {
 		if err := s.proxyReady(); err != nil {
 			return err
 		}
-		if s.devState == "running" {
+		if s.state.dev == "running" {
 			if attach {
 				return s.checkEgress("attach")
 			}
@@ -129,10 +138,10 @@ func (m *machine) attach() (*sandbox, error) {
 	if err = s.observe(true); err != nil {
 		return nil, err
 	}
-	if s.snapshot.Containers[s.dev].Data == nil {
+	if s.snapshot.Containers[s.names.Dev].Data == nil {
 		return nil, errors.New("development sandbox is absent. " + relaunch)
 	}
-	if err = resources.CheckPath(s.ctx, s.dir); err != nil {
+	if err = resources.CheckPath(s.ctx, s.paths.dir); err != nil {
 		return nil, err
 	}
 	if err = s.detect(false); err != nil {
@@ -141,11 +150,11 @@ func (m *machine) attach() (*sandbox, error) {
 	if err = s.inspect("attach"); err != nil {
 		return nil, err
 	}
-	if s.devState != "running" {
-		return nil, fmt.Errorf("development sandbox is %s. %s", s.devState, relaunch)
+	if s.state.dev != "running" {
+		return nil, fmt.Errorf("development sandbox is %s. %s", s.state.dev, relaunch)
 	}
-	if s.egress() && s.proxyState != "running" {
-		return nil, fmt.Errorf("proxy is %s. %s", s.proxyState, relaunch)
+	if s.egress() && s.state.proxy != "running" {
+		return nil, fmt.Errorf("proxy is %s. %s", s.state.proxy, relaunch)
 	}
 	if err = s.checkForwarding(); err != nil {
 		return nil, err

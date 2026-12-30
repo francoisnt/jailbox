@@ -251,12 +251,13 @@ func (state StateLayout) prepareCheckedReview(ctx context.Context, m LaunchManif
 		return prepared, err
 	}
 	release()
-	if err := copyReviewObjects(ctx, git, incoming, retained, candidate); err != nil {
+	repos := repositoryCopy{git: git, source: incoming, destination: retained}
+	if err := repos.copyReviewObjects(ctx, candidate); err != nil {
 		return prepared, err
 	}
 	selection := reviewSelection{Policy: policy.Identity(), Comparisons: make([]reviewComparison, 0, len(history))}
 	for _, comparison := range history {
-		selection.Comparisons = append(selection.Comparisons, reviewComparison{comparison.Commit, comparison.Parent})
+		selection.Comparisons = append(selection.Comparisons, reviewComparison{Commit: comparison.Commit, Parent: comparison.Parent})
 	}
 	prepared.Token, err = saveReview(ctx, git, retained, prepared, selection, time.Now())
 	return prepared, err

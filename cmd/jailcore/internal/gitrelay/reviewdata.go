@@ -13,8 +13,8 @@ import (
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
-func reviewChanges(ctx context.Context, git, repository, parent, commit string) ([]reviewprotocol.Change, error) {
-	args := commitDiffArgs(parent, commit, "--raw", "--no-abbrev")
+func reviewChanges(ctx context.Context, git, repository string, pair reviewComparison) ([]reviewprotocol.Change, error) {
+	args := pair.commitDiffArgs("--raw", "--no-abbrev")
 	cmd := gitCommand(ctx, git, repository, "", append([]string{"--no-replace-objects"}, args...)...)
 	output, err := inspectGitOutput(ctx, cmd, "", "diff-tree")
 	if err != nil {
@@ -47,7 +47,7 @@ func describeReview(ctx context.Context, git, repository string, policy pathpoli
 	prepared.Files = []reviewprotocol.File{}
 	files := make(map[string]string)
 	for _, comparison := range history {
-		changes, err := reviewChanges(ctx, git, repository, comparison.Parent, comparison.Commit)
+		changes, err := reviewChanges(ctx, git, repository, reviewComparison{Commit: comparison.Commit, Parent: comparison.Parent})
 		if err != nil {
 			return err
 		}

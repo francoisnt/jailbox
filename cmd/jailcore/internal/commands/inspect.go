@@ -20,15 +20,29 @@ const relaunch = "Repeat your original launch with the intended settings, includ
 const attachAdvice = "First check that your settings match the launch policy. Use the same file and --config selection for jailbox exec and jailbox shell. Machine callers must supply an environment with the same protections and editor hosts. "
 const resetAdvice = "Save needed home files first, then run 'jailbox reset'. " + resetWarning
 
+// networkRoute selects the development network and optional egress proxy.
+type networkRoute struct {
+	network, proxyIP, proxyURL string
+}
+
+// resourceState records container status and the home retention policy for reuse and recovery.
+type resourceState struct {
+	dev, proxy, retention string
+}
+
 type sandbox struct {
 	*machine
 	configuration.Config
-	snapshot                                                                 compatibility.Snapshot
-	policy                                                                   configuration.Policy
-	build                                                                    configuration.Build
-	git, digest, networkName, ip, url, port, devState, proxyState, retention string
-	proof                                                                    *readiness.Proof
-	recovery, converging                                                     bool
+	snapshot             compatibility.Snapshot
+	policy               configuration.Policy
+	build                configuration.Build
+	git                  string
+	digest               string
+	port                 string
+	route                networkRoute
+	state                resourceState
+	proof                *readiness.Proof
+	recovery, converging bool
 }
 
 func (s *sandbox) mode() string {
@@ -42,7 +56,7 @@ func (s *sandbox) source() string {
 	if s.git == "" {
 		return s.project
 	}
-	return s.relay + "/clone"
+	return s.paths.relay + "/clone"
 }
 
 func (s *sandbox) egress() bool { return len(s.Arrays["EGRESS_ALLOW"]) != 0 }
@@ -64,10 +78,10 @@ func (m *machine) load(mode string) (*sandbox, error) {
 			return nil, err
 		}
 	}
-	if err = configuration.Boundary(m.project, os.Getenv("HOME"), strings.TrimSuffix(m.dir, "/projects/"+m.id)); err != nil {
+	if err = configuration.Boundary(m.project, os.Getenv("HOME"), strings.TrimSuffix(m.paths.dir, "/projects/"+m.id)); err != nil {
 		return nil, err
 	}
-	return &sandbox{machine: m, Config: config, networkName: m.network}, nil
+	return &sandbox{machine: m, Config: config, route: networkRoute{network: m.names.Network}}, nil
 }
 
 func (s *sandbox) detect(launch bool) error {
@@ -127,12 +141,8 @@ func validate(m *machine, _ []string) error {
 	return err
 }
 
-func (s *sandbox) names() compatibility.Names {
-	return compatibility.Names{Dev: s.dev, Proxy: s.proxy, Network: s.network}
-}
-
 func (s *sandbox) observe(attach bool) error {
-	s.snapshot = compatibility.Observe(s.ctx, s.engine, s.names(), s.home)
+	s.snapshot = compatibility.Observe(s.ctx, s.engine, s.names, compatibility.FullInventory)
 	for _, target := range s.targets() {
 		if target.Kind == "volume" {
 			continue
@@ -150,29 +160,32 @@ func (s *sandbox) observe(attach bool) error {
 }
 
 func (s *sandbox) checkHome(attach bool) error {
-	s.retention = ""
-	v, err := podman.Decode[podman.Volume](s.snapshot.Volumes[s.home])
+	s.state.retention = ""
+	v, err := podman.Decode[podman.Volume](s.snapshot.Volumes[s.names.Home])
 	if err != nil || v != nil && !v.Labels.Set {
-		return fmt.Errorf("could not inspect retention metadata for home '%s'; resolve the inspection failure before choosing recovery", s.home)
+		return fmt.Errorf("could not inspect retention metadata for home '%s'; resolve the inspection failure before choosing recovery", s.names.Home)
 	}
 	if v == nil {
 		return nil
 	}
 	policy := podman.Retention(v.Labels.Value)
-	s.retention = policy
+	s.state.retention = policy
 	generation, set := v.Labels.Value["jailbox.home-generation"]
 	if !set {
 		generation = "plain"
 	}
 	container := "absent"
-	if s.snapshot.Containers[s.dev].Data != nil {
+	if s.snapshot.Containers[s.names.Dev].Data != nil {
 		container = "present"
 	}
-	result, err := resources.CheckHome(s.ctx, resources.Home{Dir: s.dir, Policy: policy, Generation: generation, Container: container, Requested: s.Scalars["EPHEMERAL_HOME"]})
+	result, err := resources.CheckHome(s.ctx, resources.Home{
+		Dir: s.paths.dir, Policy: policy, Generation: generation,
+		Container: container, Requested: s.Scalars["EPHEMERAL_HOME"],
+	})
 	if err != nil {
 		return err
 	}
-	prefix := "home '" + s.home + "' "
+	prefix := "home '" + s.names.Home + "' "
 	check := ""
 	if attach {
 		check = attachAdvice
@@ -200,7 +213,7 @@ func (s *sandbox) checkHome(attach bool) error {
 
 func (s *sandbox) stopAdvice() string {
 	text := "Run 'jailbox stop' to remove containers, networks and SSH credentials. "
-	switch s.retention {
+	switch s.state.retention {
 	case "true":
 		text += "It deletes the recorded ephemeral home. "
 	case "false":
@@ -265,15 +278,15 @@ func (s *sandbox) inspect(mode string) error {
 	if err != nil {
 		return err
 	}
-	if err = s.snapshot.CheckDigest(s.digest, s.names()); err != nil {
+	if err = s.snapshot.CheckDigest(s.digest, s.names); err != nil {
 		var refusal compatibility.Refusal
 		if !errors.As(err, &refusal) {
 			return err
 		}
 		guidance := "To recreate containers and networks, run 'jailbox stop'."
-		if s.retention == "true" {
+		if s.state.retention == "true" {
 			guidance += " Stop deletes the recorded ephemeral home."
-		} else if s.retention == "false" {
+		} else if s.state.retention == "false" {
 			guidance += " Stop preserves the persistent home."
 		}
 		if mode == "attach" {
@@ -285,33 +298,33 @@ func (s *sandbox) inspect(mode string) error {
 		}
 		return fmt.Errorf("refusing to reuse project resources that do not match this configuration and jailbox version: %s. %s", err, guidance)
 	}
-	s.devState, err = s.snapshot.State(s.dev)
+	s.state.dev, err = s.snapshot.State(s.names.Dev)
 	if err != nil {
 		return s.problem(err)
 	}
-	s.proxyState, err = s.snapshot.State(s.proxy)
+	s.state.proxy, err = s.snapshot.State(s.names.Proxy)
 	if err != nil {
 		return s.problem(err)
 	}
-	subnet, err := s.snapshot.Network(s.names(), s.home, s.egress())
+	subnet, err := s.snapshot.Network(s.names, s.egress())
 	if err != nil {
 		return s.problem(err)
 	}
 	if s.egress() {
-		s.networkName = s.network + "-internal"
+		s.route.network = s.names.Network + "-internal"
 		if subnet != "" {
 			if err = s.setProxy(subnet); err != nil {
 				return err
 			}
 		}
 	}
-	if err = resources.CheckState(s.ctx, s.dir); err != nil {
+	if err = resources.CheckState(s.ctx, s.paths.dir); err != nil {
 		return err
 	}
-	if s.devState == "absent" {
-		err = resources.RequireNoSSH(s.ctx, s.dir)
+	if s.state.dev == "absent" {
+		err = resources.RequireNoSSH(s.ctx, s.paths.dir)
 	} else {
-		port, e := s.snapshot.Port(s.dev)
+		port, e := s.snapshot.Port(s.names.Dev)
 		if e != nil {
 			return s.problem(e)
 		}
@@ -322,9 +335,9 @@ func (s *sandbox) inspect(mode string) error {
 		return fmt.Errorf("%w\n%s", err, s.stopAdvice())
 	}
 	setupMode := "mounted"
-	if mode == "launch" && s.devState != "running" {
+	if mode == "launch" && s.state.dev != "running" {
 		setupMode = "bind"
-		if s.devState == "absent" && s.retention == "" {
+		if s.state.dev == "absent" && s.state.retention == "" {
 			setupMode = "initialize"
 		}
 	}
@@ -335,5 +348,5 @@ func (s *sandbox) inspect(mode string) error {
 }
 
 func (s *sandbox) credentials() resources.Credentials {
-	return resources.Credentials{Dir: s.dir, Host: s.dev, Port: s.port, User: "jailbox", Proxy: s.url}
+	return resources.Credentials{Dir: s.paths.dir, Host: s.names.Dev, Port: s.port, User: "jailbox", Proxy: s.route.proxyURL}
 }

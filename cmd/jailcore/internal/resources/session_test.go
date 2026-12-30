@@ -11,6 +11,7 @@ import (
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	batch "github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
@@ -40,7 +41,10 @@ func TestSessionTransport(t *testing.T) {
 	}, io.Discard)
 	query := func(mode, want string, ro ...string) {
 		t.Helper()
-		err := o.Session(t.Context(), batch.Target{Config: "config", Host: "box", Release: "dev"}, Session{Mode: mode, Remote: remote, Writable: true, Project: dir, Setup: "setup", Provider: "input", ReadOnly: ro})
+		err := o.Session(t.Context(), batch.Target{Config: "config", Host: "box", Release: "dev"}, Session{
+			Mode: mode, Remote: remote, Writable: true, Project: dir, ReadOnly: ro,
+			Setup: hostinputs.SetupScripts{Recipient: "setup", Provider: "input"},
+		})
 		if want == "ok" && err == nil {
 			return
 		}

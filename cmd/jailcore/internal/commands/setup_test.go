@@ -11,7 +11,10 @@ import (
 
 func TestProviderGroup(t *testing.T) {
 	exittest.Group(t, func(ctx context.Context, dir string) error {
-		l := launch{sandbox: &sandbox{machine: &machine{ctx: ctx, dir: dir, project: dir}}, provider: filepath.Join(dir, "git")}
+		l := launch{
+			sandbox: &sandbox{machine: &machine{ctx: ctx, paths: runtimePaths{dir: dir}, project: dir}},
+			home:    homeSetup{provider: filepath.Join(dir, "git")},
+		}
 		in, err := l.provide()
 		if in != nil {
 			in.Close()

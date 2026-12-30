@@ -28,7 +28,7 @@ func TestApprovalRecordSizeLimit(t *testing.T) {
 	if err := state.saveApproval(oversized); err == nil {
 		t.Fatal("the store accepted a record it cannot read")
 	}
-	if !state.hasApproval("work", id, record.Token) {
+	if !state.hasApproval(ReviewRequest{Branch: "work", Candidate: id, Token: record.Token}) {
 		t.Fatal("the failed write replaced the existing approval")
 	}
 
@@ -49,7 +49,7 @@ func TestApprovalRecordSizeLimit(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := state.approvals(len(id))[record.Policy][comparison]; ok || state.hasApproval("work", id, record.Token) {
+	if _, ok := state.approvals(len(id))[record.Policy][comparison]; ok || state.hasApproval(ReviewRequest{Branch: "work", Candidate: id, Token: record.Token}) {
 		t.Fatal("an oversized record granted approval")
 	}
 }

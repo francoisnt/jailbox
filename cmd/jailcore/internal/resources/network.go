@@ -125,11 +125,10 @@ func (p ProxyFiles) apply(write bool) error {
 }
 
 func (p Proxy) arguments() []string {
-	name, label, external, internal, ip, filter, conf, image := p.Name, p.Label, p.External, p.Internal, p.IP, p.Filter, p.Conf, p.Image
-	return []string{"--name", name, "--label", label, "--network", external, "--network", internal + ":ip=" + ip,
+	return []string{"--name", p.Name, "--label", p.Label, "--network", p.External, "--network", p.Internal + ":ip=" + p.IP,
 		"--user", "tinyproxy", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev", "--tmpfs", "/run:rw,noexec,nosuid,nodev",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
-		"-v", filter + ":/etc/tinyproxy/filter:ro,Z", "-v", conf + ":/etc/tinyproxy/tinyproxy.conf:ro,Z", image}
+		"-v", p.Files.Filter + ":/etc/tinyproxy/filter:ro,Z", "-v", p.Files.Conf + ":/etc/tinyproxy/tinyproxy.conf:ro,Z", p.Image}
 }
 
 type ProxyProbe struct {
@@ -186,18 +185,19 @@ func ProxyIP(ctx context.Context, subnet string) (string, error) {
 }
 
 type Proxy struct {
-	Name, Label, External, Internal, IP, Filter, Conf, Image string
-	Hosts                                                    []string
+	Name, Label, Image     string
+	External, Internal, IP string
+	Files                  ProxyFiles
 }
 
 func (o operations) RunProxy(ctx context.Context, p Proxy) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(p.Hosts) == 0 {
+	if len(p.Files.Hosts) == 0 {
 		return invalid
 	}
-	fmt.Fprintf(o.out, "🔒 Starting egress proxy (%d allowed hosts)...\n", len(allowlist(p.Hosts)))
+	fmt.Fprintf(o.out, "🔒 Starting egress proxy (%d allowed hosts)...\n", len(allowlist(p.Files.Hosts)))
 	return o.mutate(ctx, "proxy-container", append([]string{"run", "-d"}, p.arguments()...)...)
 }
 

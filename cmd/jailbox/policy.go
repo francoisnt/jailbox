@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 type policy map[string][]string
@@ -190,7 +192,7 @@ func cleanEnvironment(inherited []string, notice io.Writer) []string {
 			ignored = append(ignored, fmt.Sprintf("%q", key))
 			continue
 		}
-		if key != "_JAILBOX_LAUNCH_CHECK" {
+		if key != hostinputs.LaunchCheckEnv {
 			env = append(env, s)
 		}
 	}

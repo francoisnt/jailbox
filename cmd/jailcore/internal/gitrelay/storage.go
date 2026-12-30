@@ -173,16 +173,22 @@ func CreateBareRepository(ctx context.Context, git string, checkout Checkout, de
 		if seedRemote == "" {
 			return nil
 		}
-		return seedTrackingBranches(ctx, git, root, temporary, seedRemote, "refs/heads/")
+		repos := repositoryCopy{git: git, source: root, destination: temporary}
+		return repos.seedTrackingBranches(ctx, seedRemote, "refs/heads/")
 	})
 }
 
+// repositoryCopy distinguishes the read-only source from the repository Git may write.
+type repositoryCopy struct {
+	git, source, destination string
+}
+
 // seedTrackingBranches copies a host remote's tracking branches, below
-// destination, from the host checkout. Symbolic refs such as the tracking
+// refPrefix, from the host checkout. Symbolic refs such as the tracking
 // HEAD are skipped. Overlapping remote names leave the optional seed out.
-func seedTrackingBranches(ctx context.Context, git, root, repository, remote, destination string) error {
+func (r repositoryCopy) seedTrackingBranches(ctx context.Context, remote, refPrefix string) error {
 	// Read remote names only, not remote addresses or authentication settings.
-	remotes, err := gitCommand(ctx, git, root, "", "remote").Output()
+	remotes, err := gitCommand(ctx, r.git, r.source, "", "remote").Output()
 	if err != nil {
 		return errors.New("could not list host Git remote names")
 	}
@@ -203,7 +209,7 @@ func seedTrackingBranches(ctx context.Context, git, root, repository, remote, de
 		return nil
 	}
 	prefix := "refs/remotes/" + remote + "/"
-	output, err := gitCommand(ctx, git, root, "", "for-each-ref", "--format=%(refname)%00%(symref)", prefix).Output()
+	output, err := gitCommand(ctx, r.git, r.source, "", "for-each-ref", "--format=%(refname)%00%(symref)", prefix).Output()
 	if err != nil {
 		return errors.New("could not list host tracking branches")
 	}
@@ -220,15 +226,15 @@ func seedTrackingBranches(ctx context.Context, git, root, repository, remote, de
 		if symbolic != "" {
 			continue // This includes the tracking remote's symbolic HEAD.
 		}
-		refspecs.WriteString("+" + ref + ":" + destination + branch + "\n")
+		refspecs.WriteString("+" + ref + ":" + refPrefix + branch + "\n")
 	}
 	if refspecs.Len() == 0 {
 		return nil
 	}
 	// The only address is the local, host-selected checkout. A normal fetch
 	// transfers objects independently, rather than linking or borrowing files.
-	fetch := gitCommand(ctx, git, repository, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
-		"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", root)
+	fetch := gitCommand(ctx, r.git, r.destination, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
+		"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", r.source)
 	fetch.Stdin = strings.NewReader(refspecs.String())
 	if err := fetch.runWrite(); err != nil {
 		if ctx.Err() != nil {

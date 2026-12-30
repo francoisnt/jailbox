@@ -33,9 +33,12 @@ one-time exception for v0.5.2.
 Bare launch and `--no-editor` share file policy, host permission checks,
 public `up` and `connection-info` children, and the launch summary. The frontend
 keys grants by physical project ID before launch and checks that ID against
-the connection response. A private per-launch checksum constrains the exact
-inputs core may use. It cannot grant authority and stays outside the resource
-compatibility digest. Core verifies staged setup files and captured policy,
+the connection response. Both programs use `internal/hostinputs` to compute a
+private checksum of the host permission inputs. The frontend discards any
+inherited value and supplies its own. Core reads and unsets it at the start
+of `up`. The checksum constrains the exact inputs core may use.
+It cannot grant authority and stays outside the resource compatibility
+digest. Core verifies staged setup files and captured policy,
 and keeps Git addresses and scope checks in the host-only part of the SSH
 generation. Review refresh and relay transfers use the same checks. The
 retained manifest supports local approval and delivery after stop without

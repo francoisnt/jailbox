@@ -152,8 +152,9 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 	if err != nil || string(branch) != "refs/heads/"+checkout.Branch+"\n" {
 		return errors.New("host branch changed while creating the sandbox clone; retry launch")
 	}
+	repos := repositoryCopy{git: git, source: root, destination: temporary}
 	for _, remote := range remotes {
-		if err := seedTrackingBranches(ctx, git, root, temporary, remote, "refs/remotes/"+remote+"/"); err != nil {
+		if err := repos.seedTrackingBranches(ctx, remote, "refs/remotes/"+remote+"/"); err != nil {
 			return err
 		}
 	}
@@ -162,13 +163,13 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 	if err := gitCommand(ctx, git, temporary, "", "remote", "remove", cloneSource).runWrite(); err != nil {
 		return writeFailure("could not remove the temporary sandbox clone remote", err)
 	}
-	return copyBranchUpstream(ctx, git, root, temporary, checkout.Branch, remotes)
+	return repos.copyBranchUpstream(ctx, checkout.Branch, remotes)
 }
 
 // copyBranchUpstream reads only the host repository's own branch settings.
-func copyBranchUpstream(ctx context.Context, git, root, clone, branch string, remotes []string) error {
+func (r repositoryCopy) copyBranchUpstream(ctx context.Context, branch string, remotes []string) error {
 	read := func(key string) (string, error) {
-		value, err := optionalConfig(gitCommand(ctx, git, root, "", "config", "--get", "branch."+branch+"."+key))
+		value, err := optionalConfig(gitCommand(ctx, r.git, r.source, "", "config", "--get", "branch."+branch+"."+key))
 		if err != nil {
 			return "", fmt.Errorf("could not read branch upstream %s: %w", key, err)
 		}
@@ -186,7 +187,7 @@ func copyBranchUpstream(ctx context.Context, git, root, clone, branch string, re
 		return nil
 	}
 	for key, value := range map[string]string{"remote": remote, "merge": merge} {
-		if err := gitCommand(ctx, git, clone, "", "config", "--local", "branch."+branch+"."+key, value).runWrite(); err != nil {
+		if err := gitCommand(ctx, r.git, r.destination, "", "config", "--local", "branch."+branch+"."+key, value).runWrite(); err != nil {
 			return writeFailure("could not record the sandbox clone branch upstream", err)
 		}
 	}

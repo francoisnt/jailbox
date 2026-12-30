@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/configuration"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/gitrelay"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/inventory"
@@ -31,11 +32,20 @@ const remote = forwardproto.Project
 
 var version = buildversion.Version
 
+// runtimePaths locates one project's state on the host.
+type runtimePaths struct {
+	dir, generation, ssh string
+	relay, forward       string
+}
+
 type machine struct {
-	ctx                                                                                   context.Context
-	engine                                                                                podman.Mutable
-	ops                                                                                   resources.Operations
-	project, program, id, dir, dev, proxy, network, home, generation, ssh, relay, forward string
+	ctx         context.Context
+	engine      podman.Mutable
+	ops         resources.Operations
+	program     string
+	project, id string
+	names       compatibility.Names
+	paths       runtimePaths
 }
 
 func newMachine(ctx context.Context, engine podman.Mutable) (*machine, error) {
@@ -61,9 +71,14 @@ func newMachine(ctx context.Context, engine podman.Mutable) (*machine, error) {
 	gen := dir + "/ssh-generation"
 	return &machine{
 		ctx: ctx, engine: engine, ops: resources.New(engine, (*exec.Cmd).Run, os.Stdout),
-		project: project, program: program, id: id, dir: dir,
-		dev: dev, proxy: dev + "-proxy", network: dev + "-net", home: dev + "-home",
-		generation: gen, ssh: gen + "/ssh_config", relay: dir + "/git-relay", forward: dir + "/forwarding",
+		project: project, program: program, id: id,
+		names: compatibility.Names{
+			Dev: dev, Proxy: dev + "-proxy", Network: dev + "-net", Home: dev + "-home",
+		},
+		paths: runtimePaths{
+			dir: dir, generation: gen, ssh: gen + "/ssh_config",
+			relay: dir + "/git-relay", forward: dir + "/forwarding",
+		},
 	}, nil
 }
 
@@ -224,23 +239,25 @@ func reviewPrepare(m *machine, args []string) error {
 			return errors.New("the sandbox branch name is empty")
 		}
 	}
-	return gitrelay.PrepareReview(m.ctx, m.relay, m.project, branch)
+	return gitrelay.PrepareReview(m.ctx, m.paths.relay, m.project, branch)
 }
 
 func reviewApply(m *machine, args []string) error {
 	if len(args) != 3 {
 		return failure{2, errors.New("Usage: jailcore review-apply BRANCH CANDIDATE TOKEN")}
 	}
-	return gitrelay.ApplyReview(m.ctx, m.relay, m.project, args[0], args[1], args[2])
+	return gitrelay.ApplyReview(m.ctx, m.paths.relay, m.project, gitrelay.ReviewRequest{
+		Branch: args[0], Candidate: args[1], Token: args[2],
+	})
 }
 
 func (m *machine) inventory() inventory.Inventory { return inventory.New(m.ctx, m.engine) }
 func (m *machine) targets() []inventory.Target {
-	return []inventory.Target{
-		inventory.Container(m.dev), inventory.Container(m.proxy),
-		inventory.Network(m.network), inventory.Network(m.network + "-internal"), inventory.Network(m.network + "-external"),
-		inventory.Volume(m.home),
+	targets := []inventory.Target{inventory.Container(m.names.Dev), inventory.Container(m.names.Proxy)}
+	for _, name := range m.names.Networks() {
+		targets = append(targets, inventory.Network(name))
 	}
+	return append(targets, inventory.Volume(m.names.Home))
 }
 
 func require(names ...string) error {
@@ -256,7 +273,7 @@ func status(m *machine, _ []string) error {
 	if err := require("podman"); err != nil {
 		return err
 	}
-	result, err := m.inventory().Status(m.dev, m.targets())
+	result, err := m.inventory().Status(m.names.Dev, m.targets())
 	if err != nil {
 		return err
 	}
@@ -265,7 +282,7 @@ func status(m *machine, _ []string) error {
 }
 
 func (m *machine) sshArgs(frame string) []string {
-	return []string{"ssh", "-F", m.ssh, "-T", m.dev, "/usr/local/lib/jailbox/jailbox-container " + version + " exec " + remote + " " + frame}
+	return []string{"ssh", "-F", m.paths.ssh, "-T", m.names.Dev, "/usr/local/lib/jailbox/jailbox-container " + version + " exec " + remote + " " + frame}
 }
 
 func (m *machine) attachSSH(args []string) error {
@@ -302,7 +319,7 @@ func shell(m *machine, _ []string) error {
 			return errors.New("jailbox shell requires a terminal on both stdin and stdout")
 		}
 	}
-	return m.attachSSH([]string{"ssh", "-F", m.ssh, "-tt", "--", m.dev, "cd " + remote + " && exec bash -il"})
+	return m.attachSSH([]string{"ssh", "-F", m.paths.ssh, "-tt", "--", m.names.Dev, "cd " + remote + " && exec bash -il"})
 }
 
 func connection(m *machine, _ []string) error {
@@ -320,8 +337,8 @@ func connection(m *machine, _ []string) error {
 
 func (s *sandbox) connectionRecords(fields []configapi.Field) (string, error) {
 	values := map[string]string{
-		"ssh_config": s.ssh, "ssh_host": s.dev, "remote_path": remote,
-		"project_id": s.id, "proxy_url": s.url, "git_relay": s.mode(),
+		"ssh_config": s.paths.ssh, "ssh_host": s.names.Dev, "remote_path": remote,
+		"project_id": s.id, "proxy_url": s.route.proxyURL, "git_relay": s.mode(),
 		"ephemeral_home": s.Scalars["EPHEMERAL_HOME"],
 	}
 	var records strings.Builder

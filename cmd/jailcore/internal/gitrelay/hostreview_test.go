@@ -51,7 +51,7 @@ func prepareReviewForTest(t *testing.T, r relayFixture, branch string) reviewpro
 }
 
 func applyReviewForTest(ctx context.Context, r relayFixture, p reviewprotocol.Prepared, diagnostics io.Writer) error {
-	return r.reviewProject().apply(ctx, string(p.Branch), p.Candidate, p.Token, diagnostics)
+	return r.reviewProject().apply(ctx, ReviewRequest{Branch: string(p.Branch), Candidate: p.Candidate, Token: p.Token}, diagnostics)
 }
 
 func expectReviewAgain(t *testing.T, err error, cause string) {
@@ -242,7 +242,7 @@ func TestHostReviewRetentionExpiryAndDamage(t *testing.T) {
 	if err := r.state.pruneReviews(ctx, m, preparedAt.Add(reviewLifetime), io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadReview(ctx, r.git, repo, string(p.Branch), p.Candidate, old); err != nil {
+	if _, err := loadReview(ctx, r.git, repo, ReviewRequest{Branch: string(p.Branch), Candidate: p.Candidate, Token: old}); err != nil {
 		t.Fatalf("exactly seven days should still be retained: %v", err)
 	}
 	if err := r.state.pruneReviews(ctx, m, preparedAt.Add(reviewLifetime+time.Nanosecond), io.Discard); err != nil {
@@ -1187,7 +1187,7 @@ func TestRelayCacheBackupRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := prepareReviewForTest(t, r, "sandbox-work")
-	if again.Candidate != p.Candidate || len(again.Commits) != 0 || !r.state.hasApproval("sandbox-work", p.Candidate, p.Token) {
+	if again.Candidate != p.Candidate || len(again.Commits) != 0 || !r.state.hasApproval(ReviewRequest{Branch: "sandbox-work", Candidate: p.Candidate, Token: p.Token}) {
 		t.Fatal("lost unpublished work or approval")
 	}
 	r.expectFile(clone, "tracked", "uncommitted edit")

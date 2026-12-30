@@ -71,7 +71,7 @@ func TestLaunchPermissionInputs(t *testing.T) {
 			if err := l.checkInputs(); err != nil {
 				t.Fatal(err)
 			}
-			l.check = l.inputs
+			l.permissions.expected = l.permissions.verified
 			switch change {
 			case "project":
 				l.project = t.TempDir()
@@ -88,7 +88,7 @@ func TestLaunchPermissionInputs(t *testing.T) {
 			if err := l.checkInputs(); err == nil {
 				t.Fatal("accepted changed permissions")
 			}
-			l.check = ""
+			l.permissions.expected = ""
 			if err := l.checkInputs(); err != nil {
 				t.Fatalf("machine invocation: %v", err)
 			}
@@ -155,9 +155,13 @@ func fixtureLaunch(t *testing.T, e *engine) *launch {
 			t.Fatal(e.absent)
 		}
 	}
-	m := &machine{ctx: t.Context(), project: root, dir: root + "/state", dev: "dev", proxy: "proxy", home: "home", network: "net", engine: e}
+	m := &machine{
+		ctx: t.Context(), project: root, engine: e,
+		paths: runtimePaths{dir: root + "/state"},
+		names: compatibility.Names{Dev: "dev", Proxy: "proxy", Home: "home", Network: "net"},
+	}
 	m.ops = resources.New(e, func(cmd *exec.Cmd) error { t.Fatalf("unexpected process %v", cmd.Args); return nil }, io.Discard)
-	return &launch{sandbox: &sandbox{machine: m, networkName: "net", Config: configuration.Config{Scalars: map[string]string{}}}}
+	return &launch{sandbox: &sandbox{machine: m, route: networkRoute{network: "net"}, Config: configuration.Config{Scalars: map[string]string{}}}}
 }
 
 func TestPartialNetworkCreation(t *testing.T) {
@@ -176,7 +180,7 @@ func TestPartialNetworkCreation(t *testing.T) {
 	}
 	l = fixtureLaunch(t, e)
 	l.snapshot.Networks = map[string]podman.Observation{"net": {Data: []byte("{}")}}
-	if err := l.networkSetup(); err != nil || len(l.attempted) != 0 || len(e.mutations) != 2 {
+	if err := l.networkSetup(); err != nil || len(l.changes.attempted) != 0 || len(e.mutations) != 2 {
 		t.Fatal("preexisting network claimed", err)
 	}
 }
@@ -193,14 +197,14 @@ func TestRollbackSurvivors(t *testing.T) {
 		t.Run("failure-"+tc.fail, func(t *testing.T) {
 			e := &engine{present: map[string]bool{"dev": true, "proxy": true, "home": true, "net": true}, fail: tc.fail}
 			l := fixtureLaunch(t, e)
-			l.attempted = []inventory.Target{inventory.Network("net"), inventory.Container("proxy"), inventory.Volume("home"), inventory.Container("dev")}
-			l.generation = l.project + "/credentials"
-			if err := os.Mkdir(l.generation, 0700); err != nil {
+			l.changes.attempted = []inventory.Target{inventory.Network("net"), inventory.Container("proxy"), inventory.Volume("home"), inventory.Container("dev")}
+			l.paths.generation = l.project + "/credentials"
+			if err := os.Mkdir(l.paths.generation, 0700); err != nil {
 				t.Fatal(err)
 			}
-			l.paths = []string{l.generation}
+			l.changes.paths = []string{l.paths.generation}
 			l.rollback()
-			if !slices.Equal(e.mutations, tc.want) || missing(l.generation) != (tc.fail != "dev") {
+			if !slices.Equal(e.mutations, tc.want) || missing(l.paths.generation) != (tc.fail != "dev") {
 				t.Fatal(e.mutations)
 			}
 		})
@@ -255,8 +259,8 @@ func TestValidationAdvice(t *testing.T) {
 func TestReadinessStopsAtFailedSSH(t *testing.T) {
 	l := fixtureLaunch(t, nil)
 	l.program = l.project + "/jailcore"
-	l.devState = "running"
-	l.proxyState = "running"
+	l.state.dev = "running"
+	l.state.proxy = "running"
 	l.Arrays = map[string][]string{"EGRESS_ALLOW": {"example.com"}}
 	calls := 0
 	l.ops = resources.New(nil, func(cmd *exec.Cmd) error {
@@ -274,8 +278,8 @@ func TestReadinessStopsAtFailedSSH(t *testing.T) {
 
 func TestForwardingRecoveryScope(t *testing.T) {
 	l := fixtureLaunch(t, nil)
-	l.forward = l.dir + "/forwarding"
-	l.devState = "running"
+	l.paths.forward = l.paths.dir + "/forwarding"
+	l.state.dev = "running"
 	if err := l.checkForwarding(); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +287,7 @@ func TestForwardingRecoveryScope(t *testing.T) {
 	if err := l.checkForwarding(); err == nil || l.recovery {
 		t.Fatal("accepted missing forwarding")
 	}
-	if err := os.MkdirAll(l.forward, 0700); err != nil {
+	if err := os.MkdirAll(l.paths.forward, 0700); err != nil {
 		t.Fatal(err)
 	}
 	l.git = ""
@@ -291,12 +295,12 @@ func TestForwardingRecoveryScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.git = "git"
-	l.devState = "exited"
+	l.state.dev = "exited"
 	l.program = l.project + "/jailcore"
 	if err := l.checkForwarding(); err == nil || l.recovery {
 		t.Fatal("accepted failed recovery-plan inspection")
 	}
-	if missing(l.forward) {
+	if missing(l.paths.forward) {
 		t.Fatal("removed forwarding during inspection")
 	}
 }
@@ -305,14 +309,14 @@ func TestRollbackUnknownSurvivor(t *testing.T) {
 	e := &engine{present: map[string]bool{"net": true, "home": true}}
 	l := fixtureLaunch(t, e)
 	e.absent = errors.New("failed survivor inspection")
-	l.attempted = []inventory.Target{inventory.Network("net"), inventory.Volume("home"), inventory.Container("dev")}
-	l.generation = l.project + "/credentials"
-	if err := os.Mkdir(l.generation, 0700); err != nil {
+	l.changes.attempted = []inventory.Target{inventory.Network("net"), inventory.Volume("home"), inventory.Container("dev")}
+	l.paths.generation = l.project + "/credentials"
+	if err := os.Mkdir(l.paths.generation, 0700); err != nil {
 		t.Fatal(err)
 	}
-	l.paths = []string{l.generation}
+	l.changes.paths = []string{l.paths.generation}
 	l.rollback()
-	if missing(l.generation) || len(e.mutations) != 0 {
+	if missing(l.paths.generation) || len(e.mutations) != 0 {
 		t.Fatal("lost dependencies on failed inspection", e.mutations)
 	}
 }
@@ -324,28 +328,28 @@ func TestEgressFailureOrder(t *testing.T) {
 			l := fixtureLaunch(t, e)
 			l.Arrays = map[string][]string{"EGRESS_ALLOW": {"example.org"}}
 			l.snapshot.Networks = map[string]podman.Observation{"net": {Data: []byte("{}")}}
-			l.proxyState = "absent"
+			l.state.proxy = "absent"
 			want := []string{"network create --label jailbox.config-digest= net-external"}
 			switch failure {
 			case "external":
 				e.fail = "net-external"
 			case "policy":
-				if err := os.Mkdir(l.dir, 0700); err != nil {
+				if err := os.Mkdir(l.paths.dir, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(l.dir, 0700); err != nil {
+				if err := os.Chmod(l.paths.dir, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(l.dir+"/tinyproxy.conf", nil, 0400); err != nil {
+				if err := os.WriteFile(l.paths.dir+"/tinyproxy.conf", nil, 0400); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(l.dir+"/tinyproxy.conf", 0400); err != nil {
+				if err := os.Chmod(l.paths.dir+"/tinyproxy.conf", 0400); err != nil {
 					t.Fatal(err)
 				}
 			case "run":
 				e.fail = "proxy"
 			case "start":
-				l.proxyState = "exited"
+				l.state.proxy = "exited"
 				e.present["proxy"] = true
 				e.fail = "proxy"
 				want = append(want, "start proxy")
@@ -354,7 +358,7 @@ func TestEgressFailureOrder(t *testing.T) {
 			if err == nil {
 				t.Fatal("continued after failure", e.mutations)
 			}
-			if failure == "policy" && (missing(l.dir+"/tinyproxy-filter") || !errors.Is(err, os.ErrPermission)) {
+			if failure == "policy" && (missing(l.paths.dir+"/tinyproxy-filter") || !errors.Is(err, os.ErrPermission)) {
 				t.Fatal("did not reach policy write", err)
 			}
 			if failure == "run" {
@@ -379,21 +383,21 @@ func TestFailedDrain(t *testing.T) {
 	e := &engine{present: map[string]bool{}}
 	l := fixtureLaunch(t, e)
 	l.program = l.project + "/jailcore"
-	l.relay = l.dir + "/git-relay"
+	l.paths.relay = l.paths.dir + "/git-relay"
 	l.recovery = true
-	clone := l.relay + "/clone"
+	clone := l.paths.relay + "/clone"
 	if err := os.MkdirAll(clone, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(l.relay, 0755); err != nil {
+	if err := os.Chmod(l.paths.relay, 0755); err != nil {
 		t.Fatal(err)
 	}
 	err := l.converge()
-	if err == nil || !strings.Contains(err.Error(), "private directory") || l.forwarding || len(e.mutations) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "private directory") || l.changes.forwarding || len(e.mutations) != 0 {
 		t.Fatal("published after failed drain", err, e.mutations)
 	}
-	l.forwarding = true
-	l.paths = []string{clone}
+	l.changes.forwarding = true
+	l.changes.paths = []string{clone}
 	l.rollback()
 	if missing(clone) {
 		t.Fatal("removed clone despite failed drain")
@@ -403,7 +407,7 @@ func TestFailedDrain(t *testing.T) {
 func TestRelayProofInSession(t *testing.T) {
 	l := fixtureLaunch(t, nil)
 	l.program = l.project + "/jailcore"
-	l.devState = "running"
+	l.state.dev = "running"
 	l.git = "git"
 	l.proof = &batch.Proof{Challenge: strings.Repeat("a", 64), Expected: strings.Repeat("b", 64)}
 	calls := 0
@@ -424,7 +428,10 @@ func TestRelayProofInSession(t *testing.T) {
 }
 
 func TestConnectionRecords(t *testing.T) {
-	s := sandbox{machine: &machine{ssh: "/state/ssh config", dev: "test-host", id: "012345abcdef"}, git: "git"}
+	s := sandbox{machine: &machine{
+		paths: runtimePaths{ssh: "/state/ssh config"},
+		names: compatibility.Names{Dev: "test-host"}, id: "012345abcdef",
+	}, git: "git"}
 	s.Scalars = map[string]string{"GIT_RELAY": "hold", "EPHEMERAL_HOME": "false"}
 	fields := configapi.Public.Outputs["connection-info"].Fields
 	want := "ssh_config\t/state/ssh config\x00ssh_host\ttest-host\x00remote_path\t/home/jailbox/project\x00" +
@@ -468,7 +475,7 @@ func TestBuildSelectionChanged(t *testing.T) {
 func TestLaunchPortSelection(t *testing.T) {
 	e := &engine{}
 	l := fixtureLaunch(t, e)
-	l.dir = l.project + "/0123456789ab"
+	l.paths.dir = l.project + "/0123456789ab"
 	if _, err := l.realSelectPort(); !e.ports || err == nil || !strings.Contains(err.Error(), "no free local SSH port") {
 		t.Fatal(e.ports, err)
 	}
@@ -478,10 +485,10 @@ func TestLaunchPortSelection(t *testing.T) {
 func TestLaunchRechecksProtectedPath(t *testing.T) {
 	e := &engine{present: map[string]bool{}}
 	l := fixtureLaunch(t, e)
-	l.generation = l.dir + "/ssh-generation"
-	l.relay = l.dir + "/git-relay"
+	l.paths.generation = l.paths.dir + "/ssh-generation"
+	l.paths.relay = l.paths.dir + "/git-relay"
 	l.port = "50222"
-	l.devState = "absent"
+	l.state.dev = "absent"
 	l.digest = strings.Repeat("a", 64)
 	l.snapshot.Networks = map[string]podman.Observation{"net": {Data: []byte("{}")}}
 	l.ops = resources.New(e, (*exec.Cmd).Run, io.Discard)
@@ -500,7 +507,7 @@ func TestLaunchRechecksProtectedPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := l.converge()
-	if err == nil || !strings.Contains(err.Error(), "READONLY_PATHS path contains a symlink") || len(e.mutations) != 0 || !missing(l.generation+"/path-policy") {
+	if err == nil || !strings.Contains(err.Error(), "READONLY_PATHS path contains a symlink") || len(e.mutations) != 0 || !missing(l.paths.generation+"/path-policy") {
 		t.Fatalf("launch after substitution: %v, mutations %v", err, e.mutations)
 	}
 }
@@ -521,7 +528,7 @@ func TestRollbackRegistrationNotice(t *testing.T) {
 		if err != nil || !reg.Available || reg.Created != created {
 			t.Fatal(reg, err)
 		}
-		l.registration = reg
+		l.changes.registration = reg
 		log, err := os.CreateTemp(t.TempDir(), "stderr")
 		if err != nil {
 			t.Fatal(err)
