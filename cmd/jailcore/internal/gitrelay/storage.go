@@ -3,6 +3,7 @@ package gitrelay
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,9 +12,25 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"golang.org/x/sys/unix"
 )
+
+const historyRecordLimit = 64 << 20
+
+// Check the encoded size before replacing a completed view. Its tips
+// remain usable even if the fetch already pruned the corresponding refs.
+func writeHistoryRecord(directory, name string, record any) error {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if len(data) > historyRecordLimit {
+		return fmt.Errorf("the %s record exceeds 64 MiB; the relay cannot save this many Git history tips", name)
+	}
+	return privatefile.Write(directory, name, data, 0600)
+}
 
 const spaceAdvice = "Free space on the affected filesystem, keeping the sandbox clone and relay data intact to preserve your work."
 

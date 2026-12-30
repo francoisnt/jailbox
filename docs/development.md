@@ -445,6 +445,10 @@ total size limit. If storage fills up, free space on the affected filesystem
 while keeping the clone and relay files intact. They may contain your only
 copy of unpublished work.
 
+The relay allows 64 MiB each for the record of a remote's branches and
+tags and for the trusted history of a check. If either record would be
+larger, the operation stops and leaves the previous record intact.
+
 #### Relay cache recovery
 
 After an interruption, the next fresh relay launch removes abandoned

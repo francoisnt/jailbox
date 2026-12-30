@@ -657,3 +657,38 @@ func TestCheckWorkLimits(t *testing.T) {
 		r.expectRefused(output, err, "90 seconds. Use jailbox review on the host")
 	}
 }
+
+func TestLargeHistoryRecords(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	tips := slices.Repeat([]string{r.base}, 200000)
+	// Include a view from before the address kind was recorded.
+	if err := writeHistoryRecord(mirror, mirrorViewFile, mirrorView{Address: strings.Repeat("a", 64), Tips: tips}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHistoryRecord(incoming, checkHistoryFile, checkHistory{Tips: tips}); err != nil {
+		t.Fatal(err)
+	}
+	for directory, name := range map[string]string{mirror: mirrorViewFile, incoming: checkHistoryFile} {
+		// The encoded size matters, including JSON escaping.
+		err := writeHistoryRecord(directory, name, []string{strings.Repeat("\x00", (64<<20)/6+1)})
+		var response strings.Builder
+		if err == nil || refuseTransfer(&response, err) == nil || !strings.Contains(response.String(), name+" record exceeds 64 MiB") {
+			t.Fatalf("%s: %v %s", name, err, response.String())
+		}
+	}
+	view, err := readMirrorView(mirror)
+	if err != nil || view == nil || !slices.Equal(view.Tips, tips) {
+		t.Fatalf("previous mirror view unavailable: %v", err)
+	}
+	m, err := r.state.readManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A deletion needs the history record but no revision walk.
+	result := checkPushedHistory(t.Context(), r.state, m, []pushCommand{{RefUpdate: RefUpdate{New: strings.Repeat("0", 40)}}})
+	if len(result) != 1 || result[0] != "" {
+		t.Fatalf("previous check record unavailable: %v", result)
+	}
+}

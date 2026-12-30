@@ -116,11 +116,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 	if err != nil {
 		return refuse(err)
 	}
-	data, err := json.Marshal(checkHistory{Tips: tips, Objects: toBytes(objects)})
-	if err != nil {
-		return refuse(err)
-	}
-	if err := privatefile.Write(incoming, checkHistoryFile, data, 0600); err != nil {
+	if err := writeHistoryRecord(incoming, checkHistoryFile, checkHistory{Tips: tips, Objects: toBytes(objects)}); err != nil {
 		return refuse(err)
 	}
 	defer func() {
@@ -293,7 +289,7 @@ func checkPushedHistory(ctx context.Context, state StateLayout, m LaunchManifest
 	incoming, err := state.CachePath(IncomingCache, "")
 	var history checkHistory
 	if err == nil {
-		data, readErr := privatefile.Read(filepath.Join(incoming, checkHistoryFile), 8<<20)
+		data, readErr := privatefile.Read(filepath.Join(incoming, checkHistoryFile), historyRecordLimit)
 		if readErr != nil || json.Unmarshal(data, &history) != nil {
 			err = errors.New("could not read the Git check's trusted history")
 		}

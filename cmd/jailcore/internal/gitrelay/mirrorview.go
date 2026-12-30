@@ -113,7 +113,7 @@ func readMirrorView(mirror string) (_ *mirrorView, err error) {
 			err = cacheInspectionError{mirror, err}
 		}
 	}()
-	data, err := privatefile.Read(filepath.Join(mirror, mirrorViewFile), 4<<20)
+	data, err := privatefile.Read(filepath.Join(mirror, mirrorViewFile), historyRecordLimit)
 	if err != nil || data == nil {
 		return nil, err
 	}
@@ -134,11 +134,7 @@ func recordMirrorView(ctx context.Context, git, mirror string, address mirrorAdd
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(mirrorView{Address: address.id, Random: &address.random, Tips: tips})
-	if err != nil {
-		return err
-	}
-	return privatefile.Write(mirror, mirrorViewFile, data, 0600)
+	return writeHistoryRecord(mirror, mirrorViewFile, mirrorView{Address: address.id, Random: &address.random, Tips: tips})
 }
 
 // Check receive-pack can use mirror objects as thin-pack bases and Git may
