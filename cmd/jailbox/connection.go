@@ -72,7 +72,7 @@ func summary(p policy, c connection, hosts []string) string {
 			if extra == "" {
 				extra = "none"
 			}
-			fmt.Fprintf(&b, "Direct Git pushes are allowed subject to publication checks. Extra permissions %s.\n", extra)
+			fmt.Fprintf(&b, "Direct Git pushes are allowed subject to publication checks. Extra permissions %s. %s\n", extra, directWarning)
 		}
 		fmt.Fprintln(&b, "Git relay transfers use host networking outside sandbox filtering.")
 	}

@@ -103,6 +103,12 @@ file syntax. Core automatically protects the selected in-project Containerfile
 and both selected setup scripts. The frontend adds config-file protection and
 editor bootstrap hosts.
 
+For example, `REVIEW_REQUIRED_PATHS=ci,deploy` in `jailbox.conf` corresponds to
+`JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_0=ci` and
+`JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_1=deploy`. A single indexed value
+`JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_0=ci,deploy` names one path containing a
+comma. A directory covers its descendants. A `*` names a literal asterisk.
+
 Set `JAILBOX_CONFIG_HOME_SETUP_SCRIPT` to initialize a newly created home and
 `JAILBOX_CONFIG_SETUP_INPUT_SCRIPT` to supply its stdin. The input script
 requires a home setup script and runs on the host with the invoking user's
@@ -289,8 +295,9 @@ policy using headless composition; `connection-info` rejects `--config`.
 
 `jailcore ssh-config` ignores configuration and needs neither Podman nor SSH.
 It reports the identity-derived path and alias and a safely quoted SSH
-`Include` instruction where representable. Path existence is not validation;
-machine consumers must use `connection-info`. For editors, the
+`Include` instruction where representable. An inspection error reports
+`unknown` for existence. Only confirmed absence reports `no`. For validated
+connection data use `connection-info`. For editors, the
 `remote.SSH.configFile` setting can point at the generated config.
 
 ## Machine discovery and inventory

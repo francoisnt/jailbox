@@ -111,7 +111,11 @@ was previously writable by a sandbox.
   during transfers, including fetches started by `jailbox review`. Jailbox
   [remembers a fingerprint of these settings](security.md#host-permissions)
   even if they contain credentials. Changing a replayed setting requires
-  fresh approval.
+  fresh approval. A fetch address can itself select a host helper, including
+  after Git rewrites the URL. Reuse of an active launch checks for address changes.
+  A fresh launch after `jailbox stop` can reuse your programs grant even
+  if a new fetch address selects a different helper. Check those addresses
+  before relaunching. Direct push permission is separate.
 - With `GIT_RELAY=direct`, check the push destinations and any extra
   rights in `GIT_RELAY_ALLOW`. Jailbox hides sensitive details and asks
   on every launch or reuse if a destination could include credentials.
@@ -169,7 +173,8 @@ With `HOME_SETUP_SCRIPT` set, you can add `SETUP_INPUT_SCRIPT=scripts/setup-inpu
 before selecting or changing it. It runs on the host with your account's
 permissions, from the project root with no arguments and empty stdin. Its
 stdout becomes the setup script's stdin. Without a provider, setup receives
-empty stdin. The scripts define the format and should pin tool versions and
+empty stdin. Keep the provider in the foreground. Cancelling it also stops
+its process group. The scripts define the format and should pin tool versions and
 check downloads where reproducibility matters.
 
 An executable `scripts/setup-input.sh` can send an ordinary setting.
@@ -271,13 +276,15 @@ git config --global user.email "$email"
 ```
 
 The first launch creates the clone from the host's current branch, including
-unpublished commits. Only committed work is copied: staged, unstaged and
-untracked host changes are not. Launch inputs such as the home setup script
+unpublished commits. A branch without an upstream works. If Git cannot
+read the branch's tracking settings, launch stops before installing the
+clone. Fix the host configuration or its permissions and retry.
+Staged, unstaged and untracked host changes stay on the host. Launch inputs such as the home setup script
 still come from the host project, committed or not. Host commits made later
 reach the sandbox only through a host remote. The clone survives `stop` and
-relaunch, including uncommitted work. With writable lanes, the
-clone's private Git metadata remains writable so commits still work.
-Ordinary mount restrictions under `.git` still apply.
+relaunch, including uncommitted work. Even with writable lanes, clone
+permission changes skip private Git metadata, including `.git/config`
+and `.git/hooks`. See [path policy](path-policy.md).
 
 If the Git relay connection drops while the sandbox is running, the host
 service reconnects in the background. New requests and attachments that
@@ -300,22 +307,22 @@ relay-managed remotes. Resuming an existing container keeps its original
 remote definitions. With direct publication or repository Git programs,
 launch refuses a changed scope. Run `jailbox stop` then repeat the original
 launch to apply host-side remote additions, removals or URL changes. Host remote names take precedence
-over conflicting local definitions. The relay needs a writable clone
-`.git/config`; explicitly protecting it refuses launch rather than bypassing
-the protection.
+over conflicting local definitions. If Git cannot list the remote sections
+in a relay copy, launch stops before rewriting that copy's configuration.
 A fetch first updates from the remote with host credentials;
 the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
 
 - `hold` (default): pushes to host remotes are refused. Review the sandbox's
   work on the host instead, then publish it there, for example after signing.
-- `direct`: pushes publish to the host remote with host credentials. The
-  remote's permissions and branch protection apply. Pushes appear in the host
-  repository after a normal `git fetch`.
+- `direct`: set up branch protection on the server first. The sandbox can
+  rewrite history on any branch the server lets you rewrite. Pushes use your
+  credentials and rights, including any right to bypass branch protection.
+  Pushes appear in the host repository after a normal `git fetch`.
 - `off`: the host checkout is mounted directly and Git metadata can be writable. See
   [the security implications](security.md#git-relay).
 
-Pushes refuse branch deletion, forced updates of the remote's default branch,
-and tags, unless `GIT_RELAY_ALLOW` lists `delete`, `force-default` or `tags`.
+Branch deletion requires `delete` in `GIT_RELAY_ALLOW`. Creating, replacing
+or deleting tags requires `tags`.
 Hidden paths must be ignored and untracked on the host in both Git modes.
 See the [path-policy reference](path-policy.md) for requirements and recovery.
 The relay applies the [publication rules](path-policy.md#publication) to each
@@ -520,7 +527,10 @@ If launch fails, jailbox rolls back its own registration when safe and
 leaves existing remotes and tracking refs alone. If cleanup is incomplete,
 inspect the reported registration and resolve the error before relaunching.
 `jailbox --clean` deletes approvals and removes the review remote and its tracking refs when safe.
-`jailbox --uninstall` offers to remove each project's review remote.
+`jailbox --uninstall` offers to remove the listed review remotes. Type
+`yes` and press Enter to confirm. If displaying the list or prompt or reading
+your answer fails, the remotes and tracking refs stay in place. Program
+uninstallation proceeds separately.
 
 Upstream operations use your user-level Git and SSH configuration and the
 credentials available where you launched the sandbox. They never prompt.
@@ -625,7 +635,9 @@ requires neither Podman nor an absent sandbox. It suggests existing `.env`,
 `.git/hooks`, `.git/config`, `AGENTS.md`, `CLAUDE.md`, and `.github/workflows`
 paths, in that order, as comments. Add chosen paths to the single comma-separated
 `READONLY_PATHS=` assignment; suggestions do not enable protection themselves.
-Protecting `.git/hooks` alone
+The `.git/hooks` and `.git/config` suggestions apply to direct mounts only.
+[Clone permission changes](path-policy.md) skip private Git metadata.
+On a direct mount, protecting `.git/hooks` alone
 does not prevent Git-triggered host execution: writable `.git/config` can select
 other hooks or commands. Making `.git/config` read-only prevents in-sandbox
 `git config --local` updates.
@@ -661,7 +673,7 @@ external config directly rather than a symlinked spelling.
 | `HOME_SETUP_SCRIPT` | — | Executable project-relative script run in a newly created sandbox home |
 | `SETUP_INPUT_SCRIPT` | — | Executable project-relative host script whose stdout supplies setup input |
 | `GIT_RELAY` | `hold` | `hold`, `direct` or `off`; how sandbox Git reaches host remotes. See [Git in the sandbox](#use-git-in-the-sandbox) |
-| `GIT_RELAY_ALLOW` | — | Comma-separated pushes `direct` allows: `delete`, `force-default`, `tags` |
+| `GIT_RELAY_ALLOW` | — | Comma-separated pushes `direct` allows: `delete`, `tags` |
 | `GIT_RELAY_PROJECT_CONFIG` | `false` | Exact lowercase `true` applies the host repository's own Git connection settings to relayed transfers |
 | `EDITOR` | `codium`, then `code` | Editor preference (`codium` or `code`); frontend-only, file-exclusive key |
 | `EGRESS_ALLOW` | unset (unrestricted) | Comma-separated domain allowlist; enables egress control |

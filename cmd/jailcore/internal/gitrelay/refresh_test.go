@@ -141,7 +141,7 @@ func TestRefreshUsesResolvedAddressAfterRewriteChanges(t *testing.T) {
 	if got, err := up.effectiveURL(ctx, false); err != nil || got != r.fork {
 		t.Fatalf("fixture did not change the effective address: %q, %v", got, err)
 	}
-	if err := up.refresh(ctx, mirror, resolved); err != nil {
+	if err := up.refresh(ctx, mirror, resolved, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := recordMirrorView(ctx, r.git, mirror, address); err != nil {
@@ -285,7 +285,7 @@ func TestFailedUpstreamRefreshRefusesTransfers(t *testing.T) {
 	r.expectHostUnchanged()
 }
 
-func TestFailedDefaultBranchRefreshRefusesTransfers(t *testing.T) {
+func TestFailedDefaultBranchRefreshOnlyBlocksFetch(t *testing.T) {
 	r := newRelayFixture(t, ModeDirect, false)
 	clone := r.state.ClonePath()
 	// A test-only wrapper fails the HEAD lookup after the real atomic
@@ -315,8 +315,7 @@ exec "$RELAY_TEST_NATIVE_GIT" "$@"
 	}
 	output, err := r.try(clone, "fetch", "origin")
 	r.expectRefused(output, err, "could not list host remote origin")
-	output, err = r.try(clone, "push", "origin", "HEAD:refs/heads/incomplete-refresh")
-	r.expectRefused(output, err, "could not list host remote origin")
+	r.sandbox(clone, "push", "origin", "HEAD:refs/heads/incomplete-refresh")
 	mirror, err := r.state.CachePath(MirrorCache, "origin")
 	if err != nil {
 		t.Fatal(err)
@@ -325,8 +324,8 @@ exec "$RELAY_TEST_NATIVE_GIT" "$@"
 		t.Fatal("fixture did not reach the successful first part of refresh")
 	}
 	if r.sandbox(clone, "rev-parse", "refs/remotes/origin/main") != r.base ||
-		r.upstreamRef(r.upstream, "refs/heads/incomplete-refresh") != "" {
-		t.Fatal("incomplete refresh allowed a transfer")
+		r.upstreamRef(r.upstream, "refs/heads/incomplete-refresh") != r.base {
+		t.Fatal("HEAD inspection failure should block only fetch")
 	}
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)

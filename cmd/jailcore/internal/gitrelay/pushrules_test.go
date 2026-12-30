@@ -19,8 +19,7 @@ func TestRefUpdateRules(t *testing.T) {
 		want   string
 	}{
 		{"fast forward", RefUpdate{"refs/heads/main", base, advanced}, PushAllow{}, ""},
-		{"default forced", RefUpdate{"refs/heads/main", advanced, diverged}, PushAllow{}, "GIT_RELAY_ALLOW=force-default"},
-		{"default permitted force", RefUpdate{"refs/heads/main", advanced, diverged}, PushAllow{ForceDefault: true}, ""},
+		{"default forced", RefUpdate{"refs/heads/main", advanced, diverged}, PushAllow{}, ""},
 		{"nondefault forced", RefUpdate{"refs/heads/topic", advanced, diverged}, PushAllow{}, ""},
 		{"new default", RefUpdate{"refs/heads/main", zero, base}, PushAllow{}, ""},
 		{"new branch", RefUpdate{"refs/heads/topic", zero, base}, PushAllow{}, ""},
@@ -30,10 +29,10 @@ func TestRefUpdateRules(t *testing.T) {
 		{"allow tag", RefUpdate{"refs/tags/v1", zero, base}, PushAllow{Tags: true}, ""},
 		{"tag deletion", RefUpdate{"refs/tags/v1", base, zero}, PushAllow{Delete: true}, "GIT_RELAY_ALLOW=tags"},
 		{"allow tag deletion", RefUpdate{"refs/tags/v1", base, zero}, PushAllow{Tags: true}, ""},
-		{"other ref", RefUpdate{"refs/notes/test", zero, base}, PushAllow{Delete: true, ForceDefault: true, Tags: true}, "only branch and tag"},
+		{"other ref", RefUpdate{"refs/notes/test", zero, base}, PushAllow{Delete: true, Tags: true}, "only branch and tag"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			reason, err := RefusalReason(context.Background(), f.git, f.repo, "refs/heads/main", test.update, test.allow)
+			reason, err := RefusalReason(context.Background(), f.git, f.repo, test.update, test.allow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -46,11 +45,16 @@ func TestRefUpdateRules(t *testing.T) {
 		{"refs/heads/main", "HEAD", base},
 		{"refs/heads/main", zero, zero},
 		{"refs/heads/invalid..name", zero, base},
-		{"refs/heads/main", strings.Repeat("f", 40), base},
 	} {
-		if reason, err := RefusalReason(context.Background(), f.git, f.repo, "refs/heads/main", update, PushAllow{}); err == nil || reason != "" {
+		if reason, err := RefusalReason(context.Background(), f.git, f.repo, update, PushAllow{}); err == nil || reason != "" {
 			t.Errorf("invalid update returned reason=%q, err=%v", reason, err)
 		}
+	}
+	// Only the publication check needs ancestry. Missing history must
+	// still block a push, including one to the default branch.
+	missing := pushCommand{RefUpdate: RefUpdate{"refs/heads/main", strings.Repeat("f", 40), base}}
+	if reason, _ := checkProposed(t.Context(), f.git, f.repo, missing, []string{base}, LaunchManifest{RootWritable: true}.policy(), nil); reason == "" {
+		t.Fatal("could not establish ancestry but accepted update")
 	}
 	if refs := f.run("", "for-each-ref"); refs != "" {
 		t.Errorf("checking rules modified repository refs: %q", refs)

@@ -101,6 +101,8 @@ func selectID(preferred, passwd, group string) (string, error) {
 	return "", fmt.Errorf("no available managed user/group ID in range 1000-%d.", sandbox.MaxManagedID)
 }
 
+const home = "/home/jailbox"
+
 func createUser(preferred string) error {
 	passwd, err := os.ReadFile("/etc/passwd")
 	if err != nil {
@@ -114,18 +116,19 @@ func createUser(preferred string) error {
 	if err != nil {
 		return err
 	}
+
 	const shell = "/usr/local/lib/jailbox/jailbox-shell"
 	switch {
 	case available("useradd") && available("groupadd"):
 		if err := run("groupadd", "-g", id, "jailbox"); err != nil {
 			return err
 		}
-		err = run("useradd", "-m", "-u", id, "-g", "jailbox", "-s", shell, "jailbox")
+		err = run("useradd", "-m", "-d", home, "-u", id, "-g", "jailbox", "-s", shell, "jailbox")
 	case available("adduser") && available("addgroup"):
 		if err := run("addgroup", "-g", id, "jailbox"); err != nil {
 			return err
 		}
-		err = run("adduser", "-D", "-u", id, "-G", "jailbox", "-h", "/home/jailbox", "-s", shell, "jailbox")
+		err = run("adduser", "-D", "-u", id, "-G", "jailbox", "-h", home, "-s", shell, "jailbox")
 	default:
 		return errors.New("cannot create jailbox (no supported user/group tools)")
 	}
@@ -136,13 +139,17 @@ func createUser(preferred string) error {
 	if err != nil {
 		return err
 	}
-	for line := range strings.SplitSeq(string(passwd), "\n") {
+	return configureUser(string(passwd), id)
+}
+
+func configureUser(passwd, id string) error {
+	for line := range strings.SplitSeq(passwd, "\n") {
 		f := strings.Split(line, ":")
 		if len(f) != 7 || f[0] != "jailbox" || f[2] != id || f[3] != id {
 			continue
 		}
-		if !filepath.IsAbs(f[5]) || f[5] == "/" {
-			return errors.New("invalid managed home")
+		if f[5] != home {
+			return errors.New("invalid managed home: expected /home/jailbox")
 		}
 		if !available(f[6]) {
 			return fmt.Errorf("managed user 'jailbox' has unusable shell '%s'. Check execute permissions under /usr/local/lib/jailbox.", f[6])

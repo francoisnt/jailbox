@@ -15,6 +15,26 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
 )
 
+func TestInstructionPathStatus(t *testing.T) {
+	root := t.TempDir()
+	existing := filepath.Join(root, "config")
+	if err := os.WriteFile(existing, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{existing: "yes", filepath.Join(root, "missing"): "no", filepath.Join(existing, "child"): "unknown"} {
+		var output strings.Builder
+		o := operations{out: &output}
+		if err := o.Instructions(t.Context(), readiness.Target{Config: path, Host: "alias"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range []string{"SSH config path: " + path, "Host alias: alias", "Config path exists: " + want, "Include " + quote(path), "connection-info"} {
+			if !strings.Contains(output.String(), part) {
+				t.Fatal(output.String())
+			}
+		}
+	}
+}
+
 func TestOpenSSHConfig(t *testing.T) {
 	s := Credentials{`/tmp/jailbox "quoted"`, "jailbox-test", "50222", "jailbox", "http://10.240.57.2:8888"}
 	block, err := s.config()

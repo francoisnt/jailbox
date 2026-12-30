@@ -199,18 +199,10 @@ func relayPush(ctx context.Context, commands []pushCommand, atomic bool) []strin
 // decideUpdates applies the fixed ref rules and push protection. Commits
 // already at the destination are those reachable from the mirror's refs.
 func decideUpdates(ctx context.Context, git, mirror string, m LaunchManifest, approvals approvalIndex, commands []pushCommand) {
-	head, headErr := localGit(ctx, git, mirror, "", "symbolic-ref", "-q", "HEAD")
-	if headErr != nil {
-		for i := range commands {
-			commands[i].reason = "the relay could not establish the destination default branch"
-		}
-		return
-	}
-	defaultRef := strings.TrimSuffix(string(head), "\n")
 	destination, destinationErr := destinationTips(ctx, git, mirror)
 	for i := range commands {
 		command := &commands[i]
-		reason, err := RefusalReason(ctx, git, mirror, defaultRef, command.RefUpdate, m.Allow)
+		reason, err := RefusalReason(ctx, git, mirror, command.RefUpdate, m.Allow)
 		switch {
 		case err != nil:
 			command.reason = "the relay could not check this update"

@@ -21,7 +21,9 @@ type permission struct {
 	once                      bool
 }
 
-const warning = "GIT_RELAY_PROJECT_CONFIG=true lets Git run programs on your host with your permissions during fetches and pushes, including fetches triggered by jailbox review. The host repository's Git connection and authentication settings in .git/config and included Git configuration files can select those programs. Do not enable this if another sandbox can change those settings, including through a linked worktree."
+const warning = "GIT_RELAY_PROJECT_CONFIG=true lets Git run programs on your host with your permissions during fetches and pushes, including fetches triggered by jailbox review. The host repository's Git connection and authentication settings in .git/config and included Git configuration files can select those programs. A fetch address can also select a helper, including after URL rewriting. Reusing an active launch checks for address changes. After jailbox stop, a fresh launch can reuse this permission to run programs even if the fetch address selects a different helper. Direct pushes need separate approval. Do not enable this if another sandbox can change those settings, including through a linked worktree."
+
+const directWarning = "Set up branch protection on the server first because direct allows history rewrites on any branch using your own rights, including any right to bypass protection."
 
 func stateHome() string {
 	root := os.Getenv("XDG_STATE_HOME")
@@ -209,7 +211,7 @@ func (p policy) permissions(ctx context.Context, project string) (string, error)
 			if displayAllow == "" {
 				displayAllow = "none"
 			}
-			requests = append(requests, permission{"direct", grant, fmt.Sprintf("Allow direct Git pushes from the sandbox as you to %s. Extra push permissions (GIT_RELAY_ALLOW) %s.", strings.Join(descriptions, ", "), strconv.Quote(displayAllow)), once})
+			requests = append(requests, permission{"direct", grant, fmt.Sprintf("Allow direct Git pushes from the sandbox as you to %s. Extra push permissions (GIT_RELAY_ALLOW) %s.", strings.Join(descriptions, ", "), strconv.Quote(displayAllow)) + " " + directWarning, once})
 		}
 	}
 	if err := authorize(ctx, project, id, requests, os.Stdin, os.Stderr); err != nil {

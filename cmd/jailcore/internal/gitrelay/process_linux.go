@@ -7,21 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"golang.org/x/sys/unix"
 )
-
-// awaitRelayExit blocks until the process exits and leaves it unreaped, so its ID
-// and the process group ID it leads stay reserved until the caller reaps it.
-func awaitRelayExit(pid int) error {
-	for {
-		var info unix.Siginfo
-		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
-		if err != unix.EINTR {
-			return err
-		}
-	}
-}
 
 // Inspect /proc because kill(-pgid, 0) also counts zombies.
 func relayGroupLive(pgid int) (bool, error) {

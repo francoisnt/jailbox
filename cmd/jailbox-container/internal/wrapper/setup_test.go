@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestWrongHomeUntouched(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	id := fmt.Sprint(os.Getuid())
+	passwd := fmt.Sprintf("jailbox:x:%s:%s::%s:/bin/sh\n", id, id, dir)
+	if err := configureUser(passwd, id); err == nil || !strings.Contains(err.Error(), "expected /home/jailbox") {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("unexpected home modified", err)
+	}
+}
+
 func TestSelectID(t *testing.T) {
 	const passwd = "root:x:0:0:root:/root:/bin/sh\nnode:x:1000:1000::/home/node:/bin/sh\n"
 	const group = "root:x:0:\noccupied:x:1001:\n"

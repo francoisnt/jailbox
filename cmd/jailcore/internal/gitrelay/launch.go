@@ -380,10 +380,10 @@ func configureMirror(ctx context.Context, git, mirror, session string) error {
 	run := func(args ...string) error {
 		return gitCommand(ctx, git, mirror, "", append([]string{"config", "--file", config}, args...)...).runWrite()
 	}
-	sections, err := gitCommand(ctx, git, mirror, "", "config", "--file", config, "--null", "--name-only",
-		"--get-regexp", `^remote\.`).Output()
-	if err != nil && len(sections) != 0 {
-		return errors.New("could not read relay copy configuration")
+	sections, err := optionalConfig(gitCommand(ctx, git, mirror, "", "config", "--file", config, "--null", "--name-only",
+		"--get-regexp", `^remote\.`))
+	if err != nil {
+		return cacheInspectionError{mirror, errors.New("could not read relay copy configuration")}
 	}
 	removed := make(map[string]bool)
 	for key := range bytes.SplitSeq(bytes.TrimSuffix(sections, []byte{0}), []byte{0}) {
@@ -584,6 +584,21 @@ func (state StateLayout) removeReceiptRemote(ctx context.Context, git string, re
 	return nil
 }
 
+// bufio can return a complete line before reporting a simultaneous read
+// error. Only EOF after the newline is harmless.
+type confirmationReader struct {
+	io.Reader
+	failure error
+}
+
+func (r *confirmationReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.failure = err
+	}
+	return n, err
+}
+
 // UninstallReviews lists the review remotes recorded in jailbox state and
 // removes them only after the user agrees.
 func UninstallReviews(ctx context.Context, stateHome, git string, input io.Reader, output io.Writer) error {
@@ -599,6 +614,7 @@ func UninstallReviews(ctx context.Context, stateHome, git string, input io.Reade
 		state   StateLayout
 		receipt ReviewReceipt
 	}
+	listing := bufio.NewWriter(output)
 	var found []recorded
 	for _, entry := range entries {
 		if !projectIDPattern.MatchString(entry.Name()) {
@@ -614,7 +630,7 @@ func UninstallReviews(ctx context.Context, stateHome, git string, input io.Reade
 			receipt, err = state.ReadReviewReceipt()
 		}
 		if err != nil {
-			fmt.Fprintf(output, "Notice: could not read Git relay state in %s.\n", strconv.Quote(relay))
+			fmt.Fprintf(listing, "Notice: could not read Git relay state in %s.\n", strconv.Quote(relay))
 			continue
 		}
 		if receipt != nil {
@@ -622,14 +638,24 @@ func UninstallReviews(ctx context.Context, stateHome, git string, input io.Reade
 		}
 	}
 	if len(found) == 0 {
-		return nil
+		return listing.Flush()
 	}
-	fmt.Fprintln(output, "jailbox registered these Git remotes in host repositories:")
+	fmt.Fprintln(listing, "jailbox registered these Git remotes in host repositories:")
 	for _, item := range found {
-		fmt.Fprintf(output, "  %s in %s\n", strconv.Quote(string(item.receipt.Name)), strconv.Quote(string(item.receipt.Project)))
+		fmt.Fprintf(listing, "  %s in %s\n", strconv.Quote(string(item.receipt.Name)), strconv.Quote(string(item.receipt.Project)))
 	}
-	fmt.Fprint(output, "Remove them? [y/N] ")
-	answer, _ := bufio.NewReader(input).ReadString('\n')
+	fmt.Fprint(listing, "Remove them? [y/N] ")
+	if err := listing.Flush(); err != nil {
+		return fmt.Errorf("could not display Git remote removal prompt: %w", err)
+	}
+	reader := &confirmationReader{Reader: input}
+	answer, err := bufio.NewReader(reader).ReadString('\n')
+	if err == nil {
+		err = reader.failure
+	}
+	if err != nil {
+		return fmt.Errorf("could not read Git remote removal confirmation: %w", err)
+	}
 	if answer = strings.TrimSpace(answer); answer != "y" && answer != "Y" && answer != "yes" {
 		fmt.Fprintln(output, "\nLeft the remotes in place.")
 		return nil

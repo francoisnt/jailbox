@@ -277,12 +277,11 @@ func ContainsPath(project, path string, allowMissing bool) (bool, error) {
 	}
 }
 
-// PushAllow records the three fixed exceptions to the default push refusals.
+// PushAllow records the fixed exceptions to the default push refusals.
 // It does not authorize publication or exempt any commit from path checks.
 type PushAllow struct {
-	Delete       bool
-	ForceDefault bool
-	Tags         bool
+	Delete bool
+	Tags   bool
 }
 
 // ParseAllow validates GIT_RELAY_ALLOW members.
@@ -292,12 +291,10 @@ func ParseAllow(members []string) (PushAllow, error) {
 		switch member {
 		case "delete":
 			allow.Delete = true
-		case "force-default":
-			allow.ForceDefault = true
 		case "tags":
 			allow.Tags = true
 		default:
-			return allow, errors.New("invalid GIT_RELAY_ALLOW member (expected delete, force-default or tags)")
+			return allow, errors.New("invalid GIT_RELAY_ALLOW member (expected delete or tags)")
 		}
 	}
 	return allow, nil

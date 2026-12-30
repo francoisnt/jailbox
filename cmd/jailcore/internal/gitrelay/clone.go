@@ -167,14 +167,21 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 
 // copyBranchUpstream reads only the host repository's own branch settings.
 func copyBranchUpstream(ctx context.Context, git, root, clone, branch string, remotes []string) error {
-	read := func(key string) string {
-		value, err := gitCommand(ctx, git, root, "", "config", "--get", key).Output()
+	read := func(key string) (string, error) {
+		value, err := optionalConfig(gitCommand(ctx, git, root, "", "config", "--get", "branch."+branch+"."+key))
 		if err != nil {
-			return ""
+			return "", fmt.Errorf("could not read branch upstream %s: %w", key, err)
 		}
-		return strings.TrimSuffix(string(value), "\n")
+		return strings.TrimSuffix(string(value), "\n"), nil
 	}
-	remote, merge := read("branch."+branch+".remote"), read("branch."+branch+".merge")
+	remote, err := read("remote")
+	if err != nil {
+		return err
+	}
+	merge, err := read("merge")
+	if err != nil {
+		return err
+	}
 	if !slices.Contains(remotes, remote) || !strings.HasPrefix(merge, "refs/heads/") {
 		return nil
 	}

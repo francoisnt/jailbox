@@ -320,3 +320,15 @@ func TestBuildPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteralReviewPaths(t *testing.T) {
+	for _, paths := range [][]string{{"ci", "deploy"}, {"ci,deploy"}, {"*"}} {
+		var settings []string
+		for i, path := range paths {
+			settings = append(settings, fmt.Sprintf("REVIEW_REQUIRED_PATHS_%d=%s", i, path))
+		}
+		if got := load(t, settings...).Arrays["REVIEW_REQUIRED_PATHS"]; !slices.Equal(got, paths) {
+			t.Fatal(got)
+		}
+	}
+}

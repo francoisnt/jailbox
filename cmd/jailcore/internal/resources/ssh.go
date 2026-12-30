@@ -34,6 +34,8 @@ func (o operations) Instructions(ctx context.Context, target batch.Target) error
 	exists := "no"
 	if _, err := os.Lstat(path); err == nil {
 		exists = "yes"
+	} else if !os.IsNotExist(err) {
+		exists = "unknown (could not inspect path)"
 	}
 	include := "This path cannot be represented safely in an SSH Include instruction."
 	if filepath.IsAbs(path) && !control.MatchString(path) && !strings.ContainsAny(path, "*?[]%$") {

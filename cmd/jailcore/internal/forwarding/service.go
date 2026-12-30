@@ -16,6 +16,7 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/service"
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/processexit"
 	"github.com/francoisnt/jailbox/internal/readiness"
 	"golang.org/x/sys/unix"
 )
@@ -93,11 +94,11 @@ func startChild(command *exec.Cmd) (*child, error) {
 		return nil, err
 	}
 	child := &child{process: command.Process, done: make(chan struct{})}
-	go func() { child.finish(command, awaitExit(child.process.Pid)) }()
+	go func() { child.finish(command, processexit.Wait(child.process.Pid)) }()
 	return child, nil
 }
 
-// finish reaps the child once awaitExit returns. If its exit could not be
+// finish reaps the child once processexit.Wait returns. If its exit could not be
 // observed, the child may still be running and a later group signal would
 // be unsafe, so its group is killed now, while the child is still unreaped.
 func (child *child) finish(command *exec.Cmd, watchErr error) {

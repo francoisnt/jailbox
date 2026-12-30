@@ -261,10 +261,16 @@ func TestRelayDirectTransfers(t *testing.T) {
 	r.sandbox(clone, "checkout", "-q", "main")
 	r.write(clone, "tracked", "rewritten main")
 	r.sandbox(clone, "commit", "-q", "--amend", "-am", "rewritten")
+	r.run(r.upstream, "config", "receive.denyNonFastForwards", "true")
 	output, err = r.try(clone, "push", "--force", "origin", "main")
-	r.expectRefused(output, err, "GIT_RELAY_ALLOW=force-default")
-	if got := r.upstreamRef(r.upstream, "refs/heads/main"); got != moved {
-		t.Errorf("forced default update reached upstream: %s", got)
+	r.expectRefused(output, err, "rejected by host remote origin")
+	if r.upstreamRef(r.upstream, "refs/heads/main") != moved {
+		t.Fatal("server refusal changed main")
+	}
+	r.run(r.upstream, "config", "receive.denyNonFastForwards", "false")
+	r.sandbox(clone, "push", "--force", "origin", "main")
+	if r.upstreamRef(r.upstream, "refs/heads/main") != r.sandbox(clone, "rev-parse", "HEAD") {
+		t.Fatal("default branch rewrite did not reach server")
 	}
 
 	// A stale lease is refused by Git itself; a forced update applies to the
@@ -307,12 +313,9 @@ func TestRelayDirectTransfers(t *testing.T) {
 	}
 
 	// The fixed refusals are lifted only by their GIT_RELAY_ALLOW members.
-	r.relaunch(ModeDirect, false, PushAllow{Tags: true, Delete: true, ForceDefault: true})
+	r.relaunch(ModeDirect, false, PushAllow{Tags: true, Delete: true})
 	r.sandbox(clone, "push", "-q", "origin", "v1", ":partial")
-	r.sandbox(clone, "checkout", "-q", "main")
-	r.sandbox(clone, "push", "-q", "--force", "origin", "main")
-	if r.upstreamRef(r.upstream, "refs/tags/v1") == "" || r.upstreamRef(r.upstream, "refs/heads/partial") != "" ||
-		r.upstreamRef(r.upstream, "refs/heads/main") != r.sandbox(clone, "rev-parse", "HEAD") {
+	if r.upstreamRef(r.upstream, "refs/tags/v1") == "" || r.upstreamRef(r.upstream, "refs/heads/partial") != "" {
 		t.Error("GIT_RELAY_ALLOW members did not lift their refusals")
 	}
 	r.expectHostUnchanged()
@@ -389,6 +392,20 @@ func TestRelayHoldRefusesPushes(t *testing.T) {
 	r.expectHostUnchanged()
 }
 
+func TestPushWithoutDefaultBranch(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	r.run(r.upstream, "symbolic-ref", "HEAD", "refs/heads/absent")
+	r.sandbox(r.state.ClonePath(), "push", "origin", "HEAD:refs/heads/other")
+	if r.upstreamRef(r.upstream, "refs/heads/other") != r.base {
+		t.Fatal("push without HEAD failed")
+	}
+	r.run(r.upstream, "symbolic-ref", "HEAD", "refs/heads/other")
+	listing := r.sandbox(r.state.ClonePath(), "ls-remote", "--symref", "origin", "HEAD")
+	if !strings.Contains(listing, "ref: refs/heads/other\tHEAD") {
+		t.Fatalf("server HEAD missing from fetch advertisement: %s", listing)
+	}
+}
+
 func TestRelayAddressChecks(t *testing.T) {
 	r := newRelayFixture(t, ModeDirect, false)
 	clone := r.state.ClonePath()
@@ -409,6 +426,13 @@ func TestRelayAddressChecks(t *testing.T) {
 	r.expectRefused(output, err, "push address of host remote origin does not show the same branches")
 	if got := r.upstreamRef(other, "refs/heads/separate"); got != "" {
 		t.Error("push reached an unverified push address")
+	}
+	// Branches and tags must match, but a different HEAD is immaterial.
+	r.run(other, "fetch", "-q", r.upstream, "+refs/heads/*:refs/heads/*")
+	r.run(other, "symbolic-ref", "HEAD", "refs/heads/absent")
+	r.sandbox(clone, "push", "origin", "HEAD:refs/heads/without-head")
+	if r.upstreamRef(other, "refs/heads/without-head") != r.base {
+		t.Fatal("different HEAD blocked matching push destination")
 	}
 	// A different spelling of the same repository is accepted.
 	r.run(r.project, "remote", "set-url", "--push", "origin", "file://"+r.upstream)
@@ -856,7 +880,7 @@ func TestDirectDeletionLease(t *testing.T) {
 				args = append(args, "--atomic")
 			}
 			const created = "refs/heads/independent"
-			args = append(args, "origin", "refs/heads/main:"+created)
+			args = append(args, "origin", "refs/heads/main:"+created, "+refs/heads/main:refs/heads/main")
 			for _, ref := range append(stale, stable...) {
 				r.run(r.upstream, "update-ref", ref, r.base)
 				args = append(args, ":"+ref)
@@ -870,6 +894,7 @@ func TestDirectDeletionLease(t *testing.T) {
 			defer cancel()
 			op := startFixtureOperation(t, r, gitCommand(ctx, r.git, clone, "ext", args...))
 			op.waitFor(t, ctx, "sandbox pre-push", func() bool { _, err := os.Stat(ready); return err == nil })
+			newer := r.advance(r.upstream, "main", "intervening default branch work")
 			for _, ref := range stale {
 				r.run(r.upstream, "update-ref", ref, newTip)
 			}
@@ -888,6 +913,9 @@ func TestDirectDeletionLease(t *testing.T) {
 			for line := range strings.Lines(r.run(r.upstream, "for-each-ref", "--format=%(refname) %(objectname)")) {
 				fields := strings.Fields(line)
 				tips[fields[0]] = fields[1]
+			}
+			if tips["refs/heads/main"] != newer || !strings.Contains(output, "!\trefs/heads/main:refs/heads/main\t") {
+				t.Errorf("stale forced update: %s", output)
 			}
 			check := func(ref, want, flag string) {
 				t.Helper()

@@ -155,6 +155,7 @@ def inheritance(case):
 ENV TOOL=parent PARENT=shared
 FROM parent
 ARG BUILD_ONLY=secret
+RUN useradd -D -b /srv
 RUN mkdir -p /home/jailbox/go && echo original > /home/jailbox/go/seed && chmod 755 /home/jailbox/go && chmod 644 /home/jailbox/go/seed
 RUN mkdir -p /opt/first /opt/last /locked && chmod 700 /locked && ln -s /bin/true /opt/first/choice && ln -s /bin/false /opt/last/choice && echo 'export PATH=/usr/bin:/bin OTHER=profile' > /etc/profile.d/00-reset.sh
 ENV PATH="/opt/first:/opt/last:${{PATH}}" TOOL=first OTHER=image EMPTY="" LITERAL='one $(touch /tmp/injected) ; # AllowUsers root'
@@ -200,7 +201,8 @@ CMD ["exit","25"]
     assert case.ssh(CURL).stdout.endswith(b":80")
 
     print("New home cache directory", case.ssh('ls -ldn "$HOME/go"').stdout.decode().strip())
-    case.script("""test "$(cat "$HOME/go/seed")" = original
+    case.script("""test "$(getent passwd jailbox | cut -d: -f6)" = /home/jailbox
+test "$(cat "$HOME/go/seed")" = original
 test ! -e /tmp/injected
 cd /home/jailbox/project
 touch writable

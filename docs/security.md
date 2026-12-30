@@ -188,6 +188,13 @@ Git configuration, including URL rewrite rules and HTTP headers. The
 fingerprint can let someone with the grant and knowledge of the other
 settings test password guesses. Prefer an SSH agent or credential helper.
 
+With `GIT_RELAY_PROJECT_CONFIG=true`, a fetch address can select a host
+helper, including after Git rewrites the URL. Reusing an active launch checks
+remote addresses for changes. After `jailbox stop`, a fresh launch can
+reuse the programs grant even if a changed fetch address selects a different
+helper. Review fetch addresses as well as the settings above. Direct pushes
+require separate consent.
+
 If a resolved push destination contains credentials or jailbox cannot
 tell, it asks on every human launch or reuse and saves neither the direct
 push grant nor a fingerprint of that destination. The separate Git
@@ -255,8 +262,9 @@ copy.
   comparison to a parent passes the [publication rules](path-policy.md#publication).
   Each earlier new commit still has to pass its own check.
   Code the sandbox writes can run in CI or on your host after you integrate it.
-  `direct` lets the sandbox publish under your identity, subject to the
-  remote's own permissions and branch protection.
+  Set up branch protection on the server before enabling `direct`. The
+  sandbox can rewrite history on any branch the server lets you rewrite.
+  Its pushes carry your rights, including any right to bypass protection.
 - `jailbox review` reads host-owned, checked Git objects and displays
   candidate filenames and contents as data. Git rendering disables external
   diff and text conversion programs and escapes terminal controls. Only an
@@ -266,7 +274,8 @@ copy.
   storage, isolated from repository-local and worktree configuration.
   Candidate paths are checked before Git writes them, and symlink contents
   are shown in regular files. Choose a viewer that handles unapproved input
-  as data.
+  as data. If cleanup fails, check and remove the private directory named
+  in the warning. A recorded approval remains in force.
 - Approval records the commit and parent comparisons the host accepted
   under the effective path policy. The record lives in host-private jailbox
   state beyond the sandbox's mounts and outside any repository a fetch

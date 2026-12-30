@@ -60,7 +60,11 @@ func run(ctx context.Context, cli, branch string, input io.Reader, stdout, diagn
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(display.directory)
+	defer func() {
+		if err := os.RemoveAll(display.directory); err != nil {
+			fmt.Fprintf(diagnostics, "Warning: could not remove private review files in %q. Check and remove this directory.\n", display.directory)
+		}
+	}()
 	fmt.Fprintln(output, "\nChanges that require review")
 	if err := display.show(ctx, p.Commits, true, false, nil); err != nil {
 		return err

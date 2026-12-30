@@ -1,14 +1,14 @@
 //go:build darwin
 
-package forwarding
+package processexit
 
 import "golang.org/x/sys/unix"
 
-// awaitExit blocks until the process exits and leaves it unreaped, so its ID
+// Wait blocks until the process exits and leaves it unreaped, so its ID
 // and the process group ID it leads stay reserved until the caller reaps it.
 // kqueue reports exit separately from reaping. Only the caller reaps this
 // child, so a registration that finds no process means it already exited.
-func awaitExit(pid int) error {
+func Wait(pid int) error {
 	kq, err := unix.Kqueue()
 	if err != nil {
 		return err

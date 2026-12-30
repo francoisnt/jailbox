@@ -357,3 +357,52 @@ func (w *cancelOnPrompt) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+type reviewInput func() error
+
+func (prepare reviewInput) Read(p []byte) (int, error) {
+	if err := prepare(); err != nil {
+		return 0, err
+	}
+	return copy(p, "approve\n"), io.EOF
+}
+
+func TestReviewCleanupWarning(t *testing.T) {
+	for _, name := range []string{"approved", "apply failed"} {
+		t.Run(name, func(t *testing.T) {
+			cli, _, _ := reviewFrontendFixture(t)
+			temp, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TMPDIR", temp)
+			backup := filepath.Join(t.TempDir(), "saved")
+			fail := name == "apply failed"
+			input := reviewInput(func() error {
+				// Make lookup fail even for a privileged test user.
+				if err := os.Rename(temp, backup); err != nil {
+					return err
+				}
+				if err := os.Symlink(temp, temp); err != nil {
+					return err
+				}
+				if fail {
+					return os.Remove(cli)
+				}
+				return nil
+			})
+			var output, diagnostics bytes.Buffer
+			err = run(t.Context(), cli, "target", input, &output, &diagnostics)
+			if (err != nil) != fail || strings.Contains(output.String(), "Recorded approval") == fail {
+				t.Fatalf("approval result changed: %v %s", err, &output)
+			}
+			if fail && !strings.Contains(err.Error(), "did not confirm") {
+				t.Fatal(err)
+			}
+			dirs, err := filepath.Glob(filepath.Join(backup, "jailbox-review-*"))
+			if err != nil || len(dirs) != 1 || !strings.Contains(diagnostics.String(), filepath.Join(temp, filepath.Base(dirs[0]))) || strings.Contains(diagnostics.String(), "reviewed content") {
+				t.Fatal(dirs, err, diagnostics.String())
+			}
+		})
+	}
+}

@@ -404,10 +404,10 @@ type upstreamFetchFailed struct{ error }
 
 const noDefaultBranch = "refs/jailbox/no-default-branch"
 
-// refresh makes the mirror's branches, tags and HEAD match the remote. It is
-// the only writer of mirror refs. Git output may contain the remote's address
-// or credentials and is never forwarded.
-func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string) error {
+// refresh updates branches and tags. Only fetches need the server's HEAD.
+// Git output may contain the remote's address or credentials and is never
+// forwarded.
+func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string, includeHead bool) error {
 	pinned, name, config, err := u.exactTarget(ctx, fetchURL)
 	if err != nil {
 		return err
@@ -423,6 +423,9 @@ func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string) error {
 			return u.replayLimitError()
 		}
 		return upstreamFetchFailed{writeFailure("could not fetch from host remote "+u.remote, err)}
+	}
+	if !includeHead {
+		return nil
 	}
 	head, _, err := pinned.listRemote(ctx, name, true, config)
 	if err != nil {
@@ -500,20 +503,15 @@ func (u *upstream) exactTarget(ctx context.Context, address string) (*upstream, 
 }
 
 // verifyPushDestination accepts a separate push address only when it shows
-// exactly the refreshed mirror: protection, leases and the default branch
-// refusal all rely on the mirror reflecting the destination.
+// the same branches and tags as the refreshed mirror.
 func (u *upstream) verifyPushDestination(ctx context.Context, mirror, pushURL string) error {
 	pinned, alias, config, err := u.exactTarget(ctx, pushURL)
 	if err != nil {
 		return err
 	}
-	head, refs, err := pinned.listRemote(ctx, alias, false, config)
+	_, refs, err := pinned.listRemote(ctx, alias, false, config)
 	if err != nil {
 		return fmt.Errorf("could not list the push address of host remote %s", u.remote)
-	}
-	mirrorHead, err := localGit(ctx, u.git, mirror, "", "symbolic-ref", "HEAD")
-	if err != nil {
-		return err
 	}
 	mirrorRefs, err := localGit(ctx, u.git, mirror, "", "for-each-ref", "--format=%(objectname)\t%(refname)", "refs/heads/", "refs/tags/")
 	if err != nil {
@@ -525,11 +523,8 @@ func (u *upstream) verifyPushDestination(ctx context.Context, mirror, pushURL st
 			matches = false
 		}
 	}
-	if head == "" {
-		head = noDefaultBranch
-	}
-	if !matches || strings.TrimSuffix(string(mirrorHead), "\n") != head {
-		return fmt.Errorf("the push address of host remote %s does not show the same branches as its fetch address; the relay supports push addresses that reach the same repository", u.remote)
+	if !matches {
+		return fmt.Errorf("the push address of host remote %s does not show the same branches and tags as its fetch address; the relay supports push addresses that reach the same repository", u.remote)
 	}
 	return nil
 }

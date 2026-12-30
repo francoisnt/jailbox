@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/fault"
+	"github.com/francoisnt/jailbox/internal/processexit"
 )
 
 func (l *launch) stageSetup() error {
@@ -78,13 +79,24 @@ func (l *launch) provide() (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(l.ctx, l.provider)
+	cmd := exec.Command(l.provider)
 	cmd.Dir = l.project
 	cmd.Stdout = out
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	if err = cmd.Run(); err != nil {
+
+	if err = l.ctx.Err(); err == nil {
+		err = cmd.Start()
+	}
+	if err == nil {
+		pid := cmd.Process.Pid
+		err = processexit.WaitContext(l.ctx, pid, func() error { return syscall.Kill(-pid, syscall.SIGKILL) })
+		// Preserve a failing provider's status. A clean exit cannot clear cancellation.
+		if waitErr := cmd.Wait(); waitErr != nil {
+			err = waitErr
+		}
+	}
+	if err != nil {
 		in.Close()
 		return nil, setupFailure("SETUP_INPUT_SCRIPT", err)
 	}

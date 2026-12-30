@@ -43,6 +43,19 @@ func localInspection(ctx context.Context, git, root string, args ...string) *rel
 	return cmd
 }
 
+// optionalConfig applies only to config queries where a silent exit 1
+// with no output means no match.
+func optionalConfig(cmd *relayCommand) ([]byte, error) {
+	output, err := inspectionOutput(cmd)
+	if canceled := cmd.ctx.Err(); canceled != nil {
+		return nil, canceled
+	}
+	if len(output) == 0 && exitCode(err, 1) {
+		return nil, nil
+	}
+	return output, err
+}
+
 func inspectionOutput(cmd *relayCommand) ([]byte, error) {
 	var diagnostics bytes.Buffer
 	cmd.Stderr = &diagnostics

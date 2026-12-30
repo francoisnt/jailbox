@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestSupportedGitVersion(t *testing.T) {
@@ -324,5 +325,107 @@ func TestStorageError(t *testing.T) {
 		if !errors.Is(err, cause) || strings.Contains(err.Error(), spaceAdvice) != (cause == syscall.ENOSPC) {
 			t.Errorf("unexpected storage failure: %v", err)
 		}
+	}
+}
+
+func TestOptionalConfigFailures(t *testing.T) {
+	f := newCloneFixture(t)
+	f.run(f.project, "remote", "add", "origin", "unused")
+	f.run(f.project, "config", "branch.main.remote", "origin")
+	f.run(f.project, "config", "branch.main.merge", "refs/heads/topic")
+	checkout := f.checkout(f.project)
+	dst := filepath.Join(f.root, "clone")
+	wrapper := filepath.Join(f.root, "git")
+	t.Setenv("NATIVE_GIT", f.git)
+	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+for arg do
+    if test "$arg" = "$FAIL_QUERY"; then
+        case "$FAIL_MODE" in
+            empty) exit 2 ;;
+            partial) echo partial; exit 1 ;;
+            diagnostic) echo diagnostic >&2; exit 1 ;;
+            cancel) : > "$QUERY_STARTED"; exec sleep 10 ;;
+        esac
+    fi
+done
+exec "$NATIVE_GIT" "$@"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	mirror := filepath.Join(f.root, "mirror")
+	f.run(f.root, "init", "--bare", "--template=", mirror)
+	if err := configureMirror(t.Context(), f.git, mirror, "/previous"); err != nil {
+		t.Fatal(err)
+	}
+	f.run(mirror, "config", "remote.old.url", "old")
+	original, err := os.ReadFile(filepath.Join(mirror, "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"branch.main.remote", "branch.main.merge", "--get-regexp"} {
+		for _, mode := range []string{"empty", "partial", "diagnostic", "cancel"} {
+			t.Run(query+"/"+mode, func(t *testing.T) {
+				t.Setenv("FAIL_QUERY", query)
+				t.Setenv("FAIL_MODE", mode)
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				if mode == "cancel" {
+					// Interrupt this query, after earlier preparation succeeded.
+					marker := filepath.Join(t.TempDir(), "started")
+					t.Setenv("QUERY_STARTED", marker)
+					go func() {
+						for ctx.Err() == nil {
+							if _, err := os.Stat(marker); err == nil {
+								cancel()
+								return
+							}
+							time.Sleep(time.Millisecond)
+						}
+					}()
+					defer func() {
+						if ctx.Err() != context.Canceled {
+							t.Error("query did not reach cancellation")
+						}
+					}()
+				}
+				if query == "--get-regexp" {
+					err := configureMirror(ctx, wrapper, mirror, "/new")
+					if err == nil {
+						t.Fatal("accepted failed section lookup")
+					}
+					if !strings.Contains(err.Error(), mirror) || !strings.Contains(err.Error(), "docs/development.md#relay-cache-recovery") {
+						t.Errorf("missing host recovery guidance: %v", err)
+					}
+					var client strings.Builder
+					refuseTransfer(&client, err)
+					if strings.Contains(client.String(), mirror) || !strings.Contains(client.String(), "Git relay cache unavailable") {
+						t.Errorf("unexpected sandbox error: %q", client.String())
+					}
+					f.expectFile(mirror, "config", string(original))
+				} else {
+					err := CreateClone(ctx, wrapper, checkout, dst, []string{"origin"})
+					if mode == "cancel" {
+						if !errors.Is(err, context.Canceled) {
+							t.Fatal("expected cancellation", err)
+						}
+					} else if err == nil || !strings.Contains(err.Error(), "branch upstream") {
+						t.Fatal("expected failed tracking lookup", err)
+					}
+					expectMissing(t, dst)
+				}
+			})
+		}
+	}
+	if err := CreateClone(t.Context(), f.git, checkout, dst, []string{"origin"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.run(dst, "config", "branch.main.remote") != "origin" || f.run(dst, "config", "branch.main.merge") != "refs/heads/topic" {
+		t.Fatal("retry lost tracking")
+	}
+	if err := configureMirror(t.Context(), f.git, mirror, "/new"); err != nil {
+		t.Fatal(err)
+	}
+	if f.run(mirror, "config", "include.path") != "/new/remotes" || f.run(mirror, "remote") != "" {
+		t.Fatal("retry did not refresh mirror")
 	}
 }

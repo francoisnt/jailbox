@@ -373,12 +373,12 @@ def exercise_push_rules(fixture):
     case.refuse_sandbox(("git", "push", "origin", ":feature"), "GIT_RELAY_ALLOW=delete")
     case.git("switch", "main")
     require(case.value("git", "rev-parse", "HEAD") == base, "sandbox main unexpectedly advanced")
-    case.refuse_sandbox(
-        ("git", "push", "--force", "origin", "main"), "GIT_RELAY_ALLOW=force-default"
-    )
+    refs = case.server_refs()
+    case.git("push", "--force", "origin", "main")
+    assert_ref_update(case, refs, case.remote, "refs/heads/main", base)
     same_host(host, case.host_state())
 
-    for option in ("tags", "delete", "force-default"):
+    for option in ("tags", "delete"):
         case.cli("stop")
         case.env = fixture.project_config(GIT_RELAY_ALLOW_0=option)
         case.cli("up", timeout=600)
@@ -387,15 +387,9 @@ def exercise_push_rules(fixture):
             case.git("push", "origin", "fixture-tag")
             assert_ref_update(case, refs, case.remote, "refs/tags/fixture-tag", tag)
             case.refuse_sandbox(("git", "push", "origin", ":feature"), "GIT_RELAY_ALLOW=delete")
-        elif option == "delete":
+        else:
             case.git("push", "origin", ":feature")
             assert_ref_update(case, refs, case.remote, "refs/heads/feature", None)
-            case.refuse_sandbox(
-                ("git", "push", "--force", "origin", "main"), "GIT_RELAY_ALLOW=force-default"
-            )
-        else:
-            case.git("push", "--force", "origin", "main")
-            assert_ref_update(case, refs, case.remote, "refs/heads/main", base)
         same_host(host, case.host_state())
     case.cli("stop")
     case.cli("--clean")

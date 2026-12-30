@@ -105,7 +105,12 @@ def exercise(root):
                 assert "host networking" in text
         return text
 
-    for invalid in ("GIT_RELAY=invalid", "GIT_RELAY_PROJECT_CONFIG=1", "GIT_RELAY_ALLOW=SENSITIVE"):
+    for invalid in (
+        "GIT_RELAY=invalid",
+        "GIT_RELAY_PROJECT_CONFIG=1",
+        "GIT_RELAY_ALLOW=SENSITIVE",
+        "GIT_RELAY_ALLOW=force-default",
+    ):
         config.write_text(invalid)
         assert "invalid " + invalid.split("=")[0] in launch(status=1)
 
@@ -232,6 +237,11 @@ def exercise(root):
                 "GIT_RELAY_PROJECT_CONFIG=true",
                 ".git/config",
                 "linked worktree",
+                "fetch address",
+                "helper",
+                "URL rewriting",
+                "jailbox stop",
+                "separate approval",
                 "jailbox review",
             )
         )
@@ -269,6 +279,7 @@ def exercise(root):
     git("remote", "set-url", "origin", "https://fetch.example.com/repo")
     git("remote", "set-url", "--push", "origin", "https://push.example.com/repo")
     git("config", "credential.helper", "store")
+    git("config", "url.helper::SENSITIVE.insteadOf", "helper-alias:")
     git("config", "core.sshCommand", "ssh -i ~/.ssh/key")
     git("config", "url.https://user:SENSITIVE@example.com/.insteadOf", "https://fetch.example.com/")
     config.write_text("GIT_RELAY_PROJECT_CONFIG=true\n")
@@ -276,7 +287,12 @@ def exercise(root):
     launch(mode="hold")
     assert matches_launch()
     config.write_text("GIT_RELAY_PROJECT_CONFIG=true\nGIT_RELAY=direct\n")
-    prompt = launch("y\n", mode="direct")
+    prompt = launch(status=1)
+    for message in (prompt, launch("y\n", mode="direct"), launch(mode="direct")):
+        assert all(
+            word in message
+            for word in ("history rewrites", "any branch", "server", "bypass protection")
+        )
     assert "push.example.com" in prompt and "cannot be saved" not in prompt
     (root / ".git-credentials").write_text("https://user:SENSITIVE@push.example.com\n")
     env["SSH_AUTH_SOCK"] = str(root / "another-agent")
@@ -294,9 +310,14 @@ def exercise(root):
 
     # Fetch-only changes still invalidate the active launch checksum, but
     # do not change approval of an unchanged, explicit push destination.
-    git("remote", "set-url", "origin", "https://user:SENSITIVE@fetch.example.com/repo")
-    assert not matches_launch()
-    launch(mode="direct")
+    for fetch in (
+        "helper::SENSITIVE",
+        "helper-alias:repo",
+        "https://user:SENSITIVE@fetch.example.com/repo",
+    ):
+        git("remote", "set-url", "origin", fetch)
+        assert not matches_launch()
+        launch(mode="direct")
     git("remote", "set-url", "origin", "https://fetch.example.com/repo")
 
     # Real setup, program and push grants must all expire on each teardown.

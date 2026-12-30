@@ -161,6 +161,11 @@ func TestInitialize(t *testing.T) {
 	if !strings.HasSuffix(string(raw), "# .env\n# .git/hooks\n# .git/config\n# AGENTS.md\n# CLAUDE.md\n# .github/workflows\n") || !bytes.Contains(raw, []byte("# EPHEMERAL_HOME=false\n")) || !bytes.Contains(raw, []byte("# OR build a development image.")) {
 		t.Fatal(string(raw))
 	}
+	for _, note := range []string{".git/config and .git/hooks suggestions apply to direct mounts only", "skip private Git metadata", "docs/path-policy.md", "direct can rewrite any branch you can"} {
+		if !strings.Contains(string(raw), note) {
+			t.Errorf("init missing %q", note)
+		}
+	}
 	values, err := parsePolicy("template", string(raw))
 	if err != nil {
 		t.Fatal(err)

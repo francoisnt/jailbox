@@ -471,3 +471,53 @@ func TestRegistrationRollbackRetry(t *testing.T) {
 		t.Fatal("retry left registration")
 	}
 }
+
+type failedConfirmation string
+
+func (answer failedConfirmation) Read(p []byte) (int, error) {
+	return copy(p, answer), io.ErrUnexpectedEOF
+}
+
+type failedListing string
+
+func (at failedListing) Write(p []byte) (int, error) {
+	if i := bytes.Index(p, []byte(at)); i >= 0 {
+		return i + 1, io.ErrClosedPipe
+	}
+	return len(p), nil
+}
+
+func TestUninstallNeedsCompleteConsent(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	emptyPodman(t)
+	receipt, err := r.state.ReadReviewReceipt()
+	if err != nil || receipt == nil {
+		t.Fatal(receipt, err)
+	}
+	r.run(r.project, "update-ref", "refs/remotes/"+string(receipt.Name)+"/work", r.base)
+	before := r.run(r.project, "for-each-ref")
+	config := r.run(r.project, "config", "--local", "--list")
+	for _, tc := range []struct {
+		name    string
+		in      io.Reader
+		out     io.Writer
+		failure error
+	}{
+		{"listing", strings.NewReader("yes\n"), failedListing(" in "), io.ErrClosedPipe},
+		{"prompt", strings.NewReader("yes\n"), failedListing("Remove them?"), io.ErrClosedPipe},
+		{"truncated", strings.NewReader("y"), io.Discard, io.EOF},
+		{"partial error", failedConfirmation("y"), io.Discard, io.ErrUnexpectedEOF},
+		{"complete with error", failedConfirmation("yes\n"), io.Discard, io.ErrUnexpectedEOF},
+		{"decline", strings.NewReader("n\n"), io.Discard, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := UninstallReviews(t.Context(), r.stateHome, r.git, tc.in, tc.out); !errors.Is(err, tc.failure) {
+				t.Fatal(err)
+			}
+			current, err := r.state.ReadReviewReceipt()
+			if err != nil || !reflect.DeepEqual(current, receipt) || before != r.run(r.project, "for-each-ref") || config != r.run(r.project, "config", "--local", "--list") {
+				t.Fatal("unconfirmed removal changed state", err)
+			}
+		})
+	}
+}

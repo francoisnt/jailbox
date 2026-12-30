@@ -157,7 +157,7 @@ func (state StateLayout) refreshMirror(ctx context.Context, m LaunchManifest, up
 		}
 		view = nil
 	}
-	err = up.refresh(ctx, mirror, fetchURL)
+	err = up.refresh(ctx, mirror, fetchURL, pushURL == "")
 	if err != nil {
 		broken, inspectErr := brokenHistory(ctx, string(m.Git), mirror)
 		if inspectErr != nil {
@@ -171,7 +171,7 @@ func (state StateLayout) refreshMirror(ctx context.Context, m LaunchManifest, up
 			return err
 		}
 		view = nil
-		err = up.refresh(ctx, mirror, fetchURL)
+		err = up.refresh(ctx, mirror, fetchURL, pushURL == "")
 	}
 	if err != nil {
 		return err

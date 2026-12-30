@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
+	"github.com/francoisnt/jailbox/internal/processexit"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
@@ -29,15 +30,25 @@ func Observe(diagnostics io.Writer) (map[string]bool, error) {
 
 func observe(ctx context.Context, project string, names []string, diagnostics io.Writer) (map[string]bool, error) {
 	run := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd := exec.Command("git", args...)
 		cmd.Dir = project
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		cmd.WaitDelay = 250 * time.Millisecond
 		out := readiness.Buffer{Limit: readiness.OutputLimit}
 		stderr := readiness.Buffer{Limit: 1}
 		cmd.Stdout, cmd.Stderr = &out, &stderr
-		err := cmd.Run()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		pid := cmd.Process.Pid
+		observed := processexit.WaitContext(ctx, pid, func() error { return syscall.Kill(-pid, syscall.SIGKILL) })
+		err := cmd.Wait()
+		if observed != nil {
+			return nil, observed
+		}
 		if err != nil && len(stderr.Bytes()) > 0 {
 			// Only a silent exit 1 can mean a hook was absent.
 			return nil, errors.New("sandbox Git command failed")

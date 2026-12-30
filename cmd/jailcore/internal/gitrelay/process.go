@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/francoisnt/jailbox/internal/processexit"
 	"golang.org/x/sys/unix"
 )
 
@@ -47,7 +48,7 @@ func (cmd *relayCommand) Run() error {
 	}
 	pid := cmd.Process.Pid
 	exited := make(chan error, 1)
-	go func() { exited <- awaitRelayExit(pid) }()
+	go func() { exited <- processexit.Wait(pid) }()
 	var err error
 	select {
 	case err = <-exited:

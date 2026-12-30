@@ -221,8 +221,10 @@ HTTPS Git servers with test credentials. Its cases cover:
   server rejection, conditional HTTPS configuration and sandbox-only hooks.
 - Credential isolation from the sandbox, diagnostics and logs, and relayed
   transfers despite an unrelated egress allowlist.
-- Rebase and force-with-lease, stale leases, tag/delete/default-branch force
-  policy, and hold-to-direct publication.
+- Rebase and force-with-lease, stale leases, tag and deletion permissions,
+  direct default-branch rewrites and hold-to-direct publication. Go relay tests
+  race a default-branch rewrite against a newer tip, exercise server rejection
+  and push without an advertised default branch.
 - Host review of live and stopped branches, pruning, read-only review remotes,
   linked worktrees, remote-name collisions and missing review helpers.
 - Clone separation, trusted launch inputs, advisory file permissions, writable lanes

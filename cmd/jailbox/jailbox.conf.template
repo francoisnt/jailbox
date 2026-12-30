@@ -66,11 +66,14 @@ SETUP_INPUT_SCRIPT=
 # direct: also push to host remotes with host credentials. off: mount the
 # host checkout directly, potentially exposing writable Git metadata.
 GIT_RELAY=hold
-# Comma-separated pushes direct allows: delete, force-default, tags.
+# Protect branches on the server first. direct can rewrite any branch you can.
+# Extra push permissions for direct (comma-separated): delete, tags.
 GIT_RELAY_ALLOW=
 # true applies the host repository's own Git connection settings to relayed
 # transfers and runs commands they name. Never enable this while another
 # sandbox can write the host Git configuration.
 GIT_RELAY_PROJECT_CONFIG=false
 
+# The .git/config and .git/hooks suggestions apply to direct mounts only.
+# Clone permission changes skip private Git metadata. See docs/path-policy.md.
 # Add selected suggestions comma-separated to the single READONLY_PATHS assignment.

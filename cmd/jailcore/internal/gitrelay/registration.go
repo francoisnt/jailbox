@@ -132,13 +132,10 @@ func remoteValues(ctx context.Context, git, root, key string, direct bool) (stri
 		args = append(args, "--includes")
 	}
 	args = append(args, "--get-all", key)
-	output, err := inspectionOutput(registrationGit(ctx, git, root, args...))
+	output, err := optionalConfig(registrationGit(ctx, git, root, args...))
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
-		}
-		if exitCode(err, 1) && len(output) == 0 {
-			return "", nil
 		}
 		return "", errors.New("could not inspect host Git remote registration")
 	}
