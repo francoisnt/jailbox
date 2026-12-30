@@ -6,3 +6,4 @@ __pycache__/
 /cmd/jailcore/internal/resources/_assets/
 prototype/
 .vscode/settings.json
+/reports/
