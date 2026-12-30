@@ -144,7 +144,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 		return refuseTransfer(output, writeFailure("could not prepare the Git check receiver", err))
 	}
 	cmd := gitCommand(withObjectDirectories(ctx, remoteObjects), git, receiver, "",
-		"-c", "core.hooksPath="+state.hooksPath(), "-c", "core.alternateRefsCommand=true",
+		"-c", "core.hooksPath="+state.hooksPath(),
 		"-c", "receive.procReceiveRefs=refs/", "-c", "receive.advertisePushOptions=false", "-c", "receive.autogc=false",
 		// Loose-object unpacking skips objects already in an alternate.
 		// Keep the received pack in incoming so a resent object stays there.
@@ -153,7 +153,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 	cmd.Env = append(cmd.Env, relayDirVariable+"="+state.root, relayRemoteVariable+"="+forwardproto.CheckRemote,
 		"GIT_OBJECT_DIRECTORY="+filepath.Join(incoming, "objects"))
 	cmd.Stdin = io.LimitReader(input, checkPackLimit+(1<<20))
-	cmd.Stdout = &checkAdvertisement{output: output, tips: remoteTips}
+	cmd.Stdout = &checkAdvertisement{output: output, tips: remoteTips, idLength: len(m.Commit)}
 	if err := cmd.runWrite(); err != nil {
 		if errors.Is(err, unix.ENOSPC) {
 			fmt.Fprintln(diagnostics, spaceAdvice)
@@ -199,56 +199,85 @@ func (state StateLayout) negotiateCheckTransfer(ctx context.Context, m LaunchMan
 	return negotiateCheck(ctx, string(m.Git), incoming, len(m.Commit), mirrors, input, output)
 }
 
-// Receive-pack advertises no real refs. Its initial flush ends the
-// advertisement, where a .have can identify a public commit without
-// creating a ref. Never use alternate-repository refs for this.
+// Let Git stop connectivity checks at alternate refs. These can move
+// independently of the pinned views. Discard every advertised ID and
+// substitute only completed tips and verified client haves.
 type checkAdvertisement struct {
-	output io.Writer
-	tips   []string
-	prefix bytes.Buffer
-	done   bool
+	output       io.Writer
+	tips         []string
+	idLength     int
+	pending      bytes.Buffer
+	capabilities string
+	done         bool
 }
 
 func (ad *checkAdvertisement) Write(data []byte) (int, error) {
 	if ad.done {
 		return ad.output.Write(data)
 	}
-	ad.prefix.Write(data)
-	prefix := ad.prefix.Bytes()
-	// The check should have only the capability pseudo-ref and a flush.
-	reader := bytes.NewReader(prefix)
-	line, flush, err := (pktReader{reader}).read()
-	_, capabilities, empty := strings.Cut(line, " capabilities^{}\x00")
-	if err == nil && !flush && empty {
-		_, flush, err = (pktReader{reader}).read()
-		if err == nil && flush {
-			beforeFlush := len(prefix) - reader.Len() - 4
-			if len(ad.tips) == 0 {
-				if _, err := ad.output.Write(prefix[:beforeFlush]); err != nil {
-					return 0, err
-				}
-			} else {
-				if err := writePacket(ad.output, ad.tips[0]+" .have\x00"+capabilities); err != nil {
-					return 0, err
-				}
-				for _, tip := range ad.tips[1:] {
-					if err := writePacket(ad.output, tip+" .have"); err != nil {
-						return 0, err
-					}
-				}
+	ad.pending.Write(data)
+	for ad.pending.Len() >= 4 {
+		size, err := packetSize(ad.pending.Bytes()[:4])
+		if err != nil || size == 1 {
+			return 0, errors.New("invalid Git check packet")
+		}
+		if size == 0 {
+			if ad.capabilities == "" {
+				return 0, errors.New("missing Git check capabilities")
 			}
-			if _, err := ad.output.Write(prefix[beforeFlush:]); err != nil {
+			if err := ad.advertise(); err != nil {
 				return 0, err
 			}
-			ad.prefix = bytes.Buffer{}
 			ad.done = true
-			return len(data), nil
+			// Forward the flush and any subsequent protocol traffic unchanged.
+			if _, err := ad.pending.WriteTo(ad.output); err != nil {
+				return 0, err
+			}
+			break
+		}
+		if int(size) > ad.pending.Len() {
+			break
+		}
+		line := strings.TrimSuffix(string(ad.pending.Next(int(size))[4:]), "\n")
+		if !ad.accept(line) {
+			return 0, errors.New("invalid Git check advertisement")
 		}
 	}
-	if err == io.EOF || err == io.ErrUnexpectedEOF {
-		return len(data), nil
+	return len(data), nil
+}
+
+func (ad *checkAdvertisement) accept(line string) bool {
+	ref, caps, first := strings.Cut(line, "\x00")
+	id, name, _ := strings.Cut(ref, " ")
+	if len(id) != ad.idLength || !validObjectID(id) || first != (ad.capabilities == "") {
+		return false
 	}
-	return 0, errors.New("invalid Git check advertisement")
+	if first {
+		if caps == "" || strings.ContainsAny(caps, "\x00\r\n") {
+			return false
+		}
+		ad.capabilities = caps
+		if name == "capabilities^{}" {
+			return zeroID(id)
+		}
+	}
+	return name == ".have" && !zeroID(id)
+}
+
+func (ad *checkAdvertisement) advertise() error {
+	if len(ad.tips) == 0 {
+		return writePacket(ad.output, strings.Repeat("0", ad.idLength)+" capabilities^{}\x00"+ad.capabilities)
+	}
+	for i, tip := range ad.tips {
+		line := tip + " .have"
+		if i == 0 {
+			line += "\x00" + ad.capabilities
+		}
+		if err := writePacket(ad.output, line); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkPushedHistory(ctx context.Context, state StateLayout, m LaunchManifest, commands []pushCommand) []string {

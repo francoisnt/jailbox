@@ -313,8 +313,11 @@ copy.
   with its own credentials. The relay controls only requests it receives.
 - The relay's check endpoint publishes nothing. It uses a private upload store, separate
   from the repository serving checked review branches. It can acknowledge
-  a commit from a relay copy or an object previously uploaded for a check or review, by
-  ID. It does not list refs, confirm host-only objects, or offer downloads.
+  commits from completed remote copies and objects the sandbox already
+  supplied for a check or review, by ID. Git can stop checking connectivity
+  at incoming branches even after a partial refresh. This gives those
+  commits no trust for publication. The endpoint does not list refs,
+  confirm host-only objects or offer downloads.
   On Git 2.54 or newer, jailbox normally installs a pre-commit hook pinned to this endpoint. If your settings already use its name, jailbox warns and skips that hook. It sees the staged
   content as it exists when the hook runs. The hook permits an approval-only
   refusal and blocks prohibited changes and inspection failures. Later

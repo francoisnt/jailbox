@@ -30,9 +30,9 @@ func (p pktReader) readFrame() (string, uint64, error) {
 	if _, err := io.ReadFull(p.r, header[:]); err != nil {
 		return "", 0, err
 	}
-	size, err := strconv.ParseUint(string(header[:]), 16, 16)
-	if err != nil || size == 2 || size == 3 || size > maxPacket {
-		return "", 0, errors.New("invalid Git protocol packet")
+	size, err := packetSize(header[:])
+	if err != nil {
+		return "", 0, err
 	}
 	if size < 2 {
 		return "", size, nil
@@ -42,6 +42,14 @@ func (p pktReader) readFrame() (string, uint64, error) {
 		return "", 0, err
 	}
 	return strings.TrimSuffix(string(data), "\n"), size, nil
+}
+
+func packetSize(header []byte) (uint64, error) {
+	size, err := strconv.ParseUint(string(header), 16, 16)
+	if err != nil || size == 2 || size == 3 || size > maxPacket {
+		return 0, errors.New("invalid Git protocol packet")
+	}
+	return size, nil
 }
 
 func writePacket(w io.Writer, line string) error {

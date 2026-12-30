@@ -124,11 +124,13 @@ func checkHaves(ctx context.Context, git, incoming string, mirrors []mirrorObjec
 				revisions.WriteString("^" + tip + "\n")
 			}
 		}
-		// An earlier upload may still have its commit object after a
+		// Incoming branches are complete sandbox uploads, even when
+		// the branch list is incomplete. Stop there only for connectivity,
+		// never for policy. An earlier upload may still have its commit object after a
 		// formerly shared ancestor or tree has aged out of a mirror.
 		// Asking Git to resend is safe if those dependencies are missing.
 		cmd := gitCommand(withObjectDirectories(ctx, objects), git, incoming, "",
-			"--no-replace-objects", "rev-list", "--objects", "--quiet", "--stdin")
+			"--no-replace-objects", "rev-list", "--objects", "--quiet", "--not", "--branches", "--not", "--stdin")
 		cmd.Stdin = strings.NewReader(revisions.String())
 		if cmd.Run() == nil {
 			for _, id := range uploadedCommits {

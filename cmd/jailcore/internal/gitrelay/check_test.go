@@ -507,3 +507,117 @@ func TestCheckInheritedInputDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckAdvertisement(t *testing.T) {
+	const caps = "report-status delete-refs"
+	for _, width := range []int{40, 64} {
+		zero := strings.Repeat("0", width)
+		visible := strings.Repeat("a", width)
+		for _, first := range []string{zero + " capabilities^{}", strings.Repeat("b", width) + " .have"} {
+			var wire strings.Builder
+			writePacket(&wire, first+"\x00"+caps)
+			for i := 1; i <= 10000; i++ {
+				writePacket(&wire, fmt.Sprintf("%0*x .have", width, i))
+			}
+			wire.WriteString("0000status")
+			for _, tips := range [][]string{nil, {visible}} {
+				var out, want strings.Builder
+				ad := checkAdvertisement{output: &out, idLength: width, tips: tips}
+				data := []byte(wire.String())
+				for len(data) > 0 {
+					n := min(73, len(data))
+					if _, err := ad.Write(data[:n]); err != nil {
+						t.Fatal(err)
+					}
+					data = data[n:]
+				}
+				ref := zero + " capabilities^{}"
+				if tips != nil {
+					ref = visible + " .have"
+				}
+				writePacket(&want, ref+"\x00"+caps)
+				want.WriteString("0000status")
+				if out.String() != want.String() {
+					t.Fatalf("unexpected advertisement: %.200q", out.String())
+				}
+			}
+		}
+	}
+	id := strings.Repeat("1", 40)
+	first := id + " .have\x00" + caps
+	for _, lines := range [][]string{nil, {id + " refs/heads/work\x00" + caps}, {id + " capabilities^{}\x00" + caps}, {id + " .have"}, {first, first}, {first, "bad .have"}, {first, id + " refs/heads/main"}, {first, id + " .have\nsecret"}} {
+		var wire, out strings.Builder
+		for _, line := range lines {
+			writePacket(&wire, line)
+		}
+		writeFlush(&wire)
+		ad := checkAdvertisement{output: &out, idLength: 40}
+		if _, err := ad.Write([]byte(wire.String())); err == nil || out.Len() != 0 {
+			t.Fatalf("accepted %q", lines)
+		}
+	}
+}
+
+func TestCheckFiltersLiveAlternateRefs(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, true)
+	clone := r.state.ClonePath()
+	r.write(clone, "protected", "sandbox change")
+	r.sandbox(clone, "commit", "-qam", "unchecked")
+	uploaded := r.sandbox(clone, "rev-parse", "HEAD")
+	if _, err := r.reviewProject().prepare(t.Context(), "sandbox-work", io.Discard); err == nil || !strings.Contains(err.Error(), "read-only path") {
+		t.Fatal(err)
+	}
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	// A concurrent refresh moved the live ref but has not completed.
+	pending := r.advance(r.upstream, "main", "pending")
+	r.run(mirror, "fetch", r.upstream, "main:refs/heads/main")
+	var out strings.Builder
+	if err := Transfer(t.Context(), r.state.root, forwardproto.CheckRemote, "git-receive-pack", strings.NewReader("0000"), &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), r.base+" .have") || strings.Contains(out.String(), pending) || strings.Contains(out.String(), uploaded) {
+		t.Fatal(out.String())
+	}
+	m, err := r.state.readActiveManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	views, release, err := r.state.pinMirrorObjects(t.Context(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	got, err := checkHaves(t.Context(), r.git, incoming, views, []string{pending, uploaded})
+	if err != nil || !slices.Equal(got, []string{uploaded}) {
+		t.Fatal(got, err)
+	}
+	output, err := r.try(clone, "push", "jailbox-check", "HEAD")
+	r.expectRefused(output, err, "read-only path")
+}
+
+// A missing old tree makes a walk below the known branch fail. The
+// sandbox supplied this whole branch, so negotiation can stop at its tip.
+func TestCheckHavesStopsAtIncomingBranches(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	for _, change := range []string{"first", "second", "third"} {
+		r.write(clone, "tracked", change)
+		r.sandbox(clone, "commit", "-qam", change)
+	}
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	r.run(incoming, "-c", "fetch.unpackLimit=1000", "fetch", clone, "HEAD:refs/heads/known")
+	tip := r.run(incoming, "rev-parse", "known")
+	tree := r.run(incoming, "rev-parse", "known~2^{tree}")
+	if err := os.Remove(filepath.Join(incoming, "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkHaves(t.Context(), r.git, incoming, nil, []string{tip})
+	if err != nil || !slices.Equal(got, []string{tip}) {
+		t.Fatal(got, err)
+	}
+	// Make the known tip trusted independently of incoming.
+	r.run(r.project, "fetch", clone, "HEAD:refs/heads/accepted")
+	r.sandbox(clone, "commit", "--allow-empty", "-qm", "next")
+	r.sandbox(clone, "-c", "push.negotiate=true", "push", "jailbox-check", "HEAD")
+}
