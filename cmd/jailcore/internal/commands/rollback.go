@@ -8,7 +8,6 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/francoisnt/jailbox/cmd/jailcore/internal/gitrelay"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/inventory"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podman"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
@@ -116,6 +115,14 @@ func (l *launch) rollback() {
 			removed = true
 		}
 	}
+	if !dev && drained {
+		if err := l.registration.Rollback(l.ctx, l.relay, l.git, l.project, os.Stderr); err != nil {
+			failed, drained = true, false
+			fmt.Fprintf(os.Stderr, "Error: incomplete host review registration rollback. Retained relay state in %q. %v\n", l.relay, err)
+		}
+	} else if l.registration.Changed() {
+		fmt.Fprintf(os.Stderr, "Retained host review registration %q in %q because the sandbox or relay may still be active.\n", l.registration.Remote.Name, l.project)
+	}
 	for _, path := range slices.Backward(l.paths) {
 		needed := dev
 		switch path {
@@ -123,11 +130,11 @@ func (l *launch) rollback() {
 			needed = dev || proxy
 		case l.dir + "/tinyproxy-filter", l.dir + "/tinyproxy.conf":
 			needed = proxy
-		case l.relay, l.relay + "/clone", l.relay + "/review-registration":
+		case l.relay, l.relay + "/clone":
 			needed = dev || !drained
 		}
 		if needed {
-			fmt.Fprintf(os.Stderr, "Retained launch material '%s' needed by a surviving container.\n", path)
+			fmt.Fprintf(os.Stderr, "Retained launch material '%s' for recovery.\n", path)
 			continue
 		}
 		if err := l.removePath(path); err != nil {
@@ -179,14 +186,6 @@ func (l *launch) removePath(path string) error {
 			return nil
 		}
 		return err
-	}
-	if path == l.relay || path == l.relay+"/review-registration" {
-		if err := gitrelay.RemoveReview(l.ctx, l.relay, gitrelay.HostGit(), false, os.Stderr); err != nil {
-			return fmt.Errorf("cleanup could not remove the host review remote registered by this launch: %w", err)
-		}
-		if path != l.relay {
-			return nil
-		}
 	}
 	return os.RemoveAll(path)
 }

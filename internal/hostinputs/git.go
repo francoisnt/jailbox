@@ -226,41 +226,52 @@ func GitDigest(remotes []Remote) string {
 }
 
 func TemporaryRoot(project string) (string, error) {
-	temp, err := filepath.EvalSymlinks(os.TempDir())
-	if err != nil {
-		return "", err
-	}
-	temp, err = filepath.Abs(temp)
-	if err != nil {
-		return "", err
-	}
-	if WithinProject(project, temp) {
-		temp, err = filepath.EvalSymlinks("/tmp")
-		if err != nil || WithinProject(project, temp) {
-			return "", errors.New("Git inspection needs a temporary directory outside the host checkout")
+	for _, candidate := range []string{os.TempDir(), "/tmp"} {
+		temp, err := filepath.EvalSymlinks(candidate)
+		if err != nil || !filepath.IsAbs(temp) {
+			continue
+		}
+		inside, err := ContainsPath(project, temp, false)
+		if err == nil && !inside {
+			return temp, nil
 		}
 	}
-	return temp, nil
+	return "", errors.New("Git inspection needs a temporary directory outside the host checkout")
 }
 
 func WithinProject(project, path string) bool {
-	relative, err := filepath.Rel(project, path)
-	if err == nil && filepath.IsLocal(relative) {
+	if relative, err := filepath.Rel(project, path); err == nil && filepath.IsLocal(relative) {
 		return true
 	}
+	inside, err := ContainsPath(project, path, true)
+	return err != nil || inside
+}
+
+// ContainsPath compares existing ancestors by identity. Callers resolve links
+// before walking parents so a link into a subdirectory cannot hide its root.
+func ContainsPath(project, path string, allowMissing bool) (bool, error) {
 	root, err := os.Stat(project)
 	if err != nil {
-		return false
+		return false, err
 	}
-	// Also cover filesystem aliases, including a different spelling on a
-	// case-insensitive volume or a temporary directory reached via a link.
+	if !root.IsDir() {
+		return false, errors.New("project is not a directory")
+	}
 	for {
-		if candidate, err := os.Stat(path); err == nil && os.SameFile(root, candidate) {
-			return true
+		candidate, err := os.Stat(path)
+		if err != nil {
+			if !allowMissing || !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+		} else {
+			if os.SameFile(root, candidate) {
+				return true, nil
+			}
+			allowMissing = false
 		}
 		parent := filepath.Dir(path)
 		if parent == path {
-			return false
+			return false, nil
 		}
 		path = parent
 	}

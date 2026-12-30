@@ -14,6 +14,7 @@ import (
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
+	"golang.org/x/sys/unix"
 )
 
 func TestCheckRemotePolicyModes(t *testing.T) {
@@ -452,4 +453,52 @@ func TestCheckRejectsOversizedUpload(t *testing.T) {
 	r.sandbox(clone, "commit", "-qm", "oversized upload")
 	output, err := r.try(clone, "-c", "pack.compression=0", "push", "jailbox-check", "HEAD")
 	r.expectRefused(output, err, "pack exceeds maximum allowed size")
+}
+
+func TestCheckInheritedInputDeadline(t *testing.T) {
+	if service := os.Getenv("RELAY_TEST_STALL"); service != "" {
+		state, err := OpenStateLayout(os.Getenv("RELAY_TEST_DIR"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err = Transfer(ctx, state.root, forwardproto.CheckRemote, service, os.Stdin, os.Stdout, os.Stderr)
+		if ctx.Err() != context.DeadlineExceeded || err == nil {
+			t.Fatalf("check returned before timeout or reported success: %v", err)
+		}
+		wait, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		lock, err := state.CacheLock(wait, IncomingCache, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		view, err := acquireLock(wait, testCachePath(t, state, IncomingCache, "")+".view.lock", unix.LOCK_EX, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view.Close()
+		return
+	}
+	newRelayFixture(t, ModeHold, false)
+	for service, advertisement := range map[string]string{"git-upload-pack": "version 2", "git-receive-pack": "capabilities^{}"} {
+		t.Run(service, func(t *testing.T) {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			defer writer.Close()
+			t.Setenv("RELAY_TEST_STALL", service)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			cmd := newRelayCommand(ctx, os.Args[0], "-test.run=^TestCheckInheritedInputDeadline$")
+			cmd.Stdin = reader
+			output, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(output), advertisement) {
+				t.Fatalf("check did not advertise and release locks with stdin open: %v: %s", err, output)
+			}
+		})
+	}
 }

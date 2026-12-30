@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 // The default local inspection and preparation operations do not use the
@@ -67,12 +69,9 @@ func openInspectionStore(ctx context.Context, git, root string) (inspectionStore
 	if err != nil || !ok || (format != "sha1" && format != "sha256") || !filepath.IsAbs(objects) {
 		return inspectionStore{}, errors.New("could not locate the host repository's Git objects")
 	}
-	base, err := filepath.EvalSymlinks(os.TempDir())
-	if err == nil && (!filepath.IsAbs(base) || atOrBelow(base, root)) {
-		base, err = filepath.EvalSymlinks("/tmp")
-	}
-	if err != nil || !filepath.IsAbs(base) || atOrBelow(base, root) {
-		return inspectionStore{}, errors.New("Git inspection requires a temporary directory outside the checkout")
+	base, err := hostinputs.TemporaryRoot(root)
+	if err != nil {
+		return inspectionStore{}, err
 	}
 	dir, err := os.MkdirTemp(base, "jailbox-inspect-")
 	if err != nil {

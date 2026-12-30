@@ -208,22 +208,22 @@ type LaunchSettings struct {
 // definitions. It never runs Git in the sandbox clone. No relay operation
 // can run from the sandbox during launch. Host review fetches may still
 // run against the stopped sandbox, so they share the review lock.
-func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings LaunchSettings, diagnostics io.Writer) (string, error) {
+func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings LaunchSettings, diagnostics io.Writer) (string, Registration, error) {
 	state, checkout, err := openLaunch(ctx, relayDir, git, project)
 	if err != nil {
-		return "", err
+		return "", Registration{}, err
 	}
 	transfers, err := state.quiesce(ctx, diagnostics)
 	if err != nil {
-		return "", err
+		return "", Registration{}, err
 	}
 	defer transfers.Close()
 	if settings.Mode != ModeDirect && settings.Mode != ModeHold {
-		return "", errors.New("invalid Git relay launch mode")
+		return "", Registration{}, errors.New("invalid Git relay launch mode")
 	}
 	remotes, err := hostRemotes(ctx, git, checkout.Root, diagnostics)
 	if err != nil {
-		return "", err
+		return "", Registration{}, err
 	}
 	addresses := make([]remoteDefinition, len(remotes))
 	for i, r := range remotes {
@@ -233,15 +233,15 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 	if settings.ProjectConfig || settings.Mode == ModeDirect {
 		inputs, err := hostinputs.InspectGit(ctx, git, checkout.Root, settings.ProjectConfig, settings.Mode == ModeDirect)
 		if err != nil {
-			return "", err
+			return "", Registration{}, err
 		}
 		scope = hostinputs.GitDigest(inputs)
 		if settings.ExpectedScope != "" && scope != settings.ExpectedScope || len(inputs) != len(remotes) {
-			return "", errScope
+			return "", Registration{}, errScope
 		}
 		for i, r := range inputs {
 			if remotes[i].name != r.Name || !slices.Equal(remotes[i].urls, r.URLs) || !slices.Equal(remotes[i].pushURLs, r.PushURLs) {
-				return "", errScope
+				return "", Registration{}, errScope
 			}
 			addresses[i].Settings = r.Settings
 			addresses[i].Destination = hostinputs.Digest(r.Destination)
@@ -249,16 +249,16 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 	}
 	lock, err := state.CacheLock(ctx, ServedCache, "", reviewLockNotice(diagnostics))
 	if err != nil {
-		return "", err
+		return "", Registration{}, err
 	}
 	defer lock.Close()
 	ssh, err := filepath.Abs(settings.SSHConfig)
 	if err != nil {
-		return "", err
+		return "", Registration{}, err
 	}
 	generation, err := sshGeneration(ssh)
 	if err != nil {
-		return "", errors.New("could not identify the launch's SSH generation")
+		return "", Registration{}, errors.New("could not identify the launch's SSH generation")
 	}
 	manifest := LaunchManifest{
 		SSHConfig: []byte(ssh), SSHGeneration: generation,
@@ -271,44 +271,29 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 		Container: settings.Container,
 	}
 	if err := manifest.prepareSession(ctx, remotes); err != nil {
-		return "", err
+		return "", Registration{}, err
 	}
 	if err := state.prepareMirrors(ctx, manifest, remotes); err != nil {
-		return "", err
+		return "", Registration{}, err
 	}
 	for _, kind := range []CacheKind{IncomingCache, ServedCache} {
 		if err := state.ensureCache(ctx, git, *checkout, kind, ""); err != nil {
-			return "", err
+			return "", Registration{}, err
 		}
 	}
 	if err := state.writeHooks(settings.Core); err != nil {
-		return "", err
+		return "", Registration{}, err
 	}
 	registration, err := state.registerReview(ctx, git, checkout.Root, settings.ProjectID, diagnostics)
 	if err != nil {
-		return "", err
+		return "", registration, err
 	}
 	manifest.Review = []byte(registration.Remote.Name)
 	manifest.ReviewAddress, manifest.ReviewReady = registration.Remote.Address, registration.Available
 	if err := state.writeManifest(manifest); err != nil {
-		return "", err
+		return "", registration, err
 	}
-	return checkout.Commit, writeSandboxRemoteNames(settings.ServerDir, remoteNames(remotes))
-}
-
-// ensureCache creates a missing relay cache and recreates a damaged one.
-func (state StateLayout) ensureCache(ctx context.Context, git string, checkout Checkout, kind CacheKind, remote string) error {
-	path, err := state.CachePath(kind, remote)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		return CreateBareRepository(ctx, git, checkout, path, remote)
-	}
-	if requireBareRepository(ctx, git, path) == nil {
-		return nil
-	}
-	return state.ReplaceDamagedCache(ctx, git, checkout, kind, remote)
+	return checkout.Commit, registration, writeSandboxRemoteNames(settings.ServerDir, remoteNames(remotes))
 }
 
 func (state StateLayout) prepareMirrors(ctx context.Context, m LaunchManifest, remotes []hostRemote) error {
@@ -332,7 +317,10 @@ func (state StateLayout) prepareMirrors(ctx context.Context, m LaunchManifest, r
 		}
 		if view != nil {
 			address, err := mirrorAddress(ctx, m, state.hooksPath(), path, remote.name)
-			if err != nil || address != view.Address {
+			if err != nil {
+				return cacheInspectionError{path, err}
+			}
+			if address != view.Address {
 				if err := state.recoverMirror(ctx, m, remote.name, path); err != nil {
 					return err
 				}
@@ -449,31 +437,74 @@ func (state StateLayout) registerReview(ctx context.Context, git, root, projectI
 	if err != nil {
 		return Registration{}, err
 	}
-	if previous != nil && (string(previous.Project) != root || previous.Remote() != remote) {
-		if err := state.removeReceiptRemote(ctx, git, *previous, diagnostics); err != nil {
-			if ctx.Err() != nil {
-				return Registration{}, err
-			}
-			warnReviewRemoval(diagnostics, *previous, err)
+	matching := previous != nil && string(previous.Project) == root && previous.Remote() == remote
+	wrote := false
+	record := func() error {
+		if matching {
+			return nil
 		}
-		if err := state.forgetReviewRegistration(); err != nil {
-			return Registration{}, err
-		}
+		err := state.writeReceipt(ReviewReceipt{Project: []byte(root), Name: []byte(remote.Name), Address: remote.Address})
+		wrote = err == nil
+		return err
 	}
-	registration, err := registerReviewRemote(ctx, git, root, remote, func() error {
-		return state.recordReviewReceipt(root, remote)
-	})
-	if err != nil {
-		return registration, err
+	registration, err := registerReviewRemote(ctx, git, root, remote, record)
+	if err == nil && registration.Available && !registration.Created {
+		err = record()
 	}
-	if !registration.Available {
+	registration.wroteReceipt = wrote
+	if wrote {
+		registration.previous = previous
+	}
+	if err == nil && !registration.Available {
 		fmt.Fprintf(diagnostics, "Notice: the host repository already has a remote named %s; jailbox did not register its review remote.\n", strconv.Quote(remote.Name))
-		return registration, nil
 	}
-	if err := state.RecordReviewRegistration(root, registration); err != nil {
-		return registration, err
+	return registration, err
+}
+
+// FinishRegistration retires an obsolete worktree registration only once
+// launch has succeeded. Until then rollback can restore its receipt.
+func (reg Registration) FinishRegistration(ctx context.Context, relayDir, git string, diagnostics io.Writer) {
+	if reg.previous == nil {
+		return
 	}
-	return registration, nil
+	state, unlock, err := lockRegistration(ctx, relayDir, diagnostics)
+	if err == nil {
+		defer unlock()
+		err = state.removeReceiptRemote(ctx, git, *reg.previous, diagnostics)
+	}
+	if err != nil {
+		warnReviewRemoval(diagnostics, *reg.previous, err)
+	}
+}
+
+func (reg Registration) Rollback(ctx context.Context, relayDir, git, root string, diagnostics io.Writer) error {
+	if !reg.Changed() {
+		return nil
+	}
+	state, unlock, err := lockRegistration(ctx, relayDir, diagnostics)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	receipt, err := state.ReadReviewReceipt()
+	if err != nil {
+		return err
+	}
+	if receipt == nil || string(receipt.Project) != root || receipt.Remote() != reg.Remote {
+		return errors.New("host review registration receipt changed; inspect it before retrying")
+	}
+	if reg.attempted {
+		if err := undoRemoteAdd(ctx, git, root, reg.Remote); err != nil {
+			return err
+		}
+	}
+	if !reg.wroteReceipt {
+		return nil
+	}
+	if reg.previous != nil {
+		return state.writeReceipt(*reg.previous)
+	}
+	return state.forgetReviewRegistration()
 }
 
 // extArgument escapes one argument of a Git ext:: command line.
@@ -497,20 +528,11 @@ func writeSandboxRemoteNames(serverDir string, remotes []string) error {
 // RemoveReview removes the recorded review remote. Explicit project cleanup
 // also retires the launch before deleting its relay state.
 func RemoveReview(ctx context.Context, relayDir, git string, retireLaunch bool, diagnostics io.Writer) error {
-	state, err := OpenStateLayout(relayDir)
+	state, unlock, err := lockRegistration(ctx, relayDir, diagnostics)
 	if err != nil {
 		return err
 	}
-	transfers, err := state.quiesce(ctx, diagnostics)
-	if err != nil {
-		return err
-	}
-	defer transfers.Close()
-	lock, err := state.CacheLock(ctx, ServedCache, "", reviewLockNotice(diagnostics))
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
+	defer unlock()
 	receipt, err := state.ReadReviewReceipt()
 	if err != nil {
 		return err
@@ -639,4 +661,25 @@ func UninstallReviews(ctx context.Context, stateHome, git string, input io.Reade
 		}
 	}
 	return nil
+}
+
+func lockRegistration(ctx context.Context, relayDir string, diagnostics io.Writer) (StateLayout, func(), error) {
+	state, err := OpenStateLayout(relayDir)
+	if err != nil {
+		return state, nil, err
+	}
+	transfers, err := state.quiesce(ctx, diagnostics)
+	if err != nil {
+		return state, nil, err
+	}
+
+	lock, err := state.CacheLock(ctx, ServedCache, "", reviewLockNotice(diagnostics))
+	if err != nil {
+		transfers.Close()
+		return state, nil, err
+	}
+	return state, func() {
+		lock.Close()
+		transfers.Close()
+	}, nil
 }

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 // Keep the historical 24-byte limit before combining consecutive dashes.
@@ -119,10 +121,14 @@ func boundary(project, home, state string) error {
 	if err != nil {
 		return err
 	}
-	if project == "/" || project == home || strings.HasPrefix(home, project+"/") {
+	if inside, err := hostinputs.ContainsPath(project, home, false); err != nil {
+		return fmt.Errorf("cannot resolve host HOME for isolation checks: %w", err)
+	} else if inside {
 		return fmt.Errorf("project %s contains host HOME %s; select a project below or outside HOME", project, home)
 	}
-	if project == state || strings.HasPrefix(state, project+"/") {
+	if inside, err := hostinputs.ContainsPath(project, state, true); err != nil {
+		return fmt.Errorf("cannot resolve runtime state for isolation checks: %w", err)
+	} else if inside {
 		return fmt.Errorf("project %s contains jailbox runtime state %s; move the state outside the project", project, state)
 	}
 	return nil

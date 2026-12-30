@@ -93,13 +93,17 @@ func TestCacheRecoveryPreservesSandboxClone(t *testing.T) {
 	if err := state.ReplaceDamagedCache(ctx, f.git, checkout, IncomingCache, ""); err != nil {
 		t.Fatal(err)
 	}
-	// Corrupt the disposable cache's own config. The replacement is prepared
-	// independently, and the clone and other cache are not touched.
-	f.write(incoming, "config", "[invalid\n")
-	if err := requireBareRepository(ctx, f.git, incoming); err == nil {
-		t.Fatal("damaged fixture was accepted")
+	// Configuration errors alone cannot authorize replacement.
+	restore := breakCacheConfig(t, incoming)
+	if err := state.ensureCache(ctx, f.git, checkout, IncomingCache, ""); err == nil {
+		t.Fatal("invalid configuration was accepted")
 	}
-	if err := state.ReplaceDamagedCache(ctx, f.git, checkout, IncomingCache, ""); err != nil {
+	f.expectFile(incoming, "config", "[private-invalid\n")
+	restore()
+	if err := os.RemoveAll(filepath.Join(incoming, "objects")); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.ensureCache(ctx, f.git, checkout, IncomingCache, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := requireBareRepository(ctx, f.git, incoming); err != nil {

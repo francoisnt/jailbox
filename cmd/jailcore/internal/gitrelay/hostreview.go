@@ -68,10 +68,8 @@ func (state StateLayout) refreshReviewMirror(ctx context.Context, m LaunchManife
 	if err != nil {
 		return err
 	}
-	if requireBareRepository(ctx, string(m.Git), mirror) != nil {
-		if err := state.recoverMirror(ctx, m, name, mirror); err != nil {
-			return err
-		}
+	if err := state.ensureActiveMirror(ctx, m, name, mirror); err != nil {
+		return err
 	}
 	up, err := newUpstream(ctx, m, state.hooksPath(), mirror, name, os.Environ())
 	if err != nil {

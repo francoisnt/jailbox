@@ -89,7 +89,7 @@ func (r relayFixture) relaunch(mode Mode, projectConfig bool, allow PushAllow) {
 	settings := LaunchSettings{Mode: mode, ProjectConfig: projectConfig, Allow: allow, ProjectID: relayTestProjectID,
 		Container: "fixture", SSHConfig: r.sshConfig, ServerDir: r.server, Core: self,
 		Policy: pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"protected"}}}
-	if _, err := PrepareLaunch(context.Background(), r.state.root, r.git, r.project, settings, io.Discard); err != nil {
+	if _, _, err := PrepareLaunch(context.Background(), r.state.root, r.git, r.project, settings, io.Discard); err != nil {
 		r.t.Fatal(err)
 	}
 	m, err := r.state.readManifest()
@@ -661,7 +661,7 @@ func TestLaunchSerializesWithHostReview(t *testing.T) {
 	settings := LaunchSettings{Mode: ModeHold, ProjectID: relayTestProjectID,
 		Container: "fixture", SSHConfig: r.sshConfig, ServerDir: r.server, Core: self,
 		Policy: pathpolicy.PathPolicy{RootWritable: true}}
-	if _, err := PrepareLaunch(ctx, r.state.root, r.git, r.project, settings, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := PrepareLaunch(ctx, r.state.root, r.git, r.project, settings, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("launch did not wait for review operation: %v", err)
 	}
 	m, err := r.state.readManifest()
@@ -835,5 +835,83 @@ func TestScopeRequiresActiveSession(t *testing.T) {
 	}
 	if _, err = scope(); err == nil {
 		t.Fatal("retained launch authorized without session")
+	}
+}
+
+func TestDirectDeletionLease(t *testing.T) {
+	for _, atomic := range []bool{false, true} {
+		name := "independent"
+		if atomic {
+			name = "atomic"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newRelayFixture(t, ModeDirect, false)
+			r.relaunch(ModeDirect, false, PushAllow{Delete: true, Tags: true})
+			clone := r.state.ClonePath()
+			newTip := r.advance(r.upstream, "main", "new tip")
+			stale := []string{"refs/heads/moved", "refs/tags/moved"}
+			stable := []string{"refs/heads/old", "refs/tags/old"}
+			args := []string{"push", "--porcelain"}
+			if atomic {
+				args = append(args, "--atomic")
+			}
+			const created = "refs/heads/independent"
+			args = append(args, "origin", "refs/heads/main:"+created)
+			for _, ref := range append(stale, stable...) {
+				r.run(r.upstream, "update-ref", ref, r.base)
+				args = append(args, ":"+ref)
+			}
+			if err := os.MkdirAll(filepath.Join(clone, ".git", "hooks"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ready, release := gateScript(t, r, filepath.Join(clone, ".git", "hooks", "pre-push"), "exit 0")
+			defer release()
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			op := startFixtureOperation(t, r, gitCommand(ctx, r.git, clone, "ext", args...))
+			op.waitFor(t, ctx, "sandbox pre-push", func() bool { _, err := os.Stat(ready); return err == nil })
+			for _, ref := range stale {
+				r.run(r.upstream, "update-ref", ref, newTip)
+			}
+			release()
+			select {
+			case <-op.done:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			output := op.output(t)
+			if op.err == nil {
+				t.Errorf("stale deletions succeeded: %s", output)
+			}
+			// Read the client's porcelain and the actual server refs independently.
+			tips := map[string]string{}
+			for line := range strings.Lines(r.run(r.upstream, "for-each-ref", "--format=%(refname) %(objectname)")) {
+				fields := strings.Fields(line)
+				tips[fields[0]] = fields[1]
+			}
+			check := func(ref, want, flag string) {
+				t.Helper()
+				if tips[ref] != want || !strings.Contains(output, flag+"\t:"+ref+"\t") {
+					t.Errorf("wrong deletion result for %s (tip %q): %s", ref, tips[ref], output)
+				}
+			}
+			for _, ref := range stale {
+				check(ref, newTip, "!")
+			}
+			for _, ref := range stable {
+				if atomic {
+					check(ref, r.base, "!")
+				} else {
+					check(ref, "", "-")
+				}
+			}
+			want, flag := r.base, "*"
+			if atomic {
+				want, flag = "", "!"
+			}
+			if tips[created] != want || !strings.Contains(output, flag+"\trefs/heads/main:"+created+"\t") {
+				t.Errorf("wrong independent update result: %s", output)
+			}
+		})
 	}
 }

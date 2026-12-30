@@ -260,6 +260,7 @@ func TestCleanupRefusesConfiguredHooksAcrossRegistrations(t *testing.T) {
 	for range 2 {
 		var out bytes.Buffer
 		reg, err := state.registerReview(t.Context(), f.git, f.project, id, &out)
+		reg.FinishRegistration(t.Context(), state.root, f.git, &out)
 		if err != nil || !reg.Available || reg.Remote.Name != "jailbox" || reg.Created && !strings.Contains(out.String(), "jailbox-old") {
 			t.Fatal(reg, err, out.String())
 		}
@@ -347,5 +348,126 @@ exec sleep 15
 	receipt, err := state.ReadReviewReceipt()
 	if err != nil || receipt == nil || receipt.Remote() != reg.Remote || f.run(f.project, "remote") != reg.Remote.Name {
 		t.Fatal(receipt, err)
+	}
+}
+
+func TestLaunchRegistrationRollback(t *testing.T) {
+	for _, initial := range []string{"neither", "remote", "receipt", "both", "old-worktree"} {
+		t.Run(initial, func(t *testing.T) {
+			f := newCloneFixture(t)
+			isolatedRegistrationConfig(t, f.root)
+			emptyPodman(t)
+			state := testStateLayout(t, f.root)
+			ctx := t.Context()
+			remote := ReviewRemote{"jailbox", "jailbox::" + relayTestProjectID}
+			if initial == "remote" || initial == "both" {
+				f.run(f.project, "remote", "add", remote.Name, remote.Address)
+			}
+			if initial == "receipt" || initial == "both" {
+				if err := state.recordReviewReceipt(f.project, remote); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if initial == "old-worktree" {
+				old := ReviewRemote{"jailbox-old", remote.Address}
+				f.run(f.project, "remote", "add", old.Name, old.Address)
+				f.run(f.project, "update-ref", "refs/remotes/jailbox-old/main", "HEAD")
+				if err := state.recordReviewReceipt(f.project, old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.run(f.project, "update-ref", "refs/remotes/jailbox/keep", "HEAD")
+			before := checkoutFiles(t, f.project)
+			receipt, err := state.ReadReviewReceipt()
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg, err := state.registerReview(ctx, f.git, f.project, relayTestProjectID, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Rollback(ctx, state.root, f.git, f.project, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, checkoutFiles(t, f.project)) {
+				t.Error("rollback changed host config or refs")
+			}
+			if got, err := state.ReadReviewReceipt(); err != nil || !reflect.DeepEqual(got, receipt) {
+				t.Errorf("receipt changed: %+v %v", got, err)
+			}
+		})
+	}
+}
+
+func TestRollbackAfterRemoteAddFailure(t *testing.T) {
+	for _, timing := range []string{"before", "after"} {
+		t.Run(timing, func(t *testing.T) {
+			f := newCloneFixture(t)
+			isolatedRegistrationConfig(t, f.root)
+			emptyPodman(t)
+			state := testStateLayout(t, f.root)
+			before := checkoutFiles(t, f.project)
+			t.Setenv("TEST_GIT", f.git)
+			t.Setenv("TEST_FAILURE", timing)
+			wrapper := filepath.Join(f.root, "fail-add")
+			if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+if [ "$1 $2" = "remote add" ]; then
+    if [ "$TEST_FAILURE" = after ]; then "$TEST_GIT" "$@" || exit 2; fi
+    exit 1
+fi
+exec "$TEST_GIT" "$@"
+`), 0700); err != nil {
+				t.Fatal(err)
+			}
+			reg, err := state.registerReview(t.Context(), wrapper, f.project, relayTestProjectID, io.Discard)
+			if err == nil || (f.run(f.project, "remote") == "jailbox") != (timing == "after") {
+				t.Fatalf("wrong failure: %v", err)
+			}
+			if err := reg.Rollback(t.Context(), state.root, f.git, f.project, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if receipt, err := state.ReadReviewReceipt(); err != nil || receipt != nil || !reflect.DeepEqual(before, checkoutFiles(t, f.project)) {
+				t.Fatalf("incomplete rollback: %+v %v", receipt, err)
+			}
+		})
+	}
+}
+
+func TestRegistrationRollbackRetry(t *testing.T) {
+	f := newCloneFixture(t)
+	isolatedRegistrationConfig(t, f.root)
+	emptyPodman(t)
+	state := testStateLayout(t, f.root)
+	reg, err := state.registerReview(t.Context(), f.git, f.project, relayTestProjectID, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := func() error { return reg.Rollback(t.Context(), state.root, f.git, f.project, io.Discard) }
+	blocked := func() {
+		t.Helper()
+		before := checkoutFiles(t, f.project)
+		if err := rollback(); err == nil {
+			t.Fatal("unsafe rollback reported success")
+		}
+		if receipt, err := state.ReadReviewReceipt(); err != nil || receipt == nil || receipt.Remote() != reg.Remote || !reflect.DeepEqual(before, checkoutFiles(t, f.project)) {
+			t.Fatalf("lost registration: %+v %v", receipt, err)
+		}
+	}
+	f.run(f.project, "config", "remote.jailbox.prune", "true")
+	blocked()
+	f.run(f.project, "config", "--unset", "remote.jailbox.prune")
+	f.run(f.project, "remote", "set-url", "jailbox", "changed")
+	blocked()
+	f.run(f.project, "remote", "set-url", "jailbox", reg.Remote.Address)
+	f.write(f.project, ".git/config.lock", "locked")
+	blocked()
+	if err := os.Remove(filepath.Join(f.project, ".git/config.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := state.ReadReviewReceipt(); err != nil || receipt != nil || f.run(f.project, "remote") != "" {
+		t.Fatal("retry left registration")
 	}
 }

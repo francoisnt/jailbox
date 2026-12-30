@@ -57,7 +57,14 @@ def baseline(f, contract, policy):
     elif (
         contract == "launch"
         and policy
-        in ("git-relay-new", "git-relay-existing", "git-relay-repair", "git-relay-resume")
+        in (
+            "git-relay-new",
+            "git-relay-existing",
+            "git-relay-repair",
+            "git-relay-remote-only",
+            "git-relay-receipt-only",
+            "git-relay-resume",
+        )
     ) or (contract, policy) == ("clean", "git-relay"):
         resume = policy == "git-relay-resume"
         f.construct("absent", "egress", "none", "false" if resume else "true")
@@ -77,9 +84,12 @@ def baseline(f, contract, policy):
             path = f.clone / "relay-baseline"
             path.chmod(path.stat().st_mode | 0o200)
             f.podman("stop", f.dev)
-        elif policy == "git-relay-repair":
+        elif policy in ("git-relay-repair", "git-relay-receipt-only"):
             f.git("remote", "remove", "jailbox")
+        if policy in ("git-relay-repair", "git-relay-remote-only"):
             (f.relay / "review-registration").unlink()
+        if policy in ("git-relay-receipt-only", "git-relay-remote-only"):
+            f.git("update-ref", "refs/remotes/jailbox/keep", "HEAD")
     else:
         raise ValueError(f"No starting state defined for {contract}:{policy}")
 
@@ -273,6 +283,9 @@ def interrupted(f, command, policy, point, fault, event):
     launch = contract == "launch"
     resume = policy in ("resume", "git-relay-resume")
     baseline(f, contract, policy)
+    mismatch = policy in ("git-relay-remote-only", "git-relay-receipt-only")
+    if mismatch:
+        original = relay.registration_state(f)
     old = f.port.read_text().strip() if policy == "resume" else ""
     existing = f.exists("volume", f.volume)
     if resume:
@@ -304,6 +317,11 @@ def interrupted(f, command, policy, point, fault, event):
             relay.retained(f)
             if policy == "git-relay-resume":
                 relay.repositories(f)
+            elif mismatch:
+                if handled:
+                    require(
+                        relay.registration_state(f) == original, "rollback changed host Git state"
+                    )
             elif policy == "git-relay-existing" or handled:
                 relay.registration(f, policy == "git-relay-existing")
     if not launch:
@@ -352,6 +370,8 @@ def interrupted(f, command, policy, point, fault, event):
         "git-relay-new",
         "git-relay-existing",
         "git-relay-repair",
+        "git-relay-remote-only",
+        "git-relay-receipt-only",
     ):
         f.absent("volume", f.volume)
     if not launch:

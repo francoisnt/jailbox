@@ -14,6 +14,7 @@ import (
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/configuration"
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/gitrelay"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/inventory"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podman"
 	batch "github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
@@ -501,5 +502,40 @@ func TestLaunchRechecksProtectedPath(t *testing.T) {
 	err := l.converge()
 	if err == nil || !strings.Contains(err.Error(), "READONLY_PATHS path contains a symlink") || len(e.mutations) != 0 || !missing(l.generation+"/path-policy") {
 		t.Fatalf("launch after substitution: %v, mutations %v", err, e.mutations)
+	}
+}
+
+func TestRollbackRegistrationNotice(t *testing.T) {
+	l := fixtureLaunch(t, &engine{present: map[string]bool{"dev": true}})
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	git := gitrelay.HostGit()
+	initRepo := exec.Command(git, "init", "-q", "--template=", l.project)
+	initRepo.Env = []string{"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
+	if err := initRepo.Run(); err != nil {
+		t.Fatal(err)
+	}
+	remote := gitrelay.ReviewRemote{Name: "jailbox", Address: "jailbox::0123456789ab"}
+	for _, created := range []bool{true, false} {
+		reg, err := gitrelay.RegisterReviewRemote(l.ctx, git, l.project, remote)
+		if err != nil || !reg.Available || reg.Created != created {
+			t.Fatal(reg, err)
+		}
+		l.registration = reg
+		log, err := os.CreateTemp(t.TempDir(), "stderr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := os.Stderr
+		os.Stderr = log
+		l.rollback()
+		os.Stderr = old
+		if err := log.Close(); err != nil {
+			t.Fatal(err)
+		}
+		out, err := os.ReadFile(log.Name())
+		if err != nil || strings.Contains(string(out), `Retained host review registration "jailbox"`) != created {
+			t.Fatalf("created=%t: %s %v", created, out, err)
+		}
 	}
 }

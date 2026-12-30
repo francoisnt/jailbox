@@ -437,3 +437,121 @@ func TestFailedReviewRefreshPreservesCheckedSnapshot(t *testing.T) {
 		t.Fatal("successful retry did not publish and prune the expected checked branches")
 	}
 }
+
+func TestMirrorInspectionPreservesView(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	ctx := t.Context()
+	clone := r.state.ClonePath()
+	r.sandbox(clone, "fetch", "origin")
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	before, err := os.ReadFile(filepath.Join(mirror, mirrorViewFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), mirror) {
+			t.Fatalf("missing cache diagnostic: %v", err)
+		}
+		r.expectFile(mirror, mirrorViewFile, string(before))
+		if got := r.run(mirror, "rev-parse", "refs/heads/main"); got != r.base {
+			t.Fatal("mirror tip changed")
+		}
+	}
+	m, err := r.state.readActiveManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := breakCacheConfig(t, mirror)
+	err = r.state.refreshReviewMirror(ctx, m, "origin", io.Discard)
+	out, fetchErr := r.try(clone, "fetch", "origin")
+	if fetchErr == nil || strings.Contains(out, r.root) || strings.Contains(out, "private-invalid") {
+		t.Fatalf("sandbox cache failure: %v %s", fetchErr, out)
+	}
+	restore()
+	check(err)
+	wrapper := filepath.Join(r.root, "fail-inspection")
+	t.Setenv("TEST_NATIVE_GIT", r.git)
+	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+for arg do
+    if [ "$arg" = "$TEST_FAIL_COMMAND" ]; then exit 2; fi
+done
+exec "$TEST_NATIVE_GIT" "$@"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.Git = []byte(wrapper)
+	remotes, err := hostRemotes(ctx, r.git, r.project, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_FAIL_COMMAND", "get-url")
+	check(r.state.prepareMirrors(ctx, m, remotes))
+	if err := os.Rename(r.upstream, r.upstream+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_FAIL_COMMAND", "fsck")
+	check(r.state.refreshReviewMirror(ctx, m, "origin", io.Discard))
+	if err := os.Rename(r.upstream+".offline", r.upstream); err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(clone, "fetch", "origin")
+}
+
+func TestPackedHistoryAccess(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory search and file read permissions")
+	}
+	r := newRelayFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	r.sandbox(clone, "fetch", "origin")
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	r.run(mirror, "repack", "-ad")
+	tip := r.advance(r.upstream, "main", "loose tip")
+	r.sandbox(clone, "fetch", "origin")
+	m, err := r.state.readActiveManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := os.ReadFile(filepath.Join(mirror, mirrorViewFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(r.upstream, r.upstream+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	packs := filepath.Join(mirror, "objects", "pack")
+	indexes, err := filepath.Glob(filepath.Join(packs, "*.idx"))
+	if err != nil || len(indexes) != 1 {
+		t.Fatal(indexes, err)
+	}
+	for _, tc := range []struct {
+		name, path    string
+		mode, restore os.FileMode
+	}{
+		{"directory", packs, 0400, 0700},
+		{"index", indexes[0], 0, 0400},
+		{"pack", strings.TrimSuffix(indexes[0], ".idx") + ".pack", 0, 0400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.Chmod(tc.path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := os.Chmod(tc.path, tc.restore); err != nil {
+					t.Error(err)
+				}
+			}()
+			if got := r.run(mirror, "cat-file", "-t", tip); got != "commit" {
+				t.Fatal(got)
+			}
+			if err := r.state.refreshReviewMirror(t.Context(), m, "origin", io.Discard); err == nil || !strings.Contains(err.Error(), mirror) {
+				t.Errorf("expected cache inspection error: %v", err)
+			}
+		})
+		r.expectFile(mirror, mirrorViewFile, string(view))
+		if broken, err := brokenHistory(t.Context(), r.git, mirror); broken || err != nil {
+			t.Fatalf("restored pack: %t %v", broken, err)
+		}
+	}
+}

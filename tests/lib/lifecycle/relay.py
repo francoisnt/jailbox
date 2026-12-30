@@ -37,6 +37,15 @@ def reconnect(f, mode):
     f.reset()
 
 
+def registration_state(f):
+    receipt = f.relay / "review-registration"
+    return (
+        (f.project / ".git" / "config").read_bytes(),
+        f.git("for-each-ref"),
+        receipt.read_bytes() if os.path.lexists(receipt) else None,
+    )
+
+
 def registration(f, present=True):
     receipt = f.relay / "review-registration"
     if present:

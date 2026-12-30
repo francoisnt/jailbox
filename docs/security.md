@@ -36,8 +36,10 @@ unrestricted by default; choose additional restrictions to match your work.
 - The container maps your **host UID/GID** to its own non-root `jailbox`
   account, so it can edit project files and new files remain owned by you
 - Launch and attachment refuse projects that equal or contain the host home
-  directory or jailbox runtime-state directory. Normal projects beneath the
-  home directory remain supported.
+  directory or jailbox runtime-state directory. The check compares existing
+  directories by identity, including ancestors of state that has yet to
+  be created. Private Git inspection files must be outside the checkout.
+  Normal projects beneath the home directory remain supported.
 - Project access and publication follow the authoritative
   [path-policy reference](path-policy.md). With the relay, the whole clone is
   mounted writable. Advisory permissions help prevent accidental edits.
@@ -313,9 +315,11 @@ copy.
   refusal and blocks prohibited changes and inspection failures. Later
   project hooks can change the staged content, and `--no-verify` bypasses
   the hook. Publication checks still apply.
-- Check uploads and inspection have per-operation limits. Unreferenced relay
-  objects become eligible for cleanup after two days. Reachable history
-  remains in use, and these limits do not cap total disk use.
+- The relay limits check uploads and inspection work. Negotiating a check
+  and receiving an upload each have a 90-second work limit, even if the
+  client leaves its input open. Admission waits at most 10 seconds.
+  Unreferenced relay objects become eligible for cleanup after two days.
+  Reachable history remains in use, and these limits do not cap total disk use.
 - A direct-mount launch publishes its new SSH generation before waiting for
   admitted review preparation and application to finish. The generation
   blocks new reviews before and while that sandbox uses the writable mount.

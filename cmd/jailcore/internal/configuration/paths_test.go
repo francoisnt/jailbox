@@ -322,3 +322,65 @@ func TestSelectedAnchors(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundaryIdentity(t *testing.T) {
+	base := physicalTemp(t)
+	project := base + "/Project"
+	if err := os.MkdirAll(project+"/home", 0700); err != nil {
+		t.Fatal(err)
+	}
+	check := func(alias string) {
+		t.Helper()
+		if err := boundary(project, alias+"/home", base+"/state"); err == nil {
+			t.Error("accepted HOME inside alias")
+		}
+		if err := boundary(project, base, alias+"/missing/state"); err == nil {
+			t.Error("accepted state under alias")
+		}
+	}
+	link := base + "/link"
+	if err := os.Symlink(project, link); err != nil {
+		t.Fatal(err)
+	}
+	check(link)
+	lower := base + "/project"
+	if err := os.Mkdir(lower, 0700); err != nil && !os.IsExist(err) {
+		t.Fatal(err)
+	}
+	first, err := os.Stat(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.Stat(lower)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := os.SameFile(first, second)
+	t.Run("case alias", func(t *testing.T) {
+		if !same {
+			t.Skip("case variants are distinct on this filesystem")
+		}
+		check(lower)
+	})
+	t.Run("distinct case", func(t *testing.T) {
+		if same {
+			t.Skip("case variants name the same directory")
+		}
+		if err := boundary(project, lower, lower+"/new/state"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Symlink("loop", base+"/loop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hostinputs.ContainsPath(project, base+"/loop/missing", true); err == nil {
+		t.Fatal("ignored ancestor inspection failure")
+	}
+	if err := boundary(project, base, base+"/loop/missing"); err == nil {
+		t.Fatal("accepted unresolvable state")
+	}
+	t.Setenv("TMPDIR", project)
+	if _, err := hostinputs.TemporaryRoot(base + "/missing"); err == nil {
+		t.Fatal("used unverified temporary directory")
+	}
+}

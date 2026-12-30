@@ -151,3 +151,72 @@ func TestBareRepositorySeedFailureAndAmbiguity(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectivityEvidence(t *testing.T) {
+	f := newCloneFixture(t)
+	state := testStateLayout(t, f.root)
+	ctx := t.Context()
+	checkout := f.checkout(f.project)
+	incoming := testCachePath(t, state, IncomingCache, "")
+	if err := state.ensureCache(ctx, f.git, checkout, IncomingCache, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.run(incoming, "-c", "fetch.unpackLimit=1000", "fetch", f.project, "main:refs/heads/main")
+	f.run(incoming, "symbolic-ref", "HEAD", "refs/heads/main")
+	id := f.run(incoming, "rev-parse", "main^{tree}")
+	tree := filepath.Join(incoming, "objects", id[:2], id[2:])
+	if err := os.Chmod(tree, 0400); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("unreadable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can read mode 0000")
+		}
+		if err := os.Chmod(tree, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.ReadFile(tree); !os.IsPermission(err) {
+			t.Fatalf("expected denied read: %v", err)
+		}
+		if broken, err := brokenHistory(ctx, f.git, incoming); broken || err == nil {
+			t.Errorf("read failure permitted replacement or use: %t %v", broken, err)
+		}
+		if err := os.Chmod(tree, 0400); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if broken, err := brokenHistory(ctx, f.git, incoming); broken || err != nil {
+		t.Fatalf("restored object: %t %v", broken, err)
+	}
+	if err := os.Remove(tree); err != nil {
+		t.Fatal(err)
+	}
+	if broken, err := brokenHistory(ctx, f.git, incoming); !broken || err != nil {
+		t.Fatalf("missing object: %t %v", broken, err)
+	}
+	// A failed fetch triggers recovery, then retries against the live clone.
+	fakeSSH(t, f.root, f.git, f.project)
+	m := LaunchManifest{Git: []byte(f.git), Project: []byte(f.project), Commit: checkout.Commit, Container: "fixture", SSHConfig: []byte(filepath.Join(f.root, "ssh_config"))}
+	f.write(incoming, "old-cache", "broken")
+	// Fail before any objects arrive. The retry must use the replacement.
+	wrapper := filepath.Join(f.root, "fail-first-fetch")
+	t.Setenv("TEST_NATIVE_GIT", f.git)
+	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+for arg do
+    if [ "$arg" = fetch ] && [ -e old-cache ]; then exit 1; fi
+done
+exec "$TEST_NATIVE_GIT" "$@"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.Git = []byte(wrapper)
+	if err := state.refreshReviewIncoming(ctx, m, incoming); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(incoming, "old-cache")); !os.IsNotExist(err) {
+		t.Fatal("broken cache survived")
+	}
+	if got := f.run(incoming, "show", "main:tracked"); got != "base" {
+		t.Fatal(got)
+	}
+}

@@ -164,7 +164,7 @@ class Matrix(unittest.TestCase):
 
     def test_floors(self):
         expected = {
-            "up": "false none new-ephemeral resume plain-network home-setup git-relay-new git-relay-existing git-relay-repair git-relay-resume",
+            "up": "false none new-ephemeral resume plain-network home-setup git-relay-new git-relay-existing git-relay-repair git-relay-remote-only git-relay-receipt-only git-relay-resume",
             "stop": "false true",
             "reset": "false",
             "--clean": "false true git-relay",

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -25,7 +24,15 @@ type Registration struct {
 	Remote    ReviewRemote
 	Available bool
 	Created   bool
+
+	// Rollback owns only writes made by this launch, including a Git
+	// write that failed after changing the checkout.
+	attempted, wroteReceipt bool
+	previous                *ReviewReceipt
 }
+
+// Changed reports whether rollback must account for this launch's writes.
+func (reg Registration) Changed() bool { return reg.attempted || reg.wroteReceipt }
 
 // These commands only read or edit remote definitions in the host checkout.
 // Use the host's effective configuration for collision detection, but keep
@@ -101,7 +108,7 @@ func validateReviewRemote(ctx context.Context, git, root string, remote ReviewRe
 }
 
 func remoteInventory(ctx context.Context, git, root, name string) (exists, overlapping bool, err error) {
-	names, err := registrationGit(ctx, git, root, "remote").Output()
+	names, err := inspectionOutput(registrationGit(ctx, git, root, "remote"))
 	if err != nil {
 		return false, false, errors.New("could not inspect host Git remotes")
 	}
@@ -125,13 +132,12 @@ func remoteValues(ctx context.Context, git, root, key string, direct bool) (stri
 		args = append(args, "--includes")
 	}
 	args = append(args, "--get-all", key)
-	output, err := registrationGit(ctx, git, root, args...).Output()
+	output, err := inspectionOutput(registrationGit(ctx, git, root, args...))
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		if exitCode(err, 1) && len(output) == 0 {
 			return "", nil
 		}
 		return "", errors.New("could not inspect host Git remote registration")
@@ -192,7 +198,10 @@ func registerReviewRemote(ctx context.Context, git, root string, remote ReviewRe
 			return result, err
 		}
 	}
-	if err := fault.Do("review-remote-creation", registrationGit(ctx, git, root, "remote", "add", remote.Name, remote.Address).runWrite); err != nil {
+	if err := fault.Do("review-remote-creation", func() error {
+		result.attempted = true
+		return registrationGit(ctx, git, root, "remote", "add", remote.Name, remote.Address).runWrite()
+	}); err != nil {
 		return result, writeFailure("could not register host Git review remote", err)
 	}
 	result.Created = true
@@ -211,16 +220,8 @@ type unsafeRemoval struct{ error }
 // caller supplies the receipt rather than recomputing a worktree name from
 // mutable state. A missing or changed registration is left alone.
 func RemoveReviewRemote(ctx context.Context, git, root string, remote ReviewRemote) (bool, error) {
-	err := checkReviewMounts(ctx, root)
-	if err == nil {
-		err = checkRemovalConfig(ctx, git, root)
-	}
-	// Cancellation must stop --clean even if inspection failed.
-	if ctx.Err() != nil {
-		return false, ctx.Err()
-	}
-	if err != nil {
-		return false, unsafeRemoval{err}
+	if err := checkRemoval(ctx, git, root); err != nil {
+		return false, err
 	}
 	if err := validateReviewRemote(ctx, git, root, remote); err != nil {
 		return false, err
@@ -237,4 +238,59 @@ func RemoveReviewRemote(ctx context.Context, git, root string, remote ReviewRemo
 		return false, writeFailure("could not remove host Git review remote", err)
 	}
 	return true, nil
+}
+
+func checkRemoval(ctx context.Context, git, root string) error {
+	err := checkReviewMounts(ctx, root)
+	if err == nil {
+		err = checkRemovalConfig(ctx, git, root)
+	}
+
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return unsafeRemoval{err}
+	}
+	return nil
+}
+
+// Undo only the section added by remote add. Even an orphaned tracking
+// namespace belongs to the user. Never ask Git to prune refs on rollback.
+func undoRemoteAdd(ctx context.Context, git, root string, remote ReviewRemote) error {
+	if err := checkRemoval(ctx, git, root); err != nil {
+		return err
+	}
+	exists, overlap, err := remoteInventory(ctx, git, root, remote.Name)
+	if err != nil || !exists {
+		return err
+	}
+	owned, err := ownsRemote(ctx, git, root, remote)
+	if err != nil {
+		return err
+	}
+	changed := errors.New("host review remote changed during launch; inspect it before retrying")
+	if overlap || !owned {
+		return changed
+	}
+	// ownsRemote checks the transport. Removing an entire section also
+	// requires that no other local settings were added to it.
+	keys, err := inspectionOutput(registrationGit(ctx, git, root, "config", "--local", "--no-includes", "--null", "--name-only", "--list"))
+	if err != nil {
+		return errors.New("could not verify review remote settings")
+	}
+	prefix := "remote." + remote.Name + "."
+	count := 0
+	for key := range strings.SplitSeq(string(keys), "\x00") {
+		if strings.HasPrefix(key, prefix) {
+			count++
+		}
+	}
+	if count != 2 {
+		return changed
+	}
+	if err := registrationGit(ctx, git, root, "config", "--local", "--remove-section", "remote."+remote.Name).runWrite(); err != nil {
+		return writeFailure("could not undo the host Git review registration", err)
+	}
+	return nil
 }

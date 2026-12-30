@@ -171,3 +171,25 @@ func TestInspectionPeelsOnlyTrustedCommitTags(t *testing.T) {
 		t.Fatalf("inspection returned %v, %v", tips, err)
 	}
 }
+
+func TestInspectionTempOutsideAliasedCheckout(t *testing.T) {
+	f := newCloneFixture(t)
+	alias := filepath.Join(f.root, "alias")
+	if err := os.Symlink(f.project, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", f.project)
+	store, err := openInspectionStore(t.Context(), f.git, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(store.dir)
+	parent, err := os.Stat(filepath.Dir(store.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := os.Stat(f.project)
+	if err != nil || os.SameFile(parent, project) {
+		t.Fatalf("unsafe temporary directory %q: %v", store.dir, err)
+	}
+}

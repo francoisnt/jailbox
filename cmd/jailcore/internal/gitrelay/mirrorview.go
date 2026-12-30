@@ -40,7 +40,7 @@ func (u *upstream) addressFingerprint(ctx context.Context, fetch, push string) (
 	fmt.Fprintf(hash, "%d:%s", len(fetch), fetch)
 	if push == "" {
 		output, err := u.command(ctx, "remote", "get-url", "--all", "--push", u.remote).Output()
-		if err != nil {
+		if err != nil || len(output) == 0 || string(output) == "\n" {
 			return "", fmt.Errorf("could not establish the effective addresses of host remote %s", u.remote)
 		}
 		push = strings.TrimSuffix(string(output), "\n")
@@ -70,7 +70,12 @@ func (u *upstream) addressFingerprint(ctx context.Context, fetch, push string) (
 	return id, writePrivateFile(u.session, name, []byte(digest+id), 0600)
 }
 
-func readMirrorView(mirror string) (*mirrorView, error) {
+func readMirrorView(mirror string) (_ *mirrorView, err error) {
+	defer func() {
+		if err != nil {
+			err = cacheInspectionError{mirror, err}
+		}
+	}()
 	data, err := readPrivateFile(filepath.Join(mirror, mirrorViewFile), 4<<20)
 	if err != nil || data == nil {
 		return nil, err

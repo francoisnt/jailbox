@@ -50,7 +50,9 @@ func (project reviewProject) apply(ctx context.Context, branch, candidate, token
 		return reviewAgain(err.Error())
 	}
 	git, retained := string(m.Git), state.retainedReviews()
-	if err := requireBareRepository(ctx, git, retained); err != nil {
+	if missing, err := needsRepository(ctx, git, retained); err != nil {
+		return err
+	} else if missing {
 		return reviewAgain("the reviewed candidate is unavailable")
 	}
 	review, err := loadReview(ctx, git, retained, branch, candidate, token)

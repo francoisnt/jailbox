@@ -32,6 +32,10 @@ func (state StateLayout) hooksPath() string { return filepath.Join(state.root, "
 // refuseTransfer answers a Git client with one protocol error, which Git
 // shows as "fatal: remote error: <message>".
 func refuseTransfer(output io.Writer, err error) error {
+	var inspection cacheInspectionError
+	if errors.As(err, &inspection) {
+		err = errors.New("Git relay cache unavailable; check the relay on the host (docs/development.md#relay-cache-recovery)")
+	}
 	if writeErr := writePacket(output, "ERR "+protocolMessage(storageError(err).Error())); writeErr != nil {
 		return writeErr
 	}
@@ -73,8 +77,8 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	defer lock.Close()
 	ctx = superviseTransfers(ctx, lock)
 	mirror, err := state.CachePath(MirrorCache, remote)
-	if err == nil && requireBareRepository(ctx, string(m.Git), mirror) != nil {
-		err = state.recoverMirror(ctx, m, remote, mirror)
+	if err == nil {
+		err = state.ensureActiveMirror(ctx, m, remote, mirror)
 	}
 	if err != nil {
 		return refuseTransfer(output, fmt.Errorf("the relay copy of host remote %s is unavailable: %w", remote, err))
@@ -154,7 +158,14 @@ func (state StateLayout) refreshMirror(ctx context.Context, m LaunchManifest, up
 		view = nil
 	}
 	err = up.refresh(ctx, mirror, fetchURL)
-	if err != nil && brokenHistory(ctx, string(m.Git), mirror) {
+	if err != nil {
+		broken, inspectErr := brokenHistory(ctx, string(m.Git), mirror)
+		if inspectErr != nil {
+			return inspectErr
+		}
+		if !broken {
+			return err
+		}
 		// Recover only when the local object graph is damaged.
 		if err = state.recoverMirror(ctx, m, up.remote, mirror); err != nil {
 			return err
@@ -219,6 +230,14 @@ func hookEnvironment(path string) (hookUpstream, error) {
 		}
 	}
 	return snapshot, nil
+}
+
+func (state StateLayout) ensureActiveMirror(ctx context.Context, m LaunchManifest, remote, mirror string) error {
+	replace, err := needsRepository(ctx, string(m.Git), mirror)
+	if err != nil || !replace {
+		return err
+	}
+	return state.recoverMirror(ctx, m, remote, mirror)
 }
 
 // Reinstall the immutable launch addresses after a cache recreation. A

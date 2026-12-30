@@ -322,7 +322,7 @@ type pushOutcome struct {
 	reason         string
 }
 
-// publish sends all allowed updates in one native push. Forced updates carry
+// publish sends all allowed updates in one native push. Forced updates and deletions carry
 // a lease on the advertised value; atomicity is never downgraded. Results
 // come from the porcelain per-ref lines, never from Git's error output.
 func (u *upstream) publish(ctx context.Context, commands []pushCommand, atomic bool, network, pushURL string) (map[string]pushOutcome, bool) {
@@ -335,7 +335,7 @@ func (u *upstream) publish(ctx context.Context, commands []pushCommand, atomic b
 		args = append(args, "--atomic")
 	}
 	for _, command := range commands {
-		if command.forced {
+		if command.forced || zeroID(command.New) {
 			args = append(args, "--force-with-lease="+command.Ref+":"+command.Old)
 		}
 	}

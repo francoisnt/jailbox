@@ -158,10 +158,6 @@ func (l *launch) prepareRelay() error {
 	}); err != nil {
 		return err
 	}
-	receipt := l.relay + "/review-registration"
-	if !fresh && missing(receipt) {
-		l.paths = append(l.paths, receipt)
-	}
 	allow, err := hostinputs.ParseAllow(l.Arrays["GIT_RELAY_ALLOW"])
 	if err != nil {
 		return err
@@ -170,7 +166,7 @@ func (l *launch) prepareRelay() error {
 	settings := gitrelay.LaunchSettings{ExpectedScope: l.scope, Mode: gitrelay.Mode(l.mode()), ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true", Allow: allow, ProjectID: l.id, Container: l.dev, SSHConfig: l.ssh, ServerDir: l.generation + "/server", Core: core, Policy: l.policy.Publication}
 	if err = fault.Do("git-prepare", func() error {
 		var e error
-		l.commit, e = gitrelay.PrepareLaunch(l.ctx, l.relay, l.git, l.project, settings, os.Stderr)
+		l.commit, l.registration, e = gitrelay.PrepareLaunch(l.ctx, l.relay, l.git, l.project, settings, os.Stderr)
 		return e
 	}); err != nil {
 		return err

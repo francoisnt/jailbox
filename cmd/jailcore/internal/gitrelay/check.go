@@ -30,6 +30,38 @@ type checkHistory struct {
 	Objects [][]byte
 }
 
+// Inherited pipes may use blocking reads that Close cannot interrupt.
+// Only this reader consumes the pipe. Wait for readiness before each read
+// so cancellation also releases the stdin copier awaited by receive-pack.
+type checkPipe struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func checkInput(ctx context.Context, input io.Reader) io.Reader {
+	if file, ok := input.(*os.File); ok {
+		return checkPipe{ctx, file}
+	}
+	return input
+}
+
+func (p checkPipe) Read(data []byte) (int, error) {
+	fds := []unix.PollFd{{Fd: int32(p.file.Fd()), Events: unix.POLLIN}}
+	for p.ctx.Err() == nil {
+		n, err := unix.Poll(fds, 100)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if n > 0 {
+			return p.file.Read(data)
+		}
+	}
+	return 0, p.ctx.Err()
+}
+
 func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, service string, input io.Reader, output, diagnostics io.Writer, haves []string) error {
 	if service == "git-upload-pack" {
 		return state.negotiateCheckTransfer(ctx, m, input, output)
@@ -46,10 +78,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 	defer lock.Close()
 	ctx, cancel := context.WithTimeout(superviseTransfers(ctx, lock), checkWorkLimit)
 	defer cancel()
-	if file, ok := input.(*os.File); ok {
-		stop := context.AfterFunc(ctx, func() { file.Close() })
-		defer stop()
-	}
+	input = checkInput(ctx, input)
 	git := string(m.Git)
 	if err := state.ensureCache(ctx, git, m.checkout(), IncomingCache, ""); err != nil {
 		return refuseTransfer(output, err)
@@ -143,10 +172,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 func (state StateLayout) negotiateCheckTransfer(ctx context.Context, m LaunchManifest, input io.Reader, output io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, checkWorkLimit)
 	defer cancel()
-	if file, ok := input.(*os.File); ok {
-		stop := context.AfterFunc(ctx, func() { file.Close() })
-		defer stop()
-	}
+	input = checkInput(ctx, input)
 	incoming, err := state.CachePath(IncomingCache, "")
 	if err != nil {
 		return refuseTransfer(output, err)

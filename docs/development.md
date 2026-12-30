@@ -321,9 +321,16 @@ See the [path-policy reference](path-policy.md) for requirements and recovery.
 The relay applies the [publication rules](path-policy.md#publication) to each
 new commit. Review-required changes need host approval for fetches from
 the review remote, explicit checks and direct pushes. Each destination
-checks its own trusted history. A forced update applies only if the
-destination still has the value the sandbox saw; `--force-with-lease` keeps
-its meaning. The sandbox sees each ref's result and a short reason; push from
+checks its own trusted history. For an allowed branch or tag deletion,
+a branch history rewrite or a tag replacement, the relay requires the
+destination ref to still point to the exact object it advertised to the
+sandbox. If someone moves that ref, fetch and review their change before
+retrying. With `git push --atomic`, a stale ref blocks the entire push.
+Otherwise independent updates can succeed. Ordinary branch fast-forwards
+can still include an intervening tip. The relay cannot reproduce every
+client-side lease on its separate push to the destination.
+
+The sandbox sees each ref's result and a short reason. Push from
 the host to see a provider's detailed explanation or links. A remote whose
 push address differs from its fetch address must reach the same repository.
 
@@ -382,6 +389,34 @@ days. Reachable history remains and approvals do not expire. There is no
 total size limit. If storage fills up, free space on the affected filesystem
 while keeping the clone and relay files intact. They may contain your only
 copy of unpublished work.
+
+#### Relay cache recovery
+
+If the relay cannot inspect a cache, it stops the operation. Check the
+folder named in the host error. If you saw only a sandbox error, retry
+the operation from the host with `jailbox review BRANCH` or `git fetch jailbox`
+as appropriate, or stop and repeat the original launch. Restore access to
+the files and their parent directories, check free space and retry first.
+A failed inspection before refresh leaves the last completed snapshot
+available for a stopped review fetch.
+
+If the failure persists, for example because the cache has a malformed
+Git configuration, keep the sandbox clone in place. **Do not run
+`jailbox --clean`. It deletes unpublished work and approvals.**
+
+1. Save anything needed from an ephemeral home, then run `jailbox stop`.
+   Finish or close all host reviews and Git transfers for the project.
+2. On the host, move only the named cache directory into a private backup
+   directory outside the relay and the project, accessible only to you.
+   Leave `clone`, approvals, locks and all other caches alone.
+3. Repeat the original launch. Fetch the affected remote in the sandbox
+   to refresh a `mirror-…` cache. For `incoming` or `served`, run
+   `git fetch jailbox` on the host while the sandbox is running. An old
+   snapshot may be unavailable until you refresh, and the new snapshot
+   reflects current branches. For `retained-reviews`, repeat pending
+   reviews with `jailbox review BRANCH`. Completed approvals remain valid
+   under the same policy.
+4. Retry the failed operation and verify your work before discarding the backup.
 
 ### Review and publish from the host
 
@@ -481,6 +516,9 @@ The review remote is read-only. If Git already has a conflicting remote
 name, launch reports it and skips registration. Resolve the conflict and
 stop and relaunch with the relay. The installer places `git-remote-jailbox`
 beside `jailbox`. Launch warns if the helper is missing from `PATH`.
+If launch fails, jailbox rolls back its own registration when safe and
+leaves existing remotes and tracking refs alone. If cleanup is incomplete,
+inspect the reported registration and resolve the error before relaunching.
 `jailbox --clean` deletes approvals and removes the review remote and its tracking refs when safe.
 `jailbox --uninstall` offers to remove each project's review remote.
 

@@ -84,6 +84,10 @@ func (state StateLayout) recordReviewReceipt(project string, remote ReviewRemote
 		return errors.New("a different Git review registration is already recorded")
 	}
 
+	return state.writeReceipt(receipt)
+}
+
+func (state StateLayout) writeReceipt(receipt ReviewReceipt) error {
 	data, err := json.Marshal(receipt)
 	if err != nil {
 		return err

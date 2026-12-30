@@ -528,10 +528,11 @@ func TestHostReviewIgnoresMalformedRetentionRef(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
 	p := prepareReviewForTest(t, r, "sandbox-work")
 	r.run(r.state.retainedReviews(), "update-ref", retainedRefPrefix+"malformed", p.Candidate)
+	r.write(r.state.retainedReviews(), retainedRefPrefix+"broken", "garbage\n")
 	var diagnostics strings.Builder
 	ctx := context.Background()
 	recovered, err := r.reviewProject().prepare(ctx, "sandbox-work", &diagnostics)
-	if err != nil || !strings.Contains(diagnostics.String(), "ignored a malformed retained review reference") {
+	if err != nil || !strings.Contains(diagnostics.String(), "ignored a malformed retained review reference") || !strings.Contains(diagnostics.String(), "ignored unreadable retained review references") {
 		t.Fatalf("malformed retention reference: %v, %s", err, diagnostics.String())
 	}
 	for _, prepared := range []reviewprotocol.Prepared{p, recovered} {
@@ -1092,4 +1093,103 @@ func TestInitialCloneDirtyWarning(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReviewInspectionRetry(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	r.sandbox(clone, "commit", "--allow-empty", "-qm", "pending")
+	p := prepareReviewForTest(t, r, "sandbox-work")
+	repo := r.state.retainedReviews()
+	restore := breakCacheConfig(t, repo)
+	r.sandbox(clone, "commit", "--allow-empty", "-qm", "next")
+	_, err := r.reviewProject().prepare(t.Context(), "sandbox-work", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), repo) || !strings.Contains(err.Error(), "docs/development.md") {
+		t.Errorf("missing recovery advice: %v", err)
+	}
+	restore()
+	// An unsuccessful listing must not prune even a complete-looking result.
+	m, err := r.state.readManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(r.root, "fail-list")
+	t.Setenv("TEST_NATIVE_GIT", r.git)
+	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+"$TEST_NATIVE_GIT" "$@" || exit 1
+for arg do
+    if [ "$arg" = for-each-ref ]; then exit 1; fi
+done
+exit 0
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.Git = []byte(wrapper)
+	if err := r.state.pruneReviews(t.Context(), m, time.Now().Add(2*reviewLifetime), io.Discard); err == nil || !strings.Contains(err.Error(), "retained review references") {
+		t.Fatalf("listing failure: %v", err)
+	}
+	if err := applyReviewForTest(t.Context(), r, p, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func breakCacheConfig(t *testing.T, repo string) func() {
+	t.Helper()
+	path := filepath.Join(repo, "config")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(contents []byte) {
+		if err := os.WriteFile(path, contents, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write([]byte("[private-invalid\n"))
+	return func() { write(data) }
+}
+
+func TestRelayCacheBackupRecovery(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	r.write(clone, "tracked", "approved change")
+	r.sandbox(clone, "commit", "-qam", "unpublished")
+	p := prepareReviewForTest(t, r, "sandbox-work")
+	if err := applyReviewForTest(t.Context(), r, p, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	r.write(clone, "tracked", "uncommitted edit")
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	breakCacheConfig(t, incoming)
+	_, err := r.reviewProject().prepare(t.Context(), "sandbox-work", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), incoming) || !strings.Contains(err.Error(), "docs/development.md") || strings.Contains(err.Error(), "private-invalid") {
+		t.Fatalf("wrong recovery advice: %v", err)
+	}
+	out, err := r.try(clone, "fetch", "jailbox-check")
+	if err == nil || strings.Contains(out, r.root) || strings.Contains(out, "private-invalid") {
+		t.Fatalf("unsafe sandbox response: %v %s", err, out)
+	}
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(r.root, "backup")
+	if err := os.Mkdir(backup, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(incoming, filepath.Join(backup, "incoming")); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareSandboxClone(t.Context(), r.state.root, r.git, r.project, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	r.relaunch(ModeHold, false, PushAllow{})
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	again := prepareReviewForTest(t, r, "sandbox-work")
+	if again.Candidate != p.Candidate || len(again.Commits) != 0 || !r.state.hasApproval("sandbox-work", p.Candidate, p.Token) {
+		t.Fatal("lost unpublished work or approval")
+	}
+	r.expectFile(clone, "tracked", "uncommitted edit")
+	r.expectFile(backup, "incoming/config", "[private-invalid\n")
 }

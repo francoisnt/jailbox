@@ -170,6 +170,13 @@ func TestNativeReviewRemote(t *testing.T) {
 	r.sandbox(clone, "checkout", "-q", "work")
 	r.write(clone, "tracked", "newer work")
 	r.sandbox(clone, "commit", "-qam", "newer")
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	restore := breakCacheConfig(t, incoming)
+	if out, err := client("fetch", "jailbox"); err == nil || !strings.Contains(out, incoming) {
+		t.Fatalf("failed stopped inspection: %v %s", err, out)
+	}
+	restore()
+	r.run(r.project, "update-ref", "-d", "refs/remotes/jailbox/work")
 	if output, err := client("fetch", "jailbox"); err != nil || !strings.Contains(output, "Sandbox stopped") {
 		t.Fatalf("stopped review fetch: %v, %s", err, output)
 	}

@@ -59,7 +59,14 @@ func (state StateLayout) publishReviewSnapshot(ctx context.Context, m LaunchMani
 		return PublishCheckedBranches(ctx, git, incoming, served, trusted, objects, m.policy(), approvals)
 	}
 	refused, err := publish()
-	if err == nil || !brokenHistory(ctx, git, served) {
+	if err == nil {
+		return refused, nil
+	}
+	broken, inspectErr := brokenHistory(ctx, git, served)
+	if inspectErr != nil {
+		return nil, inspectErr
+	}
+	if !broken {
 		return refused, err
 	}
 	if err := state.ReplaceDamagedCache(ctx, git, m.checkout(), ServedCache, ""); err != nil {

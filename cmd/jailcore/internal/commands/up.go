@@ -23,6 +23,7 @@ import (
 
 type launch struct {
 	*sandbox
+	registration                                                          gitrelay.Registration
 	attempted                                                             []inventory.Target
 	paths                                                                 []string
 	tags                                                                  map[string]string
@@ -58,6 +59,7 @@ func up(m *machine, _ []string) error {
 		}
 		return gitrelay.ExitStatus(1)
 	}
+	l.registration.FinishRegistration(l.ctx, l.relay, l.git, os.Stderr)
 	// Port publication is advisory once the sandbox is ready.
 	if err = fault.Do("store-ssh-port", func() error {
 		return sshport.Store(l.ctx, l.dir, l.port, os.Stderr)

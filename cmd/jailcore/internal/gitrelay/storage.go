@@ -1,15 +1,17 @@
 package gitrelay
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"golang.org/x/sys/unix"
 )
 
@@ -63,14 +65,19 @@ func writeFailure(message string, cause error) error {
 	return errors.New(message)
 }
 
+var errMissingRepository = errors.New("missing Git relay repository or required component")
+
 // requireBareRepository establishes the local storage assumptions used by the
 // history checker and checked publication. A borrowed object store could
 // expose objects that were never checked for this repository.
 func requireBareRepository(ctx context.Context, git, repository string) error {
-	for _, directory := range []string{repository, filepath.Join(repository, "objects")} {
-		info, err := os.Lstat(directory)
-		if err != nil || !info.IsDir() {
-			return errors.New("Git relay state must use real repository and object directories")
+	for _, name := range []string{"", "objects", "HEAD"} {
+		info, err := os.Lstat(filepath.Join(repository, name))
+		if os.IsNotExist(err) {
+			return errMissingRepository
+		}
+		if err != nil || (name != "HEAD" && !info.IsDir()) || (name == "HEAD" && !info.Mode().IsRegular()) {
+			return errors.New("required repository files are inaccessible or unsafe")
 		}
 	}
 	for _, name := range []string{"alternates", "http-alternates"} {
@@ -104,7 +111,7 @@ func prepareRepository(ctx context.Context, project, destination string, prepare
 	if err != nil {
 		return fmt.Errorf("cannot resolve host checkout: %w", err)
 	}
-	if root == string(filepath.Separator) || atOrBelow(destination, root) || atOrBelow(root, destination) {
+	if hostinputs.WithinProject(root, parent) || atOrBelow(root, destination) {
 		return errors.New("Git relay state must be outside the host checkout")
 	}
 	checkMissing := func() error {
@@ -232,20 +239,137 @@ func seedTrackingBranches(ctx context.Context, git, root, repository, remote, de
 	return nil
 }
 
-// brokenHistory is an on-failure connectivity check, not a full fsck on
-// every transfer. Rebuild only a cache whose own object graph cannot be read.
-func brokenHistory(ctx context.Context, git, repository string) bool {
+type cacheInspectionError struct {
+	path  string
+	cause error
+}
+
+func (e cacheInspectionError) Error() string {
+	return fmt.Sprintf("could not inspect Git relay cache %q: %v. See docs/development.md#relay-cache-recovery", e.path, e.cause)
+}
+
+func (e cacheInspectionError) Unwrap() error { return e.cause }
+
+// Only a missing repository or required component authorizes replacement.
+// A failed Git query cannot distinguish damage from lost access.
+func needsRepository(ctx context.Context, git, path string) (bool, error) {
+	err := requireBareRepository(ctx, git, path)
 	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if errors.Is(err, errMissingRepository) {
+		return true, nil
+	}
+	if err != nil {
+		return false, cacheInspectionError{path, err}
+	}
+	return false, nil
+}
+
+func (state StateLayout) ensureCache(ctx context.Context, git string, checkout Checkout, kind CacheKind, remote string) error {
+	path, err := state.CachePath(kind, remote)
+	if err != nil {
+		return err
+	}
+	replace, err := needsRepository(ctx, git, path)
+	if err != nil || !replace {
+		return err
+	}
+	return state.ReplaceDamagedCache(ctx, git, checkout, kind, remote)
+}
+
+// Run only after an operation fails. Git also exits 2 for unreadable
+// objects. Require a complete missing-object report with no read errors.
+func brokenHistory(ctx context.Context, git, repository string) (bool, error) {
+	if replace, err := needsRepository(ctx, git, repository); err != nil || replace {
+		return replace, err
+	}
+	cmd := localGitCommand(ctx, git, repository, "fsck", "--connectivity-only", "--no-dangling", "--no-reflogs", "--no-progress")
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
+	var warnings bytes.Buffer
+	cmd.Stderr = &warnings
+	output, err := cmd.Output()
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	uncertain := cacheInspectionError{repository, errors.New("could not verify Git object connectivity")}
+	for line := range strings.Lines(warnings.String()) {
+		if !strings.HasPrefix(line, "notice: HEAD points to an unborn branch (") && line != "notice: No default references\n" {
+			return false, uncertain
+		}
+	}
+	if err == nil && len(output) == 0 {
+		return false, nil
+	}
+	if !exitCode(err, 2) || !bytes.HasSuffix(output, []byte{'\n'}) {
+		return false, uncertain
+	}
+	missing := false
+	for line := range strings.Lines(string(output)) {
+		fields := strings.Fields(line)
+		if len(fields) == 5 && strings.HasPrefix(line, "broken link from ") && validObjectID(fields[4]) {
+			continue
+		}
+		if len(fields) != 3 || !validObjectID(fields[2]) || !slices.Contains([]string{"blob", "tree", "commit", "tag"}, fields[1]) {
+			return false, uncertain
+		}
+		switch fields[0] {
+		case "to":
+		case "missing":
+			id := fields[2]
+			if _, err := os.Lstat(filepath.Join(repository, "objects", id[:2], id[2:])); !os.IsNotExist(err) {
+				return false, uncertain
+			}
+			missing = true
+		default:
+			return false, uncertain
+		}
+	}
+	if !missing || !readablePacks(repository) {
+		return false, uncertain
+	}
+	return true, nil
+}
+
+// Git can silently miss packed objects when the directory lacks search
+// permission or an index cannot be opened. Check both halves of each pair
+// before treating a missing object as evidence for destructive recovery.
+func readablePacks(repository string) bool {
+	dir := filepath.Join(repository, "objects", "pack")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
 		return false
 	}
-	if requireBareRepository(ctx, git, repository) != nil {
-		return ctx.Err() == nil
+	if _, err := os.Stat(dir + "/."); err != nil {
+		return false
 	}
-	cmd := gitCommand(ctx, git, repository, "", "--no-replace-objects", "--git-dir="+repository,
-		"fsck", "--connectivity-only", "--no-dangling", "--no-reflogs")
-	err := cmd.Run()
-	var exit *exec.ExitError
-	return ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() > 0
+	for _, entry := range entries {
+		ext := filepath.Ext(entry.Name())
+		if ext != ".pack" && ext != ".idx" {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			return false
+		}
+		path := filepath.Join(dir, entry.Name())
+		other := ".pack"
+		if ext == ".pack" {
+			other = ".idx"
+		}
+		if _, err := os.Lstat(strings.TrimSuffix(path, ext) + other); err != nil {
+			return false
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		var first [1]byte
+		_, readErr := io.ReadFull(file, first[:])
+		if err := file.Close(); err != nil || readErr != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // maintainCache runs foreground automatic gc while its operation lock is held.

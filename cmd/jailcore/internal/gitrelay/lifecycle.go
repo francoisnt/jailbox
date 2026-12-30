@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"golang.org/x/sys/unix"
 )
 
@@ -132,7 +133,7 @@ func (state StateLayout) replaceDamagedCache(ctx context.Context, git string, ch
 		return err
 	}
 	project, err := filepath.EvalSymlinks(checkout.Root)
-	if err != nil || project == string(filepath.Separator) || atOrBelow(state.root, project) || atOrBelow(project, state.root) {
+	if err != nil || hostinputs.WithinProject(project, state.root) || hostinputs.WithinProject(state.root, project) {
 		return errors.New("Git relay recovery state must be outside the host checkout")
 	}
 	if _, err := os.Lstat(destination); os.IsNotExist(err) {

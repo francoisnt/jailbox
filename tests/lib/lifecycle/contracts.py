@@ -91,6 +91,8 @@ SCENARIOS = {
         "git-relay-new",
         "git-relay-existing",
         "git-relay-repair",
+        "git-relay-remote-only",
+        "git-relay-receipt-only",
         "git-relay-resume",
     ),
     "stop": BOOL,
@@ -111,6 +113,8 @@ COVERED_BY = {
     "up.git-relay-new": None,
     "up.git-relay-existing": None,
     "up.git-relay-repair": None,
+    "up.git-relay-remote-only": None,
+    "up.git-relay-receipt-only": None,
     "up.git-relay-resume": None,
     "--clean.git-relay": None,
 }
@@ -153,6 +157,8 @@ REQUIRED = {
     "launch.home-setup": ["setup-recipient", "setup-execution", "setup-record-publication"],
     "launch.git-relay-resume": ["retire", "git-quiesce", "publish", "development-start", "start"],
     "launch.git-relay-existing": RELAY,
+    "launch.git-relay-remote-only": ["git-prepare"],
+    "launch.git-relay-receipt-only": ["git-prepare", "review-remote-creation"],
     "launch.git-relay-repair": [*RELAY, "review-remote-creation"],
     "launch.git-relay-new": [*RELAY, *NEW_RELAY],
     "stop.false": [*CLEANUP, "ssh-removal"],
@@ -232,6 +238,8 @@ def applies(command, policy, event):
             or event == "resource state-removal"
         )
     if scenario.startswith("launch.git-relay-"):
+        if policy in ("git-relay-remote-only", "git-relay-receipt-only"):
+            return event.removeprefix("resource ") in REQUIRED[scenario]
         if policy == "git-relay-resume":
             return event in (
                 "resource proxy-start",

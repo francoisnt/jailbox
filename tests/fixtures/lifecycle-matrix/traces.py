@@ -15,6 +15,10 @@ def trace(command, policy):
         "development-container",
         "sandbox-local-remote-configuration",
     ]
+    if policy == "git-relay-remote-only":
+        return ["resource git-prepare"]
+    if policy == "git-relay-receipt-only":
+        return ["resource git-prepare", "resource review-remote-creation"]
     if policy != "git-relay-existing":
         relay.append("review-remote-creation")
     if policy == "git-relay-new":

@@ -203,10 +203,16 @@ const branchSnapshotFile = "jailbox-branch-snapshot"
 func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchManifest, incoming string) error {
 	git := string(m.Git)
 	err := refreshIncoming(ctx, git, incoming, m)
-	if err != nil && brokenHistory(ctx, git, incoming) {
-		err = state.ReplaceDamagedCache(ctx, git, m.checkout(), IncomingCache, "")
-		if err == nil {
-			err = refreshIncoming(ctx, git, incoming, m)
+	if err != nil {
+		broken, inspectErr := brokenHistory(ctx, git, incoming)
+		if inspectErr != nil {
+			return inspectErr
+		}
+		if broken {
+			err = state.ReplaceDamagedCache(ctx, git, m.checkout(), IncomingCache, "")
+			if err == nil {
+				err = refreshIncoming(ctx, git, incoming, m)
+			}
 		}
 	}
 	if ctx.Err() != nil {

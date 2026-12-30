@@ -41,31 +41,31 @@ func (state StateLayout) retainedReviews() string {
 func (state StateLayout) pruneReviews(ctx context.Context, m LaunchManifest, now time.Time, diagnostics io.Writer) error {
 	repository := state.retainedReviews()
 	git := string(m.Git)
-	if _, err := os.Lstat(repository); os.IsNotExist(err) {
-		return CreateBareRepository(ctx, git, m.checkout(), repository, "")
+	replace, err := needsRepository(ctx, git, repository)
+	if err != nil {
+		return err
 	}
-	recoverStorage := func(cause error) error {
-		if err := ctx.Err(); err != nil {
-			return err
+	if replace {
+		if _, err := os.Lstat(repository); os.IsNotExist(err) {
+			return CreateBareRepository(ctx, git, m.checkout(), repository, "")
 		}
 		if err := state.ReplaceDamagedCache(ctx, git, m.checkout(), RetainedCache, ""); err != nil {
-			return errors.Join(cause, err)
+			return err
 		}
 		fmt.Fprintln(diagnostics, "jailbox: replaced damaged retained review storage; pending approvals were discarded.")
 		return nil
 	}
-	if err := requireBareRepository(ctx, git, repository); err != nil {
-		return recoverStorage(err)
-	}
 	cmd := gitCommand(ctx, git, repository, "", "--no-replace-objects", "--git-dir="+repository,
 		"for-each-ref", "--format=%(objectname) %(refname)", retainedRefPrefix)
-	var warnings bytes.Buffer
+	var warnings gitDiagnostic
 	cmd.Stderr = &warnings
 	output, err := cmd.Output()
 	if err != nil {
-		return recoverStorage(errors.New("could not read retained review references"))
+		return cacheInspectionError{repository, errors.New("could not read retained review references")}
 	}
-	if warnings.Len() != 0 {
+	// Git skips individual broken refs. Only listed, validated and expired
+	// refs can be removed, so a successful partial listing is sufficient.
+	if len(warnings) != 0 {
 		fmt.Fprintln(diagnostics, "jailbox: ignored unreadable retained review references.")
 	}
 	var deletions strings.Builder
