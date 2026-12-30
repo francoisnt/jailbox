@@ -73,13 +73,14 @@ SSH login shells, remote commands, `jailbox exec`, new-home setup and Remote SSH
 | Names | Who sets them and why |
 |---|---|
 | `HOME`, `USER`, `LOGNAME`, `SHELL` | The managed account needs its own home, identity and Bash shell. |
+| `SHLVL` | Bash tracks shell nesting so SSH commands read `~/.bashrc` normally. |
 | `HOSTNAME`, `PWD`, `TERM`, `SSH_*` | The system and session know the machine, current directory, terminal and connection. |
 | `JAILBOX_*` | Reserved for jailbox's internal settings. |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` | Leave personal files and runtime state with the user. An image path could hide retained settings or point writes at read-only storage. Shared `XDG_CONFIG_DIRS` and `XDG_DATA_DIRS` still apply. |
 | `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_CONFIG` | These can select another repository, working tree, common directory, index, object store or configuration for Git commands. |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY` and their lowercase forms | With filtering, jailbox supplies the HTTP and HTTPS proxy, bypasses `localhost,127.0.0.1` and empties both fallback proxies. Without filtering, the image supplies all eight if declared. Other settings such as `ftp_proxy` still apply. |
 
-Jailbox skips the reserved names above silently. If the image sets `SHLVL`, jailbox omits it with a name-only warning. Leave this variable out of the image so Bash can track shell nesting and read `~/.bashrc` normally for SSH commands.
+Jailbox skips the reserved names above silently.
 
 Use ordinary shell identifiers. Empty values, line breaks and literal shell characters are preserved. Invalid names, embedded NULs and oversized entries near Linux's 128 KiB per-string limit are omitted with a name-only warning on launch. Use absolute directories in `PATH`, with no empty components or line breaks. A missing or unsafe path leaves the ordinary SSH path in effect and triggers a warning. Keep system tools accessible for image setup too.
 

@@ -18,7 +18,7 @@ var variable = regexp.MustCompile("^[a-zA-Z_][a-zA-Z_0-9]*$")
 
 func reserved(key string, filtered bool) bool {
 	switch key {
-	case "HOME", "USER", "LOGNAME", "SHELL", "HOSTNAME", "PWD", "TERM",
+	case "HOME", "USER", "LOGNAME", "SHELL", "SHLVL", "HOSTNAME", "PWD", "TERM",
 		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
 		"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_CONFIG":
 		return true
@@ -46,12 +46,6 @@ func imageEnvironment(entries []string, filtered bool, warnings io.Writer) map[s
 			continue
 		}
 		seen[key] = true
-		// Bash changes SHLVL itself. Importing it can make SSH commands
-		// skip .bashrc and read BASH_ENV instead.
-		if key == "SHLVL" {
-			fmt.Fprintln(warnings, `Warning: omitted development image setting "SHLVL". Leave the shell nesting level to Bash.`)
-			continue
-		}
 		// Linux limits each exec string to 32 pages. Leave room for the
 		// private prefix on settings delayed until after Bash starts.
 		if !ok || !variable.MatchString(key) || strings.ContainsRune(value, 0) ||

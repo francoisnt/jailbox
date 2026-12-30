@@ -274,7 +274,7 @@ echo setup-complete""",
         path.chmod(0o755)
         case.env["JAILBOX_CONFIG_" + key] = name
     result = case.up()
-    assert b' omitted development image setting "SHLVL"' in result.stderr
+    assert b"SHLVL" not in result.stderr
     assert (
         b"startup-marker" not in result.stdout + result.stderr
         and b"setup-complete" in result.stdout
