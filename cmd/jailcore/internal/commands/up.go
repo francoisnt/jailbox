@@ -471,7 +471,7 @@ func (l *launch) converge() error {
 	} else {
 		var b readiness.Batch
 		b.Downloader("")
-		if err = l.ops.Batch(l.ctx, l.target(), b); err != nil {
+		if err = l.ops.Batch(l.ctx, l.target(), b, os.Stderr); err != nil {
 			return l.refuse("stale managed downloader settings remain")
 		}
 	}

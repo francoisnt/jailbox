@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/configuration"
@@ -549,5 +552,125 @@ func TestRollbackRegistrationNotice(t *testing.T) {
 		if err != nil || strings.Contains(string(out), `Retained host review registration "jailbox"`) != created {
 			t.Fatalf("created=%t: %s %v", created, out, err)
 		}
+	}
+}
+
+func TestForwardingWait(t *testing.T) {
+	for _, scenario := range []string{"late", "timeout", "cancel", "invalid challenge", "wrong proof", "extra output", "failed SSH"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := fixtureLaunch(t, nil)
+				l.program = l.project + "/check"
+				// The first check fails. Each subsequent check issues a new challenge.
+				script := `#!/bin/sh
+set -eu
+file="$0.count"
+n=0
+if test -f "$file"; then read n < "$file"; fi
+n=$((n+1))
+echo "$n" > "$file"
+test "$n" -gt 1
+printf '%064d %064d\n' "$n" 1
+`
+				if scenario == "invalid challenge" {
+					script = "#!/bin/sh\necho invalid\n"
+				}
+				if err := os.WriteFile(l.program, []byte(script), 0700); err != nil {
+					t.Fatal(err)
+				}
+				calls := 0
+				failedSSH := exec.Command("false").Run()
+				l.ops = resources.New(nil, func(cmd *exec.Cmd) error {
+					calls++
+					var checks []readiness.Check
+					if err := json.NewDecoder(cmd.Stdin).Decode(&checks); err != nil {
+						t.Fatal(err)
+					}
+					if cmd.Stderr != nil || len(checks) != 1 || checks[0].Kind != "proof" || len(checks[0].Args) != 1 || string(checks[0].Args[0]) != fmt.Sprintf("%064d", calls+1) {
+						t.Fatal(cmd.Args, checks)
+					}
+					r := readiness.Result{Kind: "proof", Output: []byte(fmt.Sprintf("%064d\n", 1))}
+					if scenario == "timeout" || scenario == "late" && calls == 1 {
+						r.Exit = 1
+						r.Output = nil
+					}
+					if scenario == "wrong proof" {
+						r.Output = []byte("wrong\n")
+					}
+					if err := readiness.WriteRecord(cmd.Stdout, r); err != nil {
+						t.Fatal(err)
+					}
+					if scenario == "extra output" {
+						io.WriteString(cmd.Stdout, strings.Repeat("x", 100000))
+					}
+					if scenario == "failed SSH" {
+						return failedSSH
+					}
+					return nil
+				}, io.Discard)
+
+				if scenario == "cancel" {
+					var cancel context.CancelFunc
+					l.ctx, cancel = context.WithTimeout(l.ctx, time.Millisecond)
+					defer cancel()
+				}
+				start := time.Now()
+				err := l.waitForTunnel("generation")
+				switch scenario {
+				case "late":
+					if err != nil || calls != 2 {
+						t.Fatal(err, calls)
+					}
+				case "timeout", "failed SSH", "wrong proof", "extra output":
+					if err == nil || !strings.Contains(err.Error(), "did not become ready") || calls != 24 || time.Since(start) != 5*time.Second {
+						t.Fatal(err, calls, time.Since(start))
+					}
+				case "cancel":
+					if !errors.Is(err, context.DeadlineExceeded) || calls != 0 {
+						t.Fatal(err, calls)
+					}
+				case "invalid challenge":
+					if err == nil || !strings.Contains(err.Error(), "invalid forwarding challenge") || calls != 0 {
+						t.Fatal(err, calls)
+					}
+
+				}
+			})
+		})
+	}
+}
+
+func TestForwardingDiagnostics(t *testing.T) {
+	l := fixtureLaunch(t, nil)
+	l.paths.generation = l.project
+	l.program = l.project + "/check"
+	if err := os.WriteFile(l.project+"/container-id", []byte(strings.Repeat("a", 64)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.program, []byte("#!/bin/sh\necho service >&2\nprintf '%064d %064d\\n' 1 2\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.CreateTemp(l.project, "diagnostics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	old := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = old }()
+	l.ops = resources.New(nil, func(cmd *exec.Cmd) error {
+		if cmd.Stderr != nil {
+			io.WriteString(cmd.Stderr, "ssh\n")
+		}
+		return readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "proof", Output: []byte(fmt.Sprintf("%064d\n", 2))})
+	}, io.Discard)
+	if err := l.waitForTunnel("generation"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.forwardHealth(false); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(log.Name()); err != nil || string(data) != "service\nssh\n" {
+		t.Fatal(string(data), err)
 	}
 }

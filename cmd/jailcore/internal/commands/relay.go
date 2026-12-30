@@ -3,11 +3,13 @@ package commands
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/fault"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/gitrelay"
@@ -19,7 +21,7 @@ import (
 
 // Transport control changes the process working directory to use short Unix
 // socket names. Keep that state and its service lifetime in a separate process.
-func (m *machine) transport(input, op string, args ...string) (string, error) {
+func (m *machine) transport(diagnostic io.Writer, input, op string, args ...string) (string, error) {
 	if err := m.ctx.Err(); err != nil {
 		return "", err
 	}
@@ -27,9 +29,17 @@ func (m *machine) transport(input, op string, args ...string) (string, error) {
 	if info, err := os.Lstat(program); err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("missing or unsafe forwarding program")
 	}
-	cmd := exec.Command(program, service.Args(op, args...)...)
+	args = service.Args(op, args...)
+	var cmd *exec.Cmd
+	if op == "check" {
+		// Read-only challenges can be interrupted. The caller reports failure
+		// only if the tunnel never becomes ready.
+		cmd = exec.CommandContext(m.ctx, program, args...)
+	} else {
+		cmd = exec.Command(program, args...)
+	}
+	cmd.Stderr = diagnostic
 	cmd.Stdin = strings.NewReader(input)
-	cmd.Stderr = os.Stderr
 	var out strings.Builder
 	cmd.Stdout = &out
 	run := cmd.Run
@@ -42,7 +52,7 @@ func (m *machine) transport(input, op string, args ...string) (string, error) {
 }
 
 func (s *sandbox) describe() (string, error) {
-	return s.transport("", "describe", s.project, s.program, s.git)
+	return s.transport(os.Stderr, "", "describe", s.project, s.program, s.git)
 }
 
 func (m *machine) quiesce() error {
@@ -58,12 +68,14 @@ func (m *machine) retire() error {
 		return err
 	}
 	if present {
-		if _, err = m.transport("", "retire", m.paths.forward); err != nil {
+		if _, err = m.transport(os.Stderr, "", "retire", m.paths.forward); err != nil {
 			return err
 		}
 	}
 	return m.quiesce()
 }
+
+var errInvalidChallenge = errors.New("invalid forwarding challenge")
 
 func validProof(value string) bool {
 	return len(value) == 64 && strings.Trim(value, "0123456789abcdef") == ""
@@ -74,13 +86,17 @@ func (s *sandbox) forwardHealth(deferProof bool) error {
 	if err != nil {
 		return err
 	}
-	response, err := s.transport("", "check", s.paths.forward, id)
+	return s.proveForwarding(id, deferProof, os.Stderr)
+}
+
+func (s *sandbox) proveForwarding(id string, deferProof bool, diagnostic io.Writer) error {
+	response, err := s.transport(diagnostic, "", "check", s.paths.forward, id)
 	if err != nil {
 		return err
 	}
 	challenge, expected, _ := strings.Cut(response, " ")
 	if !validProof(challenge) || !validProof(expected) {
-		return errors.New("invalid forwarding challenge")
+		return errInvalidChallenge
 	}
 	proof := readiness.Proof{Challenge: challenge, Expected: expected}
 	if deferProof {
@@ -89,7 +105,7 @@ func (s *sandbox) forwardHealth(deferProof bool) error {
 	}
 	var b readiness.Batch
 	b.Proof(proof)
-	return s.ops.Batch(s.ctx, s.target(), b)
+	return s.ops.Batch(s.ctx, s.target(), b, diagnostic)
 }
 
 func (s *sandbox) checkForwarding() error {
@@ -109,7 +125,7 @@ func (s *sandbox) checkForwarding() error {
 		}
 		return nil
 	case present && (s.state.dev == "stopped" || s.state.dev == "exited"):
-		if _, err = s.transport("", "recovery-plan", s.paths.forward, s.git, s.project); err == nil {
+		if _, err = s.transport(os.Stderr, "", "recovery-plan", s.paths.forward, s.git, s.project); err == nil {
 			s.recovery = true
 			return nil
 		}
@@ -122,13 +138,13 @@ func (l *launch) storage() error {
 	if err != nil {
 		return err
 	}
-	_, err = l.transport(l.manifest, "storage", home)
+	_, err = l.transport(os.Stderr, l.manifest, "storage", home)
 	return err
 }
 
 func (l *launch) publish() error {
 	l.changes.forwarding = true
-	_, err := l.transport(l.manifest, "publish", l.project, l.paths.forward, l.git)
+	_, err := l.transport(os.Stderr, l.manifest, "publish", l.project, l.paths.forward, l.git)
 	return err
 }
 
@@ -204,13 +220,26 @@ func (l *launch) startForwarding() error {
 		return err
 	}
 	target := []string{l.paths.forward, id, l.paths.ssh, l.names.Dev}
-	if _, err = l.transport(mounts, "start", target...); err != nil {
+	if _, err = l.transport(os.Stderr, mounts, "start", target...); err != nil {
 		return err
 	}
-	if _, err = l.transport("", "wait-forwarding", target...); err != nil {
-		return l.refuse("host forwarding did not become ready")
+	return l.waitForTunnel(id)
+}
+
+func (l *launch) waitForTunnel(id string) error {
+	for range 25 {
+		if err := l.proveForwarding(id, false, nil); err == nil {
+			return nil
+		} else if errors.Is(err, errInvalidChallenge) {
+			return l.refuse(err.Error())
+		}
+		select {
+		case <-l.ctx.Done():
+			return l.ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
-	return nil
+	return l.refuse("host forwarding did not become ready")
 }
 
 func (l *launch) reconcile() {

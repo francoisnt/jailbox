@@ -15,7 +15,7 @@ import (
 func Run(operation string, args []string) error {
 	counts := map[string]int{
 		"describe": 3, "publish": 3, "storage": 1, "retire": 1, "check": 2,
-		"wait-forwarding": 4, "start": 4, "serve": 3, "request": 1, "recovery-plan": 3,
+		"start": 4, "serve": 3, "request": 1, "recovery-plan": 3,
 	}
 	if count, ok := counts[operation]; !ok || len(args) != count {
 		return errors.New("invalid host forwarding operation or arguments")
@@ -52,11 +52,8 @@ func Run(operation string, args []string) error {
 	case "check":
 		response, err := check(args[0], args[1])
 		return printResult(response, err)
-	case "wait-forwarding", "start":
+	case "start":
 		target := forwardingTarget{state: args[0], generation: args[1], config: args[2], host: args[3]}
-		if operation == "wait-forwarding" {
-			return target.waitForwarding()
-		}
 		mounts, err := readInputLimit(os.Stdin, 1<<20)
 		if err != nil {
 			return err

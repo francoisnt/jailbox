@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -24,8 +25,8 @@ func (e StaleDownloader) Error() string { return string(e) }
 
 var ErrProof = errors.New("forwarding proof failed")
 
-func (o operations) Batch(ctx context.Context, target readiness.Target, b readiness.Batch) error {
-	result, err := b.Run(ctx, target, o.diagnostic, o.execute)
+func (o operations) Batch(ctx context.Context, target readiness.Target, b readiness.Batch, diagnostic io.Writer) error {
+	result, err := b.Run(ctx, target, diagnostic, o.execute)
 	if err != nil {
 		return err
 	}
