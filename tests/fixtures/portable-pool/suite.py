@@ -29,7 +29,7 @@ try:
     if (
         mode == "cancel"
         or (mode == "parallel-cancel" and name == "d")
-        or (mode == "harness-cancel" and name == "c-exclusive")
+        or (mode == "harness-cancel" and name == "c_exclusive")
     ):
         child = subprocess.Popen(["sleep", "30"])
         (root / f"{name}.child").write_text(str(child.pid))
@@ -58,7 +58,7 @@ try:
         print(f"diagnostic for {name}")
         if mode == "parallel-fail" and name == "d":
             sys.exit(7)
-        if mode == "harness-fail" and name == "c-exclusive":
+        if mode == "harness-fail" and name == "c_exclusive":
             sys.exit(7)
 finally:
     if child is not None:

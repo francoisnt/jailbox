@@ -21,7 +21,7 @@ class Updates(Tools):
     def setUp(self):
         super().setUp()
         for tool in ("curl", "gh"):
-            self.install(tool, "dependency-updates.py")
+            self.install(tool, "dependency_updates.py")
         self.listing = self.root / "go.json"
         self.listing.write_text(
             json.dumps([{"version": "go" + v, "stable": True} for v in ("1.28.2", "1.27.9")])
@@ -34,17 +34,17 @@ class Updates(Tools):
         )
         self.archive(COMMIT)
         self.copy(
-            "scripts/apply-updates.py",
-            "scripts/plan-updates.py",
-            "scripts/gen-tested-matrix.py",
+            "scripts/apply_updates.py",
+            "scripts/plan_updates.py",
+            "scripts/gen_tested_matrix.py",
             "scripts/lib/tested_matrix.py",
             "scripts/go-series.sh",
-            "scripts/go-version.py",
+            "scripts/go_version.py",
             "scripts/lib/go_versions.py",
-            "scripts/plan-release-check.py",
-            "scripts/record-compatibility.py",
-            "scripts/report-release-check.py",
-            "scripts/lib/apply_updates.py",
+            "scripts/plan_release_check.py",
+            "scripts/record_compatibility.py",
+            "scripts/report_release_check.py",
+            "scripts/lib/pin_updates.py",
             "scripts/lib/dependency_updates.py",
             "scripts/lib/dependency_sources.py",
             "scripts/lib/compatibility_history.py",
@@ -66,7 +66,7 @@ class Updates(Tools):
             "docs/development.md",
             "<!-- BEGIN GENERATED: tested-matrix -->\n<!-- END GENERATED: tested-matrix -->\n",
         )
-        self.script("gen-tested-matrix", "--write")
+        self.script("gen_tested_matrix", "--write")
         self.git("init", "-q", "-b", "master")
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")

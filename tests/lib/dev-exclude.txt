@@ -3,9 +3,9 @@
 attachment.py
 convergence.py
 exec.py
-frontend-cli.py
-lifecycle-pool.py
+frontend_cli.py
+lifecycle_pool.py
 lifecycle.py
-lint-discovery.py
-machine-inventory.py
-portable-pool.py
+lint_discovery.py
+machine_inventory.py
+portable_pool.py

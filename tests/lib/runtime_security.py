@@ -95,7 +95,7 @@ def lanes(stage, image, uid):
             path.symlink_to(target)
         transport.mkdir()
         ssh = transport / "ssh"
-        shutil.copy(ROOT / "tests/fixtures/mount-ssh.py", ssh)
+        shutil.copy(ROOT / "tests/fixtures/mount_ssh.py", ssh)
         ssh.chmod(0o700)
         env = dict(os.environ, PATH=f"{transport}:{os.environ['PATH']}", RUNTIME_MOUNT_PROBE=name)
 

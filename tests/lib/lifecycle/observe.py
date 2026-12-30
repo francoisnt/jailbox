@@ -144,7 +144,7 @@ def shell(f, phase, attachment):
     # Let the PTY driver close its own separate terminal session.
     f.run(
         sys.executable,
-        LIB / "shell-terminal.py",
+        LIB / "shell_terminal.py",
         "--cwd",
         f.project,
         "--expect",

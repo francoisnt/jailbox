@@ -59,7 +59,7 @@ func TestPodmanSignals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	program, err := os.ReadFile("../../../../../tests/fixtures/signalling-podman.py")
+	program, err := os.ReadFile("../../../../../tests/fixtures/signalling_podman.py")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -169,7 +169,7 @@ def run_gate(results, directory, editor, suites, cancellation):
         option = "--check-platforms" if gate == "dev" else "--local"
         suite("build-programs", ["bash", scripts / "build-programs.sh", option])
     if gate in ("dev", "lint"):
-        suite("go-check", ["python3", scripts / "check-go.py"])
+        suite("go-check", ["python3", scripts / "check_go.py"])
     if gate in ("dev", "portable"):
         # Subprocess inputs can change without invalidating Go's result cache.
         go(
@@ -213,7 +213,7 @@ def run_gate(results, directory, editor, suites, cancellation):
     if gate in ("dev", "portable"):
         suite(
             "generated-files",
-            ["python3", scripts / "gen-tested-matrix.py", "--check"],
+            ["python3", scripts / "gen_tested_matrix.py", "--check"],
             ["python3", scripts / "lib/public_api.py", "--check"],
         )
         if gate == "portable":
@@ -222,20 +222,20 @@ def run_gate(results, directory, editor, suites, cancellation):
         if gate == "portable" and not results.failed:
             suite("distribution", ["python3", tests / "portable/smoke.py"])
     elif gate == "runtime":
-        suite("checkout-build", ["python3", tests / "integration/build-checkout.py"])
-        suite("container-contract", ["python3", tests / "integration/wrapper-images.py"])
+        suite("checkout-build", ["python3", tests / "integration/build_checkout.py"])
+        suite("container-contract", ["python3", tests / "integration/wrapper_images.py"])
         suite("system/headless", ["python3", tests / "e2e/headless.py"])
         suite("system/image-sessions", ["python3", tests / "lib/image_sessions.py"])
     elif gate in ("matrix", "editor"):
         stages = editor_images(editor) if gate == "editor" else ["debian"]
         suite(
             "wrapper-image-preparation",
-            ["python3", tests / "integration/wrapper-images.py", "--prepare-only", *stages],
+            ["python3", tests / "integration/wrapper_images.py", "--prepare-only", *stages],
         )
         if gate == "matrix":
-            suite("lifecycle-state", ["python3", tests / "integration/lifecycle-state.py"])
+            suite("lifecycle-state", ["python3", tests / "integration/lifecycle_state.py"])
         else:
-            suite("system/editor", ["python3", tests / "e2e/editor-smoke.py"])
+            suite("system/editor", ["python3", tests / "e2e/editor_smoke.py"])
     elif gate == "relay":
         suite("relay-image-preparation", ["python3", tests / "e2e/relay.py", "--prepare-only"])
         suite("system/relay", ["python3", tests / "e2e/relay.py"])

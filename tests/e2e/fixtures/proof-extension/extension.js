@@ -1,4 +1,4 @@
-// jailbox e2e proof extension, run by editor-smoke.py inside the remote
+// jailbox e2e proof extension, run by editor_smoke.py inside the remote
 // extension host. Its job is to prove the user-level guarantee: an editor
 // opened through jailbox can execute a shell task in the mounted repo. On
 // activation it writes an activation marker into the workspace, obtains the

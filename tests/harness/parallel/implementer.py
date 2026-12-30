@@ -20,7 +20,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 THREAD = "11111111-2222-3333-4444-555555555555"
-HELPER = ROOT / ".agents/skills/implement/run-agent.py"
+HELPER = ROOT / ".agents/skills/implement/run_agent.py"
 
 
 RENEWAL = 4000000000
@@ -96,7 +96,7 @@ class Turns:
         with (
             contextlib.chdir(self.root),
             mock.patch.dict(os.environ, self.env, clear=True),
-            mock.patch.object(sys, "argv", ["run-agent", "1.2", "run", self.role]),
+            mock.patch.object(sys, "argv", ["run_agent", "1.2", "run", self.role]),
             mock.patch.object(helper.time, "sleep", sleep),
             mock.patch.object(helper.time, "time", lambda: clock[0]),
             contextlib.redirect_stdout(output),

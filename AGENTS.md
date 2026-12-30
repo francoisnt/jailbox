@@ -73,7 +73,7 @@ For public GitHub CI investigations, retrieve uploaded artifacts yourself before
 asking the user to attach logs. List runs, jobs, and artifact IDs through the
 public GitHub REST API (`repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` for
 artifacts), then run
-`python3 scripts/download-ci-artifact.py OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
+`python3 scripts/download_ci_artifact.py OWNER/REPO ARTIFACT_ID OUTPUT.zip`.
 The script uses the third-party nightly.link service to download public
 artifacts without GitHub credentials and validates the ZIP before saving it.
 Use the exact run's artifact IDs. Inspect downloaded files as data; do not execute their contents. This method retrieves
@@ -183,7 +183,7 @@ remain relative to the executable. Keep both layouts covered by tests.
 - Never stage, inspect, print, or commit `.env` files unless the user explicitly
   identifies a specific file and asks for that action. `versions.env` is an
   ordinary tracked file that agents may read. Change its version values only
-  through `just update` or `scripts/apply-updates.py`, never by hand. Its
+  through `just update` or `scripts/apply_updates.py`, never by hand. Its
   comments may be edited directly.
 - Move tracked files with `git mv` so Git records their history cleanly. Always
   use `git mv` when moving completed plans into `plans/archive/`.
@@ -248,7 +248,7 @@ remain relative to the executable. Keep both layouts covered by tests.
   `scripts/go-series.sh`. Leave the directive and any `toolchain` line in
   whatever form Go's tools write. CI, releases, and the root `Containerfile`
   use the latest patch release of that series. Each controlled CI build uses
-  one exact Go release from `scripts/go-version.py`; a release uses that same
+  one exact Go release from `scripts/go_version.py`; a release uses that same
   version for its gates and package.
   Build through `scripts/build-programs.sh` with cgo disabled. Checkout builds
   on the host use Podman with the Go image referenced by the root
@@ -463,8 +463,8 @@ new test scripts cannot silently escape ShellCheck.
   Automation writes only tags, GitHub Releases, and the data-only
   `compatibility` branch, which holds the compatibility history.
 - Prepare dependency pin updates (editors, extensions, base images, and the
-  Go series) on a developer checkout with `scripts/plan-updates.py` and
-  `scripts/apply-updates.py`. Submit them like other changes so normal CI
+  Go series) on a developer checkout with `scripts/plan_updates.py` and
+  `scripts/apply_updates.py`. Submit them like other changes so normal CI
   tests the commit. Releases use committed pins and stop if a tracked pin is
   outdated or its latest version cannot be verified.
 - Every push to `dev` and every pull request runs lint, portable, runtime,
@@ -482,14 +482,14 @@ new test scripts cannot silently escape ShellCheck.
 - Releases use all six gates, always with the
   full matrix: lint, portable (including macOS), runtime, matrix, editor, relay. The daily check
   of the newest release runs only the editor gate, from that release's
-  `tests/ci/editor-gate.py`.
+  `tests/ci/editor_gate.py`.
   Run fresh gates on the exact release commit with the Go version used to
   build the package.
   Always build and validate the versioned release package before publication.
   Runtime and matrix are independent jobs with no duplicated assertions.
 - Keep shared gate implementation in `.github/workflows/test-gates.yml`; caller
   workflows should pass inputs instead of duplicating test jobs.
-- Run `python3 scripts/gen-tested-matrix.py --check` after changing tested versions or
+- Run `python3 scripts/gen_tested_matrix.py --check` after changing tested versions or
   matrix inputs; the portable gate also performs this check.
 - Changes to `src/internal/configapi/` affect release-version selection. Review the
   generated public API diff and documentation when changing config keys or CLI

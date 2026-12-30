@@ -51,7 +51,7 @@ def prepare(cancel, log):
         if exc.returncode != 1:
             raise
         raise ValueError(
-            "Missing jailbox-test-debian. Run tests/integration/wrapper-images.py --prepare-only debian first."
+            "Missing jailbox-test-debian. Run tests/integration/wrapper_images.py --prepare-only debian first."
         ) from exc
     # A shared cache tag prevents one worker's clean racing another's build.
     with tempfile.TemporaryDirectory() as directory:
@@ -258,7 +258,7 @@ def run_matrix(args):
     cancel.install()
     log = Log(nested=os.getenv("JAILBOX_TEST_LOG_ACTIVE") == "true")
     if args not in ([], ["--sample-50"], ["--sample-150"]):
-        raise ValueError("usage: tests/integration/lifecycle-state.py [--sample-50|--sample-150]")
+        raise ValueError("usage: tests/integration/lifecycle_state.py [--sample-50|--sample-150]")
     sample = int(args[0].split("-")[-1]) if args else 0
     shard = os.getenv("JAILBOX_LIFECYCLE_SHARD", "")
     if sample and shard:

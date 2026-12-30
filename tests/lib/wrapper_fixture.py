@@ -14,7 +14,7 @@ class Wrapper(unittest.TestCase):
         self.root = Path(temp.name)
         self.stage = Stage("debian", self.root)
         podman = self.root / "podman"
-        shutil.copy(ROOT / "tests/fixtures/wrapper-podman.py", podman)
+        shutil.copy(ROOT / "tests/fixtures/wrapper_podman.py", podman)
         podman.chmod(0o755)
         self.calls = self.root / "calls"
         env = patch.dict(

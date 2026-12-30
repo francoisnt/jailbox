@@ -10,7 +10,7 @@ class Lint(Tools):
         self.copy("scripts/lint.py", "scripts/lib/shell_syntax.py")
         self.calls = self.root / "calls"
         self.env["LINT_INVOCATIONS"] = str(self.calls)
-        self.install("shellcheck", "lint-shellcheck.py")
+        self.install("shellcheck", "lint_shellcheck.py")
         for folder in ("tests", "src/container"):
             (self.project / folder).mkdir(parents=True, exist_ok=True)
 

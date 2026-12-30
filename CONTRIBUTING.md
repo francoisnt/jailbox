@@ -54,7 +54,7 @@ or its help, run `python3 scripts/lib/public_api.py --write` to refresh
 `docs/automation.md`. The portable gate runs `--check` and checks every key
 and its non-empty default against the table in `docs/development.md`.
 
-Run `python3 scripts/gen-tested-matrix.py --write` to refresh the tested
+Run `python3 scripts/gen_tested_matrix.py --write` to refresh the tested
 versions in that guide. After changing base image pins in `versions.env`,
 run `scripts/build-programs.sh` to render the proxy and starter Containerfiles
 under `src/libexec/images/`. The build reads the pins as data. Keep the
@@ -124,11 +124,11 @@ files. If regeneration or verification fails, it restores those files from
 the Git index.
 
 To apply a single update, list the available versions and pass one line to
-`scripts/apply-updates.py`:
+`scripts/apply_updates.py`:
 
 ```bash
-python3 scripts/plan-updates.py
-python3 scripts/apply-updates.py BASE_IMAGE_DEBIAN=debian:13
+python3 scripts/plan_updates.py
+python3 scripts/apply_updates.py BASE_IMAGE_DEBIAN=debian:13
 git diff
 ```
 
@@ -140,7 +140,7 @@ default for `jailbox init`. Fedora provides test coverage.
 
 The daily published-release editor check tests the newest release with the
 newest editors. Releases through `v0.5.2` predate this check. Each newer tag
-must provide `tests/ci/editor-gate.py`. Setup and test run separately for VS Code
+must provide `tests/ci/editor_gate.py`. Setup and test run separately for VS Code
 and VSCodium. Only a failing test triggers a second run. A setup error or a
 successful retry leaves that combination eligible for the next daily check.
 The check and each release record their results in `releases.csv`
@@ -149,7 +149,7 @@ must accept pushes from GitHub Actions. The check opens an issue for a
 repeated test failure or an unsupported Go series. Releases build and test with their committed pins. A release stops if a
 tracked dependency has a newer version or its latest version cannot be
 verified. It also checks the VSCodium build commit against the published
-package. Run `python3 scripts/plan-updates.py --check` locally before requesting
+package. Run `python3 scripts/plan_updates.py --check` locally before requesting
 a release.
 
 ### Local checks
@@ -159,7 +159,7 @@ native Go unit tests, builds for all supported core and container targets,
 Windows shared-package compilation,
 syntax, worktree ShellCheck, Ruff, generated-file checks, and the fast product and
 harness suites. Add affected suites explicitly, for example
-`tests/run dev attachment exec` (names may include `.py`). The extra suites run
+`tests/run dev bundle_install exec` (names may include `.py`). The extra suites run
 once alongside the defaults, under the same resource limits and scheduling
 as portable. All suite directories are discovered automatically; only the
 explicit entries in `tests/lib/dev-exclude.txt` are omitted by default.
@@ -264,8 +264,8 @@ On a Linux host with Podman, VSCodium, Remote SSH, and a display (or Xvfb), reru
 only the Alpine scenario with:
 
 ```bash
-tests/integration/wrapper-images.py --prepare-only alpine
-JAILBOX_EDITOR=codium tests/e2e/editor-smoke.py alpine
+tests/integration/wrapper_images.py --prepare-only alpine
+JAILBOX_EDITOR=codium tests/e2e/editor_smoke.py alpine
 ```
 
 This covers one image with one editor.
@@ -314,7 +314,8 @@ safely share the pool belong in `tests/harness/exclusive/`; these run individual
 after the pool drains. Each exclusive suite must explain its concrete constraint
 in a comment.
 The runner discovers `.py` files directly in these directories and runs them
-with isolated Python 3. A `.sh` suite fails discovery. Keep helpers in `tests/lib/`.
+with isolated Python 3. Use lowercase Python module names with underscores.
+A `.sh` suite fails discovery. Keep helpers in `tests/lib/`.
 Names without extensions must be unique across all three directories so development commands
 remain unambiguous. Distribution remains sequential because it writes fixed
 release-artifact paths. A failed suite stops new
@@ -399,13 +400,13 @@ same operations in the same order (ignoring the project ID in worker resource na
 names the sweep that interrupts the rest, and every skipped step must appear in
 order in that sweep's trace. A complete local run checks both. In CI each shard
 checks its own pieces, and a final `matrix coverage` job
-(`tests/ci/check-matrix-coverage.py`) uses every shard's logs to check that
+(`tests/ci/check_matrix_coverage.py`) uses every shard's logs to check that
 they completed the full job catalog and fixed cases from the tested checkout.
 It derives interruption cases from the healthy traces, checks their completion
 and compares split and focused sweeps across shards.
 Run it locally with `tests/run matrix`; it prepares only the required Debian
 images before running
-`tests/integration/lifecycle-state.py`, a Linux constructed-state matrix using
+`tests/integration/lifecycle_state.py`, a Linux constructed-state matrix using
 the Debian test image and isolated process groups. It covers
 damaged resources, refusal non-mutation, interrupted launch/cleanup, dependency-safe rollback, and actual recovery. The row runner lives in
 `tests/lib/lifecycle/rows.py` and interruption checks in `tests/lib/lifecycle/faults.py`.
@@ -496,8 +497,8 @@ For a short before/after performance comparison, prepare the Debian images once
 and run the opt-in 50-case sample with a fixed worker count:
 
 ```bash
-tests/integration/wrapper-images.py --prepare-only debian
-JAILBOX_LIFECYCLE_JOBS=8 python3 tests/integration/lifecycle-state.py --sample-50
+tests/integration/wrapper_images.py --prepare-only debian
+JAILBOX_LIFECYCLE_JOBS=8 python3 tests/integration/lifecycle_state.py --sample-50
 ```
 
 The sample selects the first 50 constructed state/command cases in declaration
@@ -611,8 +612,8 @@ Local requests use annotated tags named `release-request-<object-id>`,
 when its previous release and tested commit match CI's selection.
 
 To build and validate a release locally with Python 3 and the checkout's Go series, run
-`python3 scripts/build-tarball.py v1.2.3` with the desired tag. To check the files
-again, run `python3 scripts/validate-release.py v1.2.3 dist` with that same tag.
+`python3 scripts/build_tarball.py v1.2.3` with the desired tag. To check the files
+again, run `python3 scripts/validate_release.py v1.2.3 dist` with that same tag.
 
 CI builds and validates all four platform archives and tests installation on
 each native platform. It uploads the archives, their platform-specific

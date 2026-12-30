@@ -16,7 +16,7 @@ from relay_fixture import FIXTURES, FixtureError, write_file
 from relay_retained import REF_FORMAT, SNAPSHOT_SCRIPT, host_snapshot, require, same_host
 
 
-Terminal = runpy.run_path(str(Path(__file__).with_name("shell-terminal.py")))["Terminal"]
+Terminal = runpy.run_path(str(Path(__file__).with_name("shell_terminal.py")))["Terminal"]
 
 
 def wait_for(fixture, observe, message, timeout=15, pump=None):
@@ -252,7 +252,7 @@ def exercise_cancellation(fixture):
         host, remote, clone = host_snapshot(fixture, project), refs(), state()
         require(not hook.exists(), "fixture already has a pre-receive hook")
         marker.unlink(missing_ok=True)
-        write_file(hook, (FIXTURES / "block-receive.py").read_text(), 0o700)
+        write_file(hook, (FIXTURES / "block_receive.py").read_text(), 0o700)
         try:
             action(fixture, project, env, marker)
             require(refs() == remote, "interrupted transfer changed destination refs")

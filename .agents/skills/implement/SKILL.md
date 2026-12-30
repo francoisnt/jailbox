@@ -55,7 +55,7 @@ requests, releases or any other outside action.
    `origin`'s copy of the branch, if any; otherwise ask. Record the branch, the
    starting commit and any files already changed: those are the user's, so keep
    them out of every commit. Ask if the plan needs to change one of them.
-5. For a new run, use `python3 .agents/skills/implement/run-agent.py PLAN init`
+5. For a new run, use `python3 .agents/skills/implement/run_agent.py PLAN init`
    to create the private run directory and save both agents and models. Tell the
    user which were chosen. Record the plan, branch, starting commit and user-owned
    files in `notes.md`. At each phase record the next step, findings, verdicts,
@@ -73,7 +73,7 @@ changing anything.
 
 Keep the original agents and models even if the settings changed or newer ones
 exist. If a saved `agent` file is missing, recover it from the run notes or ask the user.
-Run `python3 .agents/skills/implement/run-agent.py PLAN status ROLE` for each
+Run `python3 .agents/skills/implement/run_agent.py PLAN status ROLE` for each
 role to check its latest turn. Wait if it is live. Collect a successful reply once.
 For a failed or interrupted turn, inspect the partial diff and diagnostics
 before continuing the original thread. Never infer acceptance from a partial
@@ -96,7 +96,7 @@ helper outside it from the first turn: trying inside first only wastes a turn.
 Commits and pushes may need the same permission.
 
 ```bash
-setsid -w python3 .agents/skills/implement/run-agent.py PLAN run ROLE
+setsid -w python3 .agents/skills/implement/run_agent.py PLAN run ROLE
 ```
 
 The implementer edits this checkout and must not commit or push. The reviewer
@@ -108,7 +108,7 @@ but write only there and in temporary directories. A Claude reviewer needs
 
 Wait for `testlog/implement-PLAN/ROLE/turn-N/events.jsonl` for the expected turn
 or for `run` to exit, whichever comes first. If the log appears first, start
-`python3 .agents/skills/implement/run-agent.py PLAN watch ROLE` in the same
+`python3 .agents/skills/implement/run_agent.py PLAN watch ROLE` in the same
 checkout. Starting earlier can replay the previous turn. Always wait for
 the original `run` process and use its exit status to decide how to proceed.
 
@@ -356,7 +356,7 @@ the same commit. Never push a commit only to record that CI passed.
 After every push, run in the background:
 
 ```bash
-python3 .agents/skills/implement/watch-ci.py francoisnt/jailbox \
+python3 .agents/skills/implement/watch_ci.py francoisnt/jailbox \
     "$(git branch --show-current)" "$(git rev-parse HEAD)"
 ```
 

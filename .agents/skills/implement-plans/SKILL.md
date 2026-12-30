@@ -98,7 +98,7 @@ Check these yourself instead of relying on the lead's report:
 - CI is green for that commit:
 
   ```bash
-  python3 .agents/skills/implement/watch-ci.py francoisnt/jailbox \
+  python3 .agents/skills/implement/watch_ci.py francoisnt/jailbox \
       BRANCH "$(git rev-parse HEAD)" --once
   ```
 

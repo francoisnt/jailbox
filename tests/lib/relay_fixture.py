@@ -429,7 +429,7 @@ class RelayFixture:
         # default read-only module directories would prevent fixture cleanup.
         self.run(
             "python3",
-            ROOT / "tests/integration/wrapper-images.py",
+            ROOT / "tests/integration/wrapper_images.py",
             "--prepare-only",
             "debian",
             "fedora",

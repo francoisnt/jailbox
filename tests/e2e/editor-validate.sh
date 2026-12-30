@@ -1,5 +1,5 @@
 #!/bin/bash
-# Validation probe run inside the jailbox container by editor-smoke.py after
+# Validation probe run inside the jailbox container by editor_smoke.py after
 # VS Code/VSCodium has established the Remote SSH session.
 #
 # Proof file format: one key=value per line, read by the editor workflow.

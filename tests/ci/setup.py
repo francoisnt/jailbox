@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from host_setup import ROOT, setup
-from apply_updates import apply_updates
+from pin_updates import apply_updates
 from dependency_updates import parse_update
 
 if __name__ == "__main__":

@@ -195,7 +195,7 @@ class RecorderTests(unittest.TestCase):
 
             def record(*args, **changes):
                 return subprocess.run(
-                    ["python3", "scripts/record-compatibility.py", *args],
+                    ["python3", "scripts/record_compatibility.py", *args],
                     cwd=repo,
                     env=dict(env, **changes),
                     capture_output=True,
@@ -233,7 +233,7 @@ class RecorderTests(unittest.TestCase):
             git("rm", "-rqf", ".")
             (repo / "scripts/lib").mkdir(parents=True)
             for name in [
-                "scripts/record-compatibility.py",
+                "scripts/record_compatibility.py",
                 "scripts/lib/dependency_updates.py",
                 "scripts/lib/compatibility_branch.py",
                 "scripts/lib/release_git.py",
@@ -314,7 +314,7 @@ class RecorderTests(unittest.TestCase):
 
             # A policy/hook rejection must fail once, without claiming a race.
             hook = repo / ".git/hooks/pre-push"
-            shutil.copyfile(ROOT / "tests/fixtures/compatibility-push.py", hook)
+            shutil.copyfile(ROOT / "tests/fixtures/compatibility_push.py", hook)
             hook.chmod(0o755)
             env.update(PUSH_MODE="reject", PUSH_LOG=str(root / "push.log"))
             rejected = record("v2.0.0")

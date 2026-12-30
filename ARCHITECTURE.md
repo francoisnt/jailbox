@@ -634,9 +634,9 @@ run relevant cases under both `0022` and `0002` umasks.
 - [Lifecycle contracts](tests/lib/lifecycle/contracts.py),
   [constructed cases](tests/lib/lifecycle/rows.py), and
   [fault machinery](tests/lib/lifecycle/faults.py).
-- [Container security/image tests](tests/integration/wrapper-images.py),
+- [Container security/image tests](tests/integration/wrapper_images.py),
   [headless workflow](tests/e2e/headless.py), and
-  [real editor workflow](tests/e2e/editor-smoke.py).
+  [real editor workflow](tests/e2e/editor_smoke.py).
 - [Machine configuration, digest and project path tests](src/host/core/internal/configuration/),
   [file parsing](src/host/frontend/cmd/jailbox/policy_test.go), and
   [settings publication](src/host/frontend/cmd/jailbox/editor_test.go).
@@ -654,7 +654,7 @@ include the selected executable so changing its bytes invalidates the cache. Dow
 or copying stops installation. Packaging and installation regressions verify
 that new runtime files survive both steps. README ships with the runtime; the
 architecture and contributor guides remain repository-only. See the
-[bundle regressions](tests/unit/bundle-install.py).
+[bundle regressions](tests/unit/bundle_install.py).
 Installed host commands run natively. The installer and build scripts support Bash 3.2. [Contributing](CONTRIBUTING.md#where-shell-still-runs) explains the remaining shell uses.
 
 The release version governs machine-interface compatibility. External consumers

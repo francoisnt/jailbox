@@ -77,7 +77,7 @@ class Versions(Project):
 
         # Use small fake binaries for failures before program inspection.
         go = self.root / "bin/go"
-        shutil.copy(ROOT / "tests/fixtures/go-build-command.py", go)
+        shutil.copy(ROOT / "tests/fixtures/go_build_command.py", go)
         go.chmod(0o755)
         env = dict(
             self.env,
@@ -109,7 +109,7 @@ class Versions(Project):
         (self.source / "scripts/build-programs.sh").write_text(
             '(sleep 0.1; mkdir -p "$2") &\nkill -TERM "$PPID"\nwait\n'
         )
-        self.command(sys.executable, self.source / "scripts/build-tarball.py", "v1.2.3", status=143)
+        self.command(sys.executable, self.source / "scripts/build_tarball.py", "v1.2.3", status=143)
         self.assertEqual(list((self.source / "dist").iterdir()), [])
 
     def test_artifacts(self):
@@ -150,7 +150,7 @@ class Versions(Project):
                 update_checksums()
             result = self.command(
                 sys.executable,
-                self.source / "scripts/validate-release.py",
+                self.source / "scripts/validate_release.py",
                 "v1.2.3",
                 dist,
                 status=0 if valid else None,

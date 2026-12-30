@@ -19,7 +19,7 @@ class Shell(Machine):
                 options.append(f"--{pipe}-pipe")
             self.command(
                 sys.executable,
-                ROOT / "tests/lib/shell-terminal.py",
+                ROOT / "tests/lib/shell_terminal.py",
                 "--cwd",
                 self.project,
                 "--output",

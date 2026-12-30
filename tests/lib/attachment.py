@@ -71,7 +71,7 @@ def exercise(project, container, output, stage, image):
     def terminal(log, *options):
         run(
             sys.executable,
-            LIB / "shell-terminal.py",
+            LIB / "shell_terminal.py",
             "--cwd",
             project,
             "--output",

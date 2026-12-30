@@ -19,7 +19,7 @@ INSTALL = ROOT / "src/install.sh"
 
 def build():
     platform = native_platform()
-    subprocess.run(["python3", "scripts/build-tarball.py", VERSION], cwd=ROOT, check=True)
+    subprocess.run(["python3", "scripts/build_tarball.py", VERSION], cwd=ROOT, check=True)
     archive = ROOT / f"dist/jailbox-{VERSION}-{platform}.tar.gz"
     latest = ROOT / f"dist/jailbox-latest-{platform}.tar.gz"
     assert filecmp.cmp(archive, latest, shallow=False)
@@ -151,7 +151,7 @@ class Install(unittest.TestCase):
         self.refuse("refusing to replace unmanaged install directory")
         tools = self.root / "tools"
         tools.mkdir()
-        shutil.copy(ROOT / "tests/fixtures/install-find.py", tools / "find")
+        shutil.copy(ROOT / "tests/fixtures/install_find.py", tools / "find")
         (tools / "find").chmod(0o755)
         for partial in ("", "user-file"):
             self.refuse(

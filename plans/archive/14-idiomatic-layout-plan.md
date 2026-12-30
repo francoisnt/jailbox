@@ -71,3 +71,10 @@ v0.5.2 declared its interface in Bash, so comparing with it needs a separate rea
 - **Review and convergence.** Codex gpt-6.3-astra and Claude claude-opus-5-6 accepted in one round. No findings or disagreements. Claude reproduced the saved comparison.
 - **Decisions.** No user answers, provisional choices or deferrals.
 - **Checks and limits.** Dev and release suites passed. The preview selected v0.6.0 with `--bump minor` and refused automatic selection. Fixtures cover missing declarations and later automatic comparisons. CI pending.
+
+### Step 2. Python filenames
+
+- **Result.** Switched scripts and suites to underscore names. Release notes still find commits under the old build script names.
+- **Review.** The lead and reviewer found a test still assembling dashed filenames. It now lists both fixtures explicitly. The reviewer found modules hiding their own helpers or Python’s logging library. Nine moves fixed those imports.
+- **Convergence.** The same agents agreed in two rounds. No disputes or user decisions.
+- **Checks and limits.** Dev with all 77 named suites passed. Two script names remain in comments in the protected Containerfile until the host reviews the patch. Refresh it when the Go module moves. CI pending for this step.

@@ -26,7 +26,7 @@ class Lifecycle(Project):
         self.podman = self.bin / "podman"
         self.podman.write_bytes(
             f"#!{sys.executable} -ISB\n".encode()
-            + (ROOT / "tests/fixtures/lifecycle-podman.py").read_bytes()
+            + (ROOT / "tests/fixtures/lifecycle_podman.py").read_bytes()
         )
         self.podman.chmod(0o755)
         self.engine = self.root / "engine"

@@ -11,7 +11,7 @@ def copy_runner(root, *extras):
         "workers",
         "worker_resources",
         "runner_log",
-        "run-suite",
+        "run_suite",
         "image_stages",
         "gates",
         "portable",

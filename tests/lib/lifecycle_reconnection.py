@@ -243,7 +243,7 @@ def relay(case, mode):
     else:
         branch = "refs/heads/reconnect-push"
         hook = case.destination / "hooks/pre-receive"
-        shutil.copyfile(FIXTURES / "relay/block-receive.py", hook)
+        shutil.copyfile(FIXTURES / "relay/block_receive.py", hook)
         hook.chmod(0o700)
         record = hook.with_name("transfer.pid")
         transfer = ("git", "push", "origin", f"HEAD:{branch}")

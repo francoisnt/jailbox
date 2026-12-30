@@ -34,7 +34,7 @@ class Attachment(Machine):
     def terminal(self, env, expect="allow"):
         self.command(
             sys.executable,
-            ROOT / "tests/lib/shell-terminal.py",
+            ROOT / "tests/lib/shell_terminal.py",
             "--cwd",
             self.project,
             "--output",

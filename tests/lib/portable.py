@@ -21,7 +21,7 @@ def catalog(tests, gate, names=()):
                 raise ValueError(f"Portable suites must be Python: tests/{group}/{path.name}")
             if path.suffix != ".py" or path.is_symlink() or not path.is_file():
                 continue
-            if not re.fullmatch("[a-z0-9-]+", path.stem):
+            if not re.fullmatch("[a-z_][a-z0-9_]*", path.stem):
                 raise ValueError(f"Invalid portable suite: tests/{group}/{path.name}")
             if path.stem in discovered:
                 raise ValueError(f"Duplicate portable suite name: {path.name}")

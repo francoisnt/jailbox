@@ -40,7 +40,7 @@ def require_images(names, *, wrappers=False):
             tag = image(name, kind)
             if subprocess.run(["podman", "image", "exists", tag]).returncode:
                 raise RuntimeError(
-                    f"{tag} unavailable. Run tests/integration/wrapper-images.py first."
+                    f"{tag} unavailable. Run tests/integration/wrapper_images.py first."
                 )
 
 

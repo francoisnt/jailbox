@@ -14,7 +14,7 @@ def supervise(command, output, **options):
     """One supervisor per process group owns timestamps and descendant cleanup."""
     with output.open("wb") as stream:
         return subprocess.Popen(
-            [sys.executable, Path(__file__).with_name("run-suite.py"), *command],
+            [sys.executable, Path(__file__).with_name("run_suite.py"), *command],
             stdout=stream,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,

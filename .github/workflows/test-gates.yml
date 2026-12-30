@@ -68,7 +68,7 @@ jobs:
         id: resolve
         env:
           REQUESTED: ${{ inputs.go_version }}
-        run: python3 scripts/go-version.py --github-output
+        run: python3 scripts/go_version.py --github-output
 
   # ShellCheck and Ruff are static analysis: their results do not depend on the
   # host, so they run once here instead of in every portable environment.
@@ -300,7 +300,7 @@ jobs:
           path: matrix-logs
 
       - name: Check coverage across shards
-        run: python3 tests/ci/check-matrix-coverage.py 8 matrix-logs
+        run: python3 tests/ci/check_matrix_coverage.py 8 matrix-logs
 
   editor:
     needs: go-version
@@ -327,13 +327,13 @@ jobs:
           cache-dependency-path: src/go.sum
 
       - name: Set up host with editors
-        run: python3 tests/ci/editor-gate.py setup
+        run: python3 tests/ci/editor_gate.py setup
 
       - name: Run editor gate
         env:
           JAILBOX_EDITOR: ${{ matrix.editor_cli }}
           JAILBOX_EDITOR_TIMEOUT: "60"
-        run: python3 tests/ci/editor-gate.py test
+        run: python3 tests/ci/editor_gate.py test
 
       - name: Upload editor logs
         if: always()

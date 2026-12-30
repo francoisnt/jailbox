@@ -12,7 +12,7 @@ class Release(Tools):
         super().setUp()
         for key in ("GITHUB_OUTPUT", "RELEASE_BRANCH", "REQUEST_TAG", "FIRST_MAJOR", "BUMP"):
             self.env.pop(key, None)
-        self.copy("scripts/release.py", "scripts/select-release-request.py", "src/go.mod")
+        self.copy("scripts/release.py", "scripts/select_release_request.py", "src/go.mod")
         for folder in ("scripts/lib", "src/internal/configapi", "src/internal/cmd/apidiff"):
             shutil.copytree(
                 ROOT / folder, self.project / folder, ignore=shutil.ignore_patterns("__pycache__")
@@ -83,7 +83,7 @@ class Release(Tools):
         self.git("tag", "v0.8.2")
 
         def select(expected, **env):
-            result = self.script("select-release-request", status=0 if expected else None, **env)
+            result = self.script("select_release_request", status=0 if expected else None, **env)
             self.assertEqual(result.stdout.decode().strip(), expected or "")
             if not expected:
                 self.assertTrue(result.stderr)
@@ -132,7 +132,7 @@ class Release(Tools):
         for request in requests:
             tag = request.split("/")[-1]
             self.script(
-                "select-release-request", "--cleanup", RELEASE_EVENT="push", REQUEST_TAG=tag
+                "select_release_request", "--cleanup", RELEASE_EVENT="push", REQUEST_TAG=tag
             )
         self.assertFalse(self.git("ls-remote", "--refs", "origin", "refs/tags/release-request-*"))
 
@@ -141,7 +141,7 @@ class Release(Tools):
 
         def check(event, ref, status=0):
             self.script(
-                "select-release-request",
+                "select_release_request",
                 "--check-branch",
                 DEFAULT_BRANCH="master",
                 GITHUB_EVENT_NAME=event,
@@ -165,7 +165,7 @@ class Release(Tools):
 
     def test_failed_inspections(self):
         self.publish_fixture()
-        wrapper = self.install("git", "release/fail-git.py")
+        wrapper = self.install("git", "release/fail_git.py")
         for partial in ("", "v0.8.2"):
             for operation in ("status", "tag", "ls-remote", "rev-parse", "selected"):
                 result = self.script(
