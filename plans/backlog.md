@@ -249,6 +249,10 @@ races if they cannot be eliminated.
 
 ## Release and assurance
 
+### Ruff and ShellCheck versions
+
+During 11.5.2 in `plans/archive/`, the maintainer postponed consolidating both tools' version declarations. CI and the development image pinned them separately, so a local check could use a different version from CI. At the next authorized pin update, check whether the versions can share one declaration or whether a drift check would be simpler. Verify that a mismatch is caught.
+
 ### Release signatures and build provenance
 
 Consider signing the standalone installer and each platform archive. Bind the distributed bytes to the source revision and trusted builder, verify before publication and document independent verification before running the installer. Evaluate GitHub artifact attestations backed by Sigstore. Retain checksums and fixed-tag installation. Test altered files, missing evidence and unexpected source or builder identities without publishing a release.
@@ -498,6 +502,14 @@ Jailbox uses a local copy of `DEV_IMAGE` when it has one, and developers pull ne
 Plan 16 sets and tests a minimum Podman version. Consider scheduled tests with the newest Podman, whose default networking changed in 5.0. Add other host configurations only for explicit support goals, weighing test-host availability and upkeep. Container distribution tests do not establish host networking, filesystem or engine compatibility.
 
 Keep regression tests for known differences in inspection output, such as network names versus hashes in `NetworkID`. Prefer accepting verified forms over checking version strings, and reject unknown values.
+
+### VS Code server cache reuse
+
+The [timing comparison](research/test-efficiency.md) for 10.9.7 in `plans/archive/` found that VS Code failed to save its remote server cache in all four runs, including three before the test changes. Fresh installation still worked. VSCodium reused its cache. Check recent editor logs for successful capture and reuse on Fedora and filtered Debian. If misses persist, investigate the capture failure separately from attachment and preserve the fresh installation fallback.
+
+### Cost of building the minimum supported Git in CI
+
+Plan 11.5.1.6 in `plans/archive/` kept fresh builds of the oldest supported Git. After plan 13, check how much time those builds take on the slowest CI path and across all workers. Compare that cost with transferring and verifying a cached build for matching runner and build inputs. Keep the tests themselves fresh.
 
 ### Run Go tests beside the Python suites
 

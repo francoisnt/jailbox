@@ -2,7 +2,7 @@
 
 ## Intent
 
-Start after plan 14 and complete this plan before v0.6.0. Make core's Go code easier to read and harder to misuse. Behavior does not change. [R1](#r1-types)
+Start after investigation 14.1 and complete this plan before v0.6.0. Make core's Go code easier to read and harder to misuse. Behavior does not change. [R1](#r1-types)
 
 ### Required outcomes
 

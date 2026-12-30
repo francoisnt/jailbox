@@ -249,3 +249,9 @@ The host credential controls, Git merge shape, Git version prerequisite and acco
 | 11.5.1.6 | Separate Git 2.34 build time from its test time before evaluating reuse. Preserve verified inputs, fresh CI tests and Linux Bash 4.4 coverage. |
 
 Podman is unavailable locally. Existing logs suffice to identify the shutdown wait. Measuring any replacement or claiming savings requires subsequent runs with matching work, tools, worker budgets and cache conditions.
+
+## 11.5.1.3 follow-up on headless and editor timings
+
+The Python test migration compared Ubuntu 24.04 runs [51626792486](https://github.com/francoisnt/jailbox/actions/runs/51626792486) at `452571c` and [51665177573](https://github.com/francoisnt/jailbox/actions/runs/51665177573) at `f56e04b`. The same 12 headless and eight editor phase names appeared in the same stages across both runs. Shared setup and cleanup changed which work each phase timed. For example, editor cache preparation moved into fixture setup and headless profile checks ran during attachment.
+
+Downloads of the later run's artifacts failed with HTTP 500 and 504, leaving the numerical comparison by phase incomplete. Across the runtime, VS Code and VSCodium jobs, total worker time fell from 1,383 to 1,353 seconds while the longest job grew from 644 to 717 seconds. Start delays including prerequisites went from 13 to 11–12 seconds. One pair with uncontrolled cache state and runner resources cannot establish a speedup or show how much time any individual phase saved.
