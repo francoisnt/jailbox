@@ -18,14 +18,14 @@ type operations struct {
 	engine          podman.Mutable
 	execute         func(*exec.Cmd) error
 	out, diagnostic io.Writer
-	pause           func(context.Context) error
+	pause           func(context.Context, time.Duration) error
 }
 
-func pause(ctx context.Context) error {
+func pause(ctx context.Context, delay time.Duration) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(time.Second):
+	case <-time.After(delay):
 		return nil
 	}
 }

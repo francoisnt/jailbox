@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
@@ -192,7 +193,7 @@ func (o operations) Egress(ctx context.Context, target readiness.Target, e Egres
 			// A recreated proxy may have a new MAC. Retry only connectivity failures.
 			if i < attempts {
 				fmt.Fprintf(o.diagnostic, "Waiting for development-to-proxy connectivity (%d/%d)...\n", i, attempts)
-				if err := o.pause(ctx); err != nil {
+				if err := o.pause(ctx, time.Second); err != nil {
 					return err
 				}
 				continue

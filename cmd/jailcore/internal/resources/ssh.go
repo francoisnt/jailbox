@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/fault"
@@ -260,14 +261,17 @@ func (o operations) WaitSSH(ctx context.Context, target batch.Target) error {
 		return err
 	}
 	fmt.Fprintln(o.out, "⏳ Waiting for sshd...")
-	for i := 1; i <= 30; i++ {
+	// Four short pauses followed by the original thirty one-second waits.
+	delay := 100 * time.Millisecond
+	for i := 1; i <= 34; i++ {
 		if err := o.command(ctx, nil, nil, "ssh", "-F", config, "-o", "ConnectTimeout=1", host, "true"); err == nil {
 			_, err = fmt.Fprintf(o.out, "✅ SSH is up (attempt %d)\n", i)
 			return err
 		}
-		if err := o.pause(ctx); err != nil {
+		if err := o.pause(ctx, delay); err != nil {
 			return err
 		}
+		delay = min(2*delay, time.Second)
 	}
 	fmt.Fprintf(o.diagnostic, "Error: sshd did not become ready in time. Check container logs:\n  podman logs %s\n", host)
 	if err := o.command(ctx, o.diagnostic, o.diagnostic, "podman", "logs", host); err != nil {

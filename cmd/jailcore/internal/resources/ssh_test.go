@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
 )
@@ -117,8 +118,9 @@ func TestSSHGeneration(t *testing.T) {
 func TestSSHFailure(t *testing.T) {
 	var diagnostics, stdout strings.Builder
 	failure := errors.New("SSH failed")
+	var waited time.Duration
 	calls := 0
-	o := operations{out: &stdout, diagnostic: &diagnostics, pause: func(context.Context) error { return nil },
+	o := operations{out: &stdout, diagnostic: &diagnostics, pause: func(_ context.Context, d time.Duration) error { waited += d; return nil },
 		execute: func(cmd *exec.Cmd) error {
 			switch cmd.Args[0] {
 			case "podman":
@@ -139,7 +141,7 @@ func TestSSHFailure(t *testing.T) {
 				return nil
 			}
 		}}
-	if err := o.WaitSSH(t.Context(), readiness.Target{Config: "config", Host: "box"}); err == nil || calls != 30 || !strings.Contains(diagnostics.String(), "podman logs box") || !strings.Contains(diagnostics.String(), "daemon diagnostic") || !strings.Contains(diagnostics.String(), "engine warning") || strings.Contains(stdout.String(), "logs") {
+	if err := o.WaitSSH(t.Context(), readiness.Target{Config: "config", Host: "box"}); err == nil || calls != 34 || waited < 30*time.Second || !strings.Contains(diagnostics.String(), "podman logs box") || !strings.Contains(diagnostics.String(), "daemon diagnostic") || !strings.Contains(diagnostics.String(), "engine warning") || strings.Contains(stdout.String(), "logs") {
 		t.Fatalf("readiness %v %q", err, diagnostics.String())
 	}
 	for _, url := range []string{"", "http://10.240.57.2:8888"} {
@@ -174,7 +176,8 @@ func TestRelayStreaming(t *testing.T) {
 
 func TestSSHReadyOnRetry(t *testing.T) {
 	var out strings.Builder
-	attempts, pauses := 0, 0
+	attempts := 0
+	var pauses []time.Duration
 	o := operations{out: &out, diagnostic: io.Discard,
 		execute: func(cmd *exec.Cmd) error {
 			if cmd.Args[0] != "ssh" {
@@ -186,9 +189,9 @@ func TestSSHReadyOnRetry(t *testing.T) {
 			}
 			return nil
 		},
-		pause: func(context.Context) error { pauses++; return nil },
+		pause: func(_ context.Context, d time.Duration) error { pauses = append(pauses, d); return nil },
 	}
-	if err := o.WaitSSH(t.Context(), readiness.Target{Config: "config", Host: "box"}); err != nil || attempts != 3 || pauses != 2 || !strings.Contains(out.String(), "attempt 3") {
+	if err := o.WaitSSH(t.Context(), readiness.Target{Config: "config", Host: "box"}); err != nil || attempts != 3 || !slices.Equal(pauses, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond}) || !strings.Contains(out.String(), "attempt 3") {
 		t.Fatal(err, attempts, pauses, out.String())
 	}
 }
