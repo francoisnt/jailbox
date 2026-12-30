@@ -251,16 +251,16 @@ class FixtureTests(unittest.TestCase):
         # or misplaced case fails here.
         first = [
             "smoke",
-            "exercise_checks",
             "exercise_permissions_hooks",
             "exercise_project_config",
-            "exercise_collision",
             "exercise_direct_cleanup",
+            "exercise_retained",
+            "exercise_cancellation",
             "exercise_empty_uninstall",
         ]
         second = [
-            "exercise_retained",
-            "exercise_cancellation",
+            "exercise_checks",
+            "exercise_collision",
             "exercise_push_rules",
             "exercise_remotes",
             "exercise_review",

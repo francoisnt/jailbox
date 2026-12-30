@@ -46,12 +46,26 @@ A separate package layer would reinstall less often, but upgrading jailbox would
 
 ## Implementation report
 
-**Result.** Podman now uses the development image, copied program and environment, user ID and jailbox version to decide when to reinstall packages. Removing the source fingerprint lets a checkout and an installed copy share that step. No departures. Balancing the jobs awaits two CI measurements of this change.
+**Result.** Podman tracks the development image, copied program and environment, user ID and jailbox version. Removing the source fingerprint lets checkout and installed builds share setup. Four independent cases changed jobs. Each of the 13 cases runs once, with host uninstall after its two projects. No departures.
 
-**Review.** No findings or objections. A regression test checks that the wrapper build passes only the three required build arguments.
+**Review.** Claude flagged sorting one case separately and maintaining a third list for local runs. Codex initially thought the exact local order was required. After clarifying that only dependencies require an order, Codex grouped cases by job and removed both additions.
 
-**Convergence.** Codex gpt-6.3-astra and Claude claude-opus-5-6 accepted the cache change in one review round without disagreement.
+**Convergence.** Codex gpt-6.3-astra and Claude claude-opus-5-6 agreed after four review rounds, one for the cache and three for the split.
 
-**Decisions.** The user published the existing local commit before the run. No design decisions, provisional choices or changes awaiting host review.
+**Decisions.** The user published the existing local commit and reran CI. No user design decisions, provisional choices or changes awaiting host review.
 
-**Checks and limits.** All 77 suites in `tests/run dev wrapper-cache bundle-install container-start relay-fixtures` passed with `TMPDIR=/var/tmp` after the smaller `/tmp` filled up. Podman was unavailable locally. All six CI gates and the relay logs must confirm the result.
+**Checks.** The dev checks passed 77 suites with `TMPDIR=/var/tmp` after the smaller `/tmp` filled up. Added suites included wrapper-cache, bundle-install, container-start and relay-fixtures for setup, then relay-fixtures for the split. Podman was unavailable locally.
+
+**Measurements.** Seconds from Linux CI. Worker time sums jobs. Path time sums the longest chain of dependent jobs. Queue shows the range of individual job waits.
+
+| Run | Revision | Relay jobs | Worker time | Path | Queue |
+| --- | --- | --- | --- | --- | --- |
+| 52527428007 | 64d8c54 | 816 / 479 | 6959 | 864 | 3–4 |
+| 52644314870 | 99946f2 | 823 / 638 | 6834 | 832 | 2–4 |
+| 52646512296 | ff81550 | 661 / 585 | 6827 | 746 | 2–3 |
+| 52647582300 attempt 1 | 3d11238 | 481 / 466 | 6318 | 607 | 3–34 |
+| 52647582300 attempt 3 | 3d11238 | 641 / 384 | 6037 | 655 | 3–4 |
+
+All three baselines repeated installation 14 times in 39 builds. Both full attempts reused all 39. Attempt 1 had an unrelated VS Code server download failure. Attempt 2 reran the failed editor job and passed. Attempt 3 passed all six gates.
+
+The split uses case times from attempts 1 and 3. Reassigning those times reduces the projected gaps from 23 and 227 seconds to under 1 and 11 seconds. Both used Podman 4.9.3 and two wrapper workers. Runner speed varied widely, and other jobs can determine the full CI time. The new split still needs CI verification.

@@ -101,14 +101,14 @@ SHARD_COUNT = 2
 UNINSTALL_CASES = (exercise_remotes, exercise_review)
 CASES = (
     (1, "authenticated host and sandbox transports", smoke),
-    (1, "check remote and commit hooks in both modes", exercise_checks),
     (1, "configured Git permission hooks", exercise_permissions_hooks),
     (1, "conditional HTTPS credentials and hook ownership", exercise_project_config),
-    (1, "user-owned review remote collision", exercise_collision),
     (1, "cleanup after switching to a direct mount", exercise_direct_cleanup),
+    (1, "retained runtime relay contract", exercise_retained),
+    (1, "relay transfer interruption", exercise_cancellation),
     (1, "uninstall without registered review remotes", exercise_empty_uninstall),
-    (2, "retained runtime relay contract", exercise_retained),
-    (2, "relay transfer interruption", exercise_cancellation),
+    (2, "check remote and commit hooks in both modes", exercise_checks),
+    (2, "user-owned review remote collision", exercise_collision),
     (2, "history rewriting and push opt-ins", exercise_push_rules),
     (2, "remote refresh and retained clone", exercise_remotes),
     (2, "host review, pruning and linked worktree", exercise_review),
