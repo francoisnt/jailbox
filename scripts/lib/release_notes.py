@@ -348,6 +348,8 @@ Newly archived plan excerpts:
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+                    # After Ctrl+C, Popen's context manager can skip reaping the child.
+                    process.wait()
                     raise
                 finally:
                     events.seek(0)
