@@ -70,19 +70,15 @@ func (o operations) ValidateImage(ctx context.Context, image, stage string) (str
 	}
 	problem := "no usable shell (tried /bin/sh and bash)"
 	for _, shell := range []string{"/bin/sh", "bash"} {
-		if _, err := o.probe(ctx, "--entrypoint", shell, image, "-c", "exit 0"); err != nil {
-			// Podman reserves 126 and 127 for an unavailable entrypoint.
-			if probeExit(err, 126, 127) {
-				continue
-			}
-			podman.WriteDiagnostics(o.diagnostic, err)
-			return "", fmt.Errorf("could not probe shell in image %q: %w", image, err)
-		}
 		data, err := o.probe(ctx, "--entrypoint", shell, image, "-c", `for pm in apt-get apk dnf yum; do command -v "$pm" >/dev/null 2>&1 && echo "$pm" && exit 0; done; exit 1`)
+		// Only an unavailable entrypoint warrants trying another shell.
+		if probeExit(err, 126, 127) {
+			continue
+		}
 		// The probe itself returns 1 when none of the managers exists.
 		if err != nil && !probeExit(err, 1) {
 			podman.WriteDiagnostics(o.diagnostic, err)
-			return "", fmt.Errorf("could not probe package manager in image %q: %w", image, err)
+			return "", fmt.Errorf("could not check development image %q: %w", image, err)
 		}
 		if err == nil {
 			switch name := strings.TrimSpace(string(data)); name {

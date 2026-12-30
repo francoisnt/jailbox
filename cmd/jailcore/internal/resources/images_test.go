@@ -124,10 +124,10 @@ func TestValidateImage(t *testing.T) {
 		probes        []error
 		want, problem string
 	}{
-		{[]error{nil, nil}, "apk", ""},
-		{[]error{missing, nil, nil}, "apk", ""},
+		{[]error{nil}, "apk", ""},
+		{[]error{missing, nil}, "apk", ""},
 		{[]error{missing, unavailable}, "", "no usable shell"},
-		{[]error{nil, noManager}, "", "no supported package manager"},
+		{[]error{noManager}, "", "no supported package manager"},
 	} {
 		calls := 0
 		o := operations{diagnostic: io.Discard, engine: podmantest.Engine{Run: func(args ...string) ([]byte, error) {
@@ -135,7 +135,7 @@ func TestValidateImage(t *testing.T) {
 				t.Fatal("unexpected probe", args)
 			}
 			shell := "/bin/sh"
-			if calls > 0 && tc.probes[0] != nil {
+			if calls > 0 {
 				shell = "bash"
 			}
 			if !slices.Equal(args[:15], []string{"run", "--rm", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--http-proxy=false", "--env=BASH_ENV=", "--env=ENV=", "--workdir=/", "--image-volume=ignore", "--no-healthcheck", "--stop-signal=SIGTERM", "--entrypoint", shell, "dev"}) {
@@ -167,6 +167,14 @@ func (p noisyProbe) Stream(_ context.Context, out, diagnostic io.Writer, _ ...st
 	return p.err
 }
 
+func TestUnexpectedProbeOutput(t *testing.T) {
+	o := operations{engine: noisyProbe{stdout: "Welcome!\napk\n"}, diagnostic: io.Discard}
+	manager, err := o.ValidateImage(t.Context(), "dev", "")
+	if manager != "" || err == nil || !strings.Contains(err.Error(), "unexpected package manager probe output") {
+		t.Fatalf("unexpected startup output returned %q, %v", manager, err)
+	}
+}
+
 func TestProbeOutputLimit(t *testing.T) {
 	padding := strings.Repeat(" ", 1<<20)
 	failed := exec.Command("sh", "-c", "exit 126").Run()
@@ -177,7 +185,7 @@ func TestProbeOutputLimit(t *testing.T) {
 	} {
 		var diagnostics strings.Builder
 		o := operations{engine: probe, diagnostic: &diagnostics}
-		if got, err := o.ValidateImage(t.Context(), "dev", ""); got != "" || err == nil || !strings.Contains(err.Error(), "exceeded") {
+		if got, err := o.ValidateImage(t.Context(), "dev", ""); got != "" || err == nil || !strings.Contains(err.Error(), "exceeded") || !strings.Contains(err.Error(), "could not check development image") {
 			t.Fatalf("oversized probe: %q, %v", got, err)
 		}
 		if probe.err != nil && (!strings.HasPrefix(diagnostics.String(), "cannot start shell") || diagnostics.Len() > 16<<10) {
@@ -187,6 +195,12 @@ func TestProbeOutputLimit(t *testing.T) {
 }
 
 func TestImageEngineFailure(t *testing.T) {
+	killed := exec.Command("sh", "-c", "kill -TERM $$").Run()
+	o := operations{diagnostic: io.Discard, engine: noisyProbe{err: killed}}
+	if _, err := o.ValidateImage(t.Context(), "base", ""); err == nil || !strings.Contains(err.Error(), "could not check development image") {
+		t.Fatal(err)
+	}
+
 	_, failure := exec.Command("sh", "-c", "echo registry unreachable >&2; exit 125").Output()
 	for _, tc := range []struct {
 		operation string
@@ -205,7 +219,7 @@ func TestImageEngineFailure(t *testing.T) {
 		o := operations{diagnostic: &diagnostics, out: io.Discard, engine: podmantest.Engine{Run: func(...string) ([]byte, error) {
 			calls++
 			if calls < tc.failAt {
-				return nil, nil
+				return nil, exec.Command("sh", "-c", "exit 126").Run()
 			}
 			return []byte("apk\n"), failure
 		}}}

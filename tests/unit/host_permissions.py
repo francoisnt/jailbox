@@ -69,9 +69,10 @@ def exercise(root):
         if b"host permission inputs changed before launch" in result.stderr:
             assert not actions.read_bytes()
             return False
-        assert b"could not probe shell" in result.stderr and actions.read_text() == "probe\n", (
-            result.stderr
-        )
+        assert (
+            b"could not check development image" in result.stderr
+            and actions.read_text() == "probe\n"
+        ), result.stderr
         return True
 
     def launch(answer="", *, status=0, editor=False, mode="off", filtered=False):
