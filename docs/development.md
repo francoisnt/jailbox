@@ -578,19 +578,19 @@ Cleanup waits for the development container to be removed. If removal fails and 
 
 ### Run an AI coding agent with egress control
 
-The setup jailbox is built for. Run `jailbox init`, then edit `jailbox.conf`
-in the project root to allow only the hosts your agent and toolchain need —
-everything else is blocked at the network level:
+Run `jailbox init`, then edit `jailbox.conf` in the project root. List the
+[outbound hosts](#outbound-hosts) your agent and toolchain need, including
+any download destinations they redirect to.
 
 ```conf
 # Claude Code + npm toolchain (check your agent's docs for its endpoints):
-EGRESS_ALLOW=api.anthropic.com,claude.ai,statsig.anthropic.com,sentry.io,registry.npmjs.org,github.com
+EGRESS_ALLOW=api.anthropic.com,claude.ai,statsig.anthropic.com,sentry.io,registry.npmjs.org,github.com,api.github.com,release-assets.githubusercontent.com
 ```
 
 Launch with `jailbox`, open the integrated terminal, and run your agent
-there. Requests to hosts outside the allowlist fail; see
+there. For refused proxy requests, see
 [Troubleshooting](#troubleshooting) for how to spot and allow a blocked
-domain. Without `EGRESS_ALLOW`, the container has unrestricted outbound
+host. Without `EGRESS_ALLOW`, the container has unrestricted outbound
 access — the rest of the hardening still applies, but for agent work the
 allowlist is strongly recommended.
 
@@ -684,7 +684,7 @@ external config directly rather than a symlinked spelling.
 | `GIT_RELAY_ALLOW` | — | Comma-separated pushes `direct` allows: `delete`, `tags` |
 | `GIT_RELAY_PROJECT_CONFIG` | `false` | Exact lowercase `true` applies the host repository's own Git connection settings to relayed transfers |
 | `EDITOR` | `codium`, then `code` | Editor preference (`codium` or `code`); frontend-only, file-exclusive key |
-| `EGRESS_ALLOW` | unset (unrestricted) | Comma-separated domain allowlist; enables egress control |
+| `EGRESS_ALLOW` | unset (unrestricted) | Comma-separated [outbound hosts](#outbound-hosts). Names are exact. `*.example.com` includes the bare name and all subdomains. |
 | `READONLY_PATHS` | — | Comma-separated project paths mounted read-only during normal development |
 | `REVIEW_REQUIRED_PATHS` | — | Paths editable in the relay clone but requiring host publication |
 | `PROTECTION_ANCHORS` | — | Additional automatic review protection without granting write access |
@@ -708,7 +708,7 @@ DEV_TARGET_STAGE=dev
 # Optional editor preference. Defaults to codium when available, then code.
 EDITOR=codium
 
-EGRESS_ALLOW=github.com,githubusercontent.com,api.github.com,claude.ai
+EGRESS_ALLOW=github.com,raw.githubusercontent.com,api.github.com,*.example.com
 
 # Paths to mount read-only during ordinary development.
 READONLY_PATHS=Makefile,.husky,scripts/deploy.sh
@@ -723,24 +723,36 @@ Alpine-based dev images require `EDITOR=codium`: VS Code Remote SSH does not
 support Alpine SSH hosts. See the [tested configurations](#tested-configurations)
 matrix for the supported editor/OS combinations.
 
-When `EGRESS_ALLOW` is configured, a bare editor launch automatically adds the
-selected editor's Remote SSH bootstrap hosts so the editor can install its
-remote server:
+### Outbound hosts
 
-- `EDITOR=code`: `update.code.visualstudio.com`, `vscode.download.prss.microsoft.com`, `main.vscode-cdn.net`, `vo.msecnd.net`
-- `EDITOR=codium`: `github.com`, `githubusercontent.com`
+Leave `EGRESS_ALLOW` empty for unrestricted outbound access. Otherwise,
+list hostnames without URLs or ports. Use at least two dot-separated labels
+of 1–63 letters (ASCII), digits or interior hyphens, up to 253 characters
+in total. Use DNS names only. Numeric addresses, including abbreviated and
+hexadecimal forms, are rejected. Matching ignores case.
 
-`jailcore up` and `jailbox --no-editor` do not discover an editor or add bootstrap
-hosts; its filtered sandbox contains only the configured allowlist. After an
-explicit `jailbox stop`, a bare `jailbox` launch creates a sandbox whose policy
-also permits the selected editor's hosts. Without `EGRESS_ALLOW`, both commands
-use the ordinary unrestricted network and no allowlist is rendered.
+- `github.com` allows only that name. Add `api.github.com` separately if needed.
+- `*.github.com` includes `github.com` and every level below it. Only a single
+  leading `*.` is valid. Use it only if you trust every subdomain.
 
-See [network enforcement and its limits](security.md#network-enforcement).
+The proxy allows plain HTTP on port 80 and HTTPS tunnels on port 443.
+Use `http://host/path` without an explicit `:80`. See
+[network enforcement](security.md#network-enforcement) for the limits.
+
+With filtering enabled, `jailbox` adds the selected editor's server download
+hosts. All programs in that sandbox can use them.
+
+- VS Code (`code`) adds `update.code.visualstudio.com`, `vscode.download.prss.microsoft.com` and `main.vscode-cdn.net`.
+- VSCodium (`codium`) adds `github.com` and `release-assets.githubusercontent.com`.
+
+Check the launch summary for the full list. To see it again, repeat the same
+launch command with the same configuration. `jailbox --no-editor` and
+`jailcore up` add no hosts. To change the list, save any work in an ephemeral
+home, run `jailbox stop` and launch again.
 
 ### Attach from a terminal
 
-After either kind of launch, run `jailbox shell` or `jailbox exec -- pwd`. Repeat the file selection when using a custom configuration, for example `jailbox --config team.conf shell`. Jailbox reads the file again and includes the last validated editor’s bootstrap domains only when filtering is enabled. It remembers the launch mode even if opening the editor failed. A successful human stop, reset or full cleanup forgets the mode. If attachment fails, check the file selection and any policy changes before stopping and repeating the original launch.
+After either kind of launch, run `jailbox shell` or `jailbox exec -- pwd`. Repeat the file selection when using a custom configuration, for example `jailbox --config team.conf shell`. Jailbox reads the file again and includes the last validated editor’s download hosts only when filtering is enabled. It remembers the launch mode even if opening the editor failed. A successful human stop, reset or full cleanup forgets the mode. If attachment fails, check the file selection and any policy changes before stopping and repeating the original launch.
 
 ### Editor preferences
 
@@ -814,7 +826,7 @@ command with the intended settings, including any `--config` selection.
 | `local SSH port N is in use` during resume | Free the port and launch again to resume the container, or run `jailbox stop` then repeat the original launch to pick a new port. Stop keeps a persistent home and deletes an ephemeral home. |
 | `SSH generation is orphaned` | Credentials outlived their container; run `jailbox stop` (which removes them) then your original launch command |
 | `SSH state path ... is a symlink` / `is not a directory` | jailbox will not read or delete credentials through a substituted path; replace that path with a real directory, or point `XDG_STATE_HOME` at one, then relaunch |
-| A request from inside the container fails in egress mode | Check the proxy log: `podman logs <project>-proxy` (find the name with `podman ps`). Blocked hosts appear as `Proxying refused on filtered domain` — add the domain to `EGRESS_ALLOW`, then use `jailbox stop` followed by your original launch command |
+| A request or editor download fails in egress mode | Find the proxy with `podman ps` and check `podman logs <project>-proxy` privately. Logs can include URLs with secrets. For `Proxying refused on filtered url` or `Could not connect to upstream proxy` (HTTP 502), check the [host and port](#outbound-hosts), including redirect destinations. Add only trusted missing hosts, then stop and relaunch. |
 | VS Code cannot connect to an Alpine-based container | VS Code Remote SSH does not support Alpine hosts; set `EDITOR=codium` |
 | Editor preflight reports missing binary or Remote SSH extension | Install the named requirement; select `EDITOR=codium` or `EDITOR=code` in `jailbox.conf` |
 | Git changes made on the host are absent in the sandbox | The default relay uses an independent clone. The first launch copies only committed work; later updates arrive through your configured Git remotes. See [Git in the sandbox](#use-git-in-the-sandbox). |

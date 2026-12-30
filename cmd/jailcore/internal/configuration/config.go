@@ -48,6 +48,13 @@ var indexPattern = regexp.MustCompile("^(0|[1-9][0-9]*)$")
 var control = regexp.MustCompile("[\\x00-\\x1f\\x7f]")
 var hostname = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$`)
 
+// tinyproxy uses inet_aton for Upstream rules. Its numeric matcher can
+// compare uninitialized bytes for a nonnumeric destination. Keep all
+// dotted address forms, including abbreviated and hex, out of these rules.
+const addressPart = `([0-9]+|0[xX][0-9a-fA-F]+)`
+
+var addressLike = regexp.MustCompile(`^` + addressPart + `(\.` + addressPart + `){1,3}$`)
+
 func Load(env []string) (Config, error) {
 	if err := checkKinds(); err != nil {
 		return Config{}, err
@@ -160,8 +167,10 @@ func (c Config) validate() error {
 		return err
 	}
 	for _, host := range c.Arrays["EGRESS_ALLOW"] {
-		if !hostname.MatchString(host) {
-			return fmt.Errorf("invalid EGRESS_ALLOW host '%s' (use hostnames like github.com, without URLs, wildcards, or regex)", host)
+		name := strings.TrimPrefix(host, "*.")
+		// A DNS name fits on one tinyproxy filter line even with every dot escaped.
+		if len(name) > 253 || !hostname.MatchString(name) || addressLike.MatchString(name) {
+			return fmt.Errorf("invalid EGRESS_ALLOW host '%s' (use github.com or *.github.com, hostname up to 253 characters, no numeric addresses)", host)
 		}
 	}
 	for _, key := range configapi.ArrayKeys {

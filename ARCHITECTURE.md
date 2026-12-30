@@ -213,11 +213,10 @@ In the frontend, the human workflow is:
    insert the composed policy, and preserve unrelated environment entries.
    If policy was ignored, report variable names on stderr without their values.
 
-This final result is the **effective policy**. For example, a file allowing
-`example.com` and selecting Codium also needs `github.com` and
-`githubusercontent.com` for editor bootstrap. Those added hosts must reach both
-the compatibility digest and the actual proxy filter. A headless file launch
-adds no editor hosts. An empty allowlist means unfiltered networking, so choosing
+This final result is the **effective policy**. The
+[editor download hosts](docs/development.md#outbound-hosts) must reach the
+launch summary, compatibility digest and actual proxy filter. A headless
+file launch adds no editor hosts. An empty allowlist means unfiltered networking, so choosing
 an editor must not silently turn it into filtered networking.
 
 Explicit file validation uses the same headless composition and calls
@@ -516,8 +515,12 @@ remain outside the integrity guarantee of a pathname overlay.
 
 In unfiltered mode the development container has normal outbound networking.
 In filtered mode it attaches only to an internal network with no direct external
-route. The proxy attaches to both internal and external networks and enforces
-the domain allowlist. HTTP(S) clients use core-generated proxy variables in SSH
+route. The proxy attaches to the internal and external networks and listens
+only on its assigned internal IP. Core derives the URL and CONNECT patterns
+and the direct destination rules from the same list. It checks both files
+before reuse. See
+[network enforcement](docs/security.md#network-enforcement).
+HTTP(S) clients use core-generated proxy variables in SSH
 sessions; managed downloader configuration supports the relevant tools.
 The editor receives the validated proxy endpoint, never the allowlist as an
 editor setting. The live endpoint matters because subnet collisions can require
@@ -673,7 +676,7 @@ version policy are described in the [automation guide](docs/automation.md#versio
 
 | Term | Meaning here |
 |---|---|
-| Allowlist | Domain names the HTTP(S) proxy permits when filtering is enabled |
+| Allowlist | Exact names and explicit wildcard entries the HTTP(S) proxy permits when filtering is enabled |
 | Anchor | A path that requires host review for publication when otherwise writable. Without the relay, anchors are mounted read-only. |
 | Attachment | Connecting to an existing validated running sandbox without lifecycle repair |
 | Bootstrap hosts | Editor download destinations added by the frontend to an enabled allowlist |

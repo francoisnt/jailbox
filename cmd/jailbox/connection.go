@@ -79,7 +79,8 @@ func summary(p policy, c connection, hosts []string) string {
 	if c["proxy_url"] == "" {
 		fmt.Fprintln(&b, "Networking is unrestricted. Sandbox programs can send data to the internet.")
 	} else {
-		fmt.Fprintln(&b, "HTTP(S) is limited to", strings.Join(hosts, " "))
+		fmt.Fprintln(&b, "HTTP (80) and HTTPS (443) are limited to", strings.Join(hosts, " "))
+		fmt.Fprintln(&b, "Names are exact. A leading *. includes the name and all its subdomains.")
 	}
 	provider := p.get("SETUP_INPUT_SCRIPT")
 	if provider == "" {

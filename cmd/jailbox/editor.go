@@ -24,8 +24,8 @@ type editor struct {
 }
 
 var editors = map[string]editor{
-	"code":   {"ms-vscode-remote.remote-ssh", ".vscode", []string{"update.code.visualstudio.com", "vscode.download.prss.microsoft.com", "main.vscode-cdn.net", "vo.msecnd.net"}},
-	"codium": {"jeanp413.open-remote-ssh", ".vscode-oss", []string{"github.com", "githubusercontent.com"}},
+	"code":   {"ms-vscode-remote.remote-ssh", ".vscode", []string{"update.code.visualstudio.com", "vscode.download.prss.microsoft.com", "main.vscode-cdn.net"}},
+	"codium": {"jeanp413.open-remote-ssh", ".vscode-oss", []string{"github.com", "release-assets.githubusercontent.com"}},
 }
 
 func editorCommand(ctx context.Context, mode string, args ...string) *exec.Cmd {

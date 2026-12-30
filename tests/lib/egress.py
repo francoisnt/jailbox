@@ -1,7 +1,27 @@
 """Require evidence of network enforcement over a working SSH session."""
 
+from ipaddress import ip_address
 import subprocess
 import sys
+
+
+def verify_listener(container, proxy):
+    sockets = subprocess.run(
+        ["podman", "exec", container, "netstat", "-lnt"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    ).stdout
+    address = proxy.removeprefix("http://")
+    port = ":" + address.rsplit(":", 1)[1]
+    listeners = [
+        fields[3]
+        for line in sockets.splitlines()
+        if (fields := line.split()) and fields[-1] == "LISTEN" and fields[3].endswith(port)
+    ]
+    if listeners != [address]:
+        raise RuntimeError(f"expected only {address} listening on proxy port, got {sockets}")
 
 
 def verify(config, host):
@@ -30,12 +50,16 @@ def verify(config, host):
     if "Network is unreachable" not in direct.stderr:
         raise RuntimeError(f"no evidence of missing external route: {direct.stderr}")
     curl = "curl -q --connect-timeout 5 --max-time 10 -sS -o /dev/null -w "
-    denied = probe(curl + "'%{http_code}' http://not-in-allowlist.example.org")
-    if denied.stdout != "403":
-        raise RuntimeError(f"expected HTTP proxy denial, got {denied.stdout!r}")
-    tunnel = probe(curl + "'%{http_connect}' https://api.ipify.org:8080/", 56)
-    if tunnel.stdout != "403":
-        raise RuntimeError(f"expected CONNECT denial, got {tunnel.stdout!r}")
+    # The HTTP origin returns the caller's address. A proxy error cannot pass.
+    ip_address(probe("curl -q -fsS --max-time 10 http://api.ipify.org/").stdout.strip())
+    for target in ("not-in-allowlist.example.org", "www.example.com", "api.ipify.org:8111"):
+        denied = probe(f"curl -q -sS --max-time 10 -D - -o /dev/null http://{target}/")
+        if not denied.stdout.startswith(("HTTP/1.0 403 Filtered\n", "HTTP/1.1 403 Filtered\n")):
+            raise RuntimeError(f"expected HTTP proxy denial for {target}, got {denied.stdout!r}")
+    for target in ("api.ipify.org:8080", "www.example.com", "not-in-allowlist.example.org"):
+        tunnel = probe(curl + f"'%{{http_connect}}' https://{target}/", 56)
+        if tunnel.stdout != "403":
+            raise RuntimeError(f"expected CONNECT denial for {target}, got {tunnel.stdout!r}")
 
 
 if __name__ == "__main__":

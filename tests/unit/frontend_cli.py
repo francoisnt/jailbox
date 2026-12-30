@@ -14,9 +14,8 @@ EDITORS = {
         "update.code.visualstudio.com",
         "vscode.download.prss.microsoft.com",
         "main.vscode-cdn.net",
-        "vo.msecnd.net",
     ],
-    "codium": ["github.com", "githubusercontent.com"],
+    "codium": ["github.com", "release-assets.githubusercontent.com"],
 }
 
 
@@ -75,6 +74,12 @@ class Frontend(Machine):
             self.assertIn(b"NUL byte", self.file_cli(*args, status=None).stderr)
             self.assertFalse(self.log.read_bytes() or self.trace.read_bytes())
 
+    def test_wildcard(self):
+        self.config.write_text(IMAGE + "EGRESS_ALLOW=*.example.com\n")
+        self.assertIn(b"limited to *.example.com\n", self.file_cli("--no-editor").stdout)
+        self.config.write_text(IMAGE + "EGRESS_ALLOW=example.com\n")
+        self.assertIn(b"jailbox stop", self.file_cli("--no-editor", status=None).stderr)
+
     def test_editors(self):
         for editor, bootstrap in EDITORS.items():
             with self.subTest(editor=editor):
@@ -106,9 +111,12 @@ class Frontend(Machine):
                 **{f"JAILBOX_CONFIG_EGRESS_ALLOW_{i}": name for i, name in enumerate(names)},
             }
 
+        summary = "HTTP (80) and HTTPS (443) are limited to " + " ".join(hosts)
+        self.assertIn(summary, result.stdout.decode().splitlines())
+        self.assertIn(b"*. includes the name and all its subdomains", result.stdout)
         rules = self.generation.parent / "tinyproxy-filter"
         expected = "".join(
-            f"^{re.escape(host)}$\n\\.{re.escape(host)}$\n" for host in sorted(hosts)
+            f"^http://{re.escape(host)}(/|$)\n^{re.escape(host)}:443$\n" for host in sorted(hosts)
         )
         # Tinyproxy escapes dots only.
         expected = expected.replace(r"\-", "-")
@@ -131,8 +139,9 @@ class Frontend(Machine):
         self.config.write_text(config + ",".join(reordered) + "\n")
         self.log.write_bytes(b"")
         self.launch("up", env=policy(reordered))
-        self.file_cli("--no-editor")
-        self.file_cli()
+        for args in (["--no-editor"], []):
+            reopened = self.file_cli(*args)
+            self.assertIn("limited to " + " ".join(reordered[:-1]), reopened.stdout.decode())
         self.assertNotRegex(
             self.log.read_text(), r"(?m)^(run|start|stop|rm|network create|volume create)"
         )

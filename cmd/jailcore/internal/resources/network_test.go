@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -76,16 +77,31 @@ func TestProxyPolicy(t *testing.T) {
 	if err := render(true, "example.com", "api.example.com", "example.com"); err != nil {
 		t.Fatal(err)
 	}
-	const patterns = "^api\\.example\\.com$\n\\.api\\.example\\.com$\n^example\\.com$\n\\.example\\.com$\n"
+	const patterns = "^http://api\\.example\\.com(/|$)\n^api\\.example\\.com:443$\n^http://example\\.com(/|$)\n^example\\.com:443$\n"
 	content, err := os.ReadFile(conf)
-	if err != nil || !strings.HasPrefix(string(content), "Port 8888\n") || strings.Count(string(content), "Port 8888\n") != 1 || !strings.Contains(string(content), "FilterDefaultDeny Yes") || !strings.HasSuffix(string(content), "Allow 10.240.57.0/24\n") || !matches(filter, patterns) {
+	if err != nil || !matches(filter, patterns) {
 		t.Fatalf("proxy config %q, %v", content, err)
+	}
+	for _, line := range []string{"Port 8888", "Listen 10.240.57.2", "FilterDefaultDeny Yes", "FilterURLs Yes", "FilterType ere", "ConnectPort 443", "Allow 10.240.57.0/24"} {
+		key, _, _ := strings.Cut(line, " ")
+		if !slices.Contains(strings.Split(string(content), "\n"), line) || strings.Count("\n"+string(content), "\n"+key+" ") != 1 {
+			t.Fatalf("expected only %q in %q", line, content)
+		}
 	}
 	if err := render(false, "api.example.com", "example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if err := render(false, "different.example.com"); err == nil || !matches(filter, patterns) {
 		t.Fatal("changed policy accepted or live files rewritten")
+	}
+	if err := os.WriteFile(conf, append(content, []byte("Listen 0.0.0.0\n")...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := render(false, "api.example.com", "example.com"); err == nil {
+		t.Fatal("extra listener accepted")
+	}
+	if err := os.WriteFile(conf, content, 0644); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Chmod(filter, 0664); err != nil {
 		t.Fatal(err)
@@ -102,7 +118,7 @@ func TestProxyPolicy(t *testing.T) {
 	if err := render(true, "host"); err == nil || !matches(conf, string(content)) {
 		t.Fatal("followed filter link")
 	}
-	if deniedHost([]string{"JAILBOX-EGRESS-DENIED-0.INVALID"}) != "jailbox-egress-denied-1.invalid" {
+	if deniedHost([]string{"JAILBOX-EGRESS-DENIED-0.INVALID", "*.jailbox-egress-denied-1.invalid"}) != "jailbox-egress-denied-2.invalid" {
 		t.Fatal("denied probe could match policy")
 	}
 }
@@ -168,5 +184,81 @@ func TestProxyArguments(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("proxy arguments %q", got)
+	}
+}
+
+func TestProxyTargets(t *testing.T) {
+	dir := t.TempDir()
+	p := ProxyFiles{dir + "/filter", dir + "/conf", "10.240.57.0/24", []string{"exact.test", "*.wild.test", "*." + strings.Repeat("x.", 126) + "x"}}
+	if err := p.Write(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p.Filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Go uses RE2 syntax and Unicode case folding. For these ASCII targets
+	// test the common POSIX ERE subset with tinyproxy's case/newline flags.
+	// Only existence matters, not leftmost-first vs leftmost-longest.
+	var patterns []*regexp.Regexp
+	for line := range strings.Lines(string(data)) {
+		if len(line) >= 512 || strings.ContainsAny(strings.TrimSuffix(line, "\n"), " \t#") {
+			t.Fatalf("tinyproxy would truncate %q", line)
+		}
+		patterns = append(patterns, regexp.MustCompile("(?im)"+strings.TrimSuffix(line, "\n")))
+	}
+	for _, test := range []struct {
+		target string
+		allow  bool
+	}{
+		{"http://exact.test", true}, {"HTTP://EXACT.test/path?@other.test", true},
+		{"exact.test:443", true}, {"http://wild.test/", true}, {"wild.test:443", true},
+		{"http://a.B-2.wild.TEST/", true}, {"a.b.wild.test:443", true},
+		{"http://a.exact.test/", false}, {"a.exact.test:443", false},
+		{"http://notwild.test/", false}, {"notwild.test:443", false},
+		{"http://wild.test.other/", false}, {"wildXtest:443", false},
+		{"http://.wild.test/", false}, {"http://a..wild.test/", false},
+		{"http://-a.wild.test/", false}, {"http://a-.wild.test/", false},
+		{"http://" + strings.Repeat("a", 64) + ".wild.test/", false},
+		{"http://exact.test:80/", false}, {"http://exact.test:080/", false},
+		{"http://exact.test:8080/", false}, {"http://wild.test:443/", false},
+		{"wild.test:80", false}, {"exact.test:443/", false}, {"exact.test", false},
+		{"https://exact.test/", false}, {"http://127.0.0.1/", false}, {"[::1]:443", false},
+		{"http://other.test/http://exact.test/", false}, {"http://other.test/.wild.test/", false},
+		{"http://exact.test?@other.test/", false}, {"http://exact.test#@other.test/", false},
+		{"http://exact.test:80@other.test/", false}, {"http://user@exact.test/", false},
+		{"http://a@other.wild.test/", false}, {"user@a.wild.test:443", false},
+		{"exact.test:443@other.test:443", false}, {"http://evil:81.wild.test/", false},
+	} {
+		if slices.ContainsFunc(patterns, func(r *regexp.Regexp) bool { return r.MatchString(test.target) }) != test.allow {
+			t.Errorf("%q: want allowed=%t", test.target, test.allow)
+		}
+	}
+}
+
+func TestProxyDestinations(t *testing.T) {
+	dir := t.TempDir()
+	p := ProxyFiles{dir + "/filter", dir + "/conf", "10.240.57.0/24", []string{"Exact.test", "*.wild.test", "wild.test", "*.wild.test"}}
+	if err := p.Write(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p.Conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rules = `Upstream http 127.0.0.1:1
+Upstream none "wild.test"
+Upstream none ".wild.test"
+Upstream none "Exact.test"
+Upstream none "wild.test"
+`
+	if !strings.HasSuffix(string(data), rules) || strings.Count(string(data), "Upstream ") != 5 {
+		t.Fatalf("unexpected destination rules: %s", data)
+	}
+	if err := os.WriteFile(p.Conf, []byte(strings.TrimSuffix(string(data), rules)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Check(t.Context()); err == nil {
+		t.Fatal("accepted missing destination rules")
 	}
 }

@@ -91,7 +91,7 @@ class Headless(Workspace):
             (self.root / "rebuild-payload").write_text("initial\n")
             settings = "DEV_CONTAINERFILE=Containerfile\n"
         elif self.name == "egress":
-            settings += "EGRESS_ALLOW=api.ipify.org\n"
+            settings += "EGRESS_ALLOW=*.ipify.org,example.com\n"
         self.policy.write_text(settings + POLICY)
         self.run(CLI, "init")
         self.env.update(
@@ -216,11 +216,11 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
         for client in ("curl", "wget"):
             self.sandbox("managed-proxy", client, proxy)
         rules = self.filter.read_text().splitlines()
-        assert r"^api\.ipify\.org$" in rules and not {
-            r"^github\.com$",
-            r"^githubusercontent\.com$",
-        }.intersection(rules)
+        assert len(rules) == 4 and r"^example\.com:443$" in rules
+        assert any(rule.endswith(r"ipify\.org:443$") for rule in rules)
+        egress.verify_listener(self.ctr + "-proxy", proxy)
         try:
+            self.sandbox("proxy-targets")
             egress.verify(self.config, self.ctr)
         finally:
             print(rules)
@@ -276,9 +276,15 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
         for resume in (False, True):
             if resume:
                 self.run("podman", "stop", self.ctr)
+                if self.name == "egress":
+                    self.run("podman", "stop", self.ctr + "-proxy")
                 self.status("stopped")
             self.run(*HEADLESS)
             assert self.inspect() == self.identity and before == self.keys()
+            if resume and self.name == "egress":
+                egress.verify_listener(
+                    self.ctr + "-proxy", (self.logs / "egress.shell.proxy").read_text().strip()
+                )
             if self.name == "debian":
                 assert (
                     self.remote("cat /rebuild-payload") == "initial" and self.initial == self.port()
@@ -361,9 +367,11 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
             assert (owner.st_uid, owner.st_gid) == (os.getuid(), os.getgid())
         assert '"remote.SSH.configFile"' in self.settings.read_text()
         if self.name == "egress":
-            assert {r"^example\.com$", r"^github\.com$", r"^githubusercontent\.com$"} <= set(
-                self.filter.read_text().splitlines()
-            )
+            assert {
+                r"^example\.com:443$",
+                r"^github\.com:443$",
+                r"^release-assets\.githubusercontent\.com:443$",
+            } <= set(self.filter.read_text().splitlines())
             with self.stage.phase("frontend-attachment"):
                 attachment.exercise(
                     self.root, self.ctr, str(self.logs / "egress.frontend"), "frontend", self.image

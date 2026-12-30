@@ -56,9 +56,9 @@ def exercise(project, container, output, stage, image):
     else:
         env["JAILBOX_CONFIG_DEV_IMAGE"] = image
     hosts = (
-        ("example.com", "github.com", "githubusercontent.com")
+        ("example.com", "github.com", "release-assets.githubusercontent.com")
         if frontend
-        else ("api.ipify.org",)
+        else ("*.ipify.org", "example.com")
         if stage == "egress"
         else ()
     )

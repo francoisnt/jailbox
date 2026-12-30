@@ -332,3 +332,18 @@ func TestLiteralReviewPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestEgressEntries(t *testing.T) {
+	longest := strings.Repeat("a.", 126) + "x"
+	load(t, "EGRESS_ALLOW_0="+longest, "EGRESS_ALLOW_1=*."+longest)
+	for _, name := range []string{"*", "*.org", "*.*.example.com", "*example.com", "a.*.com", "example.*", "*.example.com:80", "127.0.0.1", "*.127.1", "0177.0.1", "0x7F.0X1", "*.bad-.test", "*.a..test", longest + "x", "*." + longest + "x"} {
+		if _, err := Load([]string{"JAILBOX_CONFIG_EGRESS_ALLOW_0=" + name}); err == nil || !strings.Contains(err.Error(), "*.github.com") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	exact := load(t, "EGRESS_ALLOW_0=example.com")
+	wild := load(t, "EGRESS_ALLOW_0=*.example.com")
+	if digest(t, exact) == digest(t, wild) || digest(t, wild) != digest(t, load(t, "EGRESS_ALLOW_0=*.example.com", "EGRESS_ALLOW_1=*.example.com")) {
+		t.Fatal("digest lost wildcard or counted duplicate")
+	}
+}

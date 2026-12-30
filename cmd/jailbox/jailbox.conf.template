@@ -45,8 +45,9 @@ WRITABLE_PATHS=
 HIDDEN_PATHS=
 
 # Empty permits unrestricted networking.
-# Non-empty restricts outbound HTTP(S) through the allowlisting proxy.
-# Use comma-separated domains required by your tools and services.
+# List exact hosts separated by commas for HTTP (80) and HTTPS (443).
+# *.example.com includes example.com and all its subdomains.
+# Editor launches also allow the editor's download hosts.
 EGRESS_ALLOW=
 
 # Home setup

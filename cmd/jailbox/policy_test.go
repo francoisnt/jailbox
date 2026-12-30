@@ -79,10 +79,10 @@ func TestFilePolicy(t *testing.T) {
 	}
 	var warning bytes.Buffer
 	env, hosts := p.environment([]string{"OTHER=a\nb", "JAILBOX_CONFIG_EDITOR=secret", "JAILBOX_CONFIG_UNKNOWN=secret", "_JAILBOX_LAUNCH_CHECK=secret"}, "codium", &warning)
-	if !slices.Equal(hosts, []string{"x", "y", "github.com", "githubusercontent.com"}) || strings.Contains(warning.String(), "secret") || !strings.Contains(warning.String(), "JAILBOX_CONFIG_UNKNOWN") {
+	if !slices.Equal(hosts, []string{"x", "y", "github.com", "release-assets.githubusercontent.com"}) || strings.Contains(warning.String(), "secret") || !strings.Contains(warning.String(), "JAILBOX_CONFIG_UNKNOWN") {
 		t.Error(hosts, warning.String())
 	}
-	expected := []string{"OTHER=a\nb", "JAILBOX_CONFIG_DEV_IMAGE=alpine:3", "JAILBOX_CONFIG_EGRESS_ALLOW_0=x", "JAILBOX_CONFIG_EGRESS_ALLOW_1=y", "JAILBOX_CONFIG_EGRESS_ALLOW_2=github.com", "JAILBOX_CONFIG_EGRESS_ALLOW_3=githubusercontent.com", "JAILBOX_CONFIG_PROTECTION_ANCHORS_0=a", "JAILBOX_CONFIG_PROTECTION_ANCHORS_1=a", "JAILBOX_CONFIG_PROTECTION_ANCHORS_2=jailbox.conf", "JAILBOX_CONFIG_PROTECTION_ANCHORS_3=selected,prod", "JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_0=b", "JAILBOX_CONFIG_HIDDEN_PATHS=", "JAILBOX_CONFIG_WRITABLE_PATHS_0=src", "JAILBOX_CONFIG_WRITABLE_PATHS_1=build", "JAILBOX_CONFIG_WRITABLE_PATHS_2=src"}
+	expected := []string{"OTHER=a\nb", "JAILBOX_CONFIG_DEV_IMAGE=alpine:3", "JAILBOX_CONFIG_EGRESS_ALLOW_0=x", "JAILBOX_CONFIG_EGRESS_ALLOW_1=y", "JAILBOX_CONFIG_EGRESS_ALLOW_2=github.com", "JAILBOX_CONFIG_EGRESS_ALLOW_3=release-assets.githubusercontent.com", "JAILBOX_CONFIG_PROTECTION_ANCHORS_0=a", "JAILBOX_CONFIG_PROTECTION_ANCHORS_1=a", "JAILBOX_CONFIG_PROTECTION_ANCHORS_2=jailbox.conf", "JAILBOX_CONFIG_PROTECTION_ANCHORS_3=selected,prod", "JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_0=b", "JAILBOX_CONFIG_HIDDEN_PATHS=", "JAILBOX_CONFIG_WRITABLE_PATHS_0=src", "JAILBOX_CONFIG_WRITABLE_PATHS_1=build", "JAILBOX_CONFIG_WRITABLE_PATHS_2=src"}
 	slices.Sort(env)
 	slices.Sort(expected)
 	if !slices.Equal(expected, env) {

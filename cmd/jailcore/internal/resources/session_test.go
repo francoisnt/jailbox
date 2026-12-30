@@ -124,3 +124,24 @@ func TestAttachmentChecksAreReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWildcardUpstream(t *testing.T) {
+	o := New(nil, func(cmd *exec.Cmd) error {
+		var checks []readiness.Check
+		if err := json.NewDecoder(cmd.Stdin).Decode(&checks); err != nil {
+			t.Fatal(err)
+		}
+		if len(checks) != 3 || checks[2].Kind != "upstream" || string(checks[2].Args[1]) != "example.com" {
+			t.Fatal(checks)
+		}
+		for _, result := range []readiness.Result{{Kind: "downloader"}, {Kind: "denial", Output: []byte("403")}, {Kind: "upstream"}} {
+			if err := readiness.WriteRecord(cmd.Stdout, result); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, io.Discard)
+	if err := o.Egress(t.Context(), batch.Target{Release: "dev"}, Egress{Phase: "launch", State: "running", URL: "http://10.0.0.2:8888", Allowed: []string{"*.example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -158,6 +158,7 @@ func (o operations) Egress(ctx context.Context, target readiness.Target, e Egres
 		timeout, attempts = "3", 16
 	}
 	denied := deniedHost(allowed)
+	upstream := strings.TrimPrefix(allowed[0], "*.")
 	for i := 1; i <= attempts; i++ {
 		var b readiness.Batch
 		if phase == "launch" && i == 1 {
@@ -166,7 +167,7 @@ func (o operations) Egress(ctx context.Context, target readiness.Target, e Egres
 		b.Denial(url, denied, timeout)
 		switch phase {
 		case "launch":
-			b.Upstream(url, allowed[0])
+			b.Upstream(url, upstream)
 		case "attach":
 			b.Downloader(url)
 		}
@@ -183,7 +184,7 @@ func (o operations) Egress(ctx context.Context, target readiness.Target, e Egres
 		case result.Kind == "denial" && result.Reason == "policy":
 			return compatibility.Refusal("proxy allowed a host outside the allowlist")
 		case result.Kind == "upstream" && result.Reason == "unavailable":
-			fmt.Fprintf(o.diagnostic, "Warning: upstream availability for %s was not verified; local proxy policy/readiness checks passed.\n", allowed[0])
+			fmt.Fprintf(o.diagnostic, "Warning: upstream availability for %s was not verified; local proxy policy/readiness checks passed.\n", upstream)
 			return nil
 		case result.Kind == "upstream" && result.Reason == "invalid":
 			return compatibility.Refusal("invalid SSH response for upstream availability check")

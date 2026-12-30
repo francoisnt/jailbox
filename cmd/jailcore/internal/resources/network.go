@@ -77,7 +77,10 @@ func allowlist(hosts []string) []string {
 func deniedHost(hosts []string) string {
 	for i := 0; ; i++ {
 		candidate := fmt.Sprintf("jailbox-egress-denied-%d.invalid", i)
-		if !slices.ContainsFunc(hosts, func(host string) bool { return strings.HasSuffix("."+candidate, "."+strings.ToLower(host)) }) {
+		// Every valid base has at least two labels, just like the probe.
+		if !slices.ContainsFunc(hosts, func(host string) bool {
+			return strings.EqualFold(candidate, strings.TrimPrefix(host, "*."))
+		}) {
 			return candidate
 		}
 	}
@@ -88,26 +91,39 @@ func (p ProxyFiles) apply(write bool) error {
 	if proxyConfig == "" {
 		return LocalProblem("empty embedded proxy configuration; rebuild or reinstall jailbox")
 	}
-	if !compatibility.ValidInternalSubnet(subnet) || len(hosts) == 0 {
+	ip, err := proxyIP(subnet)
+	if err != nil || len(hosts) == 0 {
 		return invalid
 	}
-	expected := "Port " + configapi.ProxyPort + "\n" + proxyConfig + "\n# Rendered at launch: only the internal jailbox network may use the proxy.\nAllow " + subnet + "\n"
-	var patterns strings.Builder
-	// Two expressions per host for musl's POSIX ERE implementation.
-	for _, host := range allowlist(hosts) {
-		escaped := strings.ReplaceAll(host, ".", `\.`)
-		fmt.Fprintf(&patterns, "^%s$\n\\.%s$\n", escaped, escaped)
+	var config, patterns strings.Builder
+	fmt.Fprintf(&config, "Port %s\nListen %s\n%s\nAllow %s\n", configapi.ProxyPort, ip, proxyConfig, subnet)
+	// The filtered URL and the host tinyproxy actually connects to can
+	// differ. Only matching destinations may connect directly. Everything
+	// else goes to an unused port on the proxy container's own loopback.
+	config.WriteString("Upstream http 127.0.0.1:1\n")
+	for _, entry := range allowlist(hosts) {
+		name, wildcard := strings.CutPrefix(entry, "*.")
+		fmt.Fprintf(&config, "Upstream none %q\n", name)
+		host := strings.ReplaceAll(name, ".", `\.`)
+		if wildcard {
+			fmt.Fprintf(&config, "Upstream none %q\n", "."+name)
+			host = `([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*` + host
+		}
+		// tinyproxy splits the authority only at '/'. Require implicit port 80:
+		// transparent mode concatenates ":port" and the raw target, so an
+		// explicit ":80/" could also mean port 8 and a target of "0/".
+		fmt.Fprintf(&patterns, "^http://%s(/|$)\n^%s:443$\n", host, host)
 	}
 	if !write {
 		if !safeFile(filter, 0644, false) || !safeFile(conf, 0644, false) {
 			return errors.New("unsafe proxy configuration files")
 		}
-		if !matches(filter, patterns.String()) || !matches(conf, expected) {
+		if !matches(filter, patterns.String()) || !matches(conf, config.String()) {
 			return errors.New("proxy configuration differs from requested policy")
 		}
 		return nil
 	}
-	for _, f := range []struct{ path, text, role string }{{filter, patterns.String(), "proxy-filter-permissions"}, {conf, expected, "proxy-config-permissions"}} {
+	for _, f := range []struct{ path, text, role string }{{filter, patterns.String(), "proxy-filter-permissions"}, {conf, config.String(), "proxy-config-permissions"}} {
 		err := fault.Do(f.role, func() error {
 			if info, err := os.Lstat(f.path); !errors.Is(err, os.ErrNotExist) && (err != nil || !info.Mode().IsRegular()) {
 				return errors.New("unsafe proxy configuration path")
@@ -178,6 +194,10 @@ func ProxyIP(ctx context.Context, subnet string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	return proxyIP(subnet)
+}
+
+func proxyIP(subnet string) (string, error) {
 	if !compatibility.ValidInternalSubnet(subnet) {
 		return "", invalid
 	}
@@ -197,7 +217,7 @@ func (o operations) RunProxy(ctx context.Context, p Proxy) error {
 	if len(p.Files.Hosts) == 0 {
 		return invalid
 	}
-	fmt.Fprintf(o.out, "🔒 Starting egress proxy (%d allowed hosts)...\n", len(allowlist(p.Files.Hosts)))
+	fmt.Fprintf(o.out, "🔒 Starting egress proxy (%d allowlist entries)...\n", len(allowlist(p.Files.Hosts)))
 	return o.mutate(ctx, "proxy-container", append([]string{"run", "-d"}, p.arguments()...)...)
 }
 

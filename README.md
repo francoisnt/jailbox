@@ -190,11 +190,15 @@ WRITABLE_PATHS=src,build
 # Reserve private host files or directories (masked without the Git relay).
 HIDDEN_PATHS=secrets
 
-# Allow outbound HTTP(S) only to these domains (plus editor bootstrap hosts).
+# Allow these exact hosts plus editor downloads over HTTP (80) and HTTPS (443).
 EGRESS_ALLOW=registry.npmjs.org,github.com
 ```
 
-Add the domains your agent and tools require. Hiding files at runtime does not
+Check the full list in the launch summary. Add each host your tools need.
+Use the [wildcard form](docs/development.md#outbound-hosts) only if you trust
+all subdomains too.
+
+Hiding files at runtime does not
 exclude them from image builds: keep secrets outside the build context or use
 container ignore files. The sandbox clone includes the host repository's
 available Git history; hidden-path checks do not remove previously committed
@@ -203,7 +207,7 @@ secrets.
 See the [configuration reference](docs/development.md#file-configuration-jailboxconf)
 for defaults and examples, the [path-policy reference](docs/path-policy.md) for
 precedence and recovery after a hidden-path refusal, and the
-[security guide](docs/security.md) for network limits. After changing policy,
+[security guide](docs/security.md#network-enforcement) for network limits. After changing policy,
 stop the sandbox and launch again.
 
 ## Everyday use

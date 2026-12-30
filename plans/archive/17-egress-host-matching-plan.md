@@ -35,3 +35,20 @@ Allowing a shared domain such as `github.com` can admit more hosts than the deve
 #### R2. HTTP port
 
 Port 80 is the standard port for plain HTTP, as 443 is for the HTTPS tunnels already allowed. The cost is that a project using plain HTTP on another port cannot reach it with filtering on.
+
+## Implementation report
+
+**Result.** `EGRESS_ALLOW` names are exact and `*.name` adds the bare name and all subdomains. The proxy checks the whole request target (HTTP without an explicit port, CONNECT on 443) and, through tinyproxy's `Upstream` rules, the host it will connect to. It listens only on its internal address. The launch summary shows the full list with the editor's hosts. Departures: an explicit `http://host:80/` is refused, numeric addresses are refused, and names are limited to 253 characters, each because tinyproxy's parsing would otherwise leave a gap. `vo.msecnd.net` no longer resolves and was dropped.
+
+**Review.**
+
+- Reviewer 1: a crafted `Host` header could make the filtered text and the connected host differ. Fixed with the second check.
+- Reviewer 2: wildcard entries cannot fully keep the HTTP port limit. Documented in the security guide, as outcome 3 allows.
+- Reviewer 3: tests sent only well-formed requests. Fixed with raw requests against the real proxy in the runtime gate.
+- Implementer: tinyproxy's numeric host matcher is unreliable. Fixed by refusing numeric addresses, which the reviewer confirmed.
+
+**Convergence.** Codex gpt-6.3-astra implemented and Claude claude-opus-5-6 reviewed, in two rounds. They ended without open disagreements. Experiments with Alpine's tinyproxy binary settled the findings.
+
+**Decisions.** The user approved pushing this change to `dev` before the v0.6.0 release. Provisional choices by the lead: exact editor hosts (VSCodium uses `release-assets.githubusercontent.com`, so a rename by GitHub needs an update), explicit `:80` refused, numeric addresses refused, the 253-character limit, the documented wildcard port limit and the existing launch summary instead of a new command. No change waits for host review.
+
+**Checks and limits.** `tests/run dev` with every unit and harness suite passed under umask 0022, and the affected suites under 0002. The reviewer attacked the rendered configuration with Alpine 3.25's tinyproxy 1.11.3 outside Podman. Container, editor and assessment behavior was not run locally. The assessment row was updated but not carried out.

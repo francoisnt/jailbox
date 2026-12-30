@@ -19,12 +19,11 @@ RESULT = ".jailbox-editor-task-result"
 SETTINGS = ".jailbox-editor-settings.json"
 RUN = ".jailbox-editor-run-id"
 EDITOR = LIB / "editor"
-GITHUB = ["github.com", "githubusercontent.com"]
+GITHUB = ["github.com", "release-assets.githubusercontent.com"]
 MICROSOFT = [
     "update.code.visualstudio.com",
     "vscode.download.prss.microsoft.com",
     "main.vscode-cdn.net",
-    "vo.msecnd.net",
 ]
 
 
@@ -282,7 +281,7 @@ touch "$HOME/.jailbox-test-home-setup"
         shutil.copy(self.policy, selected)
         refuse("--config", selected.name)
         self.run(CLI, "stop")
-        hosts = "githubusercontent.com,api.ipify.org,github.com,vo.msecnd.net,main.vscode-cdn.net,vscode.download.prss.microsoft.com,update.code.visualstudio.com,api.ipify.org"
+        hosts = ",".join(["api.ipify.org", *reversed(GITHUB + MICROSOFT), "api.ipify.org"])
         anchors = "jailbox.conf,selected.conf"
         self.configure(self.editor, hosts, anchors)
         shutil.copy(self.policy, selected)

@@ -29,7 +29,7 @@ unrestricted by default; choose additional restrictions to match your work.
 - Optional egress control: when `EGRESS_ALLOW` is set, the container is
   placed on an internal-only network with no direct external route and no
   DNS; an unprivileged tinyproxy sidecar is the only outbound gateway,
-  accepts clients from the internal network only, and enforces the domain
+  listens only on its internal address and enforces the hostname
   allowlist for HTTP/HTTPS
 
 ## Important realities
@@ -120,15 +120,9 @@ unrestricted by default; choose additional restrictions to match your work.
   gateway IP — even in egress mode, since the internal network's bridge
   interface still exists on the host. Bind sensitive host services to
   `127.0.0.1` if the container must not reach them
-- Egress enforcement is proxy-mediated (HTTP/HTTPS domain filter), not
-  packet-level: tinyproxy only filters traffic that passes through it and
-  cannot inspect TLS payload; allowed endpoints can still receive exfiltrated
-  data; this is not equivalent to a firewall, VM network isolation, or
-  kernel-enforced packet filtering
-- In filtered mode, the effective allowlist depends on the launch command:
-  bare `jailbox` includes the discovered editor's bootstrap hosts, while
-  `jailcore up` does not. In particular, VSCodium adds `github.com` and
-  `githubusercontent.com` to a bare-launch sandbox
+- [Network filtering](#network-enforcement) checks the requested hostname.
+  Any program can send data to allowed services, including the
+  [editor download hosts](development.md#outbound-hosts) added on editor launch.
 
 jailbox focuses on reducing accidental host exposure and limiting common
 container escape vectors, not defending against a determined kernel- or
@@ -356,16 +350,32 @@ copy.
 
 ## Network enforcement
 
-**How egress enforcement works:** When `EGRESS_ALLOW` is set, jailbox places
-the container on an internal-only Podman network — created with no external
-route and no DNS service. A tinyproxy sidecar is attached to both that
-internal network and a separate external-facing network, and acts as the sole
-outbound gateway at a fixed internal IP. Applications that ignore
-`HTTP_PROXY`/`HTTPS_PROXY` cannot reach the public internet directly: the
-internal network has no gateway, so outbound connections fail at the network
-level regardless of proxy cooperation. tinyproxy enforces the domain
-allowlist for all HTTP and HTTPS traffic that passes through it, and
-restricts HTTPS CONNECT tunnels to port 443.
+With `EGRESS_ALLOW` set, the development container has only an internal
+Podman network with no external route or DNS service. Ignoring the proxy
+variables delivered to SSH sessions cannot give a program a direct internet
+route. The tinyproxy sidecar also has an external network. It listens only
+on its fixed internal address and accepts clients only from the internal subnet.
+
+The proxy checks both the requested URL or tunnel target and the hostname
+it will connect to against the [effective list](development.md#outbound-hosts).
+These can differ when tinyproxy builds a URL from the HTTP `Host` header.
+For plain HTTP, use an absolute URL with the port omitted (port 80).
+Tinyproxy can turn a different port and a malformed path into the same text
+as an explicit `:80`, so the filter refuses that form. For HTTPS, clients
+request a CONNECT tunnel to `hostname:443`.
+
+**Use exact names if the port matters.** With exact entries alone, plain HTTP
+is limited to port 80. With a `*.` entry, a program can craft a `Host` header
+that makes another port look like part of the URL path. If DNS answers for
+that unusual name under the allowed domain, the program can reach another
+port there. The destination still has to match the allowlist.
+
+TLS stays end to end. The proxy cannot inspect encrypted traffic or verify
+what protocol a program uses inside a tunnel. It does not pin the host's IP
+address or control what an allowed service does. A service can receive
+private data or fetch content on a program's behalf. Proxy logs can include
+full plain HTTP URLs, including paths and query strings, and CONNECT targets.
+Keep them private.
 
 Without `EGRESS_ALLOW`, the container runs on a standard Podman network with
 unrestricted outbound internet access.

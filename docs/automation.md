@@ -75,6 +75,11 @@ JAILBOX_CONFIG_PROTECTION_ANCHORS= \
 jailcore up
 ```
 
+For `jailcore up`, the indexed `EGRESS_ALLOW` values are the full list.
+Core adds no editor hosts. Keep the same entries for attachment. See
+[outbound hosts](development.md#outbound-hosts) for exact names, the
+`*.example.com` form and port limits.
+
 - Scalars: `KEY` becomes `JAILBOX_CONFIG_KEY`. An absent variable receives
   the key's default; a present empty variable is an empty value.
 - Arrays: contiguous members `JAILBOX_CONFIG_KEY_0`, `JAILBOX_CONFIG_KEY_1`,
