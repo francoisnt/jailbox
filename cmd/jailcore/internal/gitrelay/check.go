@@ -26,6 +26,8 @@ const (
 	checkPackLimit   = 128 << 20
 )
 
+var errCheckTimeout = errors.New("the Git check exceeded 90 seconds. Use jailbox review on the host")
+
 type checkHistory struct {
 	Tips    []string
 	Objects [][]byte
@@ -77,43 +79,49 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 		return refuseTransfer(output, err)
 	}
 	defer lock.Close()
-	ctx, cancel := context.WithTimeout(superviseTransfers(ctx, lock), checkWorkLimit)
+	ctx, cancel := context.WithTimeoutCause(superviseTransfers(ctx, lock), checkWorkLimit, errCheckTimeout)
 	defer cancel()
+	refuse := func(err error) error {
+		if context.Cause(ctx) == errCheckTimeout {
+			err = errCheckTimeout
+		}
+		return refuseTransfer(output, err)
+	}
 	input = checkInput(ctx, input)
 	git := string(m.Git)
 	if err := state.ensureCache(ctx, git, m.checkout(), IncomingCache, ""); err != nil {
-		return refuseTransfer(output, err)
+		return refuse(err)
 	}
 	incoming, err := state.CachePath(IncomingCache, "")
 	if err != nil {
-		return refuseTransfer(output, err)
+		return refuse(err)
 	}
 	mirrors, release, err := state.pinMirrorObjects(ctx, m)
 	if err != nil {
-		return refuseTransfer(output, err)
+		return refuse(err)
 	}
 	defer release()
 	defer maintainPinnedCache(ctx, git, incoming, diagnostics)
 	if len(haves) > forwardproto.CheckHaveLimit || slices.ContainsFunc(haves, func(id string) bool {
 		return len(id) != len(m.Commit) || !validObjectID(id)
 	}) {
-		return refuseTransfer(output, errors.New("invalid Git check negotiation IDs"))
+		return refuse(errors.New("invalid Git check negotiation IDs"))
 	}
 	common, err := checkHaves(ctx, git, incoming, mirrors, haves)
 	if err != nil {
-		return refuseTransfer(output, err)
+		return refuse(err)
 	}
 
 	tips, objects, err := trustedReviewHistory(ctx, git, string(m.Project), string(m.Review), mirrors)
 	if err != nil {
-		return refuseTransfer(output, err)
+		return refuse(err)
 	}
 	data, err := json.Marshal(checkHistory{Tips: tips, Objects: toBytes(objects)})
 	if err != nil {
-		return refuseTransfer(output, err)
+		return refuse(err)
 	}
 	if err := privatefile.Write(incoming, checkHistoryFile, data, 0600); err != nil {
-		return refuseTransfer(output, err)
+		return refuse(err)
 	}
 	defer func() {
 		if err := os.Remove(filepath.Join(incoming, checkHistoryFile)); err != nil && !os.IsNotExist(err) {
@@ -133,7 +141,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 	// advertisement. Use an empty ref store over incoming's object store.
 	receiver, err := os.MkdirTemp(state.root, ".check-receiver-")
 	if err != nil {
-		return refuseTransfer(output, writeFailure("could not create a private Git check receiver", err))
+		return refuse(writeFailure("could not create a private Git check receiver", err))
 	}
 	defer func() {
 		if err := os.RemoveAll(receiver); err != nil {
@@ -141,7 +149,7 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 		}
 	}()
 	if err := gitCommand(ctx, git, receiver, "", "init", "--bare", "--template=", "--object-format="+gitObjectFormat(len(m.Commit))).runWrite(); err != nil {
-		return refuseTransfer(output, writeFailure("could not prepare the Git check receiver", err))
+		return refuse(writeFailure("could not prepare the Git check receiver", err))
 	}
 	cmd := gitCommand(withObjectDirectories(ctx, remoteObjects), git, receiver, "",
 		"-c", "core.hooksPath="+state.hooksPath(),
@@ -158,8 +166,8 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 		if errors.Is(err, unix.ENOSPC) {
 			fmt.Fprintln(diagnostics, spaceAdvice)
 		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			fmt.Fprintln(diagnostics, "jailbox: the Git check exceeded its time limit")
+		if context.Cause(ctx) == errCheckTimeout {
+			fmt.Fprintln(diagnostics, "jailbox:", errCheckTimeout)
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 {
@@ -298,13 +306,15 @@ func checkPushedHistory(ctx context.Context, state StateLayout, m LaunchManifest
 	}
 	approvals := state.approvals(len(m.Commit))
 	ctx = withObjectDirectories(ctx, toStrings(history.Objects))
-	ctx = context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: 16 << 20, commandsLeft: 4096})
+	ctx = context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: 16 << 20})
 	for i, command := range commands {
 		if zeroID(command.New) {
 			continue
 		}
 		checked, err := CheckHistory(ctx, string(m.Git), incoming, command.New, history.Tips, m.policy(), approvals)
-		if err != nil {
+		if errors.Is(err, errInspectionOutput) {
+			results[i] = "the Git check exceeded 16 MiB of Git output. Use jailbox review on the host"
+		} else if err != nil {
 			results[i] = "the relay could not check the pushed history"
 		} else if refused := checked.withOutcome(historyRefused); len(refused) != 0 {
 			results[i] = forwardproto.CheckRefusal + protectionReason(refused)

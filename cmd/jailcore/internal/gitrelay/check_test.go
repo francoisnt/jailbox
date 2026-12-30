@@ -621,3 +621,39 @@ func TestCheckHavesStopsAtIncomingBranches(t *testing.T) {
 	r.sandbox(clone, "commit", "--allow-empty", "-qm", "next")
 	r.sandbox(clone, "-c", "push.negotiate=true", "push", "jailbox-check", "HEAD")
 }
+
+func TestCheckWorkLimits(t *testing.T) {
+	r := newRelayFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	var stream strings.Builder
+	for i := range 4100 {
+		fmt.Fprintf(&stream, "commit refs/heads/long\ncommitter Test <test@example.invalid> %d +0000\ndata 1\nx\n", 1700000000+i)
+		if i == 0 {
+			fmt.Fprintln(&stream, "from "+r.base)
+		}
+		fmt.Fprintln(&stream)
+	}
+	stream.WriteString("commit refs/heads/wide\ncommitter Test <test@example.invalid> 1700000000 +0000\ndata 1\nx\nfrom " + r.base + "\n")
+	prefix := strings.Repeat(strings.Repeat("x", 127)+"/", 8)
+	for i := range 16384 {
+		fmt.Fprintf(&stream, "M 100644 inline %s%d\ndata 1\nx\n", prefix, i)
+	}
+	cmd := gitCommand(t.Context(), r.git, clone, "", "fast-import", "--quiet")
+	cmd.Stdin = strings.NewReader(stream.String())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	r.sandbox(clone, "push", "jailbox-check", "long")
+	// Send a distinct pack each time, even when Git retains rejected objects.
+	wide2 := r.sandbox(clone, "commit-tree", "wide^{tree}", "-p", "wide", "-m", "same tree")
+	for tip, flags := range map[string][]string{"wide": nil, wide2: {"--porcelain", "--quiet"}} {
+		output, err := r.try(clone, append(append([]string{"push"}, flags...), "jailbox-check", tip+":refs/heads/wide")...)
+		r.expectRefused(output, err, "16 MiB of Git output. Use jailbox review on the host")
+	}
+	t.Setenv("RELAY_TEST_SLOW_CHECK", "1")
+	for _, flags := range [][]string{nil, {"--porcelain", "--quiet"}} {
+		r.sandbox(clone, "commit", "--allow-empty", "-qm", "stall")
+		output, err := r.try(clone, append(append([]string{"push"}, flags...), "jailbox-check", "HEAD")...)
+		r.expectRefused(output, err, "90 seconds. Use jailbox review on the host")
+	}
+}

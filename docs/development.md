@@ -563,6 +563,10 @@ A lost relay connection can temporarily block commits while the relay
 reconnects. If it stays unavailable, follow the
 [relay recovery steps](#use-git-in-the-sandbox).
 
+The relay allows 90 seconds for a check, 16 MiB of Git inspection output
+and a 128 MiB upload. If a check hits a limit, use `jailbox review` on the
+host to review the committed work.
+
 Use `git commit --no-verify` to commit anyway or `git commit --amend --no-verify`
 to fix the last commit. Both commands also skip the project's `pre-commit`
 and `commit-msg` hooks. The relay still enforces publication rules.

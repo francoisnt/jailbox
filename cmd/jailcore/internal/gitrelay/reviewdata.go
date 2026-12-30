@@ -152,7 +152,7 @@ func readReviewBlobs(ctx context.Context, git, repository string, prepared *revi
 	}
 	// Include room for each validated batch header and trailing line feed.
 	outputLimit := reviewBlobLimit - int(remaining) + 96*len(included)
-	bounded := context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: outputLimit, commandsLeft: 1})
+	bounded := context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: outputLimit})
 	data, err := localGit(bounded, git, repository, wants.String(), "cat-file", "--batch")
 	if err != nil {
 		return err

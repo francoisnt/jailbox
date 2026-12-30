@@ -15,19 +15,23 @@ import (
 
 type checkInspectionKey struct{}
 
+var errInspectionOutput = errors.New("Git check inspection exceeded its output limit")
+
 type inspectionBudget struct {
-	outputLeft   int
-	commandsLeft int
+	outputLeft int
 }
 
 type boundedInspection struct {
-	data   bytes.Buffer
-	budget *inspectionBudget
+	data     bytes.Buffer
+	budget   *inspectionBudget
+	exceeded bool
 }
 
 func (buffer *boundedInspection) Write(data []byte) (int, error) {
 	if len(data) > buffer.budget.outputLeft {
-		return 0, errors.New("Git check inspection exceeded its output limit")
+		buffer.exceeded = true
+		buffer.budget.outputLeft = 0
+		return 0, errInspectionOutput
 	}
 	buffer.budget.outputLeft -= len(data)
 	return buffer.data.Write(data)
@@ -154,13 +158,13 @@ func inspectGitOutput(ctx context.Context, cmd *relayCommand, input, operation s
 	var output []byte
 	var err error
 	if budget, ok := ctx.Value(checkInspectionKey{}).(*inspectionBudget); ok {
-		if budget.commandsLeft <= 0 {
-			return nil, errors.New("Git check inspection exceeded its command limit")
-		}
-		budget.commandsLeft--
 		buffer := boundedInspection{budget: budget}
 		cmd.Stdout = &buffer
 		err = cmd.Run()
+		// Git may exit on a broken pipe, masking the writer's error.
+		if buffer.exceeded {
+			return nil, errInspectionOutput
+		}
 		output = buffer.data.Bytes()
 	} else {
 		output, err = cmd.Output()

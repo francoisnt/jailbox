@@ -28,6 +28,9 @@ func TestMain(m *testing.M) {
 			err = RunReviewHelper(ctx, os.Args[1:], directory, os.Getenv("XDG_STATE_HOME"), os.Stdin, os.Stdout, os.Stderr)
 		}
 	case len(os.Args) == 4 && os.Args[1] == service.Command && os.Args[3] == "git-proc-receive":
+		if os.Getenv("RELAY_TEST_SLOW_CHECK") != "" {
+			time.Sleep(10 * time.Second)
+		}
 		err = ProcReceive(ctx, os.Stdin, os.Stdout)
 	case filepath.Base(os.Args[0]) == "receive-without-report" && len(os.Args) == 2:
 		err = receiveWithoutReport(os.Getenv("RELAY_TEST_GIT"), os.Args[1])
@@ -50,6 +53,11 @@ func TestMain(m *testing.M) {
 			input = counter
 		}
 		start := time.Now()
+		if os.Getenv("RELAY_TEST_SLOW_CHECK") != "" {
+			var stop context.CancelFunc
+			ctx, stop = context.WithTimeoutCause(ctx, time.Second, errCheckTimeout)
+			defer stop()
+		}
 		haves := os.Getenv("RELAY_TEST_CHECK_HAVES")
 		err = Transfer(ctx, os.Getenv("RELAY_TEST_DIR"), os.Args[2], os.Args[3], input, os.Stdout, os.Stderr, haves)
 		if counting {

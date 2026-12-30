@@ -179,7 +179,7 @@ func acknowledgeMirrorCommits(ctx context.Context, git string, mirror mirrorObje
 	}
 	// Bound the walk's output for large divergent histories. An incomplete
 	// walk cannot certify any of these candidates as reachable.
-	bounded := context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: 4 << 20, commandsLeft: 1})
+	bounded := context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: 4 << 20})
 	unreachable, err := localGit(bounded, git, mirror.Dir, revisions.String(), "rev-list", "--stdin")
 	if err != nil {
 		return nil
