@@ -38,6 +38,7 @@ type rollbackInventory struct {
 	paths                 []string
 	tags                  map[string]string
 	registration          gitrelay.Registration
+	filled                gitrelay.FilledCopies
 	forwarding, collision bool
 }
 

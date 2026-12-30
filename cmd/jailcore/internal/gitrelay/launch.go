@@ -120,6 +120,11 @@ func Detect(ctx context.Context, project, git string) (string, error) {
 // PrepareSandboxClone creates the clone on first launch and leaves an
 // existing clone untouched.
 func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, diagnostics io.Writer, hidden ...string) error {
+	var filled FilledCopies
+	return filled.Prepare(ctx, relayDir, git, project, diagnostics, hidden...)
+}
+
+func (filled *FilledCopies) Prepare(ctx context.Context, relayDir, git, project string, diagnostics io.Writer, hidden ...string) (result error) {
 	state, err := OpenStateLayout(relayDir)
 	if err != nil {
 		return err
@@ -132,6 +137,19 @@ func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, dia
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("could not inspect sandbox clone state: %w", err)
 	}
+	state, unlock, err := lockRegistration(ctx, relayDir, diagnostics)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := state.removeAbandonedCopies(diagnostics); err != nil {
+		return err
+	}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, filled.remove())
+		}
+	}()
 	checkout, err := launchCheckout(ctx, git, project)
 	if err != nil {
 		return err
@@ -140,16 +158,16 @@ func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, dia
 	if err != nil {
 		return err
 	}
-	err = state.createClone(ctx, git, *checkout, remoteNames(remotes), diagnostics, hidden...)
+	dirty, err := hostWorkLeftBehind(ctx, git, relayDir, *checkout)
+	if err != nil {
+		return errors.New("could not check host work left out of the sandbox clone")
+	}
+	err = state.createClone(ctx, git, *checkout, remoteNames(remotes), diagnostics, filled, hidden...)
 	if err != nil {
 		return err
 	}
 
 	fmt.Fprintf(diagnostics, "Created the sandbox Git clone from branch %s.\n", strconv.Quote(checkout.Branch))
-	dirty, err := hostWorkLeftBehind(ctx, git, relayDir, *checkout)
-	if err != nil {
-		return errors.New("could not check host work left out of the sandbox clone")
-	}
 	if dirty {
 		fmt.Fprintln(diagnostics, "Warning: Only committed work is copied. Staged, unstaged and untracked changes stay on the host.")
 	}
@@ -189,11 +207,11 @@ func hostWorkLeftBehind(ctx context.Context, git, relayDir string, checkout Chec
 }
 
 // Bind hidden-path validation to the exact commit selected for creation.
-func (state StateLayout) createClone(ctx context.Context, git string, checkout Checkout, remotes []string, diagnostics io.Writer, hidden ...string) error {
+func (state StateLayout) createClone(ctx context.Context, git string, checkout Checkout, remotes []string, diagnostics io.Writer, filled *FilledCopies, hidden ...string) error {
 	if err := ValidateHiddenPaths(ctx, git, checkout.Root, checkout.Commit, hidden); err != nil {
 		return err
 	}
-	return createClone(ctx, git, checkout, state.ClonePath(), remotes, diagnostics)
+	return createClone(ctx, git, checkout, state.ClonePath(), remotes, diagnostics, filled)
 }
 
 func launchCheckout(ctx context.Context, git, project string) (*Checkout, error) {
@@ -304,6 +322,10 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 			return "", Registration{}, err
 		}
 	}
+	incoming, _ := state.CachePath(IncomingCache, "")
+	if err := os.Remove(filepath.Join(incoming, initialFill)); err != nil && !os.IsNotExist(err) {
+		return "", Registration{}, err
+	}
 	if err := state.writeHooks(settings.Core); err != nil {
 		return "", Registration{}, err
 	}
@@ -325,7 +347,7 @@ const (
 )
 
 // The transfer and review locks exclude all cache writers. The caller
-// serializes launches per project and has finished preparing the clone.
+// serializes launches per project. No staging directory is live here.
 func (state StateLayout) removeAbandonedCopies(diagnostics io.Writer) error {
 	entries, err := os.ReadDir(state.root)
 	if err != nil {
@@ -414,7 +436,10 @@ func (m LaunchManifest) prepareSession(ctx context.Context, remotes []hostRemote
 		return err
 	}
 	config := filepath.Join(dir, "remotes")
-	if err := privatefile.Write(dir, "remotes", nil, 0600); err != nil {
+	// All mirrors include this file. Write the fixed transfer settings once
+	// instead of running three config commands per mirror and clean copy.
+	const settings = "[gc]\n autoDetach = false\n[maintenance]\n autoDetach = false\n[core]\n logAllRefUpdates = false\n"
+	if err := privatefile.Write(dir, "remotes", []byte(settings), 0600); err != nil {
 		return err
 	}
 	run := func(args ...string) error {
@@ -453,11 +478,6 @@ func configureMirror(ctx context.Context, git, mirror, session string) error {
 			if err := run("--remove-section", section); err != nil {
 				return writeFailure("could not update relay copy configuration", err)
 			}
-		}
-	}
-	for _, setting := range [][2]string{{"gc.autoDetach", "false"}, {"maintenance.autoDetach", "false"}, {"core.logAllRefUpdates", "false"}} {
-		if err := run(setting[0], setting[1]); err != nil {
-			return writeFailure("could not update relay copy configuration", err)
 		}
 	}
 	if err := run("--replace-all", "include.path", filepath.Join(session, "remotes")); err != nil {

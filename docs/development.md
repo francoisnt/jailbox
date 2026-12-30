@@ -403,6 +403,11 @@ commits, including tags or specific object IDs.
 Objects left by a refused push to a real remote may be uploaded once more
 to the check remote.
 
+If a check exceeds the 128 MiB upload limit after the relay rebuilt its
+storage, fetch a remote that has the shared history in the sandbox or
+run `jailbox review` on the host with the sandbox running. Retry the check
+afterward.
+
 Keep `jailbox-check` free in both the host checkout and the sandbox's Git
 configuration. Rename a conflicting host remote before launching. If launch
 reports a sandbox-side collision, it prints the path to the clone's Git
@@ -446,7 +451,10 @@ After an interruption, the next fresh relay launch removes abandoned
 temporary repositories. It keeps `.recovery-*` directories and warns if a
 `.mirror-view-*` directory contains a previous copy named `seed`. Keep
 that directory until you have fetched the remote again and verified that
-you no longer need the old history.
+you no longer need the old history. If the sandbox clone is missing and
+a previous branch refresh was incomplete, launch saves the incoming
+repository in a reported `.recovery-*` directory. Inspect it for
+unpublished commits before deleting it.
 
 If the relay cannot inspect a cache, it stops the operation. Check the
 folder named in the host error. If you saw only a sandbox error, retry

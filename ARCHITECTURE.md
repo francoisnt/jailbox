@@ -166,6 +166,12 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Derived images | Cache built development, wrapper, and proxy images | Retained by `stop`; exact derived names removed by `--clean` |
 
 With the relay, launch inputs still come from the original host project.
+First launch takes the transfer and review locks before cleaning up and
+creating the clone. It fills independent caches from the unpublished
+clone and publishes the clone last. An initial fill marker distinguishes
+disposable incoming data from an interrupted review. Launch clears it
+before the sandbox can send work. A mirror needs a successful remote
+refresh and an isolated copy of its branches and tags before use.
 The sandbox works in one writable clone mount with advisory file permissions.
 The clone contains only committed host work at creation; subsequent host commits reach it through Git
 remotes. Host review import is explicit, not a live working-tree sync.

@@ -305,7 +305,7 @@ func TestHiddenSelectedCommit(t *testing.T) {
 		t.Fatalf("current checkout should pass: %v", err)
 	}
 	state := testStateLayout(t, f.root)
-	if err := state.createClone(ctx, f.git, selected, nil, io.Discard, "private"); err == nil || !strings.Contains(err.Error(), "committed tree") {
+	if err := state.createClone(ctx, f.git, selected, nil, io.Discard, nil, "private"); err == nil || !strings.Contains(err.Error(), "committed tree") {
 		t.Fatalf("selected commit hidden-path validation: %v", err)
 	}
 	expectMissing(t, state.ClonePath())

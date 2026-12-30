@@ -123,6 +123,12 @@ func (l *launch) rollback() {
 	} else if l.changes.registration.Changed() {
 		fmt.Fprintf(os.Stderr, "Retained host review registration %q in %q because the sandbox or relay may still be active.\n", l.changes.registration.Remote.Name, l.project)
 	}
+	if !dev && drained {
+		if err := l.changes.filled.Rollback(l.ctx, l.paths.relay, os.Stderr); err != nil {
+			failed, drained = true, false
+			fmt.Fprintln(os.Stderr, "Error: could not roll back initial Git relay copies.", err)
+		}
+	}
 	for _, path := range slices.Backward(l.changes.paths) {
 		needed := dev
 		switch path {

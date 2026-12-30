@@ -211,7 +211,11 @@ shell startup file and loader setting before server startup.
 
 ## Git relay coverage
 
-Go relay tests exercise branch renames, incomplete history, damaged objects with disposable local Git repositories.
+Go relay tests exercise initial copies and rollback, restart from interrupted
+fills, branch renames, incomplete history and damaged objects. They measure
+the first and repeated check uploads against a 129 MiB sending pack with
+and without a remote. These use the relay directly with disposable local
+Git repositories. The commands package also checks rollback of filled copies.
 
 `lib/relay_checks.py` covers post-setup Git warnings, configured hook
 collisions, fresh launch, reuse, resume and login profile recovery.

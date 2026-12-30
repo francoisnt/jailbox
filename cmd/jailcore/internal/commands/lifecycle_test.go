@@ -693,3 +693,33 @@ func TestForwardingDiagnostics(t *testing.T) {
 		t.Fatal(string(data), err)
 	}
 }
+
+func TestRollbackFilledRelay(t *testing.T) {
+	l := fixtureLaunch(t, &engine{present: map[string]bool{}})
+	l.git = gitrelay.HostGit()
+	l.paths.relay = filepath.Join(l.paths.dir, "git-relay")
+	l.project = filepath.Join(l.project, "project")
+	if err := os.MkdirAll(l.paths.relay, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, args := range [][]string{{"init", "-b", "main", "--template=", l.project}, {"-C", l.project, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "test"}} {
+		if out, err := exec.Command(l.git, args...).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	clone := filepath.Join(l.paths.relay, "clone")
+	incoming := filepath.Join(l.paths.relay, "incoming")
+	l.changes.paths = []string{clone}
+	if err := l.changes.filled.Prepare(l.ctx, l.paths.relay, l.git, l.project, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if missing(incoming) {
+		t.Fatal("missing fill")
+	}
+	l.rollback()
+	if !missing(incoming) || !missing(clone) || missing(l.paths.relay) {
+		t.Fatal("incorrect rollback")
+	}
+}

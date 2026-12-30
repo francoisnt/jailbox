@@ -328,8 +328,11 @@ copy.
   with its own credentials. The relay controls only requests it receives.
 - The relay's check endpoint publishes nothing. It uses a private upload store, separate
   from the repository serving checked review branches. It can acknowledge
-  commits from completed remote copies and objects the sandbox already
-  supplied for a check or review, by ID. Git can stop checking connectivity
+  commits from completed remote copies, history already in the initial
+  sandbox clone and objects the sandbox supplied for a check or review,
+  by ID. An initial mirror can contain history from other remotes.
+  Until a successful fetch isolates that server’s history, the relay
+  excludes the mirror from transfers, checks and reviews. Git can stop checking connectivity
   at incoming branches even after a partial refresh. This gives those
   commits no trust for publication. The endpoint does not list refs,
   confirm host-only objects or offer downloads.

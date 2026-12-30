@@ -106,9 +106,10 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 // branches are copied so the clone starts with the host's view of them, and
 // the branch keeps its host upstream when that upstream is one of them.
 func CreateClone(ctx context.Context, git string, checkout Checkout, destination string, remotes []string) error {
-	return createClone(ctx, git, checkout, destination, remotes, os.Stderr)
+	return createClone(ctx, git, checkout, destination, remotes, os.Stderr, nil)
 }
-func createClone(ctx context.Context, git string, checkout Checkout, destination string, remotes []string, diagnostics io.Writer) error {
+
+func createClone(ctx context.Context, git string, checkout Checkout, destination string, remotes []string, diagnostics io.Writer, filled *FilledCopies) error {
 	if !filepath.IsAbs(git) || !filepath.IsAbs(checkout.Root) || !filepath.IsAbs(destination) ||
 		!validObjectID(checkout.Commit) {
 		return errors.New("invalid Git clone preparation input")
@@ -117,7 +118,23 @@ func createClone(ctx context.Context, git string, checkout Checkout, destination
 		return errors.New("the host checkout has no current branch; check out a branch so jailbox can create the sandbox clone")
 	}
 	return prepareRepository(ctx, checkout.Root, destination, func(root, temporary string) error {
-		return prepareClone(ctx, git, checkout, root, temporary, remotes, diagnostics)
+		if err := prepareClone(ctx, git, checkout, root, temporary, remotes, diagnostics); err != nil {
+			return err
+		}
+		// Verify the checked-out branch and tip in the same pass that
+		// identifies the tracking refs available for filling mirrors.
+		refs, err := inspectionOutput(gitCommand(ctx, git, temporary, "", "for-each-ref", "--format=%(HEAD)%(refname) %(objectname)", "refs/heads/", "refs/remotes/"))
+		if err != nil {
+			return errors.New("could not list sandbox clone branches")
+		}
+		if !strings.HasPrefix(string(refs), "*refs/heads/"+checkout.Branch+" "+checkout.Commit+"\n") {
+			return errors.New("host branch changed while creating the sandbox clone; retry launch")
+		}
+		if filled == nil {
+			return nil
+		}
+		state := StateLayout{root: filepath.Dir(destination)}
+		return state.fillCopies(ctx, git, checkout, temporary, remotes, string(refs), filled, diagnostics)
 	})
 }
 
@@ -137,14 +154,6 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 		}
 		return writeFailure("could not create independent sandbox clone", err)
 	}
-	commit, err := gitCommand(ctx, git, temporary, "", "rev-parse", "--verify", "HEAD^{commit}").Output()
-	if err != nil || strings.TrimSuffix(string(commit), "\n") != checkout.Commit {
-		return errors.New("host branch changed while creating the sandbox clone; retry launch")
-	}
-	branch, err := gitCommand(ctx, git, temporary, "", "symbolic-ref", "HEAD").Output()
-	if err != nil || string(branch) != "refs/heads/"+checkout.Branch+"\n" {
-		return errors.New("host branch changed while creating the sandbox clone; retry launch")
-	}
 	repos := repositoryCopy{git: git, source: root, destination: temporary}
 	if err := repos.importRefs(ctx, remotes, diagnostics); err != nil {
 		return err
@@ -156,6 +165,9 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 	// Remove it before the sandbox can see or modify the clone.
 	if err := gitCommand(ctx, git, temporary, "", "remote", "remove", cloneSource).runWrite(); err != nil {
 		return writeFailure("could not remove the temporary sandbox clone remote", err)
+	}
+	if len(remotes) == 0 {
+		return nil
 	}
 	return repos.copyBranchUpstream(ctx, checkout.Branch, remotes)
 }

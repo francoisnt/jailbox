@@ -170,7 +170,7 @@ func (l *launch) prepareRelay() error {
 		l.changes.paths = append(l.changes.paths, l.source())
 	}
 	if err := fault.Do("git-clone", func() error {
-		return gitrelay.PrepareSandboxClone(l.ctx, l.paths.relay, l.git, l.project, os.Stderr, l.Arrays["HIDDEN_PATHS"]...)
+		return l.changes.filled.Prepare(l.ctx, l.paths.relay, l.git, l.project, os.Stderr, l.Arrays["HIDDEN_PATHS"]...)
 	}); err != nil {
 		return err
 	}

@@ -166,16 +166,9 @@ func CreateBareRepository(ctx context.Context, git string, checkout Checkout, de
 	if !filepath.IsAbs(git) || !filepath.IsAbs(checkout.Root) || !filepath.IsAbs(destination) || !validObjectID(checkout.Commit) {
 		return errors.New("invalid bare Git relay repository input")
 	}
-	format := "sha1"
-	if len(checkout.Commit) == 64 {
-		format = "sha256"
-	}
 	return prepareRepository(ctx, checkout.Root, destination, func(root, temporary string) error {
-		if err := gitCommand(ctx, git, temporary, "", "init", "--bare", "--template=", "--object-format="+format).runWrite(); err != nil {
-			return writeFailure("could not initialize independent Git relay repository", err)
-		}
-		if err := gitCommand(ctx, git, temporary, "", "config", "--local", "gc.autoDetach", "false").runWrite(); err != nil {
-			return writeFailure("could not configure Git relay repository maintenance", err)
+		if err := initBare(ctx, git, temporary, checkout); err != nil {
+			return err
 		}
 		if seedRemote == "" {
 			return nil
@@ -246,8 +239,9 @@ func (r repositoryCopy) importRefs(ctx context.Context, served []string, warning
 		"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", r.source)
 	fetch.Stdin = strings.NewReader(refspecs.String())
 	if !clone {
+		// An optional seed cannot establish trust.
 		warnings = io.Discard
-	} // An optional seed cannot establish trust.
+	}
 	if err := fetch.fetchHistory("the host checkout", warnings); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -412,4 +406,22 @@ func maintainCache(ctx context.Context, git, repository string, diagnostics io.W
 	if err := cmd.runWrite(); err != nil && ctx.Err() == nil {
 		fmt.Fprintln(diagnostics, writeFailure("jailbox: Git relay cache maintenance did not complete", err))
 	}
+}
+
+func initBare(ctx context.Context, git, temporary string, checkout Checkout) error {
+	format := gitObjectFormat(len(checkout.Commit))
+	if err := gitCommand(ctx, git, temporary, "", "init", "--bare", "--template=", "--object-format="+format).runWrite(); err != nil {
+		return writeFailure("could not initialize independent Git relay repository", err)
+	}
+	// This is Git's freshly initialized private repository. Append only
+	// fixed settings, keeping the format and filesystem settings Git chose.
+	config, err := os.OpenFile(filepath.Join(temporary, "config"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(config, "\n[gc]\n autoDetach = false\n")
+	if err := errors.Join(err, config.Close()); err != nil {
+		return writeFailure("could not configure Git relay repository maintenance", err)
+	}
+	return nil
 }
