@@ -61,19 +61,6 @@ class Bundle(unittest.TestCase):
         for name in ("ARCHITECTURE.md", "CONTRIBUTING.md"):
             self.assertFalse((base / name).exists())
 
-    def wrapper(self, tree, version):
-        subprocess.run(
-            [
-                os.environ["WRAPPER_TESTS"],
-                "-test.run",
-                "^TestWrapperPrograms$",
-                "--",
-                tree,
-                version,
-            ],
-            check=True,
-        )
-
     def test_bundle(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -88,15 +75,27 @@ class Bundle(unittest.TestCase):
         self.env = installation(self.root)
         self.bash = "/bin/bash" if sys.platform == "darwin" else "bash"
         self.dist = self.source / "dist"
-        self.wrapper_file = Path("images/Containerfile.wrapper")
         file = self.source / "cmd/jailcore/Containerfile.wrapper"
+        # A clean checkout cannot silently compile an incomplete host command.
+        for command in ("jailbox", "jailcore"):
+            missing = subprocess.run(
+                ["go", "build", "-mod=readonly", "-o", self.root / command, f"./cmd/{command}"],
+                cwd=self.source,
+                capture_output=True,
+            )
+            self.assertNotEqual(missing.returncode, 0, missing)
+            self.assertIn(b"_assets/", missing.stderr)
+        # A release must ignore stale checkout preparation and leave it alone.
+        stale = self.source / "cmd/jailcore/internal/resources/_assets/linux-arm64"
+        stale.parent.mkdir()
+        stale.write_bytes(b"stale helper")
         build(self.source, "v9.8.7")
+        self.assertEqual(stale.read_bytes(), b"stale helper")
         unpack(self.dist / f"jailbox-v9.8.7-{platform()}.tar.gz", self.root)
         self.bundle = self.root / "jailbox-v9.8.7"
         self.installer = self.bundle / "install.sh"
         self.docs(self.bundle)
-        self.wrapper(ROOT / "bin", "dev")
-        self.assertEqual(file.read_bytes(), (self.bundle / self.wrapper_file).read_bytes())
+        self.assertIn(file.read_bytes(), (self.bundle / "jailcore").read_bytes())
         self.assertNotRegex(
             (self.bundle / "README.md").read_text(), r"ARCHITECTURE\.md|CONTRIBUTING\.md"
         )
@@ -111,11 +110,11 @@ class Bundle(unittest.TestCase):
             help_text,
             b"--clean .*Save work first.*home.*runtime state.*sandbox Git clone.*uncommitted work.*unpublished commits",
         )
-        images = self.bundle / "images"
-        images.rename(self.root / "saved-images")
-        self.install(self.installer, fail="missing images/Containerfile")
+        core = self.bundle / "jailcore"
+        core.rename(self.root / "saved-core")
+        self.install(self.installer, fail="missing jailbox program jailcore")
         self.assertFalse(self.target.parent.exists() or self.bin.exists())
-        (self.root / "saved-images").rename(images)
+        (self.root / "saved-core").rename(core)
         for mask in MASKS:
             self.install(self.installer, mask=mask)
             self.assertEqual(
@@ -131,7 +130,7 @@ class Bundle(unittest.TestCase):
             frontend.rename(self.root / "frontend")
             self.assertEqual(schema, subprocess.check_output([core, "config-schema"]))
             (self.root / "frontend").rename(frontend)
-            for name in (self.wrapper_file, "README.md"):
+            for name in ("jailcore", "jailbox", "README.md"):
                 self.assertEqual(
                     (self.bundle / name).read_bytes(), (self.target / name).read_bytes()
                 )
@@ -151,7 +150,6 @@ class Bundle(unittest.TestCase):
         subprocess.run(
             [sys.executable, ROOT / "tests/lib/image_guide.py", ROOT, self.target], check=True
         )
-        self.wrapper(self.target, "9.8.7")
         self.rebuild(file)
         self.downloads()
         self.rollback()
@@ -180,11 +178,11 @@ class Bundle(unittest.TestCase):
         self.assertFalse((self.target / "cmd").exists())
         self.assertTrue((output / ".build-fingerprint").is_file())
         self.assertFalse((self.target / ".build-fingerprint").exists())
-        (output / "images/stale").touch()
+        (output / "stale").touch()
         original = file.read_bytes()
         file.write_text("changed runtime dependency\n")
         self.install(self.checkout, PATH=failed, fail="could not build the checkout programs")
-        self.assertEqual((self.target / "images/Containerfile.wrapper").read_bytes(), original)
+        self.assertIn(original, (self.target / "jailcore").read_bytes())
         file.write_bytes(original)
         text = self.install(self.checkout, PATH=failed, SHELL="/bin/bash")
         self.assertIn("Checkout programs are up to date.", text)
@@ -208,9 +206,8 @@ class Bundle(unittest.TestCase):
         self.assertNotIn(
             "not in PATH", self.install(self.checkout, PATH=f"{self.bin}:{self.env['PATH']}")
         )
-        self.assertTrue(os.access(self.target / "linux-amd64/jailbox-container", os.X_OK))
         self.assertFalse((self.target / "native").exists())
-        self.assertFalse((self.target / "images/stale").exists())
+        self.assertFalse((self.target / "stale").exists())
         self.docs(self.target)
 
     def downloads(self):

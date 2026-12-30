@@ -175,7 +175,7 @@ func (l *launch) prepare() error {
 		}
 	}
 	if l.egress() && l.proxyState == "absent" {
-		if err = l.ops.ProxyImage(l.ctx, resources.ProxyBuild{Release: version, Tag: l.proxy, Root: l.root}); err != nil {
+		if err = l.ops.ProxyImage(l.ctx, resources.ProxyBuild{Release: version, Tag: l.proxy}); err != nil {
 			return err
 		}
 	}
@@ -238,7 +238,7 @@ func (l *launch) images() error {
 		return err
 	}
 	if err = l.ops.Prepare(l.ctx, version, resources.Wrapper{
-		Root: l.root, Image: image, Tag: wrapper, UID: strconv.Itoa(os.Geteuid()),
+		Image: image, Tag: wrapper, UID: strconv.Itoa(os.Geteuid()),
 		External: external, Stage: stage, Manager: manager,
 	}); err != nil {
 		return err

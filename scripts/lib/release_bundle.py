@@ -3,6 +3,7 @@
 import filecmp
 import gzip
 import os
+import re
 from pathlib import Path
 import subprocess
 import tarfile
@@ -25,7 +26,6 @@ HOST_PROGRAMS = {
     "jailcore": "cmd/jailcore",
     "jailbox": "cmd/jailbox",
 }
-BUILD_ONLY = {"go.mod", "go.sum", "internal", "cmd"}
 
 
 def check_version(version):
@@ -52,21 +52,38 @@ def verify_program(binary, data, platform, package, stamp):
         hook in data for hook in (b"LIFECYCLE_", b"CONVERGENCE_", b"SETUP_TEST_MV_FAILURE")
     ):
         raise ValueError(f"packaged program for {platform} includes lifecycle test hooks")
+    # Match each helper's own Go build record. Host settings cannot
+    # substitute for a missing helper, and Go can repeat the same record.
+    if package == HOST_PROGRAMS["jailcore"]:
+        records = re.findall(
+            rb"path\tgithub.com/francoisnt/jailbox/cmd/jailbox-container\n"
+            rb"((?:(?:mod|dep|=>|build)\t[^\n]*\n)+)",
+            data,
+        )
+        for target in CONTAINERS:
+            system, arch = target.split("-")
+            required = {
+                f"build\t{setting}".encode()
+                for setting in ("CGO_ENABLED=0", f"GOOS={system}", f"GOARCH={arch}")
+            }
+            if not any(required <= set(record.splitlines()) for record in records):
+                raise ValueError(f"missing embedded program for {target}")
     # Trimmed Go metadata omits the linker stamp.
-    if f"jailbox-build-version:{stamp}:".encode() not in data:
+    expected = 1 + len(CONTAINERS) if package == HOST_PROGRAMS["jailcore"] else 1
+    if data.count(f"jailbox-build-version:{stamp}:".encode()) < expected:
         raise ValueError(f"packaged program for {platform} is not stamped with {stamp}")
 
 
 def image_files():
     root = Path(__file__).resolve().parents[2]
     pins = read_env(root / "versions.env")
+    sources = {
+        "jailbox": ["cmd/jailbox/jailbox.conf.template"],
+        "jailcore": ["cmd/jailcore/Containerfile.wrapper", "cmd/jailcore/tinyproxy/tinyproxy.conf"],
+    }
     files = {
-        "images/" + Path(source).name: (root / source).read_bytes()
-        for source in (
-            "cmd/jailcore/Containerfile.wrapper",
-            "cmd/jailcore/tinyproxy/tinyproxy.conf",
-            "cmd/jailbox/jailbox.conf.template",
-        )
+        program: {path: (root / path).read_bytes() for path in paths}
+        for program, paths in sources.items()
     }
     for source, (key, registry) in PINNED_IMAGE_FILES.items():
         image = validate_pin(key, pins.get(key))
@@ -74,7 +91,7 @@ def image_files():
         rendered = template.replace(f"@{key}@".encode(), image.encode())
         if rendered.splitlines().count(f"FROM {registry}{image}".encode()) != 1:
             raise ValueError(f"invalid base image in {source}")
-        files["images/" + Path(source).name] = rendered
+        files[Path(source).parts[1]][source] = rendered
     return files
 
 
@@ -82,13 +99,13 @@ def verify_archive(path, platform, version, installer, binary, images):
     stamp = version[1:]
     root = f"jailbox-{version}"
     programs = {name: (platform, package) for name, package in HOST_PROGRAMS.items()}
-    for target in CONTAINERS:
-        programs[f"{target}/jailbox-container"] = (
-            target,
-            "cmd/jailbox-container",
-        )
-    contents = {"VERSION": f"{stamp}\n".encode(), "install.sh": installer, **images}
-    required = programs.keys() | contents.keys()
+    contents = {
+        "VERSION": f"{stamp}\n".encode(),
+        "install.sh": installer,
+        "README.md": None,
+        "LICENSE": None,
+    }
+    required = programs.keys() | contents.keys() | {"docs"}
     seen = set()
     with gzip.open(path) as stream, tarfile.open(fileobj=stream, mode="r:") as archive:
         for member in archive:
@@ -100,20 +117,24 @@ def verify_archive(path, platform, version, installer, binary, images):
             if (
                 relative.suffix in {".go", ".py", ".pyc"}
                 or relative.name in {"go.mod", "go.sum"}
-                or name in BUILD_ONLY
-                or any(str(parent) in BUILD_ONLY for parent in relative.parents)
+                or (name not in required and name != "." and relative.parts[0] != "docs")
             ):
                 raise ValueError(f"unexpected release payload: {name}")
-            if name in required:
+            if name in (".", "docs"):
+                if not member.isdir():
+                    raise ValueError(f"invalid release directory: {name}")
+            elif name in required:
                 if not member.isfile():
                     raise ValueError(f"invalid release file: {name}")
+                data = archive.extractfile(member).read()
                 if name in programs:
                     if not member.mode & 0o100:
                         raise ValueError(f"non-executable packaged program: {name}")
-                    verify_program(
-                        binary, archive.extractfile(member).read(), *programs[name], stamp
-                    )
-                elif name in contents and archive.extractfile(member).read() != contents[name]:
+                    verify_program(binary, data, *programs[name], stamp)
+                    for source, expected in images[name].items():
+                        if expected not in data:
+                            raise ValueError(f"embedded {source} differs from selected release")
+                elif contents[name] is not None and data != contents[name]:
                     raise ValueError(f"release {name} differs from selected release")
         # Consume the gzip trailer even when tar stopped at its end marker.
         while stream.read(65536):

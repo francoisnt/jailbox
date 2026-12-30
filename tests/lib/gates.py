@@ -165,9 +165,8 @@ def run_gate(results, directory, editor, suites, cancellation):
         env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOWORK="off", **target)
         suite(label, *commands, cwd=ROOT, env=env)
 
-    if gate != "lint":
-        option = "--check-platforms" if gate == "dev" else "--local"
-        suite("build-programs", ["bash", scripts / "build-programs.sh", option])
+    option = "--check-platforms" if gate == "dev" else "--local"
+    suite("build-programs", ["bash", scripts / "build-programs.sh", option])
     if gate in ("dev", "lint"):
         suite("go-check", ["python3", scripts / "check_go.py"])
     if gate in ("dev", "portable"):

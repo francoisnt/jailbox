@@ -22,7 +22,7 @@ func (s *sandbox) setProxy(subnet string) error {
 }
 
 func (s *sandbox) proxyFiles(subnet string) resources.ProxyFiles {
-	return resources.ProxyFiles{Template: s.root + "/images/tinyproxy.conf", Filter: s.dir + "/tinyproxy-filter", Conf: s.dir + "/tinyproxy.conf", Subnet: subnet, Hosts: s.Arrays["EGRESS_ALLOW"]}
+	return resources.ProxyFiles{Filter: s.dir + "/tinyproxy-filter", Conf: s.dir + "/tinyproxy.conf", Subnet: subnet, Hosts: s.Arrays["EGRESS_ALLOW"]}
 }
 
 func (s *sandbox) structure() error {

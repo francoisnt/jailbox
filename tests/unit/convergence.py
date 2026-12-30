@@ -226,15 +226,13 @@ class Convergence(FaultMachine):
     def enable_egress(self):
         self.env.update(JAILBOX_CONFIG_EGRESS_ALLOW_0="example.com")
 
-    def test_missing_proxy_containerfile(self):
+    def test_proxy_ignores_adjacent_files(self):
         self.enable_egress()
         images = self.core.parent / "images"
-        original = images.resolve()
-        images.unlink()
-        shutil.copytree(original, images)
-        (images / "Containerfile").unlink()
-        self.refuse_up("scripts/build-programs.sh")
-        self.assertFalse(self.proxy.exists() or self.container.exists())
+        images.mkdir()
+        (images / "tinyproxy.conf").write_text("untrusted")
+        self.up()
+        self.assertNotIn("untrusted", (self.generation.parent / "tinyproxy.conf").read_text())
 
     def test_filtered_downloader_retry(self):
         self.enable_egress()

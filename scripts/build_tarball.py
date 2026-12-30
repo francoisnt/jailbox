@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
-from release_assets import CONTAINERS, archives, asset_names, checksum
+from release_assets import archives, asset_names, checksum
 from release_bundle import HOST_PROGRAMS, PACKAGE_ERRORS, check_version, validate
 import shell_syntax
 
@@ -63,10 +63,6 @@ def build(version):
         with subprocess.Popen(command, cwd=ROOT) as compiler:
             if status := compiler.wait():
                 raise subprocess.CalledProcessError(status, command)
-        shutil.copytree(programs / "images", tree / "images")
-        for target in CONTAINERS:
-            (tree / target).mkdir(parents=True)
-            shutil.copy(programs / target / "jailbox-container", tree / target)
         for platform, archive, latest in archives(version):
             for name in HOST_PROGRAMS:
                 shutil.copy(programs / "core" / platform / name, tree)

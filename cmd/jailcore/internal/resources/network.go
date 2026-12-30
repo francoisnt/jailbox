@@ -83,18 +83,15 @@ func deniedHost(hosts []string) string {
 	}
 }
 
-var errProxyTemplate = errors.New("could not read or render expected proxy configuration; repair the jailbox installation before retrying")
-
 func (p ProxyFiles) apply(write bool) error {
-	template, filter, conf, subnet, hosts := p.Template, p.Filter, p.Conf, p.Subnet, p.Hosts
+	filter, conf, subnet, hosts := p.Filter, p.Conf, p.Subnet, p.Hosts
+	if proxyConfig == "" {
+		return LocalProblem("empty embedded proxy configuration; rebuild or reinstall jailbox")
+	}
 	if !compatibility.ValidInternalSubnet(subnet) || len(hosts) == 0 {
 		return invalid
 	}
-	content, err := localPayload(template)
-	if err != nil || len(content) == 0 {
-		return errProxyTemplate
-	}
-	expected := "Port " + configapi.ProxyPort + "\n" + string(content) + "\n# Rendered at launch: only the internal jailbox network may use the proxy.\nAllow " + subnet + "\n"
+	expected := "Port " + configapi.ProxyPort + "\n" + proxyConfig + "\n# Rendered at launch: only the internal jailbox network may use the proxy.\nAllow " + subnet + "\n"
 	var patterns strings.Builder
 	// Two expressions per host for musl's POSIX ERE implementation.
 	for _, host := range allowlist(hosts) {
@@ -133,14 +130,6 @@ func (p Proxy) arguments() []string {
 		"--user", "tinyproxy", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev", "--tmpfs", "/run:rw,noexec,nosuid,nodev",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"-v", filter + ":/etc/tinyproxy/filter:ro,Z", "-v", conf + ":/etc/tinyproxy/tinyproxy.conf:ro,Z", image}
-}
-
-func localPayload(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("missing local file %s", path)
-	}
-	return os.ReadFile(path)
 }
 
 type ProxyProbe struct {
@@ -213,8 +202,8 @@ func (o operations) RunProxy(ctx context.Context, p Proxy) error {
 }
 
 type ProxyFiles struct {
-	Template, Filter, Conf, Subnet string
-	Hosts                          []string
+	Filter, Conf, Subnet string
+	Hosts                []string
 }
 
 func (p ProxyFiles) Write(ctx context.Context) error {
@@ -229,8 +218,8 @@ func (p ProxyFiles) Check(ctx context.Context) error {
 		return err
 	}
 	err := p.apply(false)
-	if errors.Is(err, errProxyTemplate) {
-		return LocalProblem(err.Error())
+	if _, local := err.(LocalProblem); local {
+		return err
 	}
 	if err != nil {
 		return compatibility.Refusal(err.Error())

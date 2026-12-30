@@ -86,7 +86,7 @@ func (s *sandbox) detect(launch bool) error {
 			return err
 		}
 	}
-	if s.git != "" && strings.HasPrefix(s.root+"/", s.project+"/") {
+	if s.git != "" && strings.HasPrefix(s.program+"/", s.project+"/") {
 		return errors.New("the jailbox installation must be outside the forwarded project tree")
 	}
 	return nil

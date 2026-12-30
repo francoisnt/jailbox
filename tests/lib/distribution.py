@@ -30,7 +30,7 @@ def source_tree(target):
             ROOT / name,
             target / name,
             symlinks=True,
-            ignore=shutil.ignore_patterns(".env", ".env.*", "__pycache__"),
+            ignore=shutil.ignore_patterns(".env", ".env.*", "__pycache__", "_assets"),
         )
     for name in ("LICENSE", "README.md", "Containerfile", "install.sh", "go.mod", "go.sum"):
         shutil.copy2(ROOT / name, target / name)

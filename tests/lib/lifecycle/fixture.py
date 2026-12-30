@@ -71,12 +71,6 @@ class Fixture(Commands):
             (real / tool).symlink_to(shutil.which(tool))
         runtime = self.cli.parent
         runtime.mkdir(parents=True)
-        for name in (
-            "images",
-            "linux-amd64",
-            "linux-arm64",
-        ):
-            (runtime / name).symlink_to(ROOT / "bin" / name)
         shutil.copy2(core, runtime / "jailcore")
         self.git("init", "-q")
         append(self.project / ".git/info/exclude", "writable-lane/hidden/\nwritable-file")

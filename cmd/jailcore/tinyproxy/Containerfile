@@ -1,5 +1,5 @@
 # scripts/build-programs.sh supplies BASE_IMAGE_ALPINE from versions.env
-# when it renders the proxy Containerfile under images.
+# when it renders the proxy Containerfile for embedding.
 FROM @BASE_IMAGE_ALPINE@
 RUN apk add --no-cache tinyproxy
 COPY tinyproxy.conf /etc/tinyproxy/tinyproxy.conf

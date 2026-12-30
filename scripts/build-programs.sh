@@ -15,7 +15,10 @@ while IFS= read -r target || [[ -n "$target" ]]; do
     if [[ "$target" = linux-* ]]; then container_platforms+=("$target"); fi
 done < "$ROOT/scripts/release-platforms.txt"
 [[ -n "${container_platforms[*]-}" ]] || die 'no Linux targets in scripts/release-platforms.txt'
-images=(images/Containerfile images/Containerfile.template images/Containerfile.wrapper images/tinyproxy.conf images/jailbox.conf.template)
+frontend=cmd/jailbox/_assets
+resources=cmd/jailcore/internal/resources/_assets
+assets=("$frontend/Containerfile.template" "$resources/Containerfile" "$resources/Containerfile.wrapper" "$resources/tinyproxy.conf")
+for target in "${container_platforms[@]}"; do assets+=("$resources/$target"); done
 host_programs=(jailcore jailbox)
 
 checkout_platform() {
@@ -54,7 +57,7 @@ sha256_stream() {
 # Ignore generated binaries and private local environment files.
 build_inputs() (
     cd "$1" || return 1
-    find cmd internal -name .git -prune -o -name .env -prune -o -name '.env.*' -prune -o \
+    find cmd internal -path "$frontend" -prune -o -path "$resources" -prune -o -name .git -prune -o -name .env -prune -o -name '.env.*' -prune -o \
         \( -type f -o -type l \) -print0 || return 1
     printf '%s\0' go.mod go.sum Containerfile scripts/build-programs.sh scripts/go-series.sh \
         scripts/release-platforms.txt scripts/lib/render-image.awk versions.env
@@ -81,18 +84,18 @@ source_fingerprint() (
 # missing, replaced or non-executable program cannot count as a current build.
 checkout_receipt() {
     local fingerprint=$1 directory=$2 path digest
-    local -a programs=("${host_programs[@]}")
-    for path in "${container_platforms[@]}" native; do
-        programs+=("$path/jailbox-container")
-    done
+    local source=$3
+    local -a programs=("${host_programs[@]}" native/jailbox-container)
     [[ -L "$directory/git-remote-jailbox" && $(readlink "$directory/git-remote-jailbox") = jailcore ]] || return 1
     printf '%s\n' "$fingerprint"
     for path in "${programs[@]}"; do
-        [[ -x "$directory/$path" ]] || return 1
-    done
-    for path in "${programs[@]}" "${images[@]}"; do
-        [[ -f "$directory/$path" && ! -L "$directory/$path" ]] || return 1
+        [[ -f "$directory/$path" && -x "$directory/$path" && ! -L "$directory/$path" ]] || return 1
         digest=$(sha256_stream < "$directory/$path") || return 1
+        printf '%s %s\n' "$digest" "$path"
+    done
+    for path in "${assets[@]}"; do
+        [[ -f "$source/$path" && ! -L "$source/$path" ]] || return 1
+        digest=$(sha256_stream < "$source/$path") || return 1
         printf '%s %s\n' "$digest" "$path"
     done
 }
@@ -113,23 +116,29 @@ compile_programs() (
 
     mkdir -p -- "$destination" || return 1
     destination=$(cd "$destination" && pwd -P) || return 1
-    mkdir "$destination/images" || return 1
-    cp "$ROOT/cmd/jailcore/Containerfile.wrapper" "$ROOT/cmd/jailcore/tinyproxy/tinyproxy.conf" \
-        "$ROOT/cmd/jailbox/jailbox.conf.template" "$destination/images/" || return 1
-    LC_ALL=C awk -v key=BASE_IMAGE_ALPINE -f "$ROOT/scripts/lib/render-image.awk" \
-        "$ROOT/versions.env" "$ROOT/cmd/jailcore/tinyproxy/Containerfile" > "$destination/images/Containerfile" ||
+    # Keep release and checkout preparation isolated. The Podman source mount
+    # stays read-only and no previous generated files enter this copy.
+    mkdir "$destination/source" || return 1
+    (cd "$ROOT" && build_inputs "$ROOT" | tar -cf - --null -T -) |
+        tar -xf - -C "$destination/source" || return 1
+    cd "$destination/source" || return 1
+    mkdir -p "$resources" "$frontend" || return 1
+    cp cmd/jailcore/Containerfile.wrapper cmd/jailcore/tinyproxy/tinyproxy.conf "$resources/" || return 1
+    LC_ALL=C awk -v key=BASE_IMAGE_ALPINE -f scripts/lib/render-image.awk \
+        versions.env cmd/jailcore/tinyproxy/Containerfile > "$resources/Containerfile" ||
         die 'invalid BASE_IMAGE_ALPINE or proxy Containerfile template'
-    LC_ALL=C awk -v key=BASE_IMAGE_DEBIAN -v prefix=docker.io/library/ -f "$ROOT/scripts/lib/render-image.awk" \
-        "$ROOT/versions.env" "$ROOT/cmd/jailbox/Containerfile.template" > "$destination/images/Containerfile.template" ||
+    LC_ALL=C awk -v key=BASE_IMAGE_DEBIAN -v prefix=docker.io/library/ -f scripts/lib/render-image.awk \
+        versions.env cmd/jailbox/Containerfile.template > "$frontend/Containerfile.template" ||
         die 'invalid BASE_IMAGE_DEBIAN or project Containerfile template'
-    cd "$ROOT" || return 1
     build() {
         GOOS=${1%-*} GOARCH=${1#*-} go build -mod=readonly -trimpath \
             -ldflags "-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:$version:" -o "$destination/$2" "$3"
     }
     for target in "${container_platforms[@]}"; do
-        mkdir "$destination/$target" || return 1
-        build "$target" "$target/jailbox-container" ./cmd/jailbox-container || return 1
+        build "$target" "source/$resources/$target" ./cmd/jailbox-container || return 1
+    done
+    for program in "${assets[@]}"; do
+        [[ -s "$program" && ! -L "$program" ]] || die "missing or empty build input: $program"
     done
     if [[ "$platform" != release && "$check_platforms" = false ]]; then
         core_targets=("$platform")
@@ -142,7 +151,7 @@ compile_programs() (
     if [[ "$platform" != release ]]; then
         mkdir "$destination/native" || return 1
         if [[ "$platform" = linux-* ]]; then
-            cp "$destination/$platform/jailbox-container" "$destination/native/jailbox-container" || return 1
+            cp "$resources/$platform" "$destination/native/jailbox-container" || return 1
         else
             build "$platform" native/jailbox-container ./cmd/jailbox-container || return 1
         fi
@@ -192,23 +201,21 @@ build_in_container() {
 main() (
     local platform output version=dev option
     local local_build=false if_needed=false check_platforms=false
-    local stage fingerprint='' current receipt directory program
+    local stage fingerprint='' current receipt program
 
-    # Private worker entry point: the caller has already chosen the host
-    # target and owns the unpublished output directory.
-    if [[ ${1:-} = --wrapper-tests && $# = 2 ]]; then
-        output=$2
+    # Standalone test runs need current checkout commands and embedded files.
+    # Gate runs already prepared them, so concurrent workers only read them.
+    if [[ $# = 2 && ( $1 = --wrapper-tests || $1 = --matrix-core ) ]]; then
+        main --local --if-needed || return 1
         cd "$ROOT" || return 1
-        CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -c -mod=readonly -trimpath -tags jailbox_integration \
-            -o "$output" ./cmd/jailcore/internal/resources || return 1
-        return
-    fi
-    if [[ ${1:-} = --matrix-core && $# = 2 ]]; then
-        output=$2
-        cd "$ROOT" || return 1
-        CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go build -mod=readonly -trimpath -tags jailbox_matrix \
-            -ldflags '-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:dev:' \
-            -o "$output" ./cmd/jailcore || return 1
+        if [[ $1 = --wrapper-tests ]]; then
+            CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go test -c -mod=readonly -trimpath -tags jailbox_integration \
+                -o "$2" ./cmd/jailcore/internal/resources || return 1
+        else
+            CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off go build -mod=readonly -trimpath -tags jailbox_matrix \
+                -ldflags '-X github.com/francoisnt/jailbox/internal/buildversion.Stamp=jailbox-build-version:dev:' \
+                -o "$2" ./cmd/jailcore || return 1
+        fi
         return
     fi
     if [[ ${1:-} = --compile && $# = 3 ]]; then
@@ -245,7 +252,7 @@ main() (
         fi
         fingerprint=$(source_fingerprint "$ROOT" "$platform") || die 'could not fingerprint the checkout'
         if [[ "$if_needed" = true && "$check_platforms" = false && -f "$output/.build-fingerprint" ]] &&
-            current=$(checkout_receipt "$fingerprint" "$output") &&
+            current=$(checkout_receipt "$fingerprint" "$output" "$ROOT") &&
             receipt=$(cat "$output/.build-fingerprint") && [[ "$current" = "$receipt" ]]; then
             printf 'Checkout programs are up to date.\n'
             return 0
@@ -262,28 +269,23 @@ main() (
     else
         build_in_container "$platform" "$stage" "$fingerprint" || return 1
     fi
-    if [[ "$platform" != release ]]; then
-        current=$(source_fingerprint "$ROOT" "$platform") || return 1
-        [[ "$current" = "$fingerprint" ]] || die 'checkout changed during the build; retry'
-        ln -s jailcore "$stage/programs/git-remote-jailbox" || return 1
-        checkout_receipt "$fingerprint" "$stage/programs" > "$stage/fingerprint" || die 'incomplete checkout build'
-        # Invalidate the old receipt before replacing any binaries. Publish
-        # the new receipt only after the entire new output is in place.
-        rm -f -- "$output/.build-fingerprint" || return 1
-    fi
-    mkdir -p "$output/images" || return 1
-    for program in "${images[@]}"; do
-        mv -f -- "$stage/programs/$program" "$output/images/" || return 1
-    done
-    for directory in "${container_platforms[@]}" native; do
-        [[ -d "$stage/programs/$directory" ]] || continue
-        mkdir -p "$output/$directory" || return 1
-        mv -f -- "$stage/programs/$directory/jailbox-container" "$output/$directory/" || return 1
-    done
     if [[ "$platform" = release ]]; then
         rm -rf -- "$output/core" || return 1
         mv -- "$stage/programs/core" "$output/core" || return 1
     else
+        current=$(source_fingerprint "$ROOT" "$platform") || return 1
+        [[ "$current" = "$fingerprint" ]] || die 'checkout changed during the build; retry'
+        ln -s jailcore "$stage/programs/git-remote-jailbox" || return 1
+        checkout_receipt "$fingerprint" "$stage/programs" "$stage/programs/source" > "$stage/fingerprint" || die 'incomplete checkout build'
+        # Invalidate the old receipt before replacing any binaries. Publish
+        # the new receipt only after the entire new output is in place.
+        rm -f -- "$output/.build-fingerprint" || return 1
+        [[ ! -L "$ROOT/$resources" && ! -L "$ROOT/$frontend" ]] || die 'refusing to write through an embedded asset directory link'
+        mkdir -p "$ROOT/$resources" "$ROOT/$frontend" "$output/native" || return 1
+        for program in "${assets[@]}"; do
+            mv -f -- "$stage/programs/source/$program" "$ROOT/${program%/*}/" || return 1
+        done
+        mv -f -- "$stage/programs/native/jailbox-container" "$output/native/" || return 1
         for program in "${host_programs[@]}" git-remote-jailbox; do
             mv -f -- "$stage/programs/$program" "$output/" || return 1
         done

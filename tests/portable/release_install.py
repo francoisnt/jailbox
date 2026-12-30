@@ -84,8 +84,16 @@ def verify(dist, version, platform):
             capture_output=True,
         )
         assert result.returncode, "release exposes test resource operations"
-        for arch in ("amd64", "arm64"):
-            assert os.access(target / f"linux-{arch}/jailbox-container", os.X_OK)
+        assert {p.name for p in target.iterdir()} == {
+            "jailbox",
+            "jailcore",
+            "install.sh",
+            "LICENSE",
+            "README.md",
+            "docs",
+            ".jailbox-install",
+            "VERSION",
+        }
         uninstall(root, env)
 
 

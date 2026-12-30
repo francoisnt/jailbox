@@ -20,7 +20,7 @@ glossary.
 └── README.md
 ```
 
-Run `bash scripts/build-programs.sh` before using the checkout CLI as
+Run `just build` before using the checkout CLI as
 `bin/jailbox`. On the host it builds with the same official Go image referenced
 by the root `Containerfile`, checked against the series in `go.mod`;
 inside jailbox it uses the development image's Go.
@@ -38,7 +38,11 @@ selects local Go explicitly (`--local`, `--check-platforms`, or `--release`).
 Releases package the runtime files and
 platform binaries with `README.md`, `LICENSE`, and `docs/`.
 
-Run `go vet ./...` and `go test ./...` from the repository root. Each program
+A fresh checkout needs `just build` before `go build ./...`, `go vet ./...`
+or `go test ./...` at the root. The script first builds the two Linux
+container programs and renders the pinned image files. Go embeds these
+inputs from ignored `_assets/` directories. Missing inputs stop compilation.
+Direct Go builds can embed stale files, so repeat `just build` after changes. Each program
 keeps private packages in its own `internal/` directory.
 Repository scripts stay under `scripts/`, Go maintenance commands under
 `internal/cmd/` or the package they print, and test suites under `tests/`.
@@ -64,8 +68,7 @@ and its non-empty default against the table in `docs/development.md`.
 
 Run `python3 scripts/gen_tested_matrix.py --write` to refresh the tested
 versions in that guide. After changing base image pins in `versions.env`,
-run `scripts/build-programs.sh` to render the proxy and starter Containerfiles
-under `bin/images/`. The build reads the pins as data. Keep the
+run `just build` to refresh the embedded proxy and starter Containerfiles. The build reads the pins as data. Keep the
 placeholders in the source templates.
 
 Keep the standalone installer and the release workflow's install jobs in sync with

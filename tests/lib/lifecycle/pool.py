@@ -57,7 +57,7 @@ def prepare(cancel, log):
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "wrapper.test"
         cancel.run(log, ["bash", BUILD, "--wrapper-tests", binary])
-        cancel.run(log, [binary, "-test.run", "^TestWrapperProxy$", "--", ROOT / "bin"])
+        cancel.run(log, [binary, "-test.run", "^TestWrapperProxy$", "--"])
 
 
 def occupied():

@@ -165,18 +165,11 @@ release_platform() {
     printf '%s-%s\n' "$system" "$machine"
 }
 
-PROGRAMS=(jailcore jailbox linux-amd64/jailbox-container linux-arm64/jailbox-container)
-IMAGES=(images/Containerfile images/Containerfile.template images/jailbox.conf.template images/Containerfile.wrapper images/tinyproxy.conf)
-
 validate_programs() {
     local path reported version=dev programs=$1
-    for path in "${PROGRAMS[@]}"; do
+    for path in jailbox jailcore; do
         [ ! -L "$programs/$path" ] && [ -f "$programs/$path" ] && [ -x "$programs/$path" ] ||
             die "missing jailbox program $path. Build checkout programs with scripts/build-programs.sh or reinstall from a release."
-    done
-    for path in "${IMAGES[@]}"; do
-        [ ! -L "$programs/$path" ] && [ -f "$programs/$path" ] ||
-            die "missing $path. Build checkout programs with scripts/build-programs.sh or reinstall from a release."
     done
     if [ -f "$programs/VERSION" ]; then
         version=$(cat "$programs/VERSION") || die "could not read the jailbox version"
@@ -226,13 +219,9 @@ install_from_release() {
 }
 
 copy_bundle() {
-    local tmp_dir=$1 programs=$2 path
+    local tmp_dir=$1 programs=$2
     cp -R "$SOURCE_DIR/install.sh" "$SOURCE_DIR/README.md" "$SOURCE_DIR/LICENSE" "$SOURCE_DIR/docs" \
-        "$tmp_dir/" || die "could not copy installer bundle"
-    mkdir "$tmp_dir/images" "$tmp_dir/linux-amd64" "$tmp_dir/linux-arm64" || die "could not prepare runtime directories"
-    for path in "${PROGRAMS[@]}" "${IMAGES[@]}"; do
-        cp "$programs/$path" "$tmp_dir/$path" || die "could not copy $path"
-    done
+        "$programs/jailbox" "$programs/jailcore" "$tmp_dir/" || die "could not copy installer bundle"
     if [ -f "$programs/VERSION" ]; then
         cp "$programs/VERSION" "$tmp_dir/" || die "could not copy VERSION"
     fi

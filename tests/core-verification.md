@@ -41,9 +41,9 @@ The tagged core records private clone creation, review remote registration and h
 [Compatibility tests](../cmd/jailcore/internal/compatibility/) check recorded
 mounts, network membership, published ports and labels. The attachment and
 convergence suites run through the command boundary. They check failed
-inspections, invalid receipts and missing proxy templates, refusal before a session
+inspections, invalid receipts and mismatched proxy configuration, refusal before a session
 or connection record, and preservation of existing resources on failure.
-A missing template exercises a failed file read. The SSH and Podman doubles exercise the separate
+The SSH and Podman doubles exercise the
 case of an external command returning output and failure together.
 
 A local Linux sample ran the real Git fixtures twice with Go 1.27.4.
@@ -85,7 +85,7 @@ final relaunch proof for equivalent contracts.
 | Healthy creation/reuse/resume; persistent and ephemeral stop/relaunch, reset/relaunch and clean/relaunch | Existing constructed-state matrix command cases and every interrupted recovery sequence |
 | Interrupted launch/stop/reset/clean, failed rollback/removal, surviving dependencies, exact identities, unrelated resources, data and retryability | Full sweeps keep every discovered before/after/barrier case; focused sweeps (new ephemeral homes, ephemeral stop, persistent home reset with setup, every clean, resume, plain network, home setup) keep them at the steps that distinguish their recovery, and their other steps must run in order in a declared covering sweep (resume, plain network and home setup are declared exceptions); independent operation-role floors in `lib/lifecycle/contracts.py`, fixture snapshots/marker assertions and real recovery remain unchanged |
 | Observer effectiveness and missing coverage | `lifecycle_observer.py`, `lifecycle_recovery.py`, `connection_observer.py`, `exec_observer.py`, `shell_observer.py`, `lifecycle_matrix.py`, `lifecycle_pool.py`; wrong-classification, suppressed-refusal, missing-operation and malformed-producer negative controls |
-| Base image pins and release platforms | `go_build.py` checks image rendering, invalid pins and rebuilds. `convergence.py` checks a missing proxy Containerfile. `version.py` rejects stale packaged images. `release_workflow.py` checks installer and matrix membership, and `bundle_install.py` checks download selection. |
+| Base image pins and release platforms | `go_build.py` checks image rendering, invalid pins and rebuilds. `convergence.py` checks that adjacent files cannot change the embedded proxy configuration. `version.py` rejects stale packaged images. `release_workflow.py` checks installer and matrix membership, and `bundle_install.py` checks download selection. |
 | Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Go tests in `internal/configapi/` and `internal/cmd/apidiff/`, `release_notes_tests.py`, `lifecycle_pool.py`, portable dispatch/boundary/distribution suites, `bundle_install.py`, `version.py` (including validation before replacing release assets), `tests/portable/smoke.py` and runtime’s `build_checkout.py` |
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
 | The Git relay reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.lifecycle` |

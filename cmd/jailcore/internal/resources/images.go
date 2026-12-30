@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,12 +121,18 @@ func (o operations) ManagedID(ctx context.Context, image string) (string, error)
 	return uid, nil
 }
 
-func (o operations) wrapper(ctx context.Context, image imageInfo, release, root, tag, uid, sources string) error {
+//go:embed _assets/Containerfile.wrapper _assets/Containerfile _assets/linux-amd64 _assets/linux-arm64
+var imageFiles embed.FS
+
+//go:embed _assets/tinyproxy.conf
+var proxyConfig string
+
+func (o operations) wrapper(ctx context.Context, image imageInfo, release, tag, uid string) error {
 	arch := image.Architecture
 	if arch != "amd64" && arch != "arm64" {
 		return fmt.Errorf("unsupported development image architecture: %s (expected amd64 or arm64).", arch)
 	}
-	return o.buildHelperImage(ctx, root, arch, "wrapper", []string{sources + "/Containerfile.wrapper"}, func(stage string) error {
+	return buildHelperImage(arch, "wrapper", "Containerfile.wrapper", func(stage string) error {
 		// Capture declared values from the same immutable ID as FROM. A RUN
 		// environment also contains builder inputs and host proxy settings.
 		data, err := json.Marshal(image.Config.Env)
@@ -141,10 +148,10 @@ func (o operations) wrapper(ctx context.Context, image imageInfo, release, root,
 	})
 }
 
-type ProxyBuild struct{ Root, Tag, Release string }
+type ProxyBuild struct{ Tag, Release string }
 
 func (o operations) ProxyImage(ctx context.Context, p ProxyBuild) error {
-	root, tag, release := p.Root, p.Tag, p.Release
+	tag, release := p.Tag, p.Release
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -159,31 +166,28 @@ func (o operations) ProxyImage(ctx context.Context, p ProxyBuild) error {
 	if arch != "amd64" && arch != "arm64" {
 		return fmt.Errorf("unsupported proxy image architecture: %s (expected amd64 or arm64).", arch)
 	}
-	file := root + "/images/Containerfile"
-	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("missing proxy Containerfile: %s. Build checkout programs with scripts/build-programs.sh or reinstall jailbox.", file)
-	}
-	return o.buildHelperImage(ctx, root, arch, "tinyproxy", []string{file, root + "/images/tinyproxy.conf"}, func(stage string) error {
+	return buildHelperImage(arch, "tinyproxy", "Containerfile", func(stage string) error {
+		if err := os.WriteFile(stage+"/tinyproxy.conf", []byte(proxyConfig), 0644); err != nil {
+			return err
+		}
 		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile", "--build-arg", "JAILBOX_VERSION="+release, stage)
 	})
 }
 
-func (o operations) buildHelperImage(ctx context.Context, root, arch, role string, files []string, build func(string) error) (result error) {
-	program := root + "/linux-" + arch + "/jailbox-container"
-	if info, err := os.Stat(program); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return fmt.Errorf("jailbox helper is missing or not executable: %s. Build checkout programs with scripts/build-programs.sh or reinstall jailbox.", program)
-	}
+func buildHelperImage(arch, role, file string, build func(string) error) (result error) {
 	stage, err := os.MkdirTemp("", "jailbox-"+role+".")
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, os.RemoveAll(stage)) }()
-	args := append([]string{"-Rp", "--"}, files...)
-	if err := o.command(ctx, o.out, o.diagnostic, "cp", append(args, stage+"/")...); err != nil {
-		return err
-	}
-	if err := o.command(ctx, o.out, o.diagnostic, "cp", "--", program, stage+"/jailbox-container"); err != nil {
-		return err
+	for _, input := range []struct{ source, dest string }{{file, file}, {"linux-" + arch, "jailbox-container"}} {
+		data, err := imageFiles.ReadFile("_assets/" + input.source)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(stage+"/"+input.dest, data, 0644); err != nil {
+			return err
+		}
 	}
 	if err := os.Chmod(stage+"/jailbox-container", 0755); err != nil {
 		return err
@@ -192,15 +196,15 @@ func (o operations) buildHelperImage(ctx context.Context, root, arch, role strin
 }
 
 type Wrapper struct {
-	Root, Image, Tag, UID, Stage, Manager string
-	External                              bool
+	Image, Tag, UID, Stage, Manager string
+	External                        bool
 }
 
 func (o operations) Prepare(ctx context.Context, release string, w Wrapper) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	root, name, tag, uid, stage, manager := w.Root, w.Image, w.Tag, w.UID, w.Stage, w.Manager
+	name, tag, uid, stage, manager := w.Image, w.Tag, w.UID, w.Stage, w.Manager
 	exists, err := podman.Exists(ctx, o.engine, "image", name)
 	if err != nil {
 		podman.WriteDiagnostics(o.diagnostic, err)
@@ -220,7 +224,7 @@ func (o operations) Prepare(ctx context.Context, release string, w Wrapper) erro
 		return err
 	}
 	fmt.Fprintln(o.out, "📦 Building jailbox image...")
-	if err := o.wrapper(ctx, base, release, root, tag, uid, root+"/images"); err != nil {
+	if err := o.wrapper(ctx, base, release, tag, uid); err != nil {
 		if stage != "" {
 			stage = "\n  Stage:           " + stage
 		}

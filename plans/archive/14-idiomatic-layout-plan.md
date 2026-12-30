@@ -85,3 +85,10 @@ v0.5.2 declared its interface in Bash, so comparing with it needs a separate rea
 - **Review.** The lead and reviewer reproduced Go reading unrelated logs. The module now ignores `testlog/`. The reviewer found the maintainer’s review command missed the new installer. It now includes `install.sh`.
 - **Convergence.** The same agents accepted in two rounds, with no disputes or user decisions. The protected Containerfile and jailbox.conf comments await host review. Their old references remain until both patches are applied.
 - **Checks and limits.** All 86 local checks passed, including checkout review fetch. On Linux, upgrading from the v0.5.2 tag and uninstalling succeeded. Command help and generated API matched the baseline. The proxy recipe changed only a comment. CI and macOS release checks remain pending.
+
+### Step 4. Embedded files
+
+- **Result.** The host commands carry the templates, image inputs and both Linux helpers. The build prepares them in an isolated copy to keep release and checkout data separate. The installed commands and helper link are unchanged from step 3.
+- **Review.** The lead and reviewer caught missing build tools in a cancellation fixture. It now simulates preparation before lint. The reviewer reproduced stale inputs in standalone wrapper and matrix builds. Both now refresh first. ShellCheck flagged the new exports, so the script sets Go options per command.
+- **Convergence.** Both agents accepted after three rounds. No disputes or new decisions. Both protected comment updates remain deferred.
+- **Checks and limits.** All 86 checks, `just build`, root Go build, vet and tests, Linux upgrade and uninstall under both umasks passed. The generated API and help match. The image inputs match except for the proxy comment and rebuilt helpers with new Go package paths. Embedded copies match prepared files. CI and macOS release checks remain pending.

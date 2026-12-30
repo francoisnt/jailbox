@@ -28,8 +28,6 @@ class Connection(Observer):
         f.configure(GIT_RELAY="off")
         f.cli.parent.mkdir(parents=True)
         shutil.copy(os.environ["CONVERGENCE_TEST_CORE"], f.cli.parent / "jailcore")
-        for name in ("images", "linux-amd64", "linux-arm64"):
-            (f.cli.parent / name).symlink_to(ROOT / "bin" / name)
         actual = f.run
 
         def substitute(*args, **options):

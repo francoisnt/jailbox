@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"debug/elf"
 	"errors"
 	"fmt"
 	"io"
@@ -77,20 +78,19 @@ case "$*" in
     "image inspect base") echo "$IMAGE_INFO"; exit 0 ;;
 esac
 for last do :; done
-cat "$last/jailbox-container"
+test -x "$last/jailbox-container" || exit 1
+cat "$last/Containerfile.wrapper"
 cat "$last/image-env.json"
 echo
 printf '%s\n' "$@"
 exit 42
 `, 0700)
-	writeFixture(t, dir+"/images/Containerfile.wrapper", "source", 0600)
 	for _, arch := range []string{"amd64", "arm64", "386"} {
-		writeFixture(t, dir+"/linux-"+arch+"/jailbox-container", arch+" helper\n", 0700)
 		var out strings.Builder
 		id := strings.Repeat("f", 64)
 		t.Setenv("IMAGE_INFO", fmt.Sprintf(`[{"Id":"%s","Architecture":"%s","Config":{"Env":["TOOL=parent","TOOL=child"]}}]`, id, arch))
 		o := operations{out: &out, diagnostic: io.Discard, engine: podman.CLI{}, execute: (*exec.Cmd).Run}
-		err := o.Prepare(t.Context(), "dev", Wrapper{Root: dir, Image: "base", Tag: "wrapper", UID: "1000", Stage: "dev", Manager: "apk"})
+		err := o.Prepare(t.Context(), "dev", Wrapper{Image: "base", Tag: "wrapper", UID: "1000", Stage: "dev", Manager: "apk"})
 		if err == nil || !strings.Contains(err.Error(), "Stage:           dev") || !strings.Contains(err.Error(), "Fix:") || strings.Contains(out.String(), "Fix:") {
 			t.Fatalf("diagnostic %v stdout %q", err, out.String())
 		}
@@ -100,7 +100,7 @@ exit 42
 			}
 			continue
 		}
-		for _, part := range []string{arch + " helper\n", `["TOOL=parent","TOOL=child"]`, "--arch\n" + arch + "\n", "DEV_IMAGE=" + id + "\n", "JAILBOX_VERSION=dev\n", "USER_ID=1000\n"} {
+		for _, part := range []string{"COPY image-env.json jailbox-container", `["TOOL=parent","TOOL=child"]`, "--arch\n" + arch + "\n", "DEV_IMAGE=" + id + "\n", "JAILBOX_VERSION=dev\n", "USER_ID=1000\n"} {
 			if !strings.Contains(out.String(), part) {
 				t.Fatalf("missing %q in %q", part, out.String())
 			}
@@ -187,8 +187,6 @@ func TestProbeOutputLimit(t *testing.T) {
 }
 
 func TestImageEngineFailure(t *testing.T) {
-	root := t.TempDir()
-	writeFixture(t, root+"/images/Containerfile.wrapper", "source", 0600)
 	_, failure := exec.Command("sh", "-c", "echo registry unreachable >&2; exit 125").Output()
 	for _, tc := range []struct {
 		operation string
@@ -199,7 +197,7 @@ func TestImageEngineFailure(t *testing.T) {
 		{"image-validate", func(o operations) error { _, err := o.ValidateImage(t.Context(), "base", ""); return err }, 2},
 		{"image-user", func(o operations) error { _, err := o.ManagedID(t.Context(), "base"); return err }, 1},
 		{"image-prepare", func(o operations) error {
-			return o.Prepare(t.Context(), "dev", Wrapper{Root: root, Image: "base", Tag: "tag", UID: "1000", External: true, Manager: "apk"})
+			return o.Prepare(t.Context(), "dev", Wrapper{Image: "base", Tag: "tag", UID: "1000", External: true, Manager: "apk"})
 		}, 1},
 	} {
 		var diagnostics strings.Builder
@@ -219,13 +217,7 @@ func TestImageEngineFailure(t *testing.T) {
 }
 
 func TestProxyImage(t *testing.T) {
-	root := t.TempDir()
-	writeFixture(t, root+"/images/tinyproxy.conf", "tinyproxy.conf", 0600)
-	writeFixture(t, root+"/images/Containerfile", "Containerfile", 0600)
 	for _, arch := range []string{"amd64", "arm64", "386", ""} {
-		if arch != "" {
-			writeFixture(t, root+"/linux-"+arch+"/jailbox-container", arch, 0700)
-		}
 		built := ""
 		engine := podmantest.Engine{Run: func(args ...string) ([]byte, error) {
 			if slices.Equal(args, []string{"info", "--format", "{{.Host.Arch}}"}) {
@@ -235,22 +227,82 @@ func TestProxyImage(t *testing.T) {
 			if !slices.Equal(args, []string{"build", "-t", "proxy", "-f", built + "/Containerfile", "--build-arg", "JAILBOX_VERSION=1.2.3", built}) {
 				t.Fatal(args)
 			}
-			for path, want := range map[string]string{"Containerfile": "Containerfile", "tinyproxy.conf": "tinyproxy.conf", "jailbox-container": arch} {
+			checkProgram(t, built, arch)
+			for path, want := range map[string]string{"Containerfile": "FROM alpine:", "tinyproxy.conf": "FilterDefaultDeny Yes"} {
 				data, err := os.ReadFile(built + "/" + path)
-				if err != nil || string(data) != want {
+				if err != nil || !strings.Contains(string(data), want) {
 					t.Fatal(path, err)
 				}
 			}
 			return nil, nil
 		}}
 		o := New(engine, (*exec.Cmd).Run, io.Discard)
-		err := o.ProxyImage(t.Context(), ProxyBuild{Release: "1.2.3", Tag: "proxy", Root: root})
+		err := o.ProxyImage(t.Context(), ProxyBuild{Release: "1.2.3", Tag: "proxy"})
 		valid := arch == "amd64" || arch == "arm64"
 		if (err == nil) != valid || (built != "") != valid {
 			t.Fatal(arch, err)
 		}
 		if _, err := os.Stat(built); !os.IsNotExist(err) {
 			t.Fatal("leaked context", built)
+		}
+	}
+}
+
+func checkProgram(t *testing.T, stage, arch string) {
+	t.Helper()
+	path := stage + "/jailbox-container"
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0755 {
+		t.Fatal(info, err)
+	}
+	binary, err := elf.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer binary.Close()
+	if binary.Machine != map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch] {
+		t.Fatalf("wanted %s, got %s", arch, binary.Machine)
+	}
+}
+
+// Cross the architectures to catch selecting the wrapper helper for the sidecar.
+func TestWrapperPrograms(t *testing.T) {
+	o := New(nil, (*exec.Cmd).Run, io.Discard)
+	version := "dev"
+	for _, pair := range [][2]string{{"amd64", "arm64"}, {"arm64", "amd64"}} {
+		builds := 0
+		o.engine = podmantest.Engine{Run: func(command ...string) ([]byte, error) {
+			if command[0] == "info" {
+				return []byte(pair[1] + "\n"), nil
+			}
+			if command[0] != "build" || builds >= 2 {
+				t.Fatal(command)
+			}
+			arch := pair[builds]
+			builds++
+			context := command[len(command)-1]
+			checkProgram(t, context, arch)
+			if !slices.Contains(command, "JAILBOX_VERSION="+version) {
+				t.Fatal(command)
+			}
+			i := slices.Index(command, "--arch")
+			if builds == 1 {
+				if i < 0 || i+1 >= len(command) || command[i+1] != arch {
+					t.Fatal("wrong wrapper architecture", command)
+				}
+			} else if i >= 0 {
+				t.Fatal("proxy build overrides native architecture", command)
+			}
+			return nil, nil
+		}}
+		if err := o.wrapper(t.Context(), imageInfo{ID: "base", Architecture: pair[0]}, version, "wrapper", "1000"); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.ProxyImage(t.Context(), ProxyBuild{Release: version, Tag: "proxy"}); err != nil {
+			t.Fatal(err)
+		}
+		if builds != 2 {
+			t.Fatal(builds)
 		}
 	}
 }

@@ -128,7 +128,6 @@ class Attachment(Machine):
         installed = self.root / "installed"
         installed.mkdir(parents=True)
         shutil.copy(ROOT / "bin/jailcore", installed)
-        (installed / "images").symlink_to(ROOT / "bin/images")
         self.observe(cli=installed / "jailcore")
 
     def test_foreign_network_member(self):
@@ -315,14 +314,12 @@ class Attachment(Machine):
         self.proxy = "http://10.240.57.2:8888"
         self.launch("up")
 
-    def test_incomplete_installation(self):
+    def test_filtered_attachment_with_only_core(self):
         self.filtered_home()
-        cli = self.root / "missing-installation/jailcore"
+        cli = self.root / "standalone/jailcore"
         cli.parent.mkdir()
         shutil.copy(self.core, cli)
-        result = self.observe("could not read or render.*repair the jailbox installation", cli=cli)
-        self.assertFalse(self.ssh.read_bytes())
-        self.assertNotRegex(result.stderr, b"jailbox (stop|reset|--clean)")
+        self.assertEqual(self.observe().stdout, self.observe(cli=cli).stdout)
 
     def test_minimal_attachment_tools(self):
         self.filtered_home()

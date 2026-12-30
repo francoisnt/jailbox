@@ -45,7 +45,7 @@ func randomKey() []byte {
 	return key
 }
 
-func prepare(project, install, git string) (manifest, error) {
+func prepare(project, caller, git string) (manifest, error) {
 	if !filepath.IsAbs(git) {
 		return manifest{}, errors.New("invalid host Git executable")
 	}
@@ -57,7 +57,8 @@ func prepare(project, install, git string) (manifest, error) {
 	if err != nil {
 		return manifest{}, err
 	}
-	runtimePaths := [][]byte{[]byte(install), []byte(program)}
+	// Check both the invoking core and this service's resolved executable.
+	runtimePaths := [][]byte{[]byte(caller), []byte(program)}
 	for _, path := range runtimePaths {
 		if inTree(string(path), project) {
 			return manifest{}, errors.New("the jailbox installation must be outside the forwarded project tree")

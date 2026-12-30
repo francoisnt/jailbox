@@ -2,5 +2,7 @@ dist/
 testlog/
 __pycache__/
 /bin/
+/cmd/jailbox/_assets/
+/cmd/jailcore/internal/resources/_assets/
 prototype/
 .vscode/settings.json

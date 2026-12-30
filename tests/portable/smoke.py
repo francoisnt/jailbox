@@ -28,8 +28,6 @@ def build():
     for path in (
         "jailcore",
         "jailbox",
-        "linux-amd64/jailbox-container",
-        "linux-arm64/jailbox-container",
         "install.sh",
     ):
         assert Path(path) in paths, path
@@ -88,20 +86,10 @@ class Install(unittest.TestCase):
         ]:
             self.assertEqual(original.read_bytes(), installed.read_bytes())
         subprocess.run(["diff", "-r", ROOT / "docs", target / "docs"], check=True)
-        for path in (
-            "jailcore",
-            "linux-amd64/jailbox-container",
-            "linux-arm64/jailbox-container",
-        ):
+        for path in ("jailcore", "jailbox"):
             self.assertTrue(os.access(target / path, os.X_OK))
         self.assertTrue((self.root / "bin/git-remote-jailbox").is_symlink())
         self.assertFalse((target / "go.mod").exists())
-        for path in (
-            "images/Containerfile.wrapper",
-            "images/Containerfile",
-            "images/Containerfile.template",
-        ):
-            self.assertTrue(os.access(target / path, os.R_OK))
         self.version("dev")
         unpack(self.archive, self.root)
         bundle = self.root / f"jailbox-{VERSION}"

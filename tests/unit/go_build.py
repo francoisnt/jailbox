@@ -10,6 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from distribution import ROOT, platform, image_pins
 
 
+CORE = Path("cmd/jailcore/internal/resources/_assets")
+FRONTEND = Path("cmd/jailbox/_assets")
+
+
 class Build(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -75,14 +79,16 @@ class Build(unittest.TestCase):
             self.assertEqual(
                 (directory / path).read_text(), f"{target or self.native} ./{program} {marker}\n"
             )
+        tree = directory / "source" if output else self.tree
         for arch in ("amd64", "arm64"):
-            self.assertTrue(os.access(directory / f"linux-{arch}/jailbox-container", os.X_OK))
-        self.assertIn(
-            "FROM alpine:3.24", (directory / "images/Containerfile").read_text().splitlines()
-        )
+            self.assertEqual(
+                (tree / CORE / f"linux-{arch}").read_text(),
+                f"linux-{arch} ./cmd/jailbox-container {marker}\n",
+            )
+        self.assertIn("FROM alpine:3.24", (tree / CORE / "Containerfile").read_text().splitlines())
         self.assertIn(
             "FROM docker.io/library/debian:12",
-            (directory / "images/Containerfile.template").read_text().splitlines(),
+            (tree / FRONTEND / "Containerfile.template").read_text().splitlines(),
         )
         if not output:
             self.assertEqual(os.readlink(directory / "git-remote-jailbox"), "jailcore")
@@ -132,16 +138,15 @@ class Build(unittest.TestCase):
         self.layout("changed")
         self.invoke(*rebuild)
         self.assertFalse(self.trace.read_bytes())
-        for name in (
-            "images/Containerfile",
-            "images/Containerfile.template",
-            "linux-arm64/jailbox-container",
-            "jailcore",
-            ".build-fingerprint",
-            "git-remote-jailbox",
+        for path in (
+            self.tree / CORE / "Containerfile",
+            self.tree / FRONTEND / "Containerfile.template",
+            self.tree / CORE / "linux-arm64",
+            self.output / "jailcore",
+            self.output / ".build-fingerprint",
+            self.output / "git-remote-jailbox",
         ):
-            path = self.output / name
-            if name == "jailcore":
+            if path.name in ("jailcore", "linux-arm64"):
                 path.write_text("replacement")
             else:
                 path.unlink()
@@ -164,9 +169,36 @@ class Build(unittest.TestCase):
         self.invoke(*rebuild)
         self.layout()
 
+    def test_direct_test_builds(self):
+        wrapper = self.tree / "cmd/jailcore/Containerfile.wrapper"
+        for option in ("--wrapper-tests", "--matrix-core"):
+            output = self.root / option
+            wrapper.write_text(f"{option}\n")
+            self.invoke(self.build, option, output, GO_BUILD_MARKER=option)
+            self.assertEqual(
+                output.read_text(), f"{option}\nlinux-arm64 ./cmd/jailbox-container {option}\n"
+            )
+            self.layout(option)
+            self.invoke(self.build, option, output)
+            self.assertFalse(self.trace.read_bytes())
+
+            output.unlink()
+            wrapper.write_bytes(b"")
+            self.assertIn(
+                b"Containerfile.wrapper", self.invoke(self.build, option, output, fail=True)
+            )
+            self.assertFalse(output.exists())
+        self.assertFalse(self.containers.exists())
+
     def test_images(self):
         args = (self.build, "--local", "--if-needed")
         self.invoke(*args)
+        config = self.tree / "cmd/jailcore/tinyproxy/tinyproxy.conf"
+        original_config = config.read_bytes()
+        config.write_bytes(b"")
+        self.assertIn(b"tinyproxy.conf", self.invoke(*args, fail=True))
+        self.assertEqual((self.tree / CORE / "tinyproxy.conf").read_bytes(), original_config)
+        config.write_bytes(original_config)
         original = self.pins.read_text()
         for bad in (
             "",
@@ -188,10 +220,10 @@ class Build(unittest.TestCase):
         )
         self.invoke(*args)
         for name, base in (
-            ("Containerfile", "alpine:3.25"),
-            ("Containerfile.template", "docker.io/library/debian:13"),
+            (CORE / "Containerfile", "alpine:3.25"),
+            (FRONTEND / "Containerfile.template", "docker.io/library/debian:13"),
         ):
-            self.assertIn("FROM " + base, (self.output / "images" / name).read_text().splitlines())
+            self.assertIn("FROM " + base, (self.tree / name).read_text().splitlines())
         template = self.tree / "cmd/jailcore/tinyproxy/Containerfile"
         template.write_text("FROM alpine:latest\n")
         self.assertIn(b"BASE_IMAGE_ALPINE", self.invoke(*args, fail=True))

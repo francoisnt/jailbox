@@ -32,10 +32,10 @@ const remote = forwardproto.Project
 var version = buildversion.Version
 
 type machine struct {
-	ctx                                                                                context.Context
-	engine                                                                             podman.Mutable
-	ops                                                                                resources.Operations
-	project, root, id, dir, dev, proxy, network, home, generation, ssh, relay, forward string
+	ctx                                                                                   context.Context
+	engine                                                                                podman.Mutable
+	ops                                                                                   resources.Operations
+	project, program, id, dir, dev, proxy, network, home, generation, ssh, relay, forward string
 }
 
 func newMachine(ctx context.Context, engine podman.Mutable) (*machine, error) {
@@ -47,7 +47,7 @@ func newMachine(ctx context.Context, engine podman.Mutable) (*machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := runtimeRoot()
+	program, err := executable()
 	if err != nil {
 		return nil, err
 	}
@@ -61,30 +61,26 @@ func newMachine(ctx context.Context, engine podman.Mutable) (*machine, error) {
 	gen := dir + "/ssh-generation"
 	return &machine{
 		ctx: ctx, engine: engine, ops: resources.New(engine, (*exec.Cmd).Run, os.Stdout),
-		project: project, root: root, id: id, dir: dir,
+		project: project, program: program, id: id, dir: dir,
 		dev: dev, proxy: dev + "-proxy", network: dev + "-net", home: dev + "-home",
 		generation: gen, ssh: gen + "/ssh_config", relay: dir + "/git-relay", forward: dir + "/forwarding",
 	}, nil
 }
 
-func runtimeRoot() (string, error) {
+func executable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	exe, err = filepath.EvalSymlinks(exe)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Dir(exe), nil
+	return filepath.EvalSymlinks(exe)
 }
 
 func printVersion(*machine, []string) error {
-	root, err := runtimeRoot()
+	program, err := executable()
 	if err != nil {
 		return err
 	}
-	stamp := filepath.Join(root, "VERSION")
+	stamp := filepath.Join(filepath.Dir(program), "VERSION")
 	info, err := os.Lstat(stamp)
 	if !os.IsNotExist(err) || version != "dev" {
 		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(version)+1) {

@@ -62,7 +62,7 @@ def exercise(root):
     run(git, "add", "tracked")
     run(git, "commit", "-qm", "initial")
     base = oid("HEAD")
-    nested = project / "jailcore"
+    nested = project / "renamed-core"
     shutil.copy(CORE, nested)
     refused = subprocess.run([nested, "validate"], cwd=project, env=env, capture_output=True)
     assert refused.returncode and b"outside the forwarded project tree" in refused.stderr, refused

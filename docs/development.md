@@ -34,7 +34,8 @@ that Podman requires. See [Tested Configurations](#tested-configurations).
 
 The installer does not install system packages or edit shell startup files.
 
-Release archives include both host commands and the Linux programs for amd64 and
+Release archives include both host commands. The frontend carries the project
+templates. Core carries the image files and the Linux programs for amd64 and
 arm64 development images. Jailbox selects the program for the development
 image's architecture, including when the host emulates that architecture.
 For filtered networking, the separate proxy image uses the Podman engine's
@@ -50,7 +51,7 @@ outdated programs automatically, using Podman on the host (with a running
 Podman machine on macOS) or the development image's Go inside jailbox. The host needs
 neither Go nor Python for this build. The build uses the Go series named in `go.mod`,
 such as 1.27.x for `go 1.27`. To build without installing, run
-`bash scripts/build-programs.sh`. Existing binaries are replaced only after
+`just build` or `bash scripts/build-programs.sh` if you do not use Just. Existing binaries are replaced only after
 compilation succeeds. From the checkout root, run `export PATH="$PWD/bin:$PATH"`
 to use the built commands and their Git helper in the current shell.
 Release installations use prebuilt programs.

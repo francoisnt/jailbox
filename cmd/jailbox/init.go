@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
 	"os"
@@ -9,24 +10,27 @@ import (
 	"syscall"
 )
 
-func initialize(ctx context.Context, project, assets string) error {
+//go:embed jailbox.conf.template _assets/Containerfile.template
+var templates embed.FS
+
+func initialize(ctx context.Context, project string) error {
 	names := []string{"jailbox.conf"}
 	if _, err := os.Lstat(filepath.Join(project, names[0])); !os.IsNotExist(err) {
 		return errors.New("jailbox.conf already exists; refusing to overwrite it")
 	}
 	for _, candidate := range []string{"Containerfile", "Dockerfile", ".devcontainer/Containerfile", ".devcontainer/Dockerfile"} {
 		if _, err := os.Lstat(filepath.Join(project, candidate)); err == nil {
-			return publishTemplates(ctx, project, assets, names)
+			return publishTemplates(ctx, project, names)
 		} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
 			return err
 		}
 	}
-	return publishTemplates(ctx, project, assets, append(names, "Containerfile"))
+	return publishTemplates(ctx, project, append(names, "Containerfile"))
 }
 
 // Link complete private files without replacing an existing destination.
 // On failure only undo links that still name our own files.
-func publishTemplates(ctx context.Context, project, assets string, names []string) (result error) {
+func publishTemplates(ctx context.Context, project string, names []string) (result error) {
 	type staged struct{ temp, dest string }
 	var files []staged
 	defer func() {
@@ -35,11 +39,11 @@ func publishTemplates(ctx context.Context, project, assets string, names []strin
 		}
 	}()
 	for _, name := range names {
-		path := filepath.Join(assets, "images", name+".template")
-		data, err := os.ReadFile(path)
-		if err != nil && name == "Containerfile" {
-			return fmt.Errorf("%w. Build checkout programs with scripts/build-programs.sh or reinstall jailbox.", err)
+		path := name + ".template"
+		if name == "Containerfile" {
+			path = "_assets/" + path
 		}
+		data, err := templates.ReadFile(path)
 		if err != nil {
 			return err
 		}

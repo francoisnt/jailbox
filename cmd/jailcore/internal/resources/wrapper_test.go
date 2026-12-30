@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/configuration"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podman"
-	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podmantest"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
 )
 
@@ -46,13 +44,13 @@ func wrapperInputs(t *testing.T, count int) (operations, []string) {
 }
 
 func TestWrapperStageBuild(t *testing.T) {
-	o, a := wrapperInputs(t, 4)
-	root, id, tag, sources := a[0], a[1], a[2], a[3]
+	o, a := wrapperInputs(t, 2)
+	id, tag := a[0], a[1]
 	image, err := o.inspectImage(t.Context(), id)
 	if err != nil || image.ID != id {
 		t.Fatalf("wrapper base changed: %v %v", image, err)
 	}
-	if err = o.wrapper(t.Context(), image, "dev", root, tag, strconv.Itoa(os.Getuid()), sources); err != nil {
+	if err = o.wrapper(t.Context(), image, "dev", tag, strconv.Itoa(os.Getuid())); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -196,55 +194,8 @@ func TestWrapperLanes(t *testing.T) {
 }
 
 func TestWrapperProxy(t *testing.T) {
-	o, args := wrapperInputs(t, 1)
-	if err := o.ProxyImage(t.Context(), ProxyBuild{Release: "dev", Tag: "jailbox-wrapper-proxy", Root: args[0]}); err != nil {
+	o, _ := wrapperInputs(t, 0)
+	if err := o.ProxyImage(t.Context(), ProxyBuild{Release: "dev", Tag: "jailbox-wrapper-proxy"}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Exercise both layouts with the actual installed binaries. Cross the two
-// architectures to catch accidentally selecting the wrapper for the sidecar.
-func TestWrapperPrograms(t *testing.T) {
-	o, args := wrapperInputs(t, 2)
-	root, version := args[0], args[1]
-	for _, pair := range [][2]string{{"amd64", "arm64"}, {"arm64", "amd64"}} {
-		builds := 0
-		o.engine = podmantest.Engine{Run: func(command ...string) ([]byte, error) {
-			if command[0] == "info" {
-				return []byte(pair[1] + "\n"), nil
-			}
-			if command[0] != "build" || builds >= 2 {
-				t.Fatal(command)
-			}
-			arch := pair[builds]
-			builds++
-			context := command[len(command)-1]
-			want, err := os.ReadFile(root + "/linux-" + arch + "/jailbox-container")
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := os.ReadFile(context + "/jailbox-container")
-			if err != nil || !bytes.Equal(got, want) || !slices.Contains(command, "JAILBOX_VERSION="+version) {
-				t.Fatal(command, err)
-			}
-			i := slices.Index(command, "--arch")
-			if builds == 1 {
-				if i < 0 || i+1 >= len(command) || command[i+1] != arch {
-					t.Fatal("wrong wrapper architecture", command)
-				}
-			} else if i >= 0 {
-				t.Fatal("proxy build overrides native architecture", command)
-			}
-			return nil, nil
-		}}
-		if err := o.wrapper(t.Context(), imageInfo{ID: "base", Architecture: pair[0]}, version, root, "wrapper", "1000", root+"/images"); err != nil {
-			t.Fatal(err)
-		}
-		if err := o.ProxyImage(t.Context(), ProxyBuild{Release: version, Tag: "proxy", Root: root}); err != nil {
-			t.Fatal(err)
-		}
-		if builds != 2 {
-			t.Fatal(builds)
-		}
 	}
 }

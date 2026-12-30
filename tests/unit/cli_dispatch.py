@@ -19,16 +19,12 @@ class Dispatch(Project):
         shutil.copy(ROOT / "bin/jailbox", frontend)
         assets = tool / "images"
         assets.mkdir(parents=True)
-        shutil.copy(ROOT / "cmd/jailbox/jailbox.conf.template", assets)
+        (assets / "Containerfile.template").write_text("untrusted")
         self.assertIn(b"--no-editor", self.command(frontend, "--help").stdout)
-        failure = self.command(frontend, "init", status=None)
-        self.assertIn(b"scripts/build-programs.sh", failure.stderr)
-        self.assertFalse((self.project / "jailbox.conf").exists())
-        shutil.copy(ROOT / "bin/images/Containerfile.template", assets)
         self.command(frontend, "init")
         self.assertEqual(
             (self.project / "Containerfile").read_bytes(),
-            (frontend.parent / "images/Containerfile.template").read_bytes(),
+            (ROOT / "cmd/jailbox/_assets/Containerfile.template").read_bytes(),
         )
         self.assertTrue((self.project / "jailbox.conf").is_file())
         for arg in ("$(touch forbidden)", "x[$(touch forbidden)]", "--unknown"):

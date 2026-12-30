@@ -181,7 +181,7 @@ func (in invocation) execute(ctx context.Context) error {
 		return errors.New("path contains an ASCII control character")
 	}
 	if in.command == "init" {
-		return initialize(ctx, project, root)
+		return initialize(ctx, project)
 	}
 	cli := filepath.Join(root, "jailcore")
 	if info, err := os.Lstat(cli); err != nil || !info.Mode().IsRegular() {

@@ -56,8 +56,15 @@ def install(root):
     for tool in ("go", "python", "python3"):
         block(tool)
     print(run_install())
-    for arch in ("amd64", "arm64"):
-        assert os.access(target / f"linux-{arch}/jailbox-container", os.X_OK)
+    assert {p.name for p in target.iterdir()} == {
+        "jailbox",
+        "jailcore",
+        "install.sh",
+        "LICENSE",
+        "README.md",
+        "docs",
+        ".jailbox-install",
+    }
     assert (bin_dir / "git-remote-jailbox").is_symlink()
     assert (source / "bin/.build-fingerprint").is_file()
     assert not (target / ".build-fingerprint").exists()

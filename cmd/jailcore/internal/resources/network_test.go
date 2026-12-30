@@ -67,9 +67,8 @@ func TestSubnets(t *testing.T) {
 func TestProxyPolicy(t *testing.T) {
 	dir := t.TempDir()
 	filter, conf := dir+"/filter", dir+"/conf"
-	template := "../../tinyproxy/tinyproxy.conf"
 	render := func(write bool, hosts ...string) error {
-		return (ProxyFiles{template, filter, conf, "10.240.57.0/24", hosts}).apply(write)
+		return (ProxyFiles{filter, conf, "10.240.57.0/24", hosts}).apply(write)
 	}
 	if err := render(true, "stale"); err != nil {
 		t.Fatal(err)
@@ -103,9 +102,6 @@ func TestProxyPolicy(t *testing.T) {
 	if err := render(true, "host"); err == nil || !matches(conf, string(content)) {
 		t.Fatal("followed filter link")
 	}
-	if err := (ProxyFiles{dir + "/missing", filter, conf, "10.240.57.0/24", []string{"host"}}).Write(t.Context()); err == nil {
-		t.Fatal("ignored unreadable proxy template")
-	}
 	if deniedHost([]string{"JAILBOX-EGRESS-DENIED-0.INVALID"}) != "jailbox-egress-denied-1.invalid" {
 		t.Fatal("denied probe could match policy")
 	}
@@ -125,9 +121,22 @@ func TestProxyReadiness(t *testing.T) {
 	}
 }
 
-func TestProxyInstallationFailure(t *testing.T) {
+func TestEmptyProxyConfiguration(t *testing.T) {
+	saved := proxyConfig
+	defer func() { proxyConfig = saved }()
+	proxyConfig = ""
 	dir := t.TempDir()
-	p := ProxyFiles{dir + "/template", dir + "/filter", dir + "/conf", "10.240.57.0/24", []string{"example.com"}}
+	p := ProxyFiles{dir + "/filter", dir + "/conf", "10.240.57.0/24", []string{"example.com"}}
+	for _, err := range []error{p.Write(t.Context()), p.Check(t.Context())} {
+		if _, ok := err.(LocalProblem); !ok {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestProxyPolicyRefusal(t *testing.T) {
+	dir := t.TempDir()
+	p := ProxyFiles{dir + "/filter", dir + "/conf", "10.240.57.0/24", []string{"example.com"}}
 	check := func(want error) {
 		t.Helper()
 		got := p.Check(t.Context())
@@ -135,10 +144,6 @@ func TestProxyInstallationFailure(t *testing.T) {
 			t.Fatalf("got %T %v want %T %v", got, got, want, want)
 		}
 	}
-	check(LocalProblem(errProxyTemplate.Error()))
-	writeFixture(t, p.Template, "", 0600)
-	check(LocalProblem(errProxyTemplate.Error()))
-	writeFixture(t, p.Template, "FilterDefaultDeny Yes\n", 0600)
 	check(compatibility.Refusal("unsafe proxy configuration files"))
 	if err := p.Write(t.Context()); err != nil {
 		t.Fatal(err)

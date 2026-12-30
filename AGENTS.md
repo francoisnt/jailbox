@@ -144,7 +144,7 @@ the rules. Cover the declared outcomes with an explicit case grid in tests.
 Jailbox runtime must not patch or modify externally installed editor extensions
 to work around upstream bugs.
 
-Packaging copies the built commands and runtime files to the bundle root and
+Packaging copies both self-contained host commands to the bundle root and
 adds `install.sh`, `README.md`, `LICENSE`, and `docs/`. Source callers use
 `bin/jailbox` or `bin/jailcore`. Installed command links point directly to the
 programs. Keep both layouts covered by tests.
@@ -257,6 +257,10 @@ programs. Keep both layouts covered by tests.
   checkout-install smoke test exercises the separate Podman build path without
   replacing the controlled gate binaries.
   Checkout builds stamp `dev` and write to the ignored `bin/`.
+  Run `just build` before Go checks in a fresh checkout and after changes to
+  embedded inputs. It prepares the two Linux helpers and pinned image files
+  under ignored `_assets/` directories before compiling the host commands.
+  CI, test gates and the installer call the build script directly.
 - Use `gofmt` and `go vet`. Put Go unit tests alongside their packages.
   Exclude Go sources and tests from runtime bundles. Keep Python in repository
   tooling and tests.

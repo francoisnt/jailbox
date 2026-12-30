@@ -159,23 +159,20 @@ class Versions(Project):
                 self.assertTrue(result.stderr)
             return result.stderr
 
-        for name, base in (
-            ("Containerfile", "alpine:3.24"),
-            ("Containerfile.template", "docker.io/library/debian:12"),
+        for program, source, base in (
+            ("jailcore", "cmd/jailcore/tinyproxy/Containerfile", b"alpine:3.24"),
+            ("jailbox", "cmd/jailbox/Containerfile.template", b"docker.io/library/debian:12"),
         ):
-            path = tree / "images" / name
-            original = path.read_text()
-            self.assertIn("FROM " + base, original.splitlines())
-            path.write_text(original.replace(base, "other:1"))
-            self.assertIn(f"images/{name} differs".encode(), validate())
-            path.write_text(original)
-        wrapper = tree / "images/Containerfile.wrapper"
-        wrapper.rename(self.root / "wrapper")
-        self.assertIn(
-            b"missing from jailbox-v1.2.3-linux-amd64.tar.gz: images/Containerfile.wrapper",
-            validate(),
-        )
-        (self.root / "wrapper").rename(wrapper)
+            path = tree / program
+            original = path.read_bytes()
+            self.assertIn(b"FROM " + base, original)
+            path.write_bytes(original.replace(base, b"x" * len(base)))
+            self.assertIn(f"embedded {source} differs".encode(), validate())
+            path.write_bytes(original)
+        extra = tree / "images"
+        extra.mkdir()
+        self.assertIn(b"unexpected release payload: images", validate())
+        extra.rmdir()
         build_only = tree / "cmd"
         build_only.touch()
         self.assertIn(b"unexpected release payload: cmd", validate())
@@ -220,17 +217,17 @@ class Versions(Project):
         installer.write_bytes(original)
         shutil.copy(installer, tree / "install.sh")
         validate(valid=True)
-        helper = tree / "linux-arm64/jailbox-container"
-        original = helper.read_bytes()
-        shutil.copyfile(tree / "linux-amd64/jailbox-container", helper)
-        self.assertIn(b"invalid build settings for linux-arm64", validate())
-        helper.write_bytes(original + b"LIFECYCLE_FAULT_AT")
+        original = core.read_bytes()
+        core.write_bytes(original.replace(b"build\tGOARCH=arm64\n", b"build\tGOARCH=amd64\n"))
+        self.assertIn(b"missing embedded program for linux-arm64", validate())
+        core.write_bytes(original + b"LIFECYCLE_FAULT_AT")
         self.assertIn(b"includes lifecycle test hooks", validate())
-        stale = original.replace(b"jailbox-build-version:1.2.3:", b"jailbox-build-version:1.2.4:")
-        self.assertTrue(stale != original)
-        helper.write_bytes(stale)
-        self.assertIn(b"packaged program for linux-arm64 is not stamped with 1.2.3", validate())
-        helper.write_bytes(original)
+        # Leave the other version markers intact to catch a stale embedded program.
+        core.write_bytes(
+            original.replace(b"jailbox-build-version:1.2.3:", b"jailbox-build-version:1.2.4:", 1)
+        )
+        self.assertIn(b"is not stamped with 1.2.3", validate())
+        core.write_bytes(original)
         validate(valid=True)
         checksums.write_text("bad\n")
         self.assertIn(b"unexpected number of release checksums", validate(repack=False))

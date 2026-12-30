@@ -70,7 +70,9 @@ with tempfile.TemporaryDirectory() as tmp:
     copy_runner(root)
     tools = root / "bin"
     tools.mkdir()
-    for tool in ("python3", "go", "shellcheck"):
+    # The build is a no-op here. Exercise cancellation in the next lint step.
+    (root / "scripts/build-programs.sh").touch()
+    for tool in ("python3", "go", "shellcheck", "bash"):
         (tools / tool).symlink_to(sys.executable)
     env = {"PATH": str(tools), "GITHUB_ACTIONS": "true", "TMPDIR": tmp}
     result = subprocess.run([runner, "lint"], env=env, capture_output=True)

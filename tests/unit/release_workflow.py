@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "tests/lib"))
 from gates import GATES
 
 sys.path.insert(0, str(ROOT / "scripts/lib"))
-from release_assets import PLATFORMS, CONTAINERS
+from release_assets import PLATFORMS
 
 
 def job(document, name):
@@ -83,10 +83,6 @@ def publication(release, pr, gates):
         f".github/workflows/release.yml install matrix differs from scripts/release-platforms.txt: {platforms}"
     )
     installer = (ROOT / "install.sh").read_text()
-    helpers = re.findall(r" ([a-z0-9-]+)/jailbox-container", installer)
-    assert sorted(helpers) == sorted(CONTAINERS), (
-        f"install.sh container platforms differ from scripts/release-platforms.txt: {helpers}"
-    )
     systems = set(re.findall(r"\) system=([a-z0-9]+) ", installer))
     machines = set(re.findall(r"\) machine=([a-z0-9]+) ", installer))
     assert sorted(f"{system}-{machine}" for system in systems for machine in machines) == sorted(

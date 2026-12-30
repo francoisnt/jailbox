@@ -221,12 +221,12 @@ Explicit file validation uses the same headless composition and calls
 core `validate`; `jailbox --config jailbox.conf validate` checks the default
 file. `jailbox validate` defaults to that file. `jailcore validate` checks environment policy. `validate` checks
 configuration and local inputs; it does not prove an image builds, an editor is
-ready, or a sandbox is healthy. `init` copies a shipped template of all settings
+ready, or a sandbox is healthy. `init` copies an embedded template of all settings
 and their defaults, then appends project-specific protection suggestions,
 without overwriting an existing destination. Its protection suggestions are
 comments, not enabled policy. When none of the four automatically discovered
 build-file paths exists, it also creates a minimal Debian Containerfile from a
-shipped template. Initialization does not build or pull an image.
+template embedded in the frontend. Initialization does not build or pull an image.
 
 The init suggestions, in order, are `.env`, `.git/hooks`, `.git/config`,
 `AGENTS.md`, `CLAUDE.md`, and `.github/workflows`, including only candidates that exist.
@@ -643,16 +643,16 @@ run relevant cases under both `0022` and `0002` umasks.
 
 ## 9. Installation, versioning, and release
 
-Each archive ships the frontend and core programs for one host platform and both Linux
-container programs. Packaging copies the runtime files into the bundle root
-with the documentation and version stamp. The installer verifies the host
-program's version before copying the bundle. The wrapper build stages the
+Each archive ships two host commands, the installer, documentation and a version
+stamp. The frontend embeds the project templates. Core embeds the wrapper and
+proxy build files, proxy configuration and both Linux container programs.
+The installer verifies both host versions before copying the bundle. The wrapper build stages the
 Linux program for the development image's architecture. The proxy build
 selects the architecture reported by the Podman engine and stages its own
 copy. Both images check the version during the build. Podman's COPY layers
 include the selected executable so changing its bytes invalidates the cache. Downloaded archives are checksum-verified; failed extraction
 or copying stops installation. Packaging and installation regressions verify
-that new runtime files survive both steps. README ships with the runtime; the
+that both programs and their documentation survive both steps. README ships with the runtime; the
 architecture and contributor guides remain repository-only. See the
 [bundle regressions](tests/unit/bundle_install.py).
 Installed host commands run natively. The installer and build scripts support Bash 3.2. [Contributing](CONTRIBUTING.md#where-shell-still-runs) explains the remaining shell uses.

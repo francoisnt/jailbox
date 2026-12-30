@@ -253,7 +253,7 @@ func TestValidationAdvice(t *testing.T) {
 
 func TestReadinessStopsAtFailedSSH(t *testing.T) {
 	l := fixtureLaunch(t, nil)
-	l.root = l.project
+	l.program = l.project + "/jailcore"
 	l.devState = "running"
 	l.proxyState = "running"
 	l.Arrays = map[string][]string{"EGRESS_ALLOW": {"example.com"}}
@@ -291,7 +291,7 @@ func TestForwardingRecoveryScope(t *testing.T) {
 	}
 	l.git = "git"
 	l.devState = "exited"
-	l.root = l.project
+	l.program = l.project + "/jailcore"
 	if err := l.checkForwarding(); err == nil || l.recovery {
 		t.Fatal("accepted failed recovery-plan inspection")
 	}
@@ -324,14 +324,6 @@ func TestEgressFailureOrder(t *testing.T) {
 			l.Arrays = map[string][]string{"EGRESS_ALLOW": {"example.org"}}
 			l.snapshot.Networks = map[string]podman.Observation{"net": {Data: []byte("{}")}}
 			l.proxyState = "absent"
-			l.root = l.project
-			template := l.root + "/images"
-			if err := os.MkdirAll(template, 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(template+"/tinyproxy.conf", []byte("FilterDefaultDeny Yes\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
 			want := []string{"network create --label jailbox.config-digest= net-external"}
 			switch failure {
 			case "external":
@@ -385,7 +377,7 @@ func TestEgressFailureOrder(t *testing.T) {
 func TestFailedDrain(t *testing.T) {
 	e := &engine{present: map[string]bool{}}
 	l := fixtureLaunch(t, e)
-	l.root = l.project
+	l.program = l.project + "/jailcore"
 	l.relay = l.dir + "/git-relay"
 	l.recovery = true
 	clone := l.relay + "/clone"
@@ -409,7 +401,7 @@ func TestFailedDrain(t *testing.T) {
 
 func TestRelayProofInSession(t *testing.T) {
 	l := fixtureLaunch(t, nil)
-	l.root = l.project
+	l.program = l.project + "/jailcore"
 	l.devState = "running"
 	l.git = "git"
 	l.proof = &batch.Proof{Challenge: strings.Repeat("a", 64), Expected: strings.Repeat("b", 64)}

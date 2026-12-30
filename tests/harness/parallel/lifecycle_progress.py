@@ -166,6 +166,7 @@ class Dispatch(unittest.TestCase):
         self.invoke("runtime", fail=True, FIXTURE_BUILD_STATUS="42", expected=[LOCAL])
         self.invoke(
             expected=[
+                LOCAL,
                 "scripts/check_go|",
                 "scripts/lint|",
                 *RUFF,

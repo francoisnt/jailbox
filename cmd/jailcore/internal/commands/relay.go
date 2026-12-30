@@ -23,7 +23,7 @@ func (m *machine) transport(input, op string, args ...string) (string, error) {
 	if err := m.ctx.Err(); err != nil {
 		return "", err
 	}
-	program := m.root + "/jailcore"
+	program := m.program
 	if info, err := os.Lstat(program); err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("missing or unsafe forwarding program")
 	}
@@ -42,7 +42,7 @@ func (m *machine) transport(input, op string, args ...string) (string, error) {
 }
 
 func (s *sandbox) describe() (string, error) {
-	return s.transport("", "describe", s.project, s.root, s.git)
+	return s.transport("", "describe", s.project, s.program, s.git)
 }
 
 func (m *machine) quiesce() error {
@@ -166,7 +166,7 @@ func (l *launch) prepareRelay() error {
 	if err != nil {
 		return err
 	}
-	core := l.root + "/jailcore"
+	core := l.program
 	settings := gitrelay.LaunchSettings{ExpectedScope: l.scope, Mode: gitrelay.Mode(l.mode()), ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true", Allow: allow, ProjectID: l.id, Container: l.dev, SSHConfig: l.ssh, ServerDir: l.generation + "/server", Core: core, Policy: l.policy.Publication}
 	if err = fault.Do("git-prepare", func() error {
 		var e error
