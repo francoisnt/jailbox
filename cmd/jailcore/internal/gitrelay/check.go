@@ -307,11 +307,12 @@ func checkPushedHistory(ctx context.Context, state StateLayout, m LaunchManifest
 	approvals := state.approvals(len(m.Commit))
 	ctx = withObjectDirectories(ctx, toStrings(history.Objects))
 	ctx = context.WithValue(ctx, checkInspectionKey{}, &inspectionBudget{outputLeft: 16 << 20})
+	check := newHistoryCheck(ctx, string(m.Git), incoming, m.policy(), approvals)
 	for i, command := range commands {
 		if zeroID(command.New) {
 			continue
 		}
-		checked, err := CheckHistory(ctx, string(m.Git), incoming, command.New, history.Tips, m.policy(), approvals)
+		checked, err := check.check(command.New, history.Tips)
 		if errors.Is(err, errInspectionOutput) {
 			results[i] = "the Git check exceeded 16 MiB of Git output. Use jailbox review on the host"
 		} else if err != nil {

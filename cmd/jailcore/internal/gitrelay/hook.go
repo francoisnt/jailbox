@@ -200,6 +200,7 @@ func relayPush(ctx context.Context, commands []pushCommand, atomic bool) []strin
 // already at the destination are those reachable from the mirror's refs.
 func decideUpdates(ctx context.Context, git, mirror string, m LaunchManifest, approvals approvalIndex, commands []pushCommand) {
 	destination, destinationErr := destinationTips(ctx, git, mirror)
+	check := newHistoryCheck(ctx, git, mirror, m.policy(), approvals)
 	for i := range commands {
 		command := &commands[i]
 		reason, err := RefusalReason(ctx, git, mirror, command.RefUpdate, m.Allow)
@@ -212,16 +213,17 @@ func decideUpdates(ctx context.Context, git, mirror string, m LaunchManifest, ap
 		case destinationErr != nil:
 			command.reason = "the relay could not read the destination history"
 		default:
-			command.reason, command.forced = checkProposed(ctx, git, mirror, *command, destination, m.policy(), approvals)
+			command.reason, command.forced = check.checkProposed(*command, destination)
 		}
 	}
 }
 
-func checkProposed(ctx context.Context, git, mirror string, command pushCommand, destination []string, policy pathpolicy.PathPolicy, approvals approvalIndex) (string, bool) {
+func (c *historyCheck) checkProposed(command pushCommand, destination []string) (string, bool) {
+	ctx, git, mirror := c.ctx, c.git, c.repository
 	if _, err := localGit(ctx, git, mirror, "", "rev-parse", "--verify", "--quiet", command.New+"^{commit}"); err != nil {
 		return "only commits and tags of commits can be pushed through the relay", false
 	}
-	history, err := CheckHistory(ctx, git, mirror, command.New, destination, policy, approvals)
+	history, err := c.check(command.New, destination)
 	if err != nil {
 		return "the relay could not check the pushed history", false
 	}

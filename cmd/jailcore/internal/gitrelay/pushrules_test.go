@@ -53,7 +53,7 @@ func TestRefUpdateRules(t *testing.T) {
 	// Only the publication check needs ancestry. Missing history must
 	// still block a push, including one to the default branch.
 	missing := pushCommand{RefUpdate: RefUpdate{"refs/heads/main", strings.Repeat("f", 40), base}}
-	if reason, _ := checkProposed(t.Context(), f.git, f.repo, missing, []string{base}, LaunchManifest{RootWritable: true}.policy(), nil); reason == "" {
+	if reason, _ := newHistoryCheck(t.Context(), f.git, f.repo, LaunchManifest{RootWritable: true}.policy(), nil).checkProposed(missing, []string{base}); reason == "" {
 		t.Fatal("could not establish ancestry but accepted update")
 	}
 	if refs := f.run("", "for-each-ref"); refs != "" {

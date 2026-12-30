@@ -192,6 +192,35 @@ func inspectGitOutput(ctx context.Context, cmd *relayCommand, input, operation s
 // are outside this check. An error means the check did not complete and must
 // not be treated as approval.
 func CheckHistory(ctx context.Context, git, repository, proposed string, destination []string, policy pathpolicy.PathPolicy, approvals approvalIndex) (HistoryResult, error) {
+	return newHistoryCheck(ctx, git, repository, policy, approvals).check(proposed, destination)
+}
+
+// A check owns one fixed object view and policy. Only the revision walk
+// depends on the branch and its destination.
+type historyCheck struct {
+	ctx             context.Context
+	git, repository string
+	classifier      pathpolicy.Classifier
+	covered         approvedComparisons
+	comparisons     map[reviewComparison]comparisonResult
+}
+
+type comparisonResult struct {
+	violations []Violation
+	outcome    historyOutcome
+}
+
+func newHistoryCheck(ctx context.Context, git, repository string, policy pathpolicy.PathPolicy, approvals approvalIndex) *historyCheck {
+	classifier := policy.Classifier()
+	var covered approvedComparisons
+	if len(approvals) != 0 {
+		covered = approvals[policy.Identity()]
+	}
+	return &historyCheck{ctx: ctx, git: git, repository: repository, classifier: classifier, covered: covered, comparisons: make(map[reviewComparison]comparisonResult)}
+}
+
+func (c *historyCheck) check(proposed string, destination []string) (HistoryResult, error) {
+	ctx, git, repository := c.ctx, c.git, c.repository
 	if !filepath.IsAbs(git) || !filepath.IsAbs(repository) || !validObjectID(proposed) {
 		return nil, errors.New("invalid Git history inspection input")
 	}
@@ -210,11 +239,6 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 		return nil, err
 	}
 	var history HistoryResult
-	classifier := policy.Classifier()
-	var covered approvedComparisons
-	if len(approvals) != 0 {
-		covered = approvals[policy.Identity()]
-	}
 	for record := range strings.Lines(string(commits)) {
 		line, complete := strings.CutSuffix(record, "\n")
 		ids := strings.Split(line, " ")
@@ -235,17 +259,29 @@ func CheckHistory(ctx context.Context, git, repository, proposed string, destina
 		bestOutcome := historyRefused
 		for i, parent := range parents {
 			pair := reviewComparison{Commit: commit, Parent: parent}
-			_, approved := covered[pair]
-			violations, outcome, err := compareCommit(ctx, git, repository, pair, classifier, approved)
-			if err != nil {
-				return nil, err
+			_, approved := c.covered[pair]
+			result, ok := c.comparisons[pair]
+			if !ok {
+				violations, outcome, err := compareCommit(ctx, git, repository, pair, c.classifier, approved)
+				if err != nil {
+					return nil, err
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				result = comparisonResult{violations, outcome}
+				c.comparisons[pair] = result
 			}
-			if i == 0 || outcome < bestOutcome {
-				best = CommitComparison{Commit: commit, Parent: parent, Violations: violations, merge: merge, approved: approved}
-				bestOutcome = outcome
+			if i == 0 || result.outcome < bestOutcome {
+				best = CommitComparison{Commit: commit, Parent: parent, Violations: result.violations, merge: merge, approved: approved}
+				bestOutcome = result.outcome
 			}
 		}
+		best.Violations = slices.Clone(best.Violations)
 		history = append(history, best)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return history, nil
 }

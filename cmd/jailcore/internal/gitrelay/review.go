@@ -120,10 +120,10 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 	}
 	approved := make(map[string]string)
 	var rejected []RejectedBranch
-	historyContext := withObjectDirectories(ctx, objects)
+	check := newHistoryCheck(withObjectDirectories(ctx, objects), git, incoming, policy, approvals)
 	for _, ref := range sortedRefs(branches) {
 		tip := branches[ref]
-		history, err := CheckHistory(historyContext, git, incoming, tip, destination, policy, approvals)
+		history, err := check.check(tip, destination)
 		if err != nil {
 			return nil, err
 		}

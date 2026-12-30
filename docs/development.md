@@ -551,7 +551,9 @@ also push approved work under the relay's publication rules.
 
 A sandbox merge can keep protected files as they appear in trusted upstream
 history when its selected parent comparison passes the relay checks. All
-other new commits still receive their own checks.
+other new commits still receive their own checks. Within one host fetch,
+check or direct push, the relay compares each commit with each parent once
+and decides separately for each branch.
 
 Git can update protected paths in the same sandbox. Jailbox restores
 advisory file permissions at launch and after common Git operations when

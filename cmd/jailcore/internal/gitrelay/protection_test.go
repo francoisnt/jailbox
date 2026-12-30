@@ -282,3 +282,40 @@ func TestMergeInspectionFailsAfterAcceptedParent(t *testing.T) {
 		t.Errorf("incomplete later comparison returned %#v, %v", got, err)
 	}
 }
+
+func TestSharedBranchComparisons(t *testing.T) {
+	f := newHistoryFixture(t)
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"locked"}, Review: []string{"review"}}
+	base := f.commit(nil)
+	allowed := f.commit(map[string]string{"notes": "ok"}, base)
+	review := f.commit(map[string]string{"review": "a"}, allowed)
+	refused := f.commit(map[string]string{"locked": "b"}, allowed)
+	merge := f.commit(map[string]string{"locked": "b", "review": "c"}, review, refused)
+	budget := &inspectionBudget{outputLeft: 16 << 20}
+	ctx := context.WithValue(t.Context(), checkInspectionKey{}, budget)
+	check := newHistoryCheck(ctx, f.git, f.repo, policy, nil)
+	first, err := check.check(merge, []string{base})
+	if err != nil || len(first) != 4 || len(first.withOutcome(historyRefused)) != 1 || len(first.withOutcome(historyReviewRequired)) != 2 || first[0].Parent != refused {
+		t.Fatalf("%+v %v", first, err)
+	}
+	first[0].Violations[0].Path = "edited"
+	// Pay exactly for bare/shallow validation and this branch's own
+	// revision list. No diff-tree output should be charged again.
+	list := f.run(merge+"\n^"+refused+"\n", "rev-list", "--stdin", "--parents")
+	budget.outputLeft = len("true\nfalse\n") + len(list) + 1
+	second, err := check.check(merge, []string{refused})
+	if err != nil || len(second) != 2 || second[0].Parent != refused || second[0].Violations[0].Path != "review" || second[1].Commit != review || budget.outputLeft != 0 {
+		t.Fatalf("%+v %v, remaining %d", second, err, budget.outputLeft)
+	}
+	// An output failure while comparing a new commit must be retried.
+	tip := f.commit(map[string]string{"locked": "edited"}, refused)
+	budget.outputLeft = len("true\nfalse\n") + 82
+	if _, err := check.check(tip, []string{refused}); !errors.Is(err, errInspectionOutput) {
+		t.Fatal(err)
+	}
+	budget.outputLeft = 1024
+	retry, err := check.check(tip, []string{refused})
+	if err != nil || len(retry.withOutcome(historyRefused)) != 1 || budget.outputLeft != 1024-len("true\nfalse\n")-82-len("locked\x00") {
+		t.Fatalf("%+v %v", retry, err)
+	}
+}
