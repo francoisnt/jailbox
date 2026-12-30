@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,6 +106,9 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 // branches are copied so the clone starts with the host's view of them, and
 // the branch keeps its host upstream when that upstream is one of them.
 func CreateClone(ctx context.Context, git string, checkout Checkout, destination string, remotes []string) error {
+	return createClone(ctx, git, checkout, destination, remotes, os.Stderr)
+}
+func createClone(ctx context.Context, git string, checkout Checkout, destination string, remotes []string, diagnostics io.Writer) error {
 	if !filepath.IsAbs(git) || !filepath.IsAbs(checkout.Root) || !filepath.IsAbs(destination) ||
 		!validObjectID(checkout.Commit) {
 		return errors.New("invalid Git clone preparation input")
@@ -113,7 +117,7 @@ func CreateClone(ctx context.Context, git string, checkout Checkout, destination
 		return errors.New("the host checkout has no current branch; check out a branch so jailbox can create the sandbox clone")
 	}
 	return prepareRepository(ctx, checkout.Root, destination, func(root, temporary string) error {
-		return prepareClone(ctx, git, checkout, root, temporary, remotes)
+		return prepareClone(ctx, git, checkout, root, temporary, remotes, diagnostics)
 	})
 }
 
@@ -121,7 +125,7 @@ func CreateClone(ctx context.Context, git string, checkout Checkout, destination
 // host remote name the relay serves, so removing it keeps seeded tracking refs.
 const cloneSource = "jailbox-clone-source"
 
-func prepareClone(ctx context.Context, git string, checkout Checkout, root, temporary string, remotes []string) error {
+func prepareClone(ctx context.Context, git string, checkout Checkout, root, temporary string, remotes []string, diagnostics io.Writer) error {
 	// Only Git's local transfer protocol is allowed. No templates, user Git
 	// configuration, submodule recursion, hard links or alternate stores.
 	clone := gitCommand(ctx, git, temporary, "file", "--no-replace-objects", "clone", "--no-local", "--single-branch", "--no-tags",
@@ -142,8 +146,11 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 		return errors.New("host branch changed while creating the sandbox clone; retry launch")
 	}
 	repos := repositoryCopy{git: git, source: root, destination: temporary}
-	if err := repos.importRefs(ctx, remotes, true); err != nil {
+	if err := repos.importRefs(ctx, remotes, diagnostics); err != nil {
 		return err
+	}
+	if err := requireComplete(ctx, git, temporary); err != nil {
+		return fmt.Errorf("%w. On the host, %s, or use a complete clone. GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata", err, unshallow)
 	}
 	// The temporary remote points at the host checkout, not its upstream.
 	// Remove it before the sandbox can see or modify the clone.

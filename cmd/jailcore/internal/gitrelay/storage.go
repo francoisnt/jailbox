@@ -37,7 +37,11 @@ func (d *gitDiagnostic) Write(p []byte) (int, error) {
 
 func (cmd *relayCommand) runWrite() error {
 	var diagnostic gitDiagnostic
-	cmd.Stderr = &diagnostic
+	if cmd.Stderr != nil {
+		cmd.Stderr = io.MultiWriter(cmd.Stderr, &diagnostic)
+	} else {
+		cmd.Stderr = &diagnostic
+	}
 	err := cmd.Run()
 	if err != nil {
 		for line := range strings.Lines(string(diagnostic)) {
@@ -59,6 +63,9 @@ func storageError(err error) error {
 }
 
 func writeFailure(message string, cause error) error {
+	if errors.As(cause, new(incompleteHistory)) {
+		return cause
+	}
 	if errors.Is(cause, unix.ENOSPC) {
 		return errors.New(message + ": no space left on device. " + spaceAdvice)
 	}
@@ -174,7 +181,7 @@ func CreateBareRepository(ctx context.Context, git string, checkout Checkout, de
 			return nil
 		}
 		repos := repositoryCopy{git: git, source: root, destination: temporary}
-		return repos.importRefs(ctx, []string{seedRemote}, false)
+		return repos.importRefs(ctx, []string{seedRemote}, nil)
 	})
 }
 
@@ -185,7 +192,8 @@ type repositoryCopy struct {
 
 // Import all tags and served tracking branches together for a clone.
 // A mirror instead seeds only its own unambiguous tracking namespace.
-func (r repositoryCopy) importRefs(ctx context.Context, served []string, clone bool) error {
+func (r repositoryCopy) importRefs(ctx context.Context, served []string, warnings io.Writer) error {
+	clone := warnings != nil
 	var prefixes []string
 	if len(served) > 0 {
 		names, err := gitCommand(ctx, r.git, r.source, "", "remote").Output()
@@ -237,7 +245,10 @@ func (r repositoryCopy) importRefs(ctx context.Context, served []string, clone b
 	fetch := gitCommand(ctx, r.git, r.destination, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
 		"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", r.source)
 	fetch.Stdin = strings.NewReader(refspecs.String())
-	if err := fetch.runWrite(); err != nil {
+	if !clone {
+		warnings = io.Discard
+	} // An optional seed cannot establish trust.
+	if err := fetch.fetchHistory("the host checkout", warnings); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

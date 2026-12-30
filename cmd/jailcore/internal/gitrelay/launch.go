@@ -140,7 +140,7 @@ func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, dia
 	if err != nil {
 		return err
 	}
-	err = state.createClone(ctx, git, *checkout, remoteNames(remotes), hidden...)
+	err = state.createClone(ctx, git, *checkout, remoteNames(remotes), diagnostics, hidden...)
 	if err != nil {
 		return err
 	}
@@ -189,11 +189,11 @@ func hostWorkLeftBehind(ctx context.Context, git, relayDir string, checkout Chec
 }
 
 // Bind hidden-path validation to the exact commit selected for creation.
-func (state StateLayout) createClone(ctx context.Context, git string, checkout Checkout, remotes []string, hidden ...string) error {
+func (state StateLayout) createClone(ctx context.Context, git string, checkout Checkout, remotes []string, diagnostics io.Writer, hidden ...string) error {
 	if err := ValidateHiddenPaths(ctx, git, checkout.Root, checkout.Commit, hidden); err != nil {
 		return err
 	}
-	return CreateClone(ctx, git, checkout, state.ClonePath(), remotes)
+	return createClone(ctx, git, checkout, state.ClonePath(), remotes, diagnostics)
 }
 
 func launchCheckout(ctx context.Context, git, project string) (*Checkout, error) {

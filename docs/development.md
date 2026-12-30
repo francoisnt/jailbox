@@ -283,6 +283,31 @@ git config --global user.name "$name"
 git config --global user.email "$email"
 ```
 
+A new sandbox clone needs complete history. In a shallow host checkout,
+run `git fetch --unshallow REMOTE` or use a complete clone. Replace
+`REMOTE` with a remote that has the missing history. For example, if
+the cut came from `fork`, run `git fetch --unshallow fork` once that
+remote has complete history. The default remote may lack those commits.
+With `GIT_RELAY=off`, the sandbox edits host files directly and may write
+Git metadata. Existing sandbox clones remain usable.
+
+Launch warns if Git omits a tag or tracking branch. Relaunching keeps
+the existing clone and does not import missing refs. In the sandbox,
+run `git fetch --tags REMOTE` for a tag or `git fetch REMOTE` for a
+tracking branch, naming the remote that has the ref and its full history.
+If only the host has the ref, complete the host history and start a new
+sandbox clone. Save your work first. A separate host checkout with the
+required refs lets you keep the old sandbox. **`jailbox --clean` deletes
+unpublished sandbox work and approvals.**
+
+If Git omits a sandbox branch during host fetch or review, run
+`git fetch --unshallow REMOTE` in the sandbox and retry. If a host
+remote is shallow, ask its administrator to run that command in the
+repository on the server against its own complete source, or restore
+a complete copy there. Retry transfers or review afterward. A host
+`git fetch jailbox` does not contact those servers and can still use
+their last completed copies.
+
 The first launch creates the clone from the host's current branch, including
 unpublished commits. It also imports all tags and the tracking branches
 of served remotes with unambiguous names. Those refs can bring in other

@@ -213,7 +213,7 @@ func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchMani
 		return fmt.Errorf("could not invalidate the sandbox branch snapshot: %w", err)
 	}
 	err := refreshIncoming(ctx, git, incoming, m)
-	if err != nil {
+	if err != nil && !errors.As(err, new(incompleteHistory)) {
 		broken, inspectErr := brokenHistory(ctx, git, incoming)
 		if inspectErr != nil {
 			return inspectErr
@@ -253,7 +253,7 @@ func refreshIncoming(ctx context.Context, git, incoming string, m LaunchManifest
 	fetch := gitCommand(ctx, git, incoming, "ext", "-c", "protocol.ext.allow=always", "--git-dir="+incoming,
 		"fetch", "--quiet", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules",
 		url, "+refs/heads/*:refs/heads/*")
-	return fetch.runWrite()
+	return fetch.fetchHistory("the sandbox", nil)
 }
 
 // Only inspection Git processes borrow these objects. The incoming store

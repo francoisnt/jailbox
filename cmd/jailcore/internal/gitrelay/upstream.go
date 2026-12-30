@@ -428,7 +428,10 @@ func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string, include
 	fetchArgs := append(config, "fetch", "--quiet", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--refmap=",
 		name, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	fetch := pinned.command(ctx, fetchArgs...)
-	if err := fetch.runWrite(); err != nil {
+	if err := fetch.fetchHistory("host remote "+strconv.QuoteToASCII(u.remote), nil); err != nil {
+		if errors.As(err, new(incompleteHistory)) {
+			return err
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
