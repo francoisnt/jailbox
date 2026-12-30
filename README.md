@@ -159,7 +159,7 @@ merge it yourself with Git. Creating the host branch leaves your current
 checkout unchanged until you switch branches or merge.
 
 `git fetch jailbox` withholds branches with unapproved review-required
-changes. It rechecks the last branch snapshot when the sandbox is stopped.
+changes. With the sandbox stopped, Git can fetch only if the relay has a complete snapshot to recheck.
 See the [host review workflow](docs/development.md#review-and-publish-from-the-host).
 
 The default `GIT_RELAY=hold` allows fetching from your configured remotes but

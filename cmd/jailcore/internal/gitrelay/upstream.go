@@ -405,6 +405,8 @@ type upstreamFetchFailed struct{ error }
 const noDefaultBranch = "refs/jailbox/no-default-branch"
 
 // refresh updates branches and tags. Only fetches need the server's HEAD.
+// Pruning can orphan the last completed tips before a fetch fails. Keep
+// automatic cleanup disabled until refreshMirror publishes a new view.
 // Git output may contain the remote's address or credentials and is never
 // forwarded.
 func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string, includeHead bool) error {
@@ -412,7 +414,7 @@ func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string, include
 	if err != nil {
 		return err
 	}
-	fetchArgs := append(config, "fetch", "--quiet", "--atomic", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--refmap=",
+	fetchArgs := append(config, "fetch", "--quiet", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--refmap=",
 		name, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	fetch := pinned.command(ctx, fetchArgs...)
 	if err := fetch.runWrite(); err != nil {

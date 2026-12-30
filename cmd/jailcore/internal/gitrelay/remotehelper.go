@@ -118,8 +118,7 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 			return err
 		}
 	} else {
-		data, err := privatefile.Read(filepath.Join(incoming, branchSnapshotFile), 32)
-		if err != nil || string(data) != "complete\n" {
+		if !completeBranchSnapshot(incoming) {
 			return errors.New("no sandbox branch snapshot is available for stopped review fetch")
 		}
 	}
@@ -201,8 +200,18 @@ func reviewSandboxRunning(m LaunchManifest) (bool, error) {
 
 const branchSnapshotFile = "jailbox-branch-snapshot"
 
+func completeBranchSnapshot(incoming string) bool {
+	data, err := privatefile.Read(filepath.Join(incoming, branchSnapshotFile), 32)
+	return err == nil && string(data) == "complete\n"
+}
+
 func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchManifest, incoming string) error {
 	git := string(m.Git)
+	// The review lock excludes snapshot readers. Git must prune a before
+	// writing a/b (and vice versa), so interruption can leave partial refs.
+	if err := os.Remove(filepath.Join(incoming, branchSnapshotFile)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("could not invalidate the sandbox branch snapshot: %w", err)
+	}
 	err := refreshIncoming(ctx, git, incoming, m)
 	if err != nil {
 		broken, inspectErr := brokenHistory(ctx, git, incoming)
@@ -235,14 +244,14 @@ func sandboxReviewURL(m LaunchManifest) (string, error) {
 
 // refreshIncoming copies the sandbox clone's branches over jailbox SSH into
 // private incoming storage. Git upload-pack runs in the sandbox; host Git
-// never reads the clone or its configuration. A failed fetch changes nothing.
+// never reads the clone or its configuration.
 func refreshIncoming(ctx context.Context, git, incoming string, m LaunchManifest) error {
 	url, err := sandboxReviewURL(m)
 	if err != nil {
 		return err
 	}
 	fetch := gitCommand(ctx, git, incoming, "ext", "-c", "protocol.ext.allow=always", "--git-dir="+incoming,
-		"fetch", "--quiet", "--atomic", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules",
+		"fetch", "--quiet", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--no-recurse-submodules",
 		url, "+refs/heads/*:refs/heads/*")
 	return fetch.runWrite()
 }

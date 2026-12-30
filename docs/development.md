@@ -349,6 +349,11 @@ The sandbox sees each ref's result and a short reason. Push from
 the host to see a provider's detailed explanation or links. A remote whose
 push address differs from its fetch address must reach the same repository.
 
+When a branch changes from `a` to `a/b` or back, an old tracking branch
+can block the new name. Run `git fetch --prune origin` in the sandbox
+(substitute your remote) or `git fetch --prune jailbox` on the host.
+Pruning removes stale tracking branches for that remote.
+
 Before handing off work in either relay mode, run this in the sandbox.
 
 ```bash
@@ -399,7 +404,9 @@ served to host Git. Fetches, pushes, checks and reviews can grow these stores.
 `stop` keeps them, including pending reviews and saved approvals.
 
 Automatic Git maintenance can reclaim unreferenced cache objects after two
-days. A later review preparation expires pending reviews older than seven
+days. After a failed remote refresh, the relay skips cleanup of that
+mirror until a refresh succeeds so review can still use the previous
+copy. A later review preparation expires pending reviews older than seven
 days. Reachable history remains and approvals do not expire. There is no
 total size limit. If storage fills up, free space on the affected filesystem
 while keeping the clone and relay files intact. They may contain your only
@@ -413,7 +420,9 @@ the operation from the host with `jailbox review BRANCH` or `git fetch jailbox`
 as appropriate, or stop and repeat the original launch. Restore access to
 the files and their parent directories, check free space and retry first.
 A failed inspection before refresh leaves the last completed snapshot
-available for a stopped review fetch.
+available for a stopped review fetch. Once a sandbox branch refresh begins,
+a failure or interruption makes stopped fetches unavailable. With the
+sandbox running, run `git fetch jailbox` on the host to refresh the snapshot.
 
 If the failure persists, for example because the cache has a malformed
 Git configuration, keep the sandbox clone in place. **Do not run

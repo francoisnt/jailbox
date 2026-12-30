@@ -86,7 +86,7 @@ func sortedRefs(tips map[string]string) []string {
 
 // PublishCheckedBranches checks a complete incoming branch snapshot before
 // copying any objects. It copies only approved commit tips into a separate
-// private served repository, then changes its refs in one native transaction.
+// private served repository, then replaces its refs.
 // Existing destination history must be supplied explicitly from trusted state.
 // Any extra object directories are used only for inspection. Previously
 // checked objects may remain in served
@@ -150,8 +150,7 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 			return nil, writeFailure("could not copy checked Git review history", err)
 		}
 	}
-	var transaction strings.Builder
-	transaction.WriteString("start\n")
+	var updates, deletions strings.Builder
 	for _, ref := range sortedRefs(approved) {
 		tip := approved[ref]
 		old, exists := previous[ref]
@@ -159,17 +158,23 @@ func PublishCheckedBranches(ctx context.Context, git, incoming, served string, d
 			old = strings.Repeat("0", len(tip))
 		}
 		if tip != old {
-			transaction.WriteString("update " + ref + " " + tip + " " + old + "\n")
+			updates.WriteString("update " + ref + " " + tip + " " + old + "\n")
 		}
 	}
 	for _, ref := range sortedRefs(previous) {
 		if _, keep := approved[ref]; !keep {
-			transaction.WriteString("delete " + ref + " " + previous[ref] + "\n")
+			deletions.WriteString("delete " + ref + " " + previous[ref] + "\n")
 		}
 	}
-	transaction.WriteString("prepare\ncommit\n")
-	if _, err := writeLocalGit(ctx, git, served, transaction.String(), "update-ref", "--stdin"); err != nil {
-		return nil, err
+	// Free conflicting names before creating their replacements. Every
+	// upload-pack requires a successful publication under this same lock,
+	// so even after a crash the next reader first repairs any missing refs.
+	for _, changes := range []string{deletions.String(), updates.String()} {
+		if changes != "" {
+			if _, err := writeLocalGit(ctx, git, served, changes, "update-ref", "--stdin"); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return rejected, nil
 }

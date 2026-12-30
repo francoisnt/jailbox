@@ -288,7 +288,7 @@ func TestFailedUpstreamRefreshRefusesTransfers(t *testing.T) {
 func TestFailedDefaultBranchRefreshOnlyBlocksFetch(t *testing.T) {
 	r := newRelayFixture(t, ModeDirect, false)
 	clone := r.state.ClonePath()
-	// A test-only wrapper fails the HEAD lookup after the real atomic
+	// A test-only wrapper fails the HEAD lookup after the real
 	// fetch succeeds. This distinguishes an incomplete refresh from an
 	// unavailable destination, without changing the production transport.
 	marker := filepath.Join(r.root, "fail-head-lookup")
@@ -400,7 +400,32 @@ func TestFailedReviewRefreshPreservesCheckedSnapshot(t *testing.T) {
 	// Cancel an in-flight native incoming fetch at a known rendezvous. Call
 	// the production helper with the same cancellation context as its CLI.
 	// It must not acknowledge the Git connection or serve its old snapshot.
-	ready, release := gateScript(t, r, ssh, "exit 1")
+	if err := os.WriteFile(ssh, workingSSH, 0700); err != nil {
+		t.Fatal(err)
+	}
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	// Start with a fresh marker after the transport failure above.
+	marker := filepath.Join(incoming, branchSnapshotFile)
+	if err := os.WriteFile(marker, []byte("complete\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	hooks := filepath.Join(incoming, "hooks")
+	if err := os.MkdirAll(hooks, 0700); err != nil {
+		t.Fatal(err)
+	}
+	gate := filepath.Join(hooks, "gate")
+	ready, release := gateScript(t, r, gate, "exit 0")
+	t.Setenv("RELAY_TEST_GATE", gate)
+	hook := filepath.Join(hooks, "reference-transaction")
+	if err := os.WriteFile(hook, []byte(`#!/bin/sh
+if [ "$1" = prepared ]; then
+    while read -r old new ref; do
+        if [ "$ref" = refs/heads/new-work ]; then exec "$RELAY_TEST_GATE"; fi
+    done
+fi
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -424,7 +449,26 @@ func TestFailedReviewRefreshPreservesCheckedSnapshot(t *testing.T) {
 		t.Fatalf("interrupted refresh did not refuse the connection: %v, %q", err, transcript.String())
 	}
 	assertUnchanged()
-	if err := os.WriteFile(ssh, workingSSH, 0700); err != nil {
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	// Killing Git in the prepared transaction can strand its lock file.
+	if err := os.Remove(filepath.Join(incoming, "refs/heads/new-work.lock")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if r.run(incoming, "for-each-ref", "--format=%(refname)", "refs/heads/work", "refs/heads/new-work") != "" {
+		t.Fatal("did not interrupt between pruning work and writing new-work")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("snapshot still marked complete", err)
+	}
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	output, err = client()
+	r.expectRefused(output, err, "no sandbox branch snapshot")
+	assertUnchanged()
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if output, err := client(); err != nil {
@@ -469,17 +513,7 @@ func TestMirrorInspectionPreservesView(t *testing.T) {
 	}
 	restore()
 	check(err)
-	wrapper := filepath.Join(r.root, "fail-inspection")
-	t.Setenv("TEST_NATIVE_GIT", r.git)
-	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
-for arg do
-    if [ "$arg" = "$TEST_FAIL_COMMAND" ]; then exit 2; fi
-done
-exec "$TEST_NATIVE_GIT" "$@"
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
-	m.Git = []byte(wrapper)
+	m.Git = failingGit(t, r)
 	remotes, err := hostRemotes(ctx, r.git, r.project, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -553,4 +587,126 @@ func TestPackedHistoryAccess(t *testing.T) {
 			t.Fatalf("restored pack: %t %v", broken, err)
 		}
 	}
+}
+
+func TestBranchNameConflicts(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, true)
+	clone := r.state.ClonePath()
+	hostFetch := func(args ...string) (string, error) {
+		cmd := gitCommand(t.Context(), r.git, r.project, "jailbox", append(append([]string{"fetch"}, args...), "jailbox")...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	previous := ""
+	for _, name := range []string{"a", "a/b", "a"} {
+		if previous != "" {
+			r.run(r.upstream, "branch", "-D", previous)
+			r.sandbox(clone, "branch", "-D", previous)
+		}
+		r.run(r.upstream, "branch", name, "main")
+		r.sandbox(clone, "branch", name, "HEAD")
+		if previous != "" {
+			// The relay should already have the new name even when the client's
+			// ordinary tracking ref prevents Git from recording it.
+			if out, err := r.try(clone, "fetch", "origin"); err != nil && !strings.Contains(out, "origin/"+name) {
+				t.Fatal(err, out)
+			}
+			if out, err := hostFetch(); err != nil && !strings.Contains(out, "jailbox/"+name) {
+				t.Fatal(err, out)
+			}
+		}
+		for _, cache := range []string{testCachePath(t, r.state, MirrorCache, "origin"), testCachePath(t, r.state, IncomingCache, ""), testCachePath(t, r.state, ServedCache, "")} {
+			if previous != "" && r.run(cache, "rev-parse", "refs/heads/"+name) != r.base {
+				t.Fatal("missing renamed branch", cache)
+			}
+		}
+		r.sandbox(clone, "fetch", "--prune", "origin")
+		if out, err := hostFetch("--prune"); err != nil {
+			t.Fatal(err, out)
+		}
+		for dir, remote := range map[string]string{clone: "origin", r.project: "jailbox"} {
+			if r.run(dir, "rev-parse", "refs/remotes/"+remote+"/"+name) != r.base {
+				t.Fatal("missing tracking branch", name)
+			}
+		}
+		previous = name
+	}
+}
+
+func TestIncompleteReviewSnapshot(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, false)
+	clone := r.state.ClonePath()
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	served := testCachePath(t, r.state, ServedCache, "")
+	fetch := func() error {
+		_, err := gitCommand(t.Context(), r.git, r.project, "jailbox", "fetch", "--prune", "jailbox").CombinedOutput()
+		return err
+	}
+	if err := fetch(); err != nil {
+		t.Fatal(err)
+	}
+	r.sandbox(clone, "branch", "-m", "replacement")
+	marker := filepath.Join(incoming, branchSnapshotFile)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(marker, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r.write(marker, "keep", "")
+	if err := fetch(); err == nil || r.run(incoming, "rev-parse", "sandbox-work") != r.base {
+		t.Fatal("refresh proceeded without invalidation")
+	}
+	if err := os.RemoveAll(marker); err != nil {
+		t.Fatal(err)
+	}
+	// An inspection failure after pruning does not authorize replacement.
+	m, err := r.state.readManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Git = failingGit(t, r)
+	t.Setenv("TEST_FAIL_COMMAND", "fsck")
+	r.write(incoming, "refs/heads/replacement.lock", "keep")
+	err = r.state.refreshReviewIncoming(t.Context(), m, incoming)
+	if err == nil || !strings.Contains(err.Error(), incoming) || r.run(incoming, "for-each-ref", "--format=%(refname)", "refs/heads/sandbox-work") != "" {
+		t.Fatal("expected failed inspection after pruning", err)
+	}
+	r.expectFile(incoming, "refs/heads/replacement.lock", "keep")
+	if err := os.Remove(filepath.Join(incoming, "refs/heads/replacement.lock")); err != nil {
+		t.Fatal(err)
+	}
+	// Block publication between transactions. No reader may accept the
+	// missing branch as a completed deletion, even on a stopped fetch.
+	r.write(served, "refs/heads/replacement.lock", "")
+	if err := fetch(); err == nil || r.run(served, "for-each-ref", "--format=%(refname)", "refs/heads/sandbox-work") != "" {
+		t.Fatal("expected partial publication")
+	}
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetch(); err == nil || r.run(r.project, "rev-parse", "jailbox/sandbox-work") != r.base {
+		t.Fatal("served a partial snapshot")
+	}
+	if err := os.Remove(filepath.Join(served, "refs/heads/replacement.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetch(); err != nil || r.run(r.project, "rev-parse", "jailbox/replacement") != r.base {
+		t.Fatal("failed to repair publication", err)
+	}
+}
+
+func failingGit(t *testing.T, r relayFixture) []byte {
+	t.Helper()
+	wrapper := filepath.Join(r.root, "fail-inspection")
+	t.Setenv("TEST_NATIVE_GIT", r.git)
+	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+for arg do
+    if [ "$arg" = "$TEST_FAIL_COMMAND" ]; then exit 2; fi
+done
+exec "$TEST_NATIVE_GIT" "$@"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return []byte(wrapper)
 }

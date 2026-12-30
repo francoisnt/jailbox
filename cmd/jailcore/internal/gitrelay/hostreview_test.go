@@ -154,6 +154,23 @@ func TestHostReviewTrustAndOfflineRefresh(t *testing.T) {
 	if len(p.Commits) != 1 || p.Commits[0].Parent != upstream {
 		t.Fatalf("review did not refresh upstream or excluded wrong history: %+v", p)
 	}
+	// Lose the only live ref to the completed tip, then fail a different
+	// update. Review must use the saved view even after another launch.
+	mirror := testCachePath(t, r.state, MirrorCache, "origin")
+	r.run(r.upstream, "update-ref", "refs/heads/main", r.base, upstream)
+	r.run(r.upstream, "branch", "blocked", "main")
+	lock := filepath.Join(mirror, "refs/heads/blocked.lock")
+	r.write(mirror, "refs/heads/blocked.lock", "")
+	if _, err := r.reviewProject().prepare(t.Context(), "sandbox-work", io.Discard); err == nil || !strings.Contains(err.Error(), "could not fetch") {
+		t.Fatalf("locked refresh: %v", err)
+	}
+	if got := r.run(mirror, "rev-parse", "main"); got != r.base {
+		t.Fatalf("main did not move: %s", got)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	r.relaunch(ModeDirect, false, PushAllow{})
 	if err := os.Rename(r.upstream, r.upstream+".offline"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +182,7 @@ func TestHostReviewTrustAndOfflineRefresh(t *testing.T) {
 	if err := os.Rename(r.upstream+".offline", r.upstream); err != nil {
 		t.Fatal(err)
 	}
-	// Remove the upstream-only base without trusting it via any host ref.
-	r.run(r.upstream, "update-ref", "refs/heads/main", r.base, upstream)
+	// Successful retry withdraws trust in the old upstream-only base.
 	_ = prepareReviewForTest(t, r, "sandbox-work")
 	expectReviewAgain(t, applyReviewForTest(context.Background(), r, p, io.Discard), "no longer trusted or approved")
 	// A real direct push updates the remote. Later review does not show
@@ -1193,4 +1209,21 @@ func TestRelayCacheBackupRecovery(t *testing.T) {
 	}
 	r.expectFile(clone, "tracked", "uncommitted edit")
 	r.expectFile(backup, "incoming/config", "[private-invalid\n")
+}
+
+func TestApprovalIgnoresPartialSnapshot(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, false)
+	r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "pending")
+	p := prepareReviewForTest(t, r, "sandbox-work")
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	for _, path := range []string{r.sshConfig, filepath.Join(incoming, branchSnapshotFile)} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.run(incoming, "update-ref", "-d", "refs/heads/sandbox-work")
+	var out strings.Builder
+	if err := applyReviewForTest(t.Context(), r, p, &out); err != nil || strings.Contains(out.String(), "snapshot has changed") {
+		t.Fatal(err, out.String())
+	}
 }

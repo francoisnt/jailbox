@@ -279,7 +279,9 @@ copy.
   invalidates the match. The approval itself leaves host Git state in place.
 - A direct mount can leave changed Git settings and hooks behind even after stop. Cleanup first removes the development container or verifies absence. Uninstall leaves it running. Before removing a review remote, both commands check Podman mounts for write access to the checkout and shared Git directory. They skip removal on uncertain inspection, disable hook files and the filesystem monitor for removal, and skip repositories with hooks defined in Git configuration or repository-level includes that can load settings from outside the checked paths. Inspect the checkout before [manual removal](development.md#uninstalling).
 - The review remote checks branches on every fetch, including the last
-  branch snapshot when the sandbox is stopped. It withholds an entire
+  complete branch snapshot when the sandbox is stopped. An interrupted
+  sandbox refresh blocks stopped fetches until a live refresh succeeds.
+  The relay withholds an entire
   failing branch. This keeps ordinary fetches and merges from delivering
   refused work by branch. The host user can still request previously stored
   objects by ID. A tracking ref retained from an earlier fetch can be pruned.

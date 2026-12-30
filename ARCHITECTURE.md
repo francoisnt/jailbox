@@ -160,7 +160,7 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Persistent by default. Only a recorded `true` for `jailbox.ephemeral-home` triggers removal on `stop` |
 | Project bind mount | Exposes the sandbox clone at `/home/jailbox/project`, or the host project when relay is inactive | Writes affect the mounted working tree |
 | Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
-| Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories retain the last branch snapshot after `stop`. Approval records persist until `--clean`. |
+| Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories retain a completed branch snapshot after `stop` unless a later refresh invalidated it. Approval records persist until `--clean`. |
 | Project path rules | Enforced mounts on the host project or advisory file permissions in the relay clone | The launch rules are mounted read-only at `/run/jailbox/path-policy.txt` until the container is removed |
 | Host runtime state | Holds SSH credentials/configuration and other project state outside the checkout | SSH generation follows the container; full cleanup removes project state |
 | Derived images | Cache built development, wrapper, and proxy images | Retained by `stop`; exact derived names removed by `--clean` |
@@ -446,7 +446,11 @@ values is acceptable; an actual policy difference is not.
 `jailbox stop` removes project containers and networks. SSH material is removed
 after its development container. Images and unrelated runtime state remain.
 The home is removed only when its recorded policy is ephemeral.
-The sandbox clone, last branch snapshot and review approvals remain. The relay
+The sandbox clone, any complete branch snapshot and review approvals remain.
+Under the review lock, a sandbox refresh removes the snapshot marker before
+Git prunes branches and restores it on success. Every host review fetch
+rebuilds the checked branch list under that lock before serving it, even
+after an interrupted deletion or update. The relay
 service is retired before resources are removed.
 
 `jailbox reset` shares stop's teardown and first warns that all home contents

@@ -211,6 +211,8 @@ shell startup file and loader setting before server startup.
 
 ## Git relay coverage
 
+Go relay tests exercise branch renames with disposable local Git repositories.
+
 `lib/relay_checks.py` covers post-setup Git warnings, configured hook
 collisions, fresh launch, reuse, resume and login profile recovery.
 The Go relay configuration tests distinguish local ownership conflicts

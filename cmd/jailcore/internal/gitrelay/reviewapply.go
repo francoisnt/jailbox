@@ -119,7 +119,7 @@ func (state StateLayout) warnReviewMovement(ctx context.Context, m LaunchManifes
 		return
 	}
 	incoming, err := state.CachePath(IncomingCache, "")
-	if err != nil {
+	if err != nil || !completeBranchSnapshot(incoming) {
 		return
 	}
 	tips, err := branchTips(ctx, string(m.Git), incoming)
