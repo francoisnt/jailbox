@@ -55,8 +55,10 @@ A manual push redirected elsewhere can publish.
 
 The relay enforces publication. Local file permissions are advisory: tools
 and file owners can override them, and owners can remove the Git hooks.
-Git rewrites can leave files writable until the next launch. Ignored,
-untracked files are skipped until added; publication still checks their names.
+With a writable root and no read-only paths, only launch restores write
+permissions cleared by hand. Git rewrites can leave files writable until
+the next launch. Jailbox skips ignored, untracked files until added.
+Publication still checks their names.
 Directories, .git, non-regular files and unresolved conflicts are skipped or
 left writable. Files inside nested repositories and submodules keep their
 permissions. Hidden names affect publication and keep their ordinary local

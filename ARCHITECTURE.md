@@ -344,7 +344,9 @@ managed Git remotes on new containers before starting the relay. The same
 edit removes jailbox's previous hooks so an outdated helper version cannot
 block commits if the later SSH check fails.
 Podman runs the installed helper directly for these updates and permission
-repairs. The helper clears unrelated settings before looking up tools.
+repairs. Launch always checks the full clone inventory. Git hooks skip
+that work when the root is writable and there are no read-only paths.
+The helper clears unrelated settings before looking up tools.
 The image supplies Git and OpenSSH. The same account owns the home and
 clone, so shared files and image tools can still affect both environments.
 

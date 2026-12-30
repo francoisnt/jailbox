@@ -147,7 +147,9 @@ The permissions are advisory. Owners can change them, and tools that
 replace files can write a new file at a protected name. Git can switch
 branches, pull, merge, rebase, and resolve conflicts in the same sandbox.
 Install Git 2.54 or newer in the image to have jailbox reapply permissions
-after checkouts, switches, merges, rewrites, and commits. Jailbox adds
+after checkouts, switches, merges, rewrites, and commits when the root is
+read-only or there are read-only paths. With a writable root and no read-only
+paths, only launch restores write permissions cleared by hand. Jailbox adds
 these hooks and a pre-commit check to the clone's local Git configuration
 alongside existing hooks. If your Git settings already use one of those
 hook names, jailbox warns and skips that hook. The next launch reapplies the rules after other operations, such

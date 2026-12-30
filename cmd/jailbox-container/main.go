@@ -144,7 +144,7 @@ exec -- "$@"`
 			os.Exit(1)
 		}
 	case "reconcile-permissions":
-		if err := projectpermissions.Run(os.Stderr); err != nil {
+		if err := projectpermissions.Run(os.Stderr, len(args) == 3 && args[2] == "--launch"); err != nil {
 			fmt.Fprintln(os.Stderr, "Warning: could not reconcile sandbox project file permissions:", err)
 		}
 	case "review-upload":

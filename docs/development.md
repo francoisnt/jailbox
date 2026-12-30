@@ -560,8 +560,10 @@ check or direct push, the relay compares each commit with each parent once
 and decides separately for each branch.
 
 Git can update protected paths in the same sandbox. Jailbox restores
-advisory file permissions at launch and after common Git operations when
-the image has Git 2.54 or newer. That version also checks the staged content
+advisory file permissions at every launch. With the default writable root
+and no read-only paths, only launch restores write permissions you cleared
+by hand. Otherwise, Git 2.54 or newer in the image also reapplies permissions
+after common Git operations. That version checks the staged content
 before a commit, including when you finish a merge with `git commit`.
 The hook allows work that only needs approval so you can commit it for
 review. Automatic merge commits and older Git still need the manual check.

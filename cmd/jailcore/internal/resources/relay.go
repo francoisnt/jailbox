@@ -29,7 +29,7 @@ func (o operations) ReconcilePermissions(ctx context.Context, release, host stri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return o.management(ctx, release, host, "reconcile-permissions")
+	return o.management(ctx, release, host, "reconcile-permissions", "--launch")
 }
 
 func (o operations) GitSession(ctx context.Context, target batch.Target) error {

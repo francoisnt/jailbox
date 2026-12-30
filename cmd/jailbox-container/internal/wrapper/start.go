@@ -154,7 +154,7 @@ func Start() error {
 	if err := validate(); err != nil {
 		return fmt.Errorf("sshd runtime directory/authentication validation failed: %w", err)
 	}
-	if err := projectpermissions.Run(os.Stderr); err != nil {
+	if err := projectpermissions.Run(os.Stderr, true); err != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not reconcile sandbox project file permissions:", err)
 	}
 	return daemon(sshd, env, syscall.Exec)

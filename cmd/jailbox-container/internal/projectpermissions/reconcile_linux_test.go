@@ -304,3 +304,30 @@ func BenchmarkReconcile(b *testing.B) {
 		})
 	}
 }
+
+func TestHookAndLaunchPermissions(t *testing.T) {
+	c := newCheckout(t)
+	c.write("file", "data", 0644)
+	const header = "Git relay: hold\nPath rules (tab-separated records)\n"
+	apply := func(records string, launch, wantPass bool, wantMode os.FileMode) {
+		t.Helper()
+		policy, run, err := permissionPolicy(strings.NewReader(header+records), launch)
+		if err != nil || run != wantPass {
+			t.Fatalf("records %q, launch %t: run %t, %v", records, launch, run, err)
+		}
+		if run {
+			c.apply(policy)
+		}
+		c.assertMode("file", wantMode)
+	}
+	apply("root\ttrue\nro\tfile\n", false, true, 0444)
+	apply("root\ttrue\n", false, false, 0444)
+	apply("root\ttrue\nreview\tfile\nanchor\tother\nhidden\tsecret\n", false, false, 0444)
+	apply("root\ttrue\n", true, true, 0644)
+	apply("root\tfalse\nrw\tlane\n", false, true, 0444)
+	for _, records := range []string{"", "root\ttrue\ninvalid\n"} {
+		if _, _, err := permissionPolicy(strings.NewReader(header+records), false); err == nil {
+			t.Errorf("accepted invalid policy %q", records)
+		}
+	}
+}

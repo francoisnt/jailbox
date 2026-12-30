@@ -81,4 +81,18 @@ def exercise_permissions_hooks(fixture):
     case.git("commit", "-q", "--allow-empty", "-m", "distinct parent")
     case.git("merge", "--no-edit", "hook-topic")
     assert_protected()
+    # A fresh container must undo the previous policy in the retained
+    # clone. With no home setup script, only container startup does this.
+    case.cli("stop")
+    case.env = fixture.project_config(DEV_IMAGE="jailbox-test-fedora")
+    case.cli("up", timeout=600)
+    case.sandbox("test", "-w", protected)
+
+    # Default hooks leave a manual change alone. Reusing the running
+    # container must repair it through the separate management command.
+    case.sandbox("chmod", "u-w", protected)
+    case.git("commit", "--allow-empty", "--no-verify", "-qm", "default permissions")
+    assert_protected()
+    case.cli("up", timeout=600)
+    case.sandbox("test", "-w", protected)
     case.cli("--clean")
