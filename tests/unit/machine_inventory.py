@@ -78,11 +78,16 @@ class Inventory(Project):
                 if self.name in present and running == "true":
                     expected = "running"
                 success("status", expected)
-                self.assertEqual(
-                    len(calls.read_text().splitlines()), len(resources) + (self.name in present)
-                )
+                self.assertEqual(len(calls.read_text().splitlines()), 4 + (self.name in present))
         self.env.update(TEST_RUNNING="true")
-        for fault in [*resources, "inspect"]:
+        other = self.root / "other-project"
+        other.touch()
+        self.env.update(TEST_PRESENT="", TEST_OTHER_NETWORK=str(other))
+        success("status", "absent")
+        self.assertFalse(other.exists())
+        del self.env["TEST_OTHER_NETWORK"]
+        self.env.update(TEST_PRESENT=" ".join(resources))
+        for fault in [self.name, self.name + "-proxy", "networks", self.name + "-home", "inspect"]:
             for partial in ("", "absent\n", "true\n"):
                 self.env.update(TEST_FAULT=fault, TEST_PARTIAL=partial)
                 refuse("status")

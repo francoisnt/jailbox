@@ -24,6 +24,15 @@ func TestStatus(t *testing.T) {
 			calls := 0
 			i := fixture(t, func(args ...string) ([]byte, error) {
 				calls++
+				if strings.Join(args, " ") == "network ls --format json" {
+					var rows []string
+					for j, r := range resources {
+						if r.Kind == "network" && mask&(1<<j) != 0 {
+							rows = append(rows, fmt.Sprintf(`{"name":%q}`, r.Name))
+						}
+					}
+					return []byte("[" + strings.Join(rows, ",") + "]"), nil
+				}
 				if args[1] == "inspect" && args[2] == "dev" {
 					return fmt.Appendf(nil, `[{"Name":"dev","State":{"Running":%t}}]`, running), nil
 				}
@@ -44,7 +53,7 @@ func TestStatus(t *testing.T) {
 			} else if mask&1 != 0 && running {
 				want = "running"
 			}
-			if got, err := i.Status("dev", resources); err != nil || got != want || calls != 6+mask&1 {
+			if got, err := i.Status("dev", resources); err != nil || got != want || calls != 4+mask&1 {
 				t.Fatalf("%d %t got %q %v in %d calls", mask, running, got, err, calls)
 			}
 		}
@@ -54,6 +63,9 @@ func TestStatus(t *testing.T) {
 func TestIncompleteInspection(t *testing.T) {
 	for _, row := range []string{"", "[]", "null", "[{}]", `[{"Name":"dev","State":{}}]`, `[{"Name":"other","State":{"Running":true}}]`, `[{"Name":"dev","State":{"Running":true}}]`} {
 		i := fixture(t, func(a ...string) ([]byte, error) {
+			if a[1] == "ls" {
+				return []byte("[]"), nil
+			}
 			if a[1] == "exists" {
 				return nil, nil
 			}
@@ -85,7 +97,10 @@ func TestCleanupInventory(t *testing.T) {
 		}
 	})
 	args := []Target{Container("dev"), Network("a"), Network("b"), Volume("home")}
-	for _, listing = range []string{"", "null", "[{}]", `[{"Name":"a"},{"Name":"a"}]`} {
+	for _, listing = range []string{"", "null", "{}", "[{}]", `[{"Name":"a"},{"Name":"a"}]`} {
+		if got, err := i.Status("dev", args); err == nil || got != "" {
+			t.Fatal("status accepted", listing)
+		}
 		if got, err := i.Present(args); err == nil || got != nil {
 			t.Fatal("accepted", listing)
 		}
@@ -100,6 +115,9 @@ func TestCleanupInventory(t *testing.T) {
 			t.Fatal(got, err, calls)
 		}
 		failure = errors.New("partial")
+		if got, err := i.Status("dev", args); err == nil || got != "" {
+			t.Fatal("status accepted", listing)
+		}
 		if got, err := i.Present(args); err == nil || got != nil {
 			t.Fatal("accepted", listing)
 		}

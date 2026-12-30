@@ -30,27 +30,25 @@ type Inventory struct {
 
 // Group only networks. The project has just two containers and listing
 // unrelated volumes races with other projects removing their homes.
-func (i Inventory) present(targets []Target, group bool) ([]Target, error) {
-	var networks map[string]bool
-	if group {
-		data, err := i.engine.Output(i.ctx, "network", "ls", "--format", "json")
-		var rows []struct{ Name string }
-		if err != nil || json.Unmarshal(data, &rows) != nil || rows == nil {
-			return nil, errors.New("could not determine whether networks exist with Podman")
+func (i Inventory) Present(targets []Target) ([]Target, error) {
+
+	data, err := i.engine.Output(i.ctx, "network", "ls", "--format", "json")
+	var rows []struct{ Name string }
+	if err != nil || json.Unmarshal(data, &rows) != nil || rows == nil {
+		return nil, errors.New("could not determine whether networks exist with Podman")
+	}
+	networks := make(map[string]bool)
+	for _, row := range rows {
+		if row.Name == "" || networks[row.Name] {
+			return nil, errors.New("invalid Podman network listing")
 		}
-		networks = make(map[string]bool)
-		for _, row := range rows {
-			if row.Name == "" || networks[row.Name] {
-				return nil, errors.New("invalid Podman network listing")
-			}
-			networks[row.Name] = true
-		}
+		networks[row.Name] = true
 	}
 	var result []Target
 	for _, target := range targets {
 		kind, name := target.Kind, target.Name
 		var found bool
-		if kind == "network" && networks != nil {
+		if kind == "network" {
 			found = networks[name]
 		} else {
 			var err error
@@ -67,7 +65,7 @@ func (i Inventory) present(targets []Target, group bool) ([]Target, error) {
 }
 
 func (i Inventory) Status(dev string, targets []Target) (string, error) {
-	found, err := i.present(targets, false)
+	found, err := i.Present(targets)
 	if err != nil {
 		return "", errors.New("could not inspect project resource inventory")
 	}
@@ -126,7 +124,6 @@ func New(ctx context.Context, engine podman.Mutable) Inventory {
 	return Inventory{ctx, engine, os.Stdout}
 }
 
-func (i Inventory) Present(targets []Target) ([]Target, error) { return i.present(targets, true) }
 func (i Inventory) State(name string) (string, error) {
 	var row struct{ State *podman.ContainerState }
 	if err := i.inspect("container", name, &row); err != nil || row.State == nil || row.State.Status == "" {
