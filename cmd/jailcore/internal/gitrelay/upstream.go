@@ -425,7 +425,7 @@ func (u *upstream) refresh(ctx context.Context, mirror, fetchURL string, include
 	if err != nil {
 		return err
 	}
-	fetchArgs := append(config, "fetch", "--quiet", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--refmap=",
+	fetchArgs := append(config, "-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--prune", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--refmap=",
 		name, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	fetch := pinned.command(ctx, fetchArgs...)
 	if err := fetch.fetchHistory("host remote "+strconv.QuoteToASCII(u.remote), nil); err != nil {

@@ -163,10 +163,8 @@ func (state StateLayout) activateMirrorView(ctx context.Context, m LaunchManifes
 	if err := configureMirror(ctx, git, clean, m.sessionDir()); err != nil {
 		return err
 	}
-	fetch := gitCommand(ctx, git, clean, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
-		"--no-auto-gc", "--no-write-fetch-head", "--", mirror, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
-	if err := fetch.runWrite(); err != nil {
-		return writeFailure("could not isolate the fetched Git relay mirror history", err)
+	if err := copyMirrorHistory(ctx, git, mirror, clean); err != nil {
+		return err
 	}
 	head, err := localGit(ctx, git, mirror, "", "symbolic-ref", "HEAD")
 	if err != nil {
@@ -264,4 +262,48 @@ func (state StateLayout) pinMirrorObjects(ctx context.Context, m LaunchManifest)
 
 func (mirror mirrorObjects) objectDirectory() string {
 	return filepath.Join(mirror.Dir, "objects")
+}
+
+// The relay verified packed objects on arrival. Git can reuse their
+// compressed data directly. For loose objects a normal fetch is essential
+// because pack-objects can trust a filename without rechecking the hash.
+func copyMirrorHistory(ctx context.Context, git, mirror, clean string) error {
+	if err := requireComplete(ctx, git, mirror); err != nil {
+		return cacheInspectionError{mirror, err}
+	}
+	entries, err := os.ReadDir(filepath.Join(mirror, "objects"))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if len(entry.Name()) != 2 {
+			continue
+		}
+		fetch := gitCommand(ctx, git, clean, "file", "--no-replace-objects", "-c", "fetch.unpackLimit=1", "fetch", "--atomic", "--no-tags", "--no-auto-gc", "--no-write-fetch-head", "--", mirror, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
+		if err := fetch.runWrite(); err != nil {
+			return writeFailure("could not isolate the fetched Git relay mirror history", err)
+		}
+		return nil
+	}
+	refs, err := inspectionOutput(localGitCommand(ctx, git, mirror, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/", "refs/tags/"))
+	if err != nil {
+		return errors.New("could not list fetched Git relay refs")
+	}
+	var ids, updates strings.Builder
+	for line := range strings.Lines(string(refs)) {
+		id, ref, ok := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		if !ok || !validObjectID(id) {
+			return errors.New("invalid fetched Git relay ref")
+		}
+		ids.WriteString(id + "\n")
+		updates.WriteString("create " + ref + " " + id + "\n")
+	}
+	if ids.Len() == 0 {
+		return nil
+	}
+	if _, err := writeLocalGit(ctx, git, mirror, ids.String(), "pack-objects", "-q", "--revs", "--delta-base-offset", filepath.Join(clean, "objects", "pack", "pack")); err != nil {
+		return err
+	}
+	_, err = writeLocalGit(ctx, git, clean, updates.String(), "update-ref", "--stdin")
+	return err
 }

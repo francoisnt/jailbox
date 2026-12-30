@@ -547,6 +547,7 @@ func TestPackedHistoryAccess(t *testing.T) {
 	mirror := testCachePath(t, r.state, MirrorCache, "origin")
 	r.run(mirror, "repack", "-ad")
 	tip := r.advance(r.upstream, "main", "loose tip")
+	r.run(mirror, "-c", "fetch.unpackLimit=1000", "fetch", r.upstream, "main:refs/heads/main")
 	r.sandbox(clone, "fetch", "origin")
 	m, err := r.state.readActiveManifest()
 	if err != nil {

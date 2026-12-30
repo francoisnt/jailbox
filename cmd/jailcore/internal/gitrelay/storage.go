@@ -242,7 +242,7 @@ func (r repositoryCopy) importRefs(ctx context.Context, served []string, warning
 	}
 	// The only address is the local, host-selected checkout. A normal fetch
 	// transfers objects independently, rather than linking or borrowing files.
-	fetch := gitCommand(ctx, r.git, r.destination, "file", "--no-replace-objects", "fetch", "--atomic", "--no-tags",
+	fetch := gitCommand(ctx, r.git, r.destination, "file", "--no-replace-objects", "-c", "fetch.unpackLimit=1", "fetch", "--atomic", "--no-tags",
 		"--no-auto-gc", "--no-write-fetch-head", "--stdin", "--", r.source)
 	fetch.Stdin = strings.NewReader(refspecs.String())
 	if !clone {
