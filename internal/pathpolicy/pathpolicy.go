@@ -47,17 +47,13 @@ const (
 	PublicationNeedsApproval
 )
 
-// Hidden names are omitted before classifying local clone files. Their
-// ordinary outcome comes from the remaining rules.
 var pathOutcomes = map[PathClass]struct {
-	hostMount   PathClass
 	advisory    PathClass
 	publication PublicationOutcome
 }{
-	Writable: {Writable, Writable, PublicationAllowed},
-	Review:   {ReadOnly, Writable, PublicationNeedsApproval},
-	ReadOnly: {ReadOnly, ReadOnly, PublicationProhibited},
-	Hidden:   {Hidden, Hidden, PublicationProhibited},
+	Writable: {Writable, PublicationAllowed},
+	Review:   {Writable, PublicationNeedsApproval},
+	ReadOnly: {ReadOnly, PublicationProhibited},
 }
 
 // Publication returns the declared outcome. Unknown classes deny publication.
@@ -66,65 +62,37 @@ func (class PathClass) Publication() PublicationOutcome {
 }
 
 var ruleNames = map[PathClass]string{
-	Writable: "rw", Review: "review", ReadOnly: "ro", Hidden: "hidden",
-}
-
-func (policy PathPolicy) cloneClassifier() Classifier {
-	policy.Hidden = nil
-	return policy.literalClassifier()
+	Writable: "rw", Review: "review", ReadOnly: "ro",
 }
 
 // AdvisoryReadOnly returns a decision for an individual regular worktree file.
 // Publication separately considers aliases and protected descendants.
 func (policy PathPolicy) AdvisoryReadOnly() func(string) bool {
-	classifier := policy.cloneClassifier()
+	classifier := policy.literalClassifier()
 	return func(path string) bool {
 		return !atOrBelow(path, ".git") && pathOutcomes[classifier.classAt(path)].advisory == ReadOnly
 	}
 }
 
-// Resolved describes a single inspection of the project. With the relay,
-// local rules describe advisory permissions and only the clone root is bound.
+// Resolved pairs publication rules with advisory clone permissions.
 type Resolved struct {
-	Publication             PathPolicy
-	ExplicitPaths           []string
-	Writable                bool
-	Overlays                []Rule
-	ReadOnly, Write, Hidden []string
-	local                   []Rule
-	relay                   bool
+	Publication   PathPolicy
+	ExplicitPaths []string
+	local         []Rule
 }
 
-func (d Declarations) Resolve(relay bool) (Resolved, error) {
+func (d Declarations) Resolve() (Resolved, error) {
 	for class := PathClass(0); class < pathClassCount; class++ {
 		if _, ok := pathOutcomes[class]; !ok || ruleNames[class] == "" {
 			return Resolved{}, fmt.Errorf("missing path-policy outcome for class %d", class)
 		}
 	}
-	p := Resolved{Publication: d.PathPolicy, ExplicitPaths: d.ExplicitPaths, Writable: relay || d.RootWritable, relay: relay}
-	if relay {
-		// The metadata lane affects publication only, never local file permissions.
-		if !d.RootWritable {
-			p.Publication.Writable = append(slices.Clone(d.Writable), ".git")
-		}
-		p.local = d.cloneClassifier().effectiveRules(func(class PathClass) PathClass { return pathOutcomes[class].advisory })
-		return p, nil
+	p := Resolved{Publication: d.PathPolicy, ExplicitPaths: d.ExplicitPaths}
+	// The metadata lane affects publication only, never local file permissions.
+	if !d.RootWritable {
+		p.Publication.Writable = append(slices.Clone(d.Writable), ".git")
 	}
-	p.local = d.literalClassifier().effectiveRules(func(class PathClass) PathClass { return pathOutcomes[class].hostMount })
-	for _, rule := range p.local {
-		switch rule.Class {
-		case Hidden:
-			p.Hidden = append(p.Hidden, rule.Path)
-			continue
-		case ReadOnly:
-			p.ReadOnly = append(p.ReadOnly, rule.Path)
-		case Writable:
-			p.Write = append(p.Write, rule.Path)
-		default:
-			return Resolved{}, fmt.Errorf("invalid resolved path policy")
-		}
-		p.Overlays = append(p.Overlays, rule)
-	}
+	p.local = d.literalClassifier().effectiveRules(func(class PathClass) PathClass { return pathOutcomes[class].advisory })
 	return p, nil
 }
 

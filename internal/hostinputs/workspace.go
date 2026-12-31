@@ -6,33 +6,17 @@ import (
 	"path/filepath"
 )
 
-// CheckoutMarkerRoot locates the nearest checkout marker without invoking Git.
-func CheckoutMarkerRoot(project string) (string, error) {
-	for root := project; ; root = filepath.Dir(root) {
-		_, err := os.Lstat(filepath.Join(root, ".git"))
-		if err == nil {
-			return root, nil
-		}
-		if !os.IsNotExist(err) {
-			return "", err
-		}
-		if root == filepath.Dir(root) {
-			return "", nil
-		}
-	}
-}
+const GitSetup = "Run 'git init', review what will be committed and make a first commit on the current branch."
 
-// Workspace identifies the access granted to the sandbox without running Git.
-func Workspace(project, mode string) (string, error) {
-	marker, err := CheckoutMarkerRoot(project)
+// RequireCheckout checks the marker before asking for permissions. Core
+// verifies the checkout and commit with Git.
+func RequireCheckout(project string) error {
+	_, err := os.Lstat(filepath.Join(project, ".git"))
+	if os.IsNotExist(err) {
+		return errors.New("The project must be a Git checkout. Select the checkout's top level. Starting without Git? " + GitSetup)
+	}
 	if err != nil {
-		return "", errors.New("could not inspect project Git checkout")
+		return errors.New("could not inspect project Git checkout; check directory permissions and Git metadata")
 	}
-	if marker == "" {
-		return "directory", nil
-	}
-	if mode == "off" {
-		return "checkout", nil
-	}
-	return "clone", nil
+	return nil
 }

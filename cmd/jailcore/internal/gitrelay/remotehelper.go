@@ -163,12 +163,10 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 	return nil
 }
 
-const stopHomeWarning = "(keeps persistent homes and deletes ephemeral homes)"
+var errReviewLaunchMismatch = errors.New("the sandbox's SSH credentials do not match the recorded launch. Let any launch in progress finish and retry. If the mismatch persists, run 'jailbox stop' (keeps persistent homes and deletes ephemeral homes), then repeat the original launch with the same --config selection or matching machine environment.")
 
-var errReviewRelayInactive = errors.New("the sandbox is running without the recorded Git relay. Stop it before reviewing " + stopHomeWarning + ". To restore the relay, repeat the original relay launch, including any --config selection or matching machine environment.")
-
-// A newer SSH generation without a matching relay manifest can have the
-// host checkout mounted writable. Host review must refuse before using Git.
+// A launch can replace the SSH keys before recording its relay state.
+// Refuse host review before using Git with a different launch's credentials.
 func reviewSandboxState(m LaunchManifest) (bool, error) {
 	generation, err := sshGeneration(string(m.SSHConfig))
 	if os.IsNotExist(err) {
@@ -178,7 +176,7 @@ func reviewSandboxState(m LaunchManifest) (bool, error) {
 		return false, errors.New("could not inspect the sandbox's SSH generation")
 	}
 	if generation != m.SSHGeneration {
-		return false, errReviewRelayInactive
+		return false, errReviewLaunchMismatch
 	}
 	_, err = os.Lstat(string(m.SSHConfig))
 	if os.IsNotExist(err) {
@@ -192,7 +190,7 @@ func reviewSandboxState(m LaunchManifest) (bool, error) {
 
 func reviewSandboxRunning(m LaunchManifest) (bool, error) {
 	running, err := reviewSandboxState(m)
-	if errors.Is(err, errReviewRelayInactive) {
+	if errors.Is(err, errReviewLaunchMismatch) {
 		return false, nil // ordinary Git fetch can still recheck its last snapshot
 	}
 	return running, err

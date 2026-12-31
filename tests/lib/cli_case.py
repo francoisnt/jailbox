@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from cli_fixture import ROOT, prepare
+from cli_fixture import ROOT, committed_project, prepare
 from project_identity import prefix
 
 
@@ -47,10 +47,20 @@ class Project(unittest.TestCase):
 class Machine(Project):
     def setUp(self):
         super().setUp()
+        committed_project(self.project)
         self.env.update(prepare(self.root, self.project))
         self.engine = Path(self.env["CONVERGENCE_ENGINE"])
         self.log = Path(self.env["CONVERGENCE_LOG"])
         self.generation = Path(self.env["CONVERGENCE_GENERATION"])
+
+        self.addCleanup(self.stop_forwarding)
+
+    def stop_forwarding(self):
+        if (self.generation.parent / "forwarding").is_dir():
+            self.launch("stop")
+
+    def rules(self):
+        return (self.generation / "path-policy/path-policy.txt").read_text().splitlines()
 
     def snapshot(self):
         return {

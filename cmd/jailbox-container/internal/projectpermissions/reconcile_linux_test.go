@@ -101,7 +101,6 @@ func TestPermissionsAndGitUpdates(t *testing.T) {
 			c.run("add", "-f", "ignored/tracked")
 			c.run("commit", "-qm", "base")
 			c.write("ignored/untracked/value", "ignored\n", 0644)
-			c.write("hidden", "ordinary local path\n", 0444)
 			c.write("no-access", "restore owner write\n", 0000)
 			outside := t.TempDir()
 			if err := os.WriteFile(filepath.Join(outside, "victim"), nil, 0644); err != nil {
@@ -126,14 +125,14 @@ func TestPermissionsAndGitUpdates(t *testing.T) {
 				t.Fatal(err)
 			}
 			policy := pathpolicy.PathPolicy{
-				Writable: []string{"lane", "lane/private/reopen", "hidden", "no-access"},
+				Writable: []string{"lane", "lane/private/reopen", "no-access"},
 				ReadOnly: []string{"lane/private"}, Review: []string{"review"},
-				Hidden: []string{"hidden"}, Anchors: []string{"lane/private/reopen"},
+				Anchors: []string{"lane/private/reopen"},
 			}
 			c.apply(policy)
 			for name, mode := range map[string]os.FileMode{
 				"protected": 0555, "lane/private/nested": 0464, "lane/private/reopen/new\nfile": 0644,
-				"review": 0644, "ignored/untracked/value": 0644, "ignored/tracked": 0444, "hidden": 0644,
+				"review": 0644, "ignored/untracked/value": 0644, "ignored/tracked": 0444,
 				"no-access": 0200, "pipe": 0600, "alias/victim": 0644, "replaced": 0644, "lane": 0755,
 			} {
 				c.assertMode(name, mode)
@@ -322,7 +321,7 @@ func TestHookAndLaunchPermissions(t *testing.T) {
 	}
 	apply("root\ttrue\nro\tfile\n", false, true, 0444)
 	apply("root\ttrue\n", false, false, 0444)
-	apply("root\ttrue\nreview\tfile\nanchor\tother\nhidden\tsecret\n", false, false, 0444)
+	apply("root\ttrue\nreview\tfile\nanchor\tother\n", false, false, 0444)
 	apply("root\ttrue\n", true, true, 0644)
 	apply("root\tfalse\nrw\tlane\n", false, true, 0444)
 	for _, records := range []string{"", "root\ttrue\ninvalid\n"} {

@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import sys
 import shutil
+import subprocess
 from project_identity import prefix
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +26,29 @@ def install_editor_client(core, tools, *editors):
     (tools / "ssh").chmod(0o700)
 
 
+def committed_project(project, *paths):
+    """Give a disposable project its own history, independent of host Git settings."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=project, env=env, check=True)
+
+    git("init", "-q", "--template=", "-b", "main")
+    if paths:
+        git("add", "--", *paths)
+    git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "baseline",
+        "--allow-empty",
+    )
+
+
 def prepare(directory, project):
     engine = directory / "engine"
     engine.mkdir()
@@ -43,6 +67,7 @@ def prepare(directory, project):
         GIT_CONFIG_GLOBAL=str(identity),
         GIT_CONFIG_NOSYSTEM="1",
         CONVERGENCE_ENGINE=str(engine),
+        CONVERGENCE_PROJECT=str(project),
         CONVERGENCE_LOG=str(directory / "actions"),
         CONVERGENCE_IMAGE="1" * 64,
         CONVERGENCE_PROXY_IMAGE="2" * 64,

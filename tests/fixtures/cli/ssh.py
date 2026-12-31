@@ -30,7 +30,7 @@ if command.startswith("/usr/local/lib/jailbox/jailbox-container dev readiness ")
     sys.path.insert(0, env["CONVERGENCE_TOOLS"])
     import readiness
 
-    sys.exit(readiness.main(sys.argv[2]))
+    sys.exit(readiness.main(sys.argv[2], command.split()[-1]))
 if command.endswith("jailbox-container dev hold"):
     print("ready", flush=True)
     sys.stdin.buffer.read()

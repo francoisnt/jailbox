@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "tests/lib"))
 sys.path.insert(0, str(ROOT / "tests/fixtures/lifecycle-matrix"))
 from observer_fixture import Observer
 from lifecycle import observe as o
-from cli_fixture import prepare
+from cli_fixture import committed_project, prepare
 
 
 class Connection(Observer):
@@ -19,13 +19,13 @@ class Connection(Observer):
         f.generation = Path("/state with spaces/ssh-generation")
         f.dev = "jailbox-project-012345abcdef"
         f.hash = "012345abcdef"
-        golden = b"ssh_config\t/state with spaces/ssh-generation/ssh_config\0ssh_host\tjailbox-project-012345abcdef\0remote_path\t/home/jailbox/project\0project_id\t012345abcdef\0proxy_url\t\0git_relay\toff\0ephemeral_home\tfalse\0"
+        golden = b"ssh_config\t/state with spaces/ssh-generation/ssh_config\0ssh_host\tjailbox-project-012345abcdef\0remote_path\t/home/jailbox/project\0project_id\t012345abcdef\0proxy_url\t\0git_relay\thold\0ephemeral_home\tfalse\0"
         self.check_probe("connection", golden)
 
     def test_real_mutation_guard(self):
         f = self.f
         f.env.update(prepare(self.root, f.project))
-        f.configure(GIT_RELAY="off")
+        committed_project(f.project)
         f.cli.parent.mkdir(parents=True)
         shutil.copy(os.environ["CONVERGENCE_TEST_CORE"], f.cli.parent / "jailcore")
         actual = f.run

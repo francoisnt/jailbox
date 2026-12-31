@@ -18,9 +18,7 @@ func PublishFile(policy pathpolicy.Resolved, diagnostics io.Writer, l Launch) er
 	if err := policy.WriteRulesFile(&out, l.Mode, l.Digest, l.Commit); err != nil {
 		return err
 	}
-	if l.Mode != "off" {
-		warnMissingPaths(diagnostics, l.Project, l.Source, policy.ExplicitPaths)
-	}
+	warnMissingPaths(diagnostics, l.Project, l.Source, policy.ExplicitPaths)
 	// The SSH generation owns cleanup. It is mounted only after a complete
 	// file has been written successfully.
 	if err := os.Mkdir(l.Directory, 0755); err != nil {

@@ -6,13 +6,11 @@ import os
 from pathlib import Path
 import re
 import stat
-import sys
 
 from relay_fixture import FIXTURES, FixtureError, directory, write_file
 
 
 REF_FORMAT = "%(refname) %(objectname)"
-HIDDEN = ("relay-hidden-file", "relay-hidden-dir", "relay-hidden-absent")
 SNAPSHOT_SCRIPT = (FIXTURES / "sandbox-snapshot.sh").read_text()
 HOME_MARKER_SCRIPT = (FIXTURES / "home-marker.sh").read_text()
 
@@ -220,16 +218,14 @@ class RetainedRelay(RelayCase):
         )
         self.other = fixture.new_server_repository("retained-other", "https")
         self.repositories.append(self.other)
-        hidden = {f"HIDDEN_PATHS_{index}": name for index, name in enumerate(HIDDEN)}
         self.update = fixture.project_config(
-            **hidden,
             READONLY_PATHS_0="protected",
             READONLY_PATHS_1="protected-dir",
+            READONLY_PATHS_2="relay-reserved",
             REVIEW_REQUIRED_PATHS_0="review-file",
         )
         self.direct = dict(self.update, JAILBOX_CONFIG_HOME_SETUP_SCRIPT="relay-setup/home.sh")
         self.hold = fixture.project_config(
-            **hidden,
             GIT_RELAY="hold",
             READONLY_PATHS_0="protected",
             WRITABLE_PATHS_0="lane",
@@ -239,26 +235,11 @@ class RetainedRelay(RelayCase):
         self.env = self.direct
         self.exclude = self.project / ".git/info/exclude"
 
-    def hidden_refusal(self):
-        saved = self.exclude.read_text()
-        write_file(self.exclude, "")
-        try:
-            for command in ("up", "validate"):
-                self.refuse_launch(command, "not ignored by Git")
-        finally:
-            failed = sys.exc_info()[0] is not None
-            try:
-                write_file(self.exclude, saved)
-            except OSError as error:
-                if not failed:
-                    raise
-                self.fixture.log(f"Could not restore fixture excludes: {error}")
-
     def launch(self):
         for name in (
             "protected-dir",
             "lane",
-            "relay-hidden-dir",
+            "relay-private-dir",
             "relay-tracked-setup",
             "relay-setup",
         ):
@@ -270,13 +251,13 @@ class RetainedRelay(RelayCase):
             "lane/work": "base\n",
             "staged.txt": "committed staged\n",
             "unstaged.txt": "committed unstaged\n",
-            "relay-hidden-file": "hidden file fixture\n",
-            "relay-hidden-dir/marker": "hidden directory fixture\n",
+            "relay-private-file": "private file fixture\n",
+            "relay-private-dir/marker": "private directory fixture\n",
         }.items():
             write_file(self.project / name, content, 0o644)
         self.exclude.parent.mkdir(mode=0o700, exist_ok=True)
         self.exclude.parent.chmod(0o700)
-        write_file(self.exclude, "relay-hidden-file\nrelay-hidden-dir/\nrelay-hidden-absent\n")
+        write_file(self.exclude, "relay-private-file\nrelay-private-dir/\n")
         self.tracked_setup = self.project / "relay-tracked-setup/home.sh"
         write_file(self.tracked_setup, HOME_MARKER_SCRIPT, 0o755)
         self.host("add", "-A")
@@ -297,7 +278,6 @@ class RetainedRelay(RelayCase):
         )
 
         self.container = self.fixture.register_project(self.project)
-        self.hidden_refusal()  # First launch must refuse unjustified hidden names.
         host, remote = self.host_state(ignore_review=True), self.server_refs()
         result = self.cli("up", timeout=600)
         require(
@@ -336,36 +316,37 @@ class RetainedRelay(RelayCase):
         )
         self.refuse_sandbox(("sh", "-c", "printf x >> protected"), "Permission denied")
         self.shell(
-            "test ! -e relay-hidden-file && test ! -e relay-hidden-dir && test ! -e relay-hidden-absent"
+            "test ! -e relay-private-file && test ! -e relay-private-dir && test ! -e relay-reserved"
         )
         self.shell(
-            "printf clone > relay-hidden-file && mkdir relay-hidden-dir && "
-            "printf clone > relay-hidden-dir/marker && printf local > relay-hidden-absent"
+            "printf clone > relay-private-file && mkdir relay-private-dir && "
+            "printf clone > relay-private-dir/marker && printf local > relay-reserved"
         )
         require(
-            self.value("cat", "relay-hidden-file") == "clone",
-            "hidden file name was not writable in the clone",
+            self.value("cat", "relay-private-file") == "clone",
+            "private file name was not writable in the clone",
         )
         require(
-            self.value("cat", "relay-hidden-dir/marker") == "clone",
-            "hidden directory name was not writable in the clone",
+            self.value("cat", "relay-private-dir/marker") == "clone",
+            "private directory name was not writable in the clone",
         )
-        self.assert_hidden_host()
-        self.sandbox("rm", "--", "relay-hidden-file", "relay-hidden-dir/marker")
-        self.sandbox("rmdir", "relay-hidden-dir")
+        self.assert_private_host()
+        self.sandbox("rm", "--", "relay-private-file", "relay-private-dir/marker")
+        self.sandbox("rmdir", "relay-private-dir")
 
-    def assert_hidden_host(self):
+    def assert_private_host(self):
         require(
-            not (self.project / "relay-hidden-absent").exists(),
-            "sandbox wrote the absent hidden host path",
+            not (self.project / "relay-reserved").exists(),
+            "sandbox wrote the absent private host path",
         )
         require(
-            (self.project / "relay-hidden-file").read_text() == "hidden file fixture\n",
-            "hidden host file changed",
+            (self.project / "relay-private-file").read_text() == "private file fixture\n",
+            "private host file changed",
         )
         require(
-            (self.project / "relay-hidden-dir/marker").read_text() == "hidden directory fixture\n",
-            "hidden host directory changed",
+            (self.project / "relay-private-dir/marker").read_text()
+            == "private directory fixture\n",
+            "private host directory changed",
         )
 
     def transfer_and_review(self):
@@ -435,22 +416,21 @@ class RetainedRelay(RelayCase):
         self.git("push", "other", "review-work")
 
         self.git("switch", "relay")
-        self.git("switch", "-c", "hidden-work")
-        self.git("add", "-f", "relay-hidden-absent")
-        self.git("commit", "-qm", "hidden-work")
+        self.git("switch", "-c", "reserved-work")
+        self.git("add", "-f", "relay-reserved")
+        self.git("commit", "-qm", "reserved-work")
         self.refuse_sandbox(
-            ("git", "push", "origin", "hidden-work"), 'hidden path "relay-hidden-absent"'
+            ("git", "push", "origin", "reserved-work"), 'read-only path "relay-reserved"'
         )
         diagnostic = self.review_fetch()
         require(
-            'not serving branch "hidden-work"' in diagnostic
-            and "relay-hidden-absent" in diagnostic,
-            "host review did not report excluded hidden branch",
+            'not serving branch "reserved-work"' in diagnostic and "relay-reserved" in diagnostic,
+            "host review did not report excluded private branch",
         )
-        self.absent_review("hidden-work")
+        self.absent_review("reserved-work")
         self.git("switch", "relay")
-        self.shell("printf local > relay-hidden-absent")
-        self.assert_hidden_host()
+        self.shell("printf local > relay-reserved")
+        self.assert_private_host()
 
     def reuse_and_resume(self):
         self.shell("printf kept > uncommitted")
@@ -458,8 +438,6 @@ class RetainedRelay(RelayCase):
         require(state is not None and state.endswith(" running"), "sandbox is not running")
         identity = state.split()[0]
         before = self.sandbox_state()
-        self.hidden_refusal()
-        require(self.sandbox_state() == before, "refused reuse changed clone work")
         self.cli("up")
         require(self.container_state() == state, "running reuse replaced the container")
         require(self.sandbox_state() == before, "running reuse changed the retained clone")
@@ -473,10 +451,6 @@ class RetainedRelay(RelayCase):
             and stopped.split()[0] == identity
             and not stopped.endswith(" running"),
             "external stop did not retain the container",
-        )
-        self.hidden_refusal()
-        require(
-            self.container_state() == stopped, "refused resume changed container identity or state"
         )
         self.cli("up")
         require(self.container_state() == state, "resume replaced the retained container")
@@ -544,9 +518,9 @@ class RetainedRelay(RelayCase):
             "stop and relaunch lost branches or commits",
         )
         self.shell(
-            "test ! -e relay-hidden-file && test ! -e relay-hidden-dir && test -f relay-hidden-absent"
+            "test ! -e relay-private-file && test ! -e relay-private-dir && test -f relay-reserved"
         )
-        self.shell("mkdir relay-hidden-dir && rmdir relay-hidden-dir")
+        self.shell("mkdir relay-private-dir && rmdir relay-private-dir")
         require(
             self.shell('cat "$HOME/relay-marker"').stdout == "changed-host-input",
             "changed tracked host setup did not run",
@@ -623,7 +597,7 @@ class RetainedRelay(RelayCase):
             ("chmod", "u+w", "/run/jailbox/path-policy.txt"), "Read-only file system"
         )
         self.shell(
-            "test ! -e relay-hidden-file && test ! -e relay-hidden-dir && mkdir relay-hidden-dir && rmdir relay-hidden-dir"
+            "test ! -e relay-private-file && test ! -e relay-private-dir && mkdir relay-private-dir && rmdir relay-private-dir"
         )
         self.git("switch", "main")
         self.git("pull", "--ff-only", "origin", "main")
@@ -713,7 +687,7 @@ class RetainedRelay(RelayCase):
         self.refuse_sandbox(("sh", "-c", "printf x >> protected"), "Permission denied")
         self.refuse_sandbox(("sh", "-c", "printf x >> protected-dir/file"), "Permission denied")
         self.cli("stop")
-        self.assert_hidden_host()
+        self.assert_private_host()
 
     def clean(self):
         host, remote = self.host_state(ignore_review=True), self.server_refs()
@@ -750,7 +724,7 @@ class RetainedRelay(RelayCase):
             self.value("cat", "fresh-base-marker") == "fresh host branch",
             "fresh clone lacks host branch contents",
         )
-        self.shell("test ! -e uncommitted && test ! -e relay-hidden-absent")
+        self.shell("test ! -e uncommitted && test ! -e relay-reserved")
         require(
             "refs/heads/relay"
             not in self.git(
@@ -769,7 +743,7 @@ def exercise_retained(fixture):
     for name, action in (
         ("clone separation and untracked trusted launch inputs", case.launch),
         ("large transfer and checked host review", case.transfer_and_review),
-        ("hidden path revalidation, reuse and external-stop resume", case.reuse_and_resume),
+        ("reuse and external-stop resume", case.reuse_and_resume),
         (
             "tracked launch inputs, remote refresh, writable lanes and hold",
             case.hold_and_trusted_setup,

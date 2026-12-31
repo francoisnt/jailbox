@@ -17,9 +17,8 @@ import (
 func TestPathPolicy(t *testing.T) {
 	policy := pathpolicy.PathPolicy{
 		RootWritable: false,
-		ReadOnly:     []string{"src/private", "src/private/generated/policy", "src/locked/file"},
+		ReadOnly:     []string{"src/private", "src/private/generated/policy", "src/locked/file", "src/blocked"},
 		Writable:     []string{"src", "src/private/generated"},
-		Hidden:       []string{"src/hidden"},
 	}
 	classifier := policy.Classifier()
 	for path, want := range map[string]bool{
@@ -33,9 +32,9 @@ func TestPathPolicy(t *testing.T) {
 		"src/private/generated/policy":   false,
 		"src/private/generated/policy/x": false,
 		"src/private/generated":          false, // replacing this directory would remove a protected child
-		"src/hidden/secret":              false,
-		"src/hidden2/ordinary":           true,
-		"src/hidden":                     false,
+		"src/blocked/secret":             false,
+		"src/blocked2/ordinary":          true,
+		"src/blocked":                    false,
 		"src/locked":                     false,
 		"src/locked/other":               true,
 		"src/locked/file":                false,
@@ -205,9 +204,8 @@ func TestMergeProtectionSelectsOneCompleteComparison(t *testing.T) {
 func TestHistoryProtectionRespectsWritableLanes(t *testing.T) {
 	f := newHistoryFixture(t)
 	policy := pathpolicy.PathPolicy{
-		ReadOnly: []string{"src/locked", "src/locked/output/policy"},
+		ReadOnly: []string{"src/locked", "src/locked/output/policy", "src/blocked"},
 		Writable: []string{"src", "src/locked/output"},
-		Hidden:   []string{"src/hidden"},
 	}
 	base := f.commit(map[string]string{
 		"src/locked/output/policy": "fixed",
@@ -222,13 +220,13 @@ func TestHistoryProtectionRespectsWritableLanes(t *testing.T) {
 	bad := f.commit(map[string]string{
 		"src/locked/output/policy": "changed",
 		"src/locked/output/build":  "new",
-		"src/hidden/new":           "hidden change",
+		"src/blocked/new":          "blocked change",
 		"outside":                  "changed",
 	}, clean)
 	f.check(clean, []string{base}, policy, nil, CommitComparison{Commit: clean, Parent: base})
 	f.check(bad, []string{base}, policy, nil,
 		CommitComparison{Commit: bad, Parent: clean,
-			Violations: []Violation{{"outside", pathpolicy.ReadOnly}, {"src/hidden/new", pathpolicy.Hidden}, {"src/locked/output/policy", pathpolicy.ReadOnly}}},
+			Violations: []Violation{{"outside", pathpolicy.ReadOnly}, {"src/blocked/new", pathpolicy.ReadOnly}, {"src/locked/output/policy", pathpolicy.ReadOnly}}},
 		CommitComparison{Commit: clean, Parent: base})
 }
 

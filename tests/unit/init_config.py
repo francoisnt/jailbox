@@ -16,7 +16,9 @@ class Init(Project):
         (self.root / "checkout").symlink_to(self.frontend)
         (tools / "jailbox").symlink_to("../checkout")
         for option in ("--help", "init"):
-            self.command("jailbox", option, env={"PATH": str(tools)})
+            result = self.command("jailbox", option, env={"PATH": str(tools)})
+        self.assertRegex(result.stdout, b"git init.*review.*first commit")
+        self.assertFalse((self.project / ".git").exists())
         config = self.project / "jailbox.conf"
         original = config.read_bytes()
         self.assertIn(b"READONLY_PATHS=", original.splitlines())

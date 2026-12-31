@@ -126,31 +126,6 @@ func TestCheckoutRecoveryAdvice(t *testing.T) {
 	}
 }
 
-func TestHiddenMissingPromisedObject(t *testing.T) {
-	for _, rev := range []string{"HEAD", "HEAD^{tree}"} {
-		t.Run(rev, func(t *testing.T) {
-			f := newHiddenFixture(t)
-			f.write(f.project, ".gitignore", "private\n")
-			f.run(f.project, "config", "remote.origin.promisor", "true")
-			f.run(f.project, "config", "remote.origin.url", "file:///nonexistent")
-			id := f.run(f.project, "rev-parse", rev)
-			if err := os.Remove(filepath.Join(f.project, ".git", "objects", id[:2], id[2:])); err != nil {
-				t.Fatal(err)
-			}
-			before := checkoutFiles(t, f.project)
-			if _, err := DetectCheckout(t.Context(), f.git, f.project); rev == "HEAD" && err == nil {
-				t.Fatal("accepted missing HEAD")
-			}
-			if err := ValidateHiddenPaths(t.Context(), f.git, f.project, "", []string{"private"}); err == nil {
-				t.Fatal("accepted missing object")
-			}
-			if !maps.Equal(before, checkoutFiles(t, f.project)) {
-				t.Fatal("inspection changed checkout")
-			}
-		})
-	}
-}
-
 func TestInspectionPeelsOnlyTrustedCommitTags(t *testing.T) {
 	f := newCloneFixture(t)
 	tagged := f.run(f.project, "rev-parse", "HEAD")

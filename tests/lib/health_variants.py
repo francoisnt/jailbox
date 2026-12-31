@@ -5,34 +5,23 @@ REMOTE = "/home/jailbox/project"
 
 def damaged(args, variant, project, socket_source):
     args = list(args)
-    if variant in ("socket-mount", "mask-socket"):
+    if variant == "socket-mount":
         socket_source.write_text("fixture")
         socket_source.chmod(0o644)
-        target = (
-            "/run/podman/podman.sock:ro,Z"
-            if variant == "socket-mount"
-            else f"{REMOTE}/writable-file:ro,Z,rprivate"
-        )
-        return ["-v", f"{socket_source}:{target}", *args]
-    if variant in ("undeclared-overlay", "mask-overlay"):
-        path = "writable-lane/hidden/data"
-        if variant == "undeclared-overlay":
-            path = "writable-lane/protected/extra"
-            (project / path).mkdir(parents=True, exist_ok=True)
-            (project / path).chmod(0o755)
-        return ["-v", f"{project}/{path}:{REMOTE}/{path}:Z,rw,rprivate", *args]
-
-    if variant == "missing-mask":
-        (old,) = [arg for arg in args if arg.startswith("mask=")]
-        new = "mask=/proc/kcore"
-    elif variant in ("protected-mount", "writable-mount"):
-        path, before, after = (
-            ("attachment-policy", "ro", "rw")
-            if variant == "protected-mount"
-            else ("writable-lane", "rw", "ro")
-        )
-        base = f"{project}/{path}:{REMOTE}/{path}:Z,"
-        old, new = base + before + ",rprivate", base + after + ",rprivate"
+        return ["-v", f"{socket_source}:/run/podman/podman.sock:ro,Z", *args]
+    if variant == "undeclared-overlay":
+        extra = project / "extra"
+        extra.mkdir(exist_ok=True)
+        extra.chmod(0o755)
+        return ["-v", f"{extra}:{REMOTE}/extra:Z,rw,rprivate", *args]
+    if variant in ("wrong-project", "readonly-clone"):
+        (old,) = [arg for arg in args if arg.endswith(f":{REMOTE}:Z,rprivate")]
+        if variant == "wrong-project":
+            other = project.parent / "other"
+            other.mkdir(exist_ok=True)
+            new = f"{other}:{REMOTE}:Z,rprivate"
+        else:
+            new = old.replace(":Z,rprivate", ":Z,ro,rprivate")
     else:
         old, new = {
             "rootfs": ("--read-only", "--read-only=false"),

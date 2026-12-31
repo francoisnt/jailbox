@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from cli_fixture import ROOT, committed_project
 
 
 def check(project):
@@ -23,19 +24,8 @@ def check(project):
             result.check_returncode()
         return result.stdout
 
-    run("git", "init", "-q")
-    run(
-        "git",
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "commit",
-        "-qm",
-        "initial",
-        "--allow-empty",
-    )
-    for folder in ("-option", "lane/hidden", "open"):
+    committed_project(project)
+    for folder in ("-option", "open"):
         (project / folder).mkdir(parents=True)
     (project / ".gitignore").write_text("*\n")
     (project / "dir,comma").touch()
@@ -43,14 +33,14 @@ def check(project):
     default = project / "jailbox.conf"
     default.write_text("UNKNOWN=invalid\n")
     core = ROOT / "bin/jailcore"
-    settings = {"JAILBOX_CONFIG_DEV_IMAGE": "fixture", "JAILBOX_CONFIG_GIT_RELAY": "off"}
+    settings = {"JAILBOX_CONFIG_DEV_IMAGE": "fixture"}
     run(
         core,
         "validate",
         settings=settings
         | {
-            "JAILBOX_CONFIG_HIDDEN_PATHS_0": "dir,comma",
-            "JAILBOX_CONFIG_HIDDEN_PATHS_1": "-option/*[literal]",
+            "JAILBOX_CONFIG_READONLY_PATHS_0": "dir,comma",
+            "JAILBOX_CONFIG_READONLY_PATHS_1": "-option/*[literal]",
         },
     )
     run(core, "validate", settings=settings | {"JAILBOX_CONFIG_WRITABLE_PATHS_0": "dir,comma"})
@@ -70,16 +60,14 @@ def check(project):
         "WRITABLE_PATHS=open,open",
         "WRITABLE_PATHS=jailbox.conf",
         "HIDDEN_PATHS=jailbox.conf",
-        "HIDDEN_PATHS=lane,lane/hidden",
-        "HIDDEN_PATHS=lane/hidden,lane",
     ):
-        default.write_text(f"DEV_IMAGE=fixture\nGIT_RELAY=off\n{row}\n")
+        default.write_text(f"DEV_IMAGE=fixture\n{row}\n")
         run(
             frontend,
             "--config",
             "jailbox.conf",
             "validate",
-            refusal="overlapping HIDDEN_PATHS" if "lane" in row else None,
+            refusal="unknown setting 'HIDDEN_PATHS'" if "HIDDEN_PATHS" in row else None,
         )
     default.write_text("DEV_IMAGE=fixture\n")
     selected = project / "selected.conf"

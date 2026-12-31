@@ -16,14 +16,11 @@ class Wrapper(unittest.TestCase):
         podman = self.root / "podman"
         shutil.copy(ROOT / "tests/fixtures/wrapper_podman.py", podman)
         podman.chmod(0o755)
-        self.calls = self.root / "calls"
         env = patch.dict(
             os.environ,
             PATH=f"{self.root}:{os.environ['PATH']}",
             WRAPPER_FIXTURE=str(self.root),
             SOURCE=str(ROOT),
-            READINESS_REPLY="ok\n",
-            READINESS_CALLS=str(self.calls),
         )
         env.start()
         self.addCleanup(env.stop)

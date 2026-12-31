@@ -5,14 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
-	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 type LocalProblem string
@@ -33,48 +30,15 @@ func (o operations) Batch(ctx context.Context, target readiness.Target, b readin
 }
 
 type Session struct {
-	Mode, Remote, Proxy     string
-	Source, Project         string
-	Setup                   hostinputs.SetupScripts
-	Writable                bool
-	Write, Hidden, ReadOnly []string
-	Proof                   *readiness.Proof
+	Mode, Remote, Proxy string
+	Proof               *readiness.Proof
 }
 
 func (o operations) Session(ctx context.Context, target readiness.Target, s Session) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	check := readiness.Session{Mode: s.Mode, Remote: s.Remote, Proxy: s.Proxy, Writable: s.Writable, Required: []string{"/"}}
-	if !s.Writable {
-		check.Required = append(check.Required, s.Remote)
-	}
-	for _, path := range s.Write {
-		check.Write = append(check.Write, s.Remote+"/"+path)
-	}
-	for _, path := range s.Hidden {
-		kind := "special"
-		if info, err := os.Stat(s.Source + "/" + path); err == nil {
-			if info.IsDir() {
-				kind = "directory"
-			} else if info.Mode().IsRegular() {
-				kind = "file"
-			}
-		}
-
-		check.Hidden = append(check.Hidden, readiness.Mask{Kind: kind, Path: s.Remote + "/" + path})
-	}
-	for _, path := range s.ReadOnly {
-		dst := s.Remote + "/" + path
-		// Only a genuinely missing setup input may be absent during read-only checks.
-		if (s.Mode == "full" || s.Mode == "reuse") && (path == s.Setup.Recipient || path == s.Setup.Provider) {
-			if _, err := os.Lstat(s.Project + "/" + path); errors.Is(err, os.ErrNotExist) {
-				check.Optional = append(check.Optional, dst)
-				continue
-			}
-		}
-		check.Required = append(check.Required, dst)
-	}
+	check := readiness.Session{Mode: s.Mode, Remote: s.Remote, Proxy: s.Proxy}
 	var b readiness.Batch
 	if s.Proof != nil {
 		b.Proof(*s.Proof)
@@ -86,10 +50,10 @@ func (o operations) Session(ctx context.Context, target readiness.Target, s Sess
 	if err != nil {
 		return err
 	}
-	return sessionResult(result, append(check.Required, check.Optional...))
+	return sessionResult(result)
 }
 
-func sessionResult(result readiness.Failure, paths []string) error {
+func sessionResult(result readiness.Failure) error {
 	switch result.Kind {
 	case "":
 		return nil
@@ -106,15 +70,9 @@ func sessionResult(result readiness.Failure, paths []string) error {
 	case "authorized-keys":
 		return compatibility.Refusal("authorized_keys is unavailable")
 	case "project-write":
-		return LocalProblem("managed user cannot write the project; correct host project ownership and permissions before retrying")
-	case "lane-write":
-		return LocalProblem("managed user cannot write a declared writable lane; correct host ownership and permissions before retrying")
-	case "hidden-mask":
-		return compatibility.Refusal("hidden path mask differs from policy")
-	case "lane-mount":
-		return compatibility.Refusal("writable lane mount differs from policy")
-	case "probe-cleanup":
-		return LocalProblem("could not remove writable-lane readiness marker")
+		return LocalProblem("managed user cannot write the sandbox clone; check clone ownership and permissions")
+	case "root-mount":
+		return compatibility.Refusal("read-only mount '/' could not be established")
 	case "sockets":
 		return compatibility.Refusal("runtime socket isolation could not be established")
 	case "hardening":
@@ -123,12 +81,6 @@ func sessionResult(result readiness.Failure, paths []string) error {
 		return compatibility.Refusal("live SSH proxy settings differ from policy")
 	case "direct-route":
 		return compatibility.Refusal("direct-route isolation could not be established")
-	}
-	if index, ok := strings.CutPrefix(result.Token, "mount:"); ok {
-		n, err := strconv.Atoi(index)
-		if err == nil && n >= 0 && n < len(paths) {
-			return compatibility.Refusal(fmt.Sprintf("read-only mount '%s' could not be established", paths[n]))
-		}
 	}
 	return compatibility.Refusal("invalid SSH validation response: expected one result; check shell startup files for unexpected output")
 }

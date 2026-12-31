@@ -64,17 +64,12 @@ func TestDigestContext(t *testing.T) {
 }
 
 func TestLaunchPermissionInputs(t *testing.T) {
-	for _, change := range []string{"project", "directory to checkout", "clone to directory"} {
+	for _, change := range []string{"project", "clone to directory"} {
 		t.Run(change, func(t *testing.T) {
 			l := fixtureLaunch(t, nil)
 			t.Chdir(l.project)
-			l.Scalars["GIT_RELAY"] = "off"
-			if change == "clone to directory" {
-				l.Scalars["GIT_RELAY"] = "hold"
-				l.git = "git"
-				if err := os.Mkdir(l.project+"/.git", 0700); err != nil {
-					t.Fatal(err)
-				}
+			if err := os.Mkdir(l.project+"/.git", 0700); err != nil {
+				t.Fatal(err)
 			}
 			if err := l.checkInputs(); err != nil {
 				t.Fatal(err)
@@ -83,22 +78,17 @@ func TestLaunchPermissionInputs(t *testing.T) {
 			switch change {
 			case "project":
 				l.project = t.TempDir()
-			case "directory to checkout":
-				if err := os.Mkdir(l.project+"/.git", 0700); err != nil {
-					t.Fatal(err)
-				}
 			case "clone to directory":
 				if err := os.Remove(l.project + "/.git"); err != nil {
 					t.Fatal(err)
 				}
-				l.git = ""
 			}
 			if err := l.checkInputs(); err == nil {
 				t.Fatal("accepted changed permissions")
 			}
 			l.permissions.expected = ""
-			if err := l.checkInputs(); err != nil {
-				t.Fatalf("machine invocation: %v", err)
+			if err := l.checkInputs(); err == nil {
+				t.Fatal("machine launch accepted a missing checkout")
 			}
 		})
 	}
@@ -286,10 +276,11 @@ func TestReadinessStopsAtFailedSSH(t *testing.T) {
 func TestForwardingRecoveryScope(t *testing.T) {
 	l := fixtureLaunch(t, nil)
 	l.paths.forward = l.paths.dir + "/forwarding"
-	l.state.dev = "running"
+	l.state.dev = "absent"
 	if err := l.checkForwarding(); err != nil {
 		t.Fatal(err)
 	}
+	l.state.dev = "running"
 	l.git = "git"
 	if err := l.checkForwarding(); err == nil || l.recovery {
 		t.Fatal("accepted missing forwarding")
@@ -297,7 +288,7 @@ func TestForwardingRecoveryScope(t *testing.T) {
 	if err := os.MkdirAll(l.paths.forward, 0700); err != nil {
 		t.Fatal(err)
 	}
-	l.git = ""
+	l.state.dev = "absent"
 	if err := l.checkForwarding(); err == nil || !strings.Contains(err.Error(), "orphaned") {
 		t.Fatal(err)
 	}
@@ -457,7 +448,7 @@ func TestConnectionRecords(t *testing.T) {
 }
 
 func TestBuildSelectionChanged(t *testing.T) {
-	l := fixtureLaunch(t, nil)
+	l := fixtureLaunch(t, &engine{})
 	var err error
 	l.Config, err = configuration.Load(nil)
 	if err != nil {
@@ -488,23 +479,41 @@ func TestLaunchPortSelection(t *testing.T) {
 	}
 }
 
-// The final bind check must inspect the host again after image preparation.
+func commitProject(t *testing.T, l *launch) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, args := range [][]string{{"init", "-b", "main", "--template=", l.project}, {"-C", l.project, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "test"}} {
+		if out, err := exec.Command(l.git, args...).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+}
+
+// The final policy check must inspect the host again after image preparation.
 func TestLaunchRechecksProtectedPath(t *testing.T) {
 	e := &engine{present: map[string]bool{}}
 	l := fixtureLaunch(t, e)
+	l.project = t.TempDir()
 	l.paths.generation = l.paths.dir + "/ssh-generation"
+	l.paths.ssh = l.paths.generation + "/ssh_config"
+	l.id = "0123456789ab"
+	l.program = "/bin/true"
 	l.paths.relay = l.paths.dir + "/git-relay"
 	l.port = "50222"
 	l.state.dev = "absent"
 	l.digest = strings.Repeat("a", 64)
 	l.snapshot.Networks = map[string]podman.Observation{"net": {Data: []byte("{}")}}
 	l.ops = resources.New(e, (*exec.Cmd).Run, io.Discard)
+	l.git = gitrelay.HostGit()
+	l.Scalars["GIT_RELAY"] = "hold"
+	commitProject(t, l)
 	l.Arrays = map[string][]string{"READONLY_PATHS": {"protected"}}
 	path := l.project + "/protected"
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.resolve("mounted"); err != nil || !slices.Equal(l.policy.ReadOnly, []string{"protected"}) {
+	if err := l.resolve("mounted"); err != nil || !slices.Equal(l.policy.Publication.ReadOnly, []string{"protected"}) {
 		t.Fatal(l.policy, err)
 	}
 	if err := os.Rename(path, path+".saved"); err != nil {
@@ -702,13 +711,7 @@ func TestRollbackFilledRelay(t *testing.T) {
 	if err := os.MkdirAll(l.paths.relay, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	for _, args := range [][]string{{"init", "-b", "main", "--template=", l.project}, {"-C", l.project, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "test"}} {
-		if out, err := exec.Command(l.git, args...).CombinedOutput(); err != nil {
-			t.Fatal(err, string(out))
-		}
-	}
+	commitProject(t, l)
 	clone := filepath.Join(l.paths.relay, "clone")
 	incoming := filepath.Join(l.paths.relay, "incoming")
 	l.changes.paths = []string{clone}

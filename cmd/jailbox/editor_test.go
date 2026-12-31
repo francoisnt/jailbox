@@ -33,7 +33,7 @@ func TestConnection(t *testing.T) {
 	for _, s := range []string{"\x00", "missing\x00", "Bad\tx\x00", "bad-name\tx\x00", "ssh_host\tx\x00", "x\t1\x00x\t2\x00", "x\tpartial"} {
 		reject(valid + s)
 	}
-	for i, values := range [][]string{{"relative", "/", "/a\nb", "/a\tb"}, {"-option", "bad host", "bad\x7f", "host;command"}, {"relative", "/", "/a\nb"}, {"ABCDEF012345", "012345abcdef0", "../traversal"}, {"https://10.0.0.2:8888", "http://256.0.0.2:8888", "http://10.0.0.2:80", "http://example.com:8888"}, {"unknown", "1"}, {"unknown", "1"}} {
+	for i, values := range [][]string{{"relative", "/", "/a\nb", "/a\tb"}, {"-option", "bad host", "bad\x7f", "host;command"}, {"relative", "/", "/a\nb"}, {"ABCDEF012345", "012345abcdef0", "../traversal"}, {"https://10.0.0.2:8888", "http://256.0.0.2:8888", "http://10.0.0.2:80", "http://example.com:8888"}, {"off", "unknown", "1"}, {"unknown", "1"}} {
 		reject(pack(records[:i]))
 		reject(strings.TrimSuffix(pack(records[:i+1]), "\x00"))
 		if i != 4 {

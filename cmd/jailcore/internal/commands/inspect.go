@@ -46,16 +46,10 @@ type sandbox struct {
 }
 
 func (s *sandbox) mode() string {
-	if s.git == "" {
-		return "off"
-	}
 	return s.Scalars["GIT_RELAY"]
 }
 
 func (s *sandbox) source() string {
-	if s.git == "" {
-		return s.project
-	}
 	return s.paths.relay + "/clone"
 }
 
@@ -90,30 +84,20 @@ func (m *machine) load(mode string) (*sandbox, error) {
 	return &sandbox{machine: m, Config: config, route: networkRoute{network: m.names.Network}}, nil
 }
 
-func (s *sandbox) detect(launch bool) error {
-	var err error
-	if s.Scalars["GIT_RELAY"] != "off" {
-		s.git, err = gitrelay.Select(s.ctx, s.project)
-		if err != nil {
-			return err
-		}
-	}
-	if err = s.CheckReadonly(s.project, s.git != ""); err != nil {
+func (s *sandbox) detect() error {
+	git, err := gitrelay.Select(s.ctx, s.project)
+	if err != nil {
 		return err
 	}
-	if paths := s.Arrays["HIDDEN_PATHS"]; launch && len(paths) > 0 {
-		if err = gitrelay.ValidateHiddenPaths(s.ctx, s.git, s.project, "", paths); err != nil {
-			return err
-		}
-	}
-	if s.git != "" && strings.HasPrefix(s.program+"/", s.project+"/") {
+	s.git = git
+	if strings.HasPrefix(s.program+"/", s.project+"/") {
 		return errors.New("the jailbox installation must be outside the forwarded project tree")
 	}
 	return nil
 }
 
 func (s *sandbox) resolve(mode string) error {
-	p, err := s.Resolve(s.project, mode, s.build.Input, s.git != "")
+	p, err := s.Resolve(s.project, mode, s.build.Input)
 	s.policy = p
 	return err
 }
@@ -123,13 +107,11 @@ func validate(m *machine, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if err = s.detect(true); err != nil {
+	if err = s.detect(); err != nil {
 		return err
 	}
-	if s.git != "" {
-		if err = gitrelay.ValidateRemotes(s.ctx, s.git, s.project); err != nil {
-			return err
-		}
+	if err = gitrelay.ValidateRemotes(s.ctx, s.git, s.project); err != nil {
+		return err
 	}
 	s.build, err = s.Build(s.project, "build")
 	if err != nil {
@@ -138,10 +120,8 @@ func validate(m *machine, _ []string) error {
 	if err = s.resolve("initialize"); err != nil {
 		return err
 	}
-	if s.git != "" {
-		if _, err = s.describe(); err != nil {
-			return err
-		}
+	if _, err = s.describe(); err != nil {
+		return err
 	}
 	_, err = fmt.Println("Configuration and local launch inputs are valid; sandbox health and build success were not checked.")
 	return err
@@ -280,7 +260,7 @@ func (s *sandbox) inspect(mode string) error {
 	if err != nil {
 		return err
 	}
-	s.digest, err = s.Digest(version, s.git != "", s.build.Path)
+	s.digest, err = s.Digest(version, s.build.Path)
 	if err != nil {
 		return err
 	}

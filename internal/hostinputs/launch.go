@@ -11,11 +11,11 @@ type LaunchDigest string
 
 // LaunchInputs lists the host permissions covered by one launch check.
 type LaunchInputs struct {
-	Project, Workspace              string
+	Project                         string
 	SetupDigest, RelayScope         string
 	RelayMode, ProjectConfig, Allow string
 }
 
 func (i LaunchInputs) Digest() LaunchDigest {
-	return LaunchDigest(Digest(i.Project, i.Workspace, i.SetupDigest, i.RelayScope, i.RelayMode, i.ProjectConfig, i.Allow))
+	return LaunchDigest(Digest(i.Project, i.SetupDigest, i.RelayScope, i.RelayMode, i.ProjectConfig, i.Allow))
 }

@@ -21,7 +21,7 @@ choose an image, configure access, and troubleshoot your session.
 - **Bash 3.2 or newer** for the installer
 - `podman`, `ssh` and `ssh-keygen`. The installer uses `sha256sum` or `shasum`
   to verify downloads.
-- Git 2.34 or newer on the host when using the default [Git relay](#use-git-in-the-sandbox).
+- Git 2.34 or newer on the host and a Git checkout with a commit on the current branch.
 - VS Code or VSCodium with the **Remote - SSH** extension (for the editor
   workflow)
 - A project with a `Containerfile`/`Dockerfile` — or a compatible development
@@ -111,7 +111,6 @@ Type `yes` or `y` to allow the requested access. Enter or end of input
 stops launch. Check the files before answering, especially if the project
 was previously writable by a sandbox.
 
-- With `GIT_RELAY=off` in a Git checkout, both launch modes ask before mounting the original checkout. Edits affect host files immediately and Git metadata may be writable. Approval covers this physical project across stops, even if project settings later change the writable paths. Review the current path rules before each launch. Non-Git directories and independent clones skip this prompt.
 - Review both setup scripts together. Changing either path or either
   file's contents requires fresh approval. Setup still runs only for a new home.
 - With `GIT_RELAY_PROJECT_CONFIG=true`, review the host repository's Git
@@ -207,8 +206,7 @@ Keep secrets out of both scripts' diagnostics and the sandbox script's stdout.
 Sandbox tools may keep credentials in the home after setup. Review the
 [host script trust boundary](security.md#home-setup-and-host-input).
 
-Both script paths must stay within the project, with no symlink components
-or conflicting hidden paths. Jailbox stages the trusted host scripts outside
+Both script paths must stay within the project, with no symlink components. Jailbox stages the trusted host scripts outside
 the clone; the clone shows its own checked-out files. Use the project working
 directory, not the script's own filename, to find project dependencies.
 
@@ -221,15 +219,13 @@ deciding whether to delete anything.
 
 ### Use Git in the sandbox
 
-When the project root is the top level of a Git checkout or linked worktree,
-the sandbox works in its own clone instead of the host checkout. Native Git,
-editors and agents commit, branch, fetch and push there as usual.
-The clone lives in jailbox state outside the project and is
-mounted at the project path; the host project and its `.git` are not mounted.
-A project outside any checkout keeps the plain project mount. A project root
-below a checkout's top level fails launch. These checks and the relay need
-host Git 2.34 or newer. For a new repository, review and commit the intended
-files on a branch before launching.
+Launch from the top level of a Git checkout or linked worktree with host
+Git 2.34 or newer. In a new project, run `git init`, review the intended
+files and make a first commit on the current branch. Neither `jailbox init`
+nor launch or validation creates a repository or commits your files.
+
+Git, editors and agents work in an independent clone stored outside the
+project. Only the clone is mounted at the project path.
 
 Launch works without a commit identity. A retained home can contain an older
 `~/.gitconfig`. Check both roles inside the sandbox before committing.
@@ -247,8 +243,7 @@ git config --global user.name "Agent"
 git config --global user.email "agent@example.invalid"
 ```
 
-Direct mounts expose repository-local settings, which can override those
-defaults. Use `git config --show-origin --get user.name` and the same command
+Clone-local settings can override those defaults. Use `git config --show-origin --get user.name` and the same command
 with `user.email` to find the source. Also check Git environment variables
 such as `GIT_AUTHOR_EMAIL`, which can override the configured author email.
 
@@ -294,8 +289,7 @@ run `git fetch --unshallow REMOTE` or use a complete clone. Replace
 `REMOTE` with a remote that has the missing history. For example, if
 the cut came from `fork`, run `git fetch --unshallow fork` once that
 remote has complete history. The default remote may lack those commits.
-With `GIT_RELAY=off`, the sandbox edits host files directly and may write
-Git metadata. Existing sandbox clones remain usable.
+Existing sandbox clones remain usable.
 
 Launch warns if Git omits a tag or tracking branch. Relaunching keeps
 the existing clone and does not import missing refs. In the sandbox,
@@ -360,13 +354,9 @@ the sandbox never sees them. `GIT_RELAY` chooses what pushes do:
   rewrite history on any branch the server lets you rewrite. Pushes use your
   credentials and rights, including any right to bypass branch protection.
   Pushes appear in the host repository after a normal `git fetch`.
-- `off`: the host checkout is mounted directly and Git metadata can be writable. See
-  [the security implications](security.md#git-relay).
 
 Branch deletion requires `delete` in `GIT_RELAY_ALLOW`. Creating, replacing
 or deleting tags requires `tags`.
-Hidden paths must be ignored and untracked on the host in both Git modes.
-See the [path-policy reference](path-policy.md) for requirements and recovery.
 The relay applies the [publication rules](path-policy.md#publication) to each
 new commit. Review-required changes need host approval for fetches from
 the review remote, explicit checks and direct pushes. Each destination
@@ -396,7 +386,7 @@ git push jailbox-check HEAD
 
 The check uses the same publication rules as a host review fetch. It
 reports changes that still need host approval separately from prohibited
-read-only or hidden changes. A pass covers only the commits you push.
+read-only changes. A pass covers only the commits you push.
 The relay's check endpoint publishes nothing. A manual push redirected
 elsewhere can publish. If jailbox warns about the checkout or a destination,
 inspect `git rev-parse --show-toplevel --absolute-git-dir` and
@@ -606,8 +596,8 @@ stopped, the relay rechecks the last branch snapshot using current trust
 and approvals and the path policy of the last relay launch.
 
 The review remote is read-only. If Git already has a conflicting remote
-name, launch reports it and skips registration. Resolve the conflict and
-stop and relaunch with the relay. The installer places `git-remote-jailbox`
+name, launch reports it and skips registration. Resolve the conflict, then
+stop and relaunch the sandbox. The installer places `git-remote-jailbox`
 beside `jailbox`. Launch warns if the helper is missing from `PATH`.
 If launch fails, jailbox rolls back its own registration when safe and
 leaves existing remotes and tracking refs alone. If cleanup is incomplete,
@@ -705,7 +695,8 @@ Containerfile build settings. The path-protection section starts with:
 
 ```conf
 # Comma-separated paths, relative to the project root.
-# jailbox.conf and the selected Containerfile receive automatic review protection.
+# Launch inputs receive automatic review protection.
+# READONLY_PATHS blocks publication even for names that do not exist yet.
 READONLY_PATHS=
 ```
 
@@ -718,16 +709,9 @@ a publication failure removes files created by that invocation.
 
 `init` refuses to overwrite any existing file or other filesystem object and
 requires neither Podman nor an absent sandbox. It suggests existing `.env`,
-`.git/hooks`, `.git/config`, `AGENTS.md`, `CLAUDE.md`, and `.github/workflows`
+`AGENTS.md`, `CLAUDE.md`, and `.github/workflows`
 paths, in that order, as comments. Add chosen paths to the single comma-separated
 `READONLY_PATHS=` assignment; suggestions do not enable protection themselves.
-The `.git/hooks` and `.git/config` suggestions apply to direct mounts only.
-[Clone permission changes](path-policy.md) skip private Git metadata.
-On a direct mount, protecting `.git/hooks` alone
-does not prevent Git-triggered host execution: writable `.git/config` can select
-other hooks or commands. Making `.git/config` read-only prevents in-sandbox
-`git config --local` updates.
-
 Configuration uses strict `KEY=value` lines (no shell syntax, values cannot
 contain whitespace or ASCII control characters):
 
@@ -738,8 +722,7 @@ replaces rather than merges with the project config. Relative settings still
 resolve from the project root. The default `jailbox.conf` is still required when
 selecting an external file; it remains an automatic protection anchor.
 The selected file is the only file parsed. Both the default and any selected
-project-local file receive review protection with the relay and read-only
-protection without it, without granting writable exceptions. Actual launch
+project-local file receive review protection. Neither grants write access. Launch
 inputs always come from the trusted host checkout.
 
 Default, selected in-project, and directly selected external config paths
@@ -758,16 +741,15 @@ external config directly rather than a symlinked spelling.
 | `EPHEMERAL_HOME` | `false` | Exact lowercase `true` or `false`. `true` deletes the home on stop. Empty or other values are invalid. |
 | `HOME_SETUP_SCRIPT` | — | Executable project-relative script run in a newly created sandbox home |
 | `SETUP_INPUT_SCRIPT` | — | Executable project-relative host script whose stdout supplies setup input |
-| `GIT_RELAY` | `hold` | `hold`, `direct` or `off`; how sandbox Git reaches host remotes. See [Git in the sandbox](#use-git-in-the-sandbox) |
+| `GIT_RELAY` | `hold` | `hold` or `direct`; how sandbox Git reaches host remotes. See [Git in the sandbox](#use-git-in-the-sandbox) |
 | `GIT_RELAY_ALLOW` | — | Comma-separated pushes `direct` allows: `delete`, `tags` |
 | `GIT_RELAY_PROJECT_CONFIG` | `false` | Exact lowercase `true` applies the host repository's own Git connection settings to relayed transfers |
 | `EDITOR` | `codium`, then `code` | Editor preference (`codium` or `code`); frontend-only, file-exclusive key |
 | `EGRESS_ALLOW` | unset (unrestricted) | Comma-separated [outbound hosts](#outbound-hosts). Names are exact. `*.example.com` includes the bare name and all subdomains. |
-| `READONLY_PATHS` | — | Comma-separated project paths mounted read-only during normal development |
+| `READONLY_PATHS` | — | Paths the relay blocks from publication, with advisory read-only permissions |
 | `REVIEW_REQUIRED_PATHS` | — | Paths editable in the relay clone but requiring host publication |
 | `PROTECTION_ANCHORS` | — | Additional automatic review protection without granting write access |
 | `WRITABLE_PATHS` | — | Comma-separated project paths allowed to remain writable; non-empty makes the project base read-only |
-| `HIDDEN_PATHS` | — | Comma-separated private host paths; ignored and untracked in Git projects, masked without relay |
 
 Resource-limit values are passed to Podman verbatim; Podman validates them
 when the development container starts, so an unsupported value fails at
@@ -788,7 +770,7 @@ EDITOR=codium
 
 EGRESS_ALLOW=github.com,raw.githubusercontent.com,api.github.com,*.example.com
 
-# Paths to mount read-only during ordinary development.
+# Block publication of changes to these paths.
 READONLY_PATHS=Makefile,.husky,scripts/deploy.sh
 REVIEW_REQUIRED_PATHS=.github/workflows
 ```
@@ -849,7 +831,7 @@ jailbox follows a clean layered approach:
 
 1. **Dev Image** — Uses or builds from your existing `Containerfile`/`Dockerfile`
 2. **Wrapper Image** — Adds OpenSSH server, creates the managed `jailbox` user, and installs hardened sshd config
-3. **Runtime** — A separate clone for Git projects by default (otherwise the host project), mounted at `/home/jailbox/project` with the configured path protections, plus a home volume governed by the recorded retention policy
+3. **Runtime** — An independent Git clone, mounted at `/home/jailbox/project` with the configured path protections, plus a home volume governed by the recorded retention policy
 4. **SSH & Editor** — Generates project-specific SSH state under
    `~/.local/state/jailbox/projects/` and VS Code/VSCodium user profiles under
    `~/.local/state/jailbox/editor-profiles/`. Both use `XDG_STATE_HOME` instead
@@ -914,7 +896,7 @@ command with the intended settings, including any `--config` selection.
 | A request or editor download fails in egress mode | Find the proxy with `podman ps` and check `podman logs <project>-proxy` privately. Logs can include URLs with secrets. For `Proxying refused on filtered url` or `Could not connect to upstream proxy` (HTTP 502), check the [host and port](#outbound-hosts), including redirect destinations. Add only trusted missing hosts, then stop and relaunch. |
 | VS Code cannot connect to an Alpine-based container | VS Code Remote SSH does not support Alpine hosts; set `EDITOR=codium` |
 | Editor preflight reports missing binary or Remote SSH extension | Install the named requirement; select `EDITOR=codium` or `EDITOR=code` in `jailbox.conf` |
-| Git changes made on the host are absent in the sandbox | The default relay uses an independent clone. The first launch copies only committed work; later updates arrive through your configured Git remotes. See [Git in the sandbox](#use-git-in-the-sandbox). |
+| Git changes made on the host are absent in the sandbox | Jailbox uses an independent clone. The first launch copies only committed work; later updates arrive through your configured Git remotes. See [Git in the sandbox](#use-git-in-the-sandbox). |
 | Git push reports hold mode | Commit inside the sandbox, run `jailbox review BRANCH` on the host, then publish with host Git. |
 | Git transfer fails through the relay | Check that the corresponding host remote works without prompting, and that credentials were available when jailbox launched. If the host uses repository-specific connection settings, see `GIT_RELAY_PROJECT_CONFIG` in [Git in the sandbox](#use-git-in-the-sandbox). |
 | VSCodium's commit graph is empty after publishing a branch although Git history is present | Try **Developer: Reload Window**. This restored the graph in a manual Git relay check without restarting the sandbox; the cause was not established. |
@@ -937,7 +919,7 @@ Our current CI setup therefore cannot exercise the real Mac container workflow.
 We do not yet have a dedicated Apple Silicon runtime CI host.
 
 No verified Apple Silicon runtime result is recorded here. VM startup, shared
-file ownership and protected mounts, SSH forwarding, egress filtering, home
+file ownership and clone isolation, SSH forwarding, egress filtering, home
 retention, and actual editor attachment on macOS remain unverified. Passing
 portable tests or Linux runtime tests does not establish those Mac behaviors.
 Closing this gap requires a Mac host that can run Podman Machine, with recorded

@@ -93,16 +93,16 @@ func TestReviewPublishesOnlyCheckedBranches(t *testing.T) {
 func TestReviewRequiredBranches(t *testing.T) {
 	f := newHistoryFixture(t)
 	ctx := context.Background()
-	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"locked"}, Review: []string{"policy", "config/new"}, Hidden: []string{"private"}}
+	policy := pathpolicy.PathPolicy{RootWritable: true, ReadOnly: []string{"locked", "private"}, Review: []string{"policy", "config/new"}}
 	base := f.commit(map[string]string{"locked": "original", "policy": "initial"})
 	review := f.commit(map[string]string{"locked": "original", "policy": "updated", "config": "replaced"}, base)
 	bad := f.commit(map[string]string{"locked": "modified", "policy": "updated"}, base)
 	ordinary := f.commit(map[string]string{"locked": "original", "policy": "initial", "notes": "development"}, base)
-	hidden := f.commit(map[string]string{"locked": "original", "policy": "initial", "private": "fixture"}, base)
+	newFile := f.commit(map[string]string{"locked": "original", "policy": "initial", "private": "fixture"}, base)
 	f.run("", "update-ref", "refs/heads/review", review)
 	f.run("", "update-ref", "refs/heads/bad", bad)
 	f.run("", "update-ref", "refs/heads/ordinary", ordinary)
-	f.run("", "update-ref", "refs/heads/hidden", hidden)
+	f.run("", "update-ref", "refs/heads/new-file", newFile)
 	served := filepath.Join(filepath.Dir(f.repo), "review-required.git")
 	if err := CreateBareRepository(ctx, f.git, Checkout{Root: f.repo, Commit: base}, served, ""); err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestReviewRequiredBranches(t *testing.T) {
 		rejected, err := PublishCheckedBranches(ctx, f.git, f.repo, served, []string{base}, nil, policy, approved)
 		wantRejected := []RejectedBranch{
 			{"refs/heads/bad", HistoryResult{{Commit: bad, Parent: base, Violations: []Violation{{"locked", pathpolicy.ReadOnly}, {"policy", pathpolicy.Review}}}}},
-			{"refs/heads/hidden", HistoryResult{{Commit: hidden, Parent: base, Violations: []Violation{{"private", pathpolicy.Hidden}}}}},
+			{"refs/heads/new-file", HistoryResult{{Commit: newFile, Parent: base, Violations: []Violation{{"private", pathpolicy.ReadOnly}}}}},
 		}
 		wantTips := map[string]string{"refs/heads/ordinary": ordinary}
 		if approved == nil {

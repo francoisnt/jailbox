@@ -9,6 +9,7 @@ import tempfile
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from cli_fixture import committed_project
 from distribution import installation, unpack
 
 
@@ -29,15 +30,14 @@ def verify(dist, version, platform):
         home.mkdir()
         project = root / "project"
         project.mkdir()
+        committed_project(project)
         env.update(HOME=str(home), XDG_STATE_HOME=str(root / "state"))
         if sys.platform == "darwin":
             env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         else:
             tools = root / "tools"
             tools.mkdir()
-            for (
-                tool
-            ) in "basename cat chmod cp dirname find ln mkdir mktemp mv readlink rm uname".split():
+            for tool in "basename cat chmod cp dirname find git ln mkdir mktemp mv readlink rm ssh uname".split():
                 (tools / tool).symlink_to(shutil.which(tool))
             (tools / "sort").symlink_to(shutil.which("false"))
             env["PATH"] = str(tools)

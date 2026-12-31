@@ -56,10 +56,9 @@ type Endpoint struct {
 }
 
 type Config struct {
-	User          string
-	Env           []string
-	Labels        Field[map[string]string]
-	CreateCommand []string
+	User   string
+	Env    []string
+	Labels Field[map[string]string]
 }
 
 type HostConfig struct {

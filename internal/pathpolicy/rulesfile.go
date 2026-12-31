@@ -23,14 +23,10 @@ var hexID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 // WriteRulesFile renders the launch policy shown to sandbox users.
 func (p Resolved) WriteRulesFile(out io.Writer, mode, digest, commit string) error {
 	policy := p.Publication
-	relay := mode != "off"
-	if relay != p.relay || (mode != "off" && mode != "hold" && mode != "direct") ||
+	if (mode != "hold" && mode != "direct") ||
 		!hexID.MatchString(digest) || len(digest) != 64 ||
-		(relay && !hexID.MatchString(commit)) || (!relay && commit != "") {
+		!hexID.MatchString(commit) {
 		return errors.New("invalid launch metadata for path-policy rules")
-	}
-	if commit == "" {
-		commit = "not recorded"
 	}
 	if _, err := fmt.Fprintf(out, `Jailbox project path policy
 
@@ -47,8 +43,7 @@ Git relay: %s
 `, digest, commit, mode); err != nil {
 		return err
 	}
-	if relay {
-		if _, err := fmt.Fprintf(out, `
+	if _, err := fmt.Fprintf(out, `
 Agents: Before handing off work, verify the destination and run git push %s HEAD.
 A pass covers committed history only. The relay's check endpoint publishes nothing.
 A manual push redirected elsewhere can publish.
@@ -61,19 +56,11 @@ the next launch. Jailbox skips ignored, untracked files until added.
 Publication still checks their names.
 Directories, .git, non-regular files and unresolved conflicts are skipped or
 left writable. Files inside nested repositories and submodules keep their
-permissions. Hidden names affect publication and keep their ordinary local
 permissions. Local matching uses literal paths. Publication also checks
 canonical caseless Unicode aliases and changes to ancestors.
 
 Effective local file permissions (ro = owner write cleared, rw = owner write set)
 `, forwardproto.CheckRemote); err != nil {
-			return err
-		}
-	} else if _, err := fmt.Fprint(out, `
-The project mounts enforce local access. Relay publication checks are inactive.
-
-Effective local mounts (ro = read-only, rw = read-write, hidden = masked)
-`); err != nil {
 		return err
 	}
 	root := "ro"
@@ -88,25 +75,22 @@ Effective local mounts (ro = read-only, rw = read-write, hidden = masked)
 			return err
 		}
 	}
-	if relay {
-		if _, err := fmt.Fprintln(out, "\nPublication outcomes\tSandbox push\tHost fetch and jailbox-check"); err != nil {
-			return err
+	if _, err := fmt.Fprintln(out, "\nPublication outcomes\tSandbox push\tHost fetch and jailbox-check"); err != nil {
+		return err
+	}
+	labels := [...]string{PublicationAllowed: "allowed", PublicationNeedsApproval: "needs host approval", PublicationProhibited: "refused"}
+	for class := PathClass(0); class < pathClassCount; class++ {
+		outcome := labels[class.Publication()]
+		push := outcome
+		if mode == "hold" {
+			push = labels[PublicationProhibited]
 		}
-		labels := [...]string{PublicationAllowed: "allowed", PublicationNeedsApproval: "needs host approval", PublicationProhibited: "refused"}
-		for class := PathClass(0); class < pathClassCount; class++ {
-			outcome := labels[class.Publication()]
-			push := outcome
-			if mode == "hold" {
-				push = labels[PublicationProhibited]
-			}
-			if _, err := fmt.Fprintf(out, "%s\t%s\t%s\n", ruleNames[class], push, outcome); err != nil {
-				return err
-			}
+		if _, err := fmt.Fprintf(out, "%s\t%s\t%s\n", ruleNames[class], push, outcome); err != nil {
+			return err
 		}
 	}
 	if _, err := fmt.Fprintf(out, `
-For publication and masking, a hidden rule wins over every other rule at
-or below its path. Otherwise, the most specific rule wins, with ties
+The most specific rule wins, with ties
 resolved in order of ro, review, then rw. Anchors add review to otherwise
 writable paths without granting access.
 
@@ -118,25 +102,25 @@ writable paths without granting access.
 }
 
 // ReadRulesFile reads the declarations from the same immutable file shown to
-// sandbox users. Relay-off rules are never used for permission changes.
-func ReadRulesFile(input io.Reader) (PathPolicy, bool, error) {
+// sandbox users.
+func ReadRulesFile(input io.Reader) (PathPolicy, error) {
 	reader := bufio.NewReader(input)
 	var mode string
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
-			return PathPolicy{}, false, err
+			return PathPolicy{}, err
 		}
 		line = strings.TrimSuffix(line, "\n")
 		if value, ok := strings.CutPrefix(line, "Git relay: "); ok {
 			mode = value
 		}
 		if line == policyHeading {
-			if mode != "off" && mode != "hold" && mode != "direct" {
-				return PathPolicy{}, false, errors.New("missing or invalid launch relay mode")
+			if mode != "hold" && mode != "direct" {
+				return PathPolicy{}, errors.New("missing or invalid launch relay mode")
 			}
 			policy, err := ReadPolicy(reader)
-			return policy.PathPolicy, mode != "off", err
+			return policy.PathPolicy, err
 		}
 	}
 }

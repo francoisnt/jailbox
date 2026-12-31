@@ -12,7 +12,6 @@ type Mode string
 const (
 	ModeHold   Mode = "hold"
 	ModeDirect Mode = "direct"
-	ModeOff    Mode = "off"
 )
 
 // ParseMode accepts only the exact configured spellings. Core applies the
@@ -20,10 +19,10 @@ const (
 func ParseMode(value string) (Mode, error) {
 	mode := Mode(value)
 	switch mode {
-	case ModeHold, ModeDirect, ModeOff:
+	case ModeHold, ModeDirect:
 		return mode, nil
 	default:
-		return "", errors.New("invalid GIT_RELAY (expected hold, direct or off)")
+		return "", errors.New("invalid GIT_RELAY (expected hold or direct)")
 	}
 }
 
@@ -55,7 +54,7 @@ func NewAuthorization(mode Mode, hostRemotes []string, review Registration) (Aut
 // echoed into a Git protocol diagnostic.
 func (authorization Authorization) Check(remote, service string) error {
 	if authorization.mode != ModeDirect && authorization.mode != ModeHold {
-		return errors.New("Git relay is disabled")
+		return errors.New("invalid Git relay mode")
 	}
 	if remote == forwardproto.CheckRemote {
 		switch service {

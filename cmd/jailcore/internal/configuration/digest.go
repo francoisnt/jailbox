@@ -9,17 +9,17 @@ import (
 	"github.com/francoisnt/jailbox/internal/configapi"
 )
 
-// Digest binds the version, effective settings and project mount mode to
+// Digest binds the version and effective settings to
 // the selected file's identity. Mutable build contents are deliberately absent.
-func (c Config) Digest(version string, relay bool, containerfile string) (string, error) {
-	stream, err := c.stream(version, relay, containerfile)
+func (c Config) Digest(version, containerfile string) (string, error) {
+	stream, err := c.stream(version, containerfile)
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(stream))), nil
 }
 
-func (c Config) stream(version string, relay bool, containerfile string) (string, error) {
+func (c Config) stream(version, containerfile string) (string, error) {
 	var out strings.Builder
 	if control.MatchString(version) || control.MatchString(containerfile) {
 		return "", fmt.Errorf("refusing to hash an ASCII control character")
@@ -50,7 +50,6 @@ func (c Config) stream(version string, relay bool, containerfile string) (string
 			fmt.Fprintf(&out, "value\t%s\n", value)
 		}
 	}
-	fmt.Fprintf(&out, "git-relay\t%t\n", relay)
 	switch {
 	case c.Scalars["DEV_IMAGE"] != "":
 		out.WriteString("containerfile\tnone\n")

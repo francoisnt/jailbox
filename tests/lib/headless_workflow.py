@@ -22,7 +22,7 @@ from image_stages import STAGES
 from workspace import CLI, CORE, LIB, FIXTURES, Workspace, require_images
 
 PORTS = dict(debian=24229, alpine=24230, fedora=24231, egress=24234)
-POLICY = "GIT_RELAY=off\nREADONLY_PATHS=protected-policy\nPROTECTION_ANCHORS=jailbox.conf,config/runtime.conf\n"
+POLICY = "GIT_RELAY=hold\nREADONLY_PATHS=protected-policy\nPROTECTION_ANCHORS=jailbox.conf,config/runtime.conf\n"
 LAUNCH = [CLI, "--config", "config/runtime.conf"]
 HEADLESS = [*LAUNCH, "--no-editor"]
 
@@ -94,9 +94,15 @@ class Headless(Workspace):
             settings += "EGRESS_ALLOW=*.ipify.org,example.com\n"
         self.policy.write_text(settings + POLICY)
         self.run(CLI, "init")
+        self.run(
+            "git", "add", "config/runtime.conf", "jailbox.conf", "linked-policy", "protected-policy"
+        )
+        self.run("git", "commit", "-qm", "launch inputs")
+        (self.root / "README.txt").write_text("host edit\n")
+        (self.root / "host-only").write_text("private\n")
         self.env.update(
             JAILBOX_E2E_PROJECT=str(self.root),
-            JAILBOX_CONFIG_GIT_RELAY="off",
+            JAILBOX_CONFIG_GIT_RELAY="hold",
             PATH=f"{tools}:{self.env['PATH']}",
         )
         self.settings = self.profile / "User/settings.json"
@@ -182,9 +188,9 @@ class Headless(Workspace):
             """shell=$(grep -m1 '^jailbox:' /etc/passwd | cut -d: -f7); test -x "$shell" && command -v bash >/dev/null"""
         )
         self.remote(
-            'test ! -e /run/jailbox-forward.sock && test "$(command -v git)" -ef "$(cat /usr/local/lib/jailbox/image-git-path)" && git --version >/dev/null'
+            'test -S /run/jailbox-forward.sock && test "$(command -v git)" -ef "$(cat /usr/local/lib/jailbox/image-git-path)" && git --version >/dev/null'
         )
-        assert not (self.state / "forwarding").exists()
+        assert (self.state / "forwarding").exists()
         attachment.exercise(
             self.root, self.ctr, str(self.logs / f"{self.name}.shell"), self.name, self.image
         )
@@ -193,15 +199,20 @@ class Headless(Workspace):
         self.stage.check(True, "public exec, shell and SSH environment")
         self.forwarding()
         self.remote("""test ! -e "$HOME/.gitconfig" && test -w "$HOME" && cd /home/jailbox/project &&
-test "$(git config user.name)" = "Local Fixture" && test "$(git config user.email)" = local@example.invalid &&
+! git config --local user.name && ! git config --local user.email &&
+test ! -e host-only && test "$(cat README.txt)" = initial &&
 echo edited > editor-write.txt && git add editor-write.txt &&
-printf changed > protected-policy/target/file && test "$(cat linked-policy/file)" = changed &&
-! rm protected-policy/target 2>/dev/null""")
-        assert (self.root / "linked-policy/file").read_text() == "changed"
+git -c user.name=Test -c user.email=test@example.invalid commit -qm local &&
+printf changed > protected-policy/target/file && test "$(cat linked-policy/file)" = changed""")
+        assert (self.root / "linked-policy/file").read_text() == "protected target\n"
+        assert (self.root / "README.txt").read_text() == "host edit\n"
+        assert not (self.root / "editor-write.txt").exists()
         for file in ("config/runtime.conf", "jailbox.conf"):
+            original = (self.root / file).read_bytes()
             self.remote(
-                f"cd /home/jailbox/project && ! echo DEV_IMAGE=attacker >> {file} 2>/dev/null && ! rm {file} 2>/dev/null"
+                f"cd /home/jailbox/project && chmod u+w {file} && echo DEV_IMAGE=attacker >> {file}"
             )
+            assert (self.root / file).read_bytes() == original
         self.remote(
             'for file in "$HOME/.curlrc" "$HOME/.wgetrc"; do test ! -e "$file" && test ! -L "$file" || exit 1; done'
         )
@@ -385,7 +396,7 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
             self.remote(
                 'printf updated >> "$HOME/retention-marker" && test "$(cat "$HOME/retention-marker")" = retainedupdated && touch /home/jailbox/project/remapped-owner'
             )
-            owner = (self.root / "remapped-owner").stat()
+            owner = (self.state / "git-relay/clone/remapped-owner").stat()
             assert (owner.st_uid, owner.st_gid) == (os.getuid(), os.getgid())
         assert '"remote.SSH.configFile"' in self.settings.read_text()
         if self.name == "egress":
@@ -499,22 +510,14 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
             shutil.copy(FIXTURES / "home-setup" / src, self.root / dest)
             (self.root / dest).chmod(0o755)
         (self.root / "setup.conf").write_text(
-            f"DEV_IMAGE={self.image}\nGIT_RELAY=off\nEPHEMERAL_HOME=false\nHOME_SETUP_SCRIPT=setup-home.sh\nSETUP_INPUT_SCRIPT=setup-input.sh\nEGRESS_ALLOW=example.com\n"
+            f"DEV_IMAGE={self.image}\nGIT_RELAY=hold\nEPHEMERAL_HOME=false\nHOME_SETUP_SCRIPT=setup-home.sh\nSETUP_INPUT_SCRIPT=setup-input.sh\nEGRESS_ALLOW=example.com\n"
         )
         env = dict(self.env, JAILBOX_TEST_SETUP_HOST_SESSION="host-only")
         for mode in ("file", "machine"):
             base = self.logs / f"egress.home-setup.{mode}"
             command = [CLI, "--config", "setup.conf", "--no-editor"]
             if mode == "machine":
-                folder = self.root / "mask-parent/hidden"
-                folder.mkdir(parents=True)
-                folder.chmod(0o755)
-                folder.parent.chmod(0o755)
-                with (self.root / ".git/info/exclude").open("a") as f:
-                    print("/mask-parent/hidden/\n/moved-parent/hidden/", file=f)
-                (folder / "marker").write_text("private")
                 env.update(
-                    JAILBOX_CONFIG_HIDDEN_PATHS_0="mask-parent/hidden",
                     JAILBOX_CONFIG_DEV_IMAGE=self.image,
                     JAILBOX_CONFIG_EGRESS_ALLOW_0="example.com",
                     JAILBOX_CONFIG_HOME_SETUP_SCRIPT="setup-home.sh",
@@ -554,17 +557,6 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
                     subprocess.run(
                         [CORE, "connection-info"], cwd=self.root, env=env, stdout=f, check=True
                     )
-                self.run(
-                    "podman",
-                    "exec",
-                    "-w",
-                    "/home/jailbox/project",
-                    self.ctr,
-                    "/bin/bash",
-                    "-c",
-                    "mv mask-parent moved-parent && test -d moved-parent/hidden && test ! -e moved-parent/hidden/marker",
-                )
-                assert (self.root / "moved-parent/hidden/marker").read_text() == "private"
                 self.run(CLI, "stop")
             self.stage.check(True, mode + " setup input stays private")
 

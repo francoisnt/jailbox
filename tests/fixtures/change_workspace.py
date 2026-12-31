@@ -6,8 +6,5 @@ from pathlib import Path
 import sys
 
 if sys.argv[1] == "up" and os.getenv("_JAILBOX_LAUNCH_CHECK"):
-    if os.environ["CHANGE_WORKSPACE"] == "hold":
-        Path(".git").rmdir()
-    else:
-        Path(".git").mkdir()
+    Path(".git").rename("saved-git")
 os.execv(os.environ["REAL_CORE"], sys.argv)

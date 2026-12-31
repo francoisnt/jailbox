@@ -12,7 +12,7 @@ from shell_connection import read_proxy
 
 LIB = ROOT / "tests/lib"
 POLICY = dict(
-    JAILBOX_CONFIG_GIT_RELAY="off",
+    JAILBOX_CONFIG_GIT_RELAY="hold",
     JAILBOX_CONFIG_PROTECTION_ANCHORS_0="jailbox.conf",
     JAILBOX_CONFIG_PROTECTION_ANCHORS_1="config/runtime.conf",
     JAILBOX_CONFIG_READONLY_PATHS_0="protected-policy",
@@ -117,9 +117,9 @@ def exercise(project, container, output, stage, image):
             assert result.returncode and b"jailbox stop" in result.stderr, result
             terminal(output + ".refused", "--expect", "refuse")
             assert snapshot() == before
-            assert not (project / "attachment-must-not-run").exists()
         finally:
             config.write_bytes(original)
+        run(*cli, "exec", "test", "!", "-e", "/home/jailbox/project/attachment-must-not-run")
 
 
 if __name__ == "__main__":

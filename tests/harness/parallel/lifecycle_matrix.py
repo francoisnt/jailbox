@@ -227,7 +227,7 @@ class Matrix(unittest.TestCase):
                     "home-creation-and-ownership",
                     "development-container",
                     "ssh-client-key",
-                    "launch-write-probes",
+                    "launch-readiness",
                 ],
                 [2, 3, 5],
             ),
@@ -328,11 +328,11 @@ class Matrix(unittest.TestCase):
         f.exists = lambda kind, name: name == f.dev
         f.podman = Mock(return_value="true fixture-id")
         f.ssh = Mock(return_value=Mock(returncode=0, stdout=b"expected"))
-        self.assertEqual(faults.attachment(f, "fixture-id"), "allow")
+        self.assertEqual(faults.attachment(f, "fixture-id"), "refuse")
         with patch.object(faults, "observe") as observe:
             faults.observe_fault(f, "phase")
             f.podman.assert_called_once()
-            observe.assert_called_once_with(f, "phase", "running", "allow", "full")
+            observe.assert_called_once_with(f, "phase", "running", "refuse", "full")
             observe.reset_mock()
             f.podman.side_effect = RuntimeError("inspect failed")
             with self.assertRaisesRegex(RuntimeError, "inspect failed"):

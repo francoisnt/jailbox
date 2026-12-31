@@ -11,14 +11,11 @@ import (
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/compatibility"
 	batch "github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
-	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/readiness"
 )
 
 func TestSessionTransport(t *testing.T) {
 	const remote = "/project with spaces"
-	dir := t.TempDir()
-	writeFixture(t, dir+"/setup", "script", 0700)
 	response, status, calls := "ok\n", 0, 0
 	var paths []string
 	o := New(nil, func(cmd *exec.Cmd) error {
@@ -39,11 +36,10 @@ func TestSessionTransport(t *testing.T) {
 		}
 		return nil
 	}, io.Discard)
-	query := func(mode, want string, ro ...string) {
+	query := func(mode, want string) {
 		t.Helper()
 		err := o.Session(t.Context(), batch.Target{Config: "config", Host: "box", Release: "dev"}, Session{
-			Mode: mode, Remote: remote, Writable: true, Project: dir, ReadOnly: ro,
-			Setup: hostinputs.SetupScripts{Recipient: "setup", Provider: "input"},
+			Mode: mode, Remote: remote,
 		})
 		if want == "ok" && err == nil {
 			return
@@ -56,18 +52,19 @@ func TestSessionTransport(t *testing.T) {
 		}
 		t.Fatalf("response %q status %d: %T %v, want %q", response, status, err, err, want)
 	}
-	pathsToCheck := []string{"policy with spaces", "literal\\path\nnext"}
-	query("full", "ok", pathsToCheck...)
-	if calls != 1 || !slices.Equal(paths, []string{"full", remote, "", "true", "0", "0", "3", "/", remote + "/" + pathsToCheck[0], remote + "/" + pathsToCheck[1]}) {
+	query("full", "ok")
+	if calls != 1 || !slices.Equal(paths, []string{remote, ""}) {
 		t.Fatal(calls, paths)
 	}
-	for _, token := range strings.Fields("identity authorized-keys project-write sockets hardening proxy-env direct-route mount:0 mount:1 mount:2 mount:999999999999999999999999 garbage") {
+	for _, token := range strings.Fields("identity authorized-keys project-write sockets hardening proxy-env direct-route root-mount garbage") {
 		response = token + "\n"
 		want := "refuse"
 		if token == "project-write" {
 			want = "local"
+		} else if token == "root-mount" {
+			want = "read-only mount '/'"
 		}
-		query("full", want, pathsToCheck...)
+		query("full", want)
 	}
 	for _, response = range []string{"", "ok", "ok\n\n", "noise\nok\n"} {
 		query("full", "check shell startup files for unexpected output")
@@ -75,17 +72,6 @@ func TestSessionTransport(t *testing.T) {
 	response = "ok\n"
 	for _, status = range []int{1, 255} {
 		query("full", fmt.Sprintf("SSH validation command failed (exit %d; transport or remote execution error)", status))
-	}
-	status = 0
-	query("mounts", "ok")
-	if !slices.Equal(paths, []string{"mounts", remote, "", "true", "0", "0", "1", "/"}) {
-		t.Fatal(paths)
-	}
-	for mode, count := range map[string]string{"full": "2", "launch": "3"} {
-		query(mode, "ok", "setup", "input")
-		if !slices.Equal(paths, []string{mode, remote, "", "true", "0", "0", count, "/", remote + "/setup", remote + "/input"}) {
-			t.Fatal(paths)
-		}
 	}
 }
 
@@ -111,12 +97,12 @@ func TestAttachmentChecksAreReadOnly(t *testing.T) {
 		if err := json.NewDecoder(cmd.Stdin).Decode(&checks); err != nil {
 			t.Fatal(err)
 		}
-		if len(checks) != 1 || checks[0].Kind != "session" || string(checks[0].Args[0]) != "full" {
+		if len(checks) != 1 || checks[0].Kind != "session" || len(checks[0].Args) != 2 || string(checks[0].Args[0]) != "/project" {
 			t.Fatal(checks)
 		}
 		return readiness.WriteRecord(cmd.Stdout, readiness.Result{Kind: "session", Output: []byte("ok\n")})
 	}, io.Discard)
-	err := o.Session(t.Context(), batch.Target{Release: "dev"}, Session{Mode: "full", Remote: "/project", Write: []string{"lane"}})
+	err := o.Session(t.Context(), batch.Target{Release: "dev"}, Session{Mode: "full", Remote: "/project"})
 	if err != nil {
 		t.Fatal(err)
 	}

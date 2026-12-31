@@ -9,7 +9,6 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
 	"github.com/francoisnt/jailbox/internal/configapi"
-	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 func (s *sandbox) setProxy(subnet string) error {
@@ -36,10 +35,9 @@ func (s *sandbox) structure() error {
 			continue
 		}
 		if name == s.names.Dev {
-			mask := resources.Config{Remote: remote, Hidden: s.policy.Hidden}.Mask()
 			err := s.snapshot.CheckDevelopment(compatibility.Development{
 				Name: name, Network: s.route.network, Source: s.source(), Remote: remote, Home: "/home/jailbox", Volume: s.names.Home,
-				Writable: s.policy.Writable, Generation: s.paths.generation, Proxy: s.route.proxyURL, Mask: mask, ReadOnly: s.policy.ReadOnly, Write: s.policy.Write,
+				Generation: s.paths.generation, Proxy: s.route.proxyURL,
 			})
 			if err != nil {
 				return s.problem(err)
@@ -88,10 +86,6 @@ func (s *machine) target() readiness.Target {
 func (s *sandbox) session(check resources.Session) error {
 	check.Remote = remote
 	check.Proxy = s.route.proxyURL
-	check.Source = s.source()
-	check.Project = s.project
-	check.Setup = hostinputs.SetupScripts{Recipient: s.Scalars["HOME_SETUP_SCRIPT"], Provider: s.Scalars["SETUP_INPUT_SCRIPT"]}
-	check.Writable, check.Write, check.Hidden, check.ReadOnly = s.policy.Writable, s.policy.Write, s.policy.Hidden, s.policy.ReadOnly
 	return s.validation(s.ops.Session(s.ctx, s.target(), check))
 }
 
@@ -137,7 +131,7 @@ func (m *machine) attach() (*sandbox, error) {
 	if err = resources.CheckPath(s.ctx, s.paths.dir); err != nil {
 		return nil, err
 	}
-	if err = s.detect(false); err != nil {
+	if err = s.detect(); err != nil {
 		return nil, err
 	}
 	if err = s.inspect("attach"); err != nil {

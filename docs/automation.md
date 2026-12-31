@@ -25,7 +25,7 @@ Follow the [installation instructions](../README.md#quick-start) and
 [host requirements](development.md#requirements). Core needs no editor or Remote
 SSH extension. Choose a [compatible development image](development.md#project-image-requirements).
 
-In a Bash terminal, from the project you want to mount:
+In a Bash terminal, from the top level of the Git checkout:
 
 ```bash
 export JAILBOX_CONFIG_DEV_IMAGE=node:22-bookworm
@@ -38,8 +38,8 @@ jailcore stop
 
 Stop if any command fails. After a successful launch, status prints `running`,
 and the example command prints `/home/jailbox/project`. Stop removes containers
-and networks while retaining the default persistent home and any sandbox clone.
-Git projects use an independent clone by default; see
+and networks while retaining the default persistent home and the independent clone.
+See
 [Git in the sandbox](development.md#use-git-in-the-sandbox). This example permits
 project writes and unrestricted outbound access; configure path and network
 restrictions before launch as needed.
@@ -132,14 +132,12 @@ permissions untouched.
 
 Git relay settings use `JAILBOX_CONFIG_GIT_RELAY`,
 `JAILBOX_CONFIG_GIT_RELAY_ALLOW_0`… and `JAILBOX_CONFIG_GIT_RELAY_PROJECT_CONFIG`.
-The default `hold` mode creates an independent working tree for Git projects
-and permits fetches through configured host remotes, but not pushes. `direct`
-allows publication. `off` mounts the host checkout directly and can expose
-writable Git metadata. When the relay applies, use the checkout's top level
-and host Git 2.34 or newer.
-Whether the relay applies to the project, not only the configured mode, is
-part of the configuration digest: a project that becomes a Git checkout needs
-`stop` before the next launch. With the relay, `up` creates the clone on first
+Use host Git 2.34 or newer at the top level of a checkout. A new clone
+requires a commit on the current branch. For a new project, run `git init`,
+review the intended files and make the first commit yourself.
+Both modes allow fetches from host remotes. The default `hold` refuses
+pushes to those remotes and `direct` allows publication.
+`up` creates the sandbox clone on first
 launch from committed host work and registers the host review remote;
 `stop` and `reset` keep the clone and `--clean` deletes it and removes the remote. A stopped
 relay container can resume with `up` after retiring and draining its old
@@ -253,7 +251,7 @@ lifecycle mutations separately from shell attachment, as with `exec`.
 `jailcore connection-info` consumes only `JAILBOX_CONFIG_*` environment
 configuration, including defaults when none is set. It validates the current
 digest, every surviving policy-bearing resource, SSH generation, runtime
-hardening, protected mounts, socket isolation, and live SSH and proxy
+hardening, clone and runtime mounts, socket isolation, and live SSH and proxy
 health without repairing or starting anything. Missing or stopped compatible
 sandboxes need `up`. Incompatible state
 needs the recovery reported by the command, with recorded home retention or
@@ -269,7 +267,7 @@ with a literal TAB separating its name and verbatim value:
 | `remote_path` | Absolute sandbox project path, currently `/home/jailbox/project` |
 | `project_id` | First 12 lowercase hexadecimal SHA-256 characters of the canonical host project path |
 | `proxy_url` | Live internal `http://<IPv4-address>:8888`, or empty without filtering |
-| `git_relay` | Active `hold` or `direct` relay, or `off` for a direct mount including a non-Git project |
+| `git_relay` | `hold` or `direct` |
 | `ephemeral_home` | Validated home retention, `true` if stop deletes it or `false` if stop keeps it |
 
 `proxy_url` describes only the jailbox proxy. Without filtering it stays empty even when programs use an image-defined proxy.
@@ -514,7 +512,7 @@ Refresh can run repository-configured Git programs authorized at relay
 launch, including a machine launch. It uses no separate frontend permission.
 Changed connection settings outside that scope stop the transfer.
 Omit `BRANCH` to use the sandbox's checked-out branch. The sandbox must be
-running with the relay. Preparation leaves both working trees and staging
+running. Preparation leaves both working trees and staging
 areas in place. Success writes one newline-terminated UTF-8 JSON object to
 stdout. Diagnostics, including fallback to a cached remote, go to stderr.
 
@@ -597,7 +595,7 @@ do. `jailbox.conf` formatting — quoting, spacing, comments, an explicitly
 spelled default — does not change it either, because the digest is taken over
 effective values. A path is not formatting: it reaches the digest when it is
 listed in `READONLY_PATHS`, `WRITABLE_PATHS`, `REVIEW_REQUIRED_PATHS`,
-`PROTECTION_ANCHORS`, or `HIDDEN_PATHS`, even if it does not become a mount.
+or `PROTECTION_ANCHORS`, even when the path is absent.
 Reordering `EGRESS_ALLOW` is stable because that allowlist is a set. The path
 arrays are serialized in declared order, so reordering any of them changes
 the digest.

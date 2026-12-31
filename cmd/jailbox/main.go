@@ -46,7 +46,7 @@ func checkMappings() error {
 		{"argument command", argumentCommands, []string{"exec", "review"}},
 		{"command", commands, []string{"init", "--no-editor", "validate", "status", "shell", "exec", "review", "stop", "reset", "--clean", "--uninstall", "--version", "--help"}},
 		{"frontend validator", frontendKeys, []string{"EDITOR"}},
-		{"array composition", arrayKeys, []string{"EGRESS_ALLOW", "PROTECTION_ANCHORS", "READONLY_PATHS", "REVIEW_REQUIRED_PATHS", "HIDDEN_PATHS", "WRITABLE_PATHS", "GIT_RELAY_ALLOW"}},
+		{"array composition", arrayKeys, []string{"EGRESS_ALLOW", "PROTECTION_ANCHORS", "READONLY_PATHS", "REVIEW_REQUIRED_PATHS", "WRITABLE_PATHS", "GIT_RELAY_ALLOW"}},
 	} {
 		for _, key := range m.declared {
 			if !slices.Contains(m.implemented, key) {

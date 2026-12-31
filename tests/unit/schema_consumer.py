@@ -6,6 +6,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from cli_fixture import committed_project
 
 
 def main():
@@ -17,6 +21,7 @@ def main():
         project = root / "project"
         project.mkdir(mode=0o755)
         project.chmod(0o755)
+        committed_project(project)
         environment["XDG_STATE_HOME"] = str(root / "state")
         # No Containerfile: supplying DEV_IMAGE must change validation's result.
         # File policy must not influence these machine-interface calls.
@@ -89,7 +94,6 @@ def main():
                     "EGRESS_ALLOW": [],
                     "READONLY_PATHS": [],
                     "WRITABLE_PATHS": [],
-                    "HIDDEN_PATHS": [],
                 }
             ),
         )
@@ -104,17 +108,10 @@ def main():
         check(
             "writable missing member",
             encode({**base, "WRITABLE_PATHS": ["missing-lane"]}),
-            "missing-lane",
         )
-        check("hidden indexed commas", encode({**populated, "HIDDEN_PATHS": paths}))
-        check(
-            "hidden missing member",
-            encode({**base, "HIDDEN_PATHS": ["missing-mask"]}),
-            "missing-mask",
-        )
-        for key in ("READONLY_PATHS", "WRITABLE_PATHS", "HIDDEN_PATHS"):
+        for key in ("READONLY_PATHS", "WRITABLE_PATHS"):
             check(f"{key} duplicates", encode({**base, key: paths + paths}))
-        # Combined many-member overlays have no application-defined maximum.
+        # Combined many-member path rules have no application-defined maximum.
         lanes, protected = [], []
         for index in range(72):
             lane = project / f"lane-{index}"
@@ -123,13 +120,12 @@ def main():
             lanes.append(lane.name)
             protected.append(lane.name + "/policy")
         check(
-            "many combined overlays",
+            "many combined path rules",
             encode(
                 {
                     **base,
                     "WRITABLE_PATHS": lanes,
                     "READONLY_PATHS": protected,
-                    "HIDDEN_PATHS": protected,
                 }
             ),
         )
@@ -142,11 +138,11 @@ def main():
         # Both indices must affect validation, rather than merely being accepted.
         for index in range(2):
             missing = paths.copy()
-            missing[index] = "missing-policy"
+            missing[index] = "../outside"
             check(
                 f"path member {index} consumed",
                 encode({**populated, "READONLY_PATHS": missing}),
-                "missing-policy",
+                "../outside",
             )
         check(
             "egress member consumed",

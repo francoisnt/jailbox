@@ -60,13 +60,13 @@ class Frontend(Machine):
         self.config.write_text(IMAGE + "EDITOR=code\nEGRESS_ALLOW=example.com\n")
         tools = self.root / "local-bin"
         tools.mkdir()
-        for tool in ("bash", "dirname", "readlink", "tr", "env"):
+        for tool in ("bash", "dirname", "readlink", "git", "ssh", "tr", "env"):
             (tools / tool).symlink_to(shutil.which(tool))
         selected = self.project / "selected.conf"
         selected.write_text("DEV_IMAGE=selected\nEDITOR=code\n")
         for config in (self.config, selected):
             self.file_cli("--config", config.name, "validate", env={"PATH": str(tools)})
-        selected.write_text("DEV_IMAGE=selected\nREADONLY_PATHS=missing\n")
+        selected.write_text("DEV_IMAGE=selected\nREADONLY_PATHS=../outside\n")
         self.file_cli("--config", selected.name, "validate", env={"PATH": str(tools)}, status=None)
         self.config.write_bytes(b"DEV_IMAGE=localhost/conver\0gence\n")
         for args in ([], ["--no-editor"], ["--config", "jailbox.conf", "validate"]):
@@ -121,9 +121,7 @@ class Frontend(Machine):
         # Tinyproxy escapes dots only.
         expected = expected.replace(r"\-", "-")
         self.assertEqual(rules.read_text(), expected)
-        self.assertIn(
-            f"{self.config}:/home/jailbox/project/jailbox.conf:Z,ro", self.log.read_text()
-        )
+        self.assertIn("anchor\tjailbox.conf", self.rules())
         self.launch("connection-info", env=policy(hosts))
         mode = self.state / "jailbox/launch-modes" / self.name[-12:]
         mode.unlink()
@@ -209,9 +207,7 @@ class Frontend(Machine):
         self.log.write_bytes(b"")
         self.file_cli("--config", selected.name, "--no-editor")
         for anchor in (self.config, selected):
-            self.assertIn(
-                f"{anchor}:/home/jailbox/project/{anchor.name}:Z,ro", self.log.read_text()
-            )
+            self.assertIn(f"anchor\t{anchor.name}", self.rules())
         self.env.update(JAILBOX_CONFIG_PROTECTION_ANCHORS_0=self.config.name)
         self.launch("connection-info", env={"JAILBOX_CONFIG_PROTECTION_ANCHORS_1": selected.name})
         before = self.snapshot()
@@ -246,46 +242,25 @@ class Frontend(Machine):
         shutil.copy(ROOT / "tests/fixtures/change_workspace.py", tool / "jailcore")
         (tool / "jailcore").chmod(0o755)
         git = self.project / ".git"
-        for mode in ("hold", "off"):
-            self.launch("--clean")
-            self.config.write_text(IMAGE + f"GIT_RELAY={mode}\n")
-            for phase in ("create", "reuse", "resume"):
-                if phase == "reuse":
-                    self.file_cli("--no-editor")
-                elif phase == "resume":
-                    self.command("podman", "stop", self.name)
-                if mode == "hold":
-                    git.mkdir()
-                self.log.write_bytes(b"")
-                result = self.command(
-                    tool / "jailbox",
-                    "--no-editor",
-                    env=dict(CHANGE_WORKSPACE=mode, REAL_CORE=str(self.core)),
-                    status=None,
-                )
-                self.assertIn(b"host permission inputs changed", result.stdout + result.stderr)
-                self.assertNotRegex(self.log.read_text(), r"(?m)^(run|start) ")
-                if mode == "off":
-                    git.rmdir()
-        self.launch("--clean")
-        git.mkdir()
-        (self.project / "lane/private/open").mkdir(parents=True)
-        self.config.write_text(IMAGE + "GIT_RELAY=off\nWRITABLE_PATHS=lane\n")
-        self.file_cli("--no-editor", data=b"yes\n")
-        self.file_cli("stop")
-        self.config.write_text(
-            IMAGE
-            + "GIT_RELAY=off\nWRITABLE_PATHS=lane,lane/private/open\nREADONLY_PATHS=lane/private\n"
-        )
-        self.log.write_bytes(b"")
-        self.file_cli("--no-editor")
-        self.assertIn("/home/jailbox/project/lane/private:Z,ro", self.log.read_text())
-        self.assertIn("/home/jailbox/project/lane/private/open:Z,rw", self.log.read_text())
+        self.config.write_text(IMAGE)
+        for phase in ("create", "reuse", "resume"):
+            if phase == "reuse":
+                self.file_cli("--no-editor")
+            elif phase == "resume":
+                self.command("podman", "stop", self.name)
+            self.log.write_bytes(b"")
+            result = self.command(
+                tool / "jailbox", "--no-editor", env=dict(REAL_CORE=str(self.core)), status=None
+            )
+            (self.project / "saved-git").rename(git)
+            self.assertIn(b"Git checkout", result.stderr)
+            self.assertNotRegex(self.log.read_text(), r"(?m)^(run|start) ")
         grant = self.state / "jailbox/permissions" / (self.name[-12:] + "-mount")
-        original = grant.read_bytes()
+        grant.parent.mkdir(parents=True, exist_ok=True)
+        grant.write_bytes(b"obsolete")
         for action in ("reset", "--clean"):
             self.launch(action)
-            self.assertEqual(grant.read_bytes(), original)
+            self.assertEqual(grant.read_bytes(), b"obsolete")
 
 
 if __name__ == "__main__":

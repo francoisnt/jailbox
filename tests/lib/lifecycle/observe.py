@@ -9,7 +9,7 @@ from runner_log import ROOT
 from .processes import append, require
 
 LIB = ROOT / "tests/lib"
-HEALTH = "rootfs capabilities privileges protected-mount socket-mount writable-mount undeclared-overlay missing-mask mask-overlay mask-socket ssh proxy upstream".split()
+HEALTH = "rootfs capabilities privileges wrong-project socket-mount readonly-clone undeclared-overlay ssh proxy upstream".split()
 REMOTE = "/home/jailbox/project"
 
 

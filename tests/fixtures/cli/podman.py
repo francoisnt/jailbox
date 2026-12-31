@@ -89,8 +89,6 @@ def run():
     if receipt and setting("COLLIDE_PORT") == "true":
         print("Error: address already in use", file=sys.stderr)
         return 125
-    if setting("REJECT_MASK") == "true" and any(x.startswith("mask=") for x in args):
-        return 125
     container = option("--name")
     path = "container." + container
     with open(path + ".argv", "wb") as stream:

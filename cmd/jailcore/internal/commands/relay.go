@@ -113,7 +113,7 @@ func (s *sandbox) checkForwarding() error {
 	if err != nil {
 		return err
 	}
-	needed := s.git != "" && s.state.dev != "absent"
+	needed := s.state.dev != "absent"
 	switch {
 	case !present && !needed:
 		return nil
@@ -149,9 +149,6 @@ func (l *launch) publish() error {
 }
 
 func (l *launch) prepareRelay() error {
-	if l.git == "" {
-		return l.quiesce()
-	}
 	old := syscall.Umask(0077)
 	defer syscall.Umask(old)
 	fresh := missing(l.paths.relay)
@@ -170,7 +167,7 @@ func (l *launch) prepareRelay() error {
 		l.changes.paths = append(l.changes.paths, l.source())
 	}
 	if err := fault.Do("git-clone", func() error {
-		return l.changes.filled.Prepare(l.ctx, l.paths.relay, l.git, l.project, os.Stderr, l.Arrays["HIDDEN_PATHS"]...)
+		return l.changes.filled.Prepare(l.ctx, l.paths.relay, l.git, l.project, os.Stderr)
 	}); err != nil {
 		return err
 	}
@@ -243,7 +240,7 @@ func (l *launch) waitForTunnel(id string) error {
 }
 
 func (l *launch) reconcile() {
-	if l.git != "" && l.ops.ReconcilePermissions(l.ctx, version, l.names.Dev) != nil {
+	if l.ops.ReconcilePermissions(l.ctx, version, l.names.Dev) != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not reconcile sandbox project file permissions.")
 	}
 }

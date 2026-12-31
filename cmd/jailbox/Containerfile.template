@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
     && rm -rf /var/lib/apt/lists/*
 
-# jailbox adds SSH and mounts your project at launch; no COPY is needed.
+# jailbox adds SSH and mounts the sandbox clone at launch; no COPY is needed.
 
 # Install Git 2.54 or newer in this image to reapply advisory file protection
 # after Git operations and check staged content before commits in the relay clone.

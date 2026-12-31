@@ -278,10 +278,8 @@ func developmentIdentity(c *podman.Container) error {
 
 type Development struct {
 	Name, Network, Generation, Proxy string
-	Source, Remote, Mask             string
+	Source, Remote                   string
 	Home, Volume                     string
-	Writable                         bool
-	ReadOnly, Write                  []string
 }
 
 func (state snapshot) CheckDevelopment(w Development) error {
@@ -298,7 +296,7 @@ func (state snapshot) CheckDevelopment(w Development) error {
 	if err := developmentIdentity(c); err != nil {
 		return err
 	}
-	if err := checkMount(c, mountExpectation{destination: w.Remote, kind: "bind", source: w.Source, writable: w.Writable, propagation: "rprivate"}); err != nil {
+	if err := checkMount(c, mountExpectation{destination: w.Remote, kind: "bind", source: w.Source, writable: true, propagation: "rprivate"}); err != nil {
 		return err
 	}
 	if err := checkMount(c, mountExpectation{destination: w.Home, kind: "volume", source: w.Volume, writable: true}); err != nil {
@@ -311,31 +309,6 @@ func (state snapshot) CheckDevelopment(w Development) error {
 		return err
 	}
 	allowed := map[string]bool{pathpolicy.RuntimeDirectory: true, w.Remote: true, w.Home: true, "/run/jailbox-sshd": true}
-	for _, group := range []struct {
-		paths    []string
-		writable bool
-	}{{w.ReadOnly, false}, {w.Write, true}} {
-		for _, path := range group.paths {
-			dst := w.Remote + "/" + path
-			if err := checkMount(c, mountExpectation{destination: dst, kind: "bind", source: w.Source + "/" + path, writable: group.writable, propagation: "rprivate"}); err != nil {
-				return err
-			}
-			allowed[dst] = true
-		}
-	}
-	// Podman exposes native masks in neither Mounts nor SecurityOpt. The
-	// creation argv records intent; the live session checks the actual masks.
-	if w.Mask != "" {
-		count := 0
-		for i := 1; i < len(c.Config.CreateCommand); i++ {
-			if c.Config.CreateCommand[i-1] == "--security-opt" && c.Config.CreateCommand[i] == w.Mask {
-				count++
-			}
-		}
-		if err := containerProperty(c.Name, "native mask options", count == 1); err != nil {
-			return err
-		}
-	}
 	for _, m := range c.Mounts {
 		if !allowed[m.Destination] {
 			return containerProperty(c.Name, "mount inventory", false)

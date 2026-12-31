@@ -98,22 +98,18 @@ func (l *launch) inputDigest(staged hostinputs.SetupScripts) (hostinputs.LaunchD
 	if err != nil {
 		return "", err
 	}
-	workspace, err := hostinputs.Workspace(l.project, l.Scalars["GIT_RELAY"])
-	if err != nil {
+	if err := hostinputs.RequireCheckout(l.project); err != nil {
 		return "", err
 	}
-	if (workspace == "clone") != (l.git != "") {
-		return "", errors.New("workspace changed before launch. Review it and launch again")
-	}
 	return hostinputs.LaunchInputs{
-		Project: l.project, Workspace: workspace, SetupDigest: pair, RelayScope: l.permissions.scope,
+		Project: l.project, SetupDigest: pair, RelayScope: l.permissions.scope,
 		RelayMode: l.Scalars["GIT_RELAY"], ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"],
 		Allow: strings.Join(l.Arrays["GIT_RELAY_ALLOW"], ","),
 	}.Digest(), nil
 }
 
 func (l *launch) checkInputs() error {
-	// Podman will bind by path, while this process stays in the original directory.
+	// Launch uses the project path, while this process stays in the original directory.
 	if l.permissions.expected != "" {
 		cwd, err := os.Stat(".")
 		target, targetErr := os.Stat(l.project)
@@ -133,7 +129,7 @@ func (l *launch) checkInputs() error {
 }
 
 func (l *launch) prepare() error {
-	if err := l.detect(true); err != nil {
+	if err := l.detect(); err != nil {
 		return err
 	}
 	if err := l.observe(false); err != nil {
@@ -156,7 +152,7 @@ func (l *launch) prepare() error {
 		return err
 	}
 	projectConfig := l.Scalars["GIT_RELAY_PROJECT_CONFIG"] == "true"
-	if l.git != "" && (l.mode() == "direct" || projectConfig) {
+	if l.mode() == "direct" || projectConfig {
 		existing := ""
 		if l.state.dev != "absent" {
 			existing = l.paths.relay
@@ -171,7 +167,7 @@ func (l *launch) prepare() error {
 			return err
 		}
 	}
-	if l.git != "" && (l.state.dev == "absent" || l.recovery) {
+	if l.state.dev == "absent" || l.recovery {
 		if !l.recovery {
 			if err = gitrelay.ValidateRemotes(l.ctx, l.git, l.project); err != nil {
 				return err
@@ -223,23 +219,21 @@ func (l *launch) prepare() error {
 func (l *launch) images() error {
 	image, stage, wrapper := l.Scalars["DEV_IMAGE"], l.Scalars["DEV_TARGET_STAGE"], l.names.Dev+"-image"
 	external := image != ""
-	if l.git != "" {
-		names := []string{wrapper}
-		if !external {
-			names = append(names, l.names.Dev+"-dev")
+	names := []string{wrapper}
+	if !external {
+		names = append(names, l.names.Dev+"-dev")
+	}
+	if l.egress() && l.state.proxy == "absent" {
+		names = append(names, l.names.Proxy)
+	}
+	l.changes.tags = make(map[string]string)
+	for _, name := range names {
+		tag := "localhost/" + name + ":latest"
+		id, err := l.ops.ImageTag(l.ctx, tag)
+		if err != nil {
+			return fmt.Errorf("could not inspect project image tag '%s' before launch", tag)
 		}
-		if l.egress() && l.state.proxy == "absent" {
-			names = append(names, l.names.Proxy)
-		}
-		l.changes.tags = make(map[string]string)
-		for _, name := range names {
-			tag := "localhost/" + name + ":latest"
-			id, err := l.ops.ImageTag(l.ctx, tag)
-			if err != nil {
-				return fmt.Errorf("could not inspect project image tag '%s' before launch", tag)
-			}
-			l.changes.tags[tag] = id
-		}
+		l.changes.tags[tag] = id
 	}
 	if external {
 		fmt.Println("📦 Using dev image:", image)
@@ -376,13 +370,10 @@ func (l *launch) create() error {
 			return preserve(err)
 		}
 	}
-	if l.git != "" {
-		if err := l.storage(); err != nil {
-			return err
-		}
-		return l.publish()
+	if err := l.storage(); err != nil {
+		return err
 	}
-	return nil
+	return l.publish()
 }
 
 func (l *launch) start() error {
@@ -397,7 +388,6 @@ func (l *launch) start() error {
 			Limits: resources.Limits{
 				Memory: l.Scalars["MEMORY_LIMIT"], CPU: l.Scalars["CPU_LIMIT"], PIDs: l.Scalars["PIDS_LIMIT"],
 			},
-			Writable: l.policy.Writable, Overlays: l.policy.Overlays, Hidden: l.policy.Hidden,
 		}
 		fmt.Println("🚢 Starting jailbox...")
 		l.changes.attempted = append(l.changes.attempted, inventory.Container(l.names.Dev))
@@ -481,10 +471,7 @@ func (l *launch) converge() error {
 			return l.refuse("host forwarding is unavailable after home setup")
 		}
 	}
-	if l.git != "" {
-		return l.ops.GitSession(l.ctx, l.target())
-	}
-	return nil
+	return l.ops.GitSession(l.ctx, l.target())
 }
 
 func (l *launch) realSelectPort() (string, error) {

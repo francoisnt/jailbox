@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import sys
 import json
-import runpy
 
 args = sys.argv[1:]
 root = Path(os.environ["WRAPPER_FIXTURE"])
@@ -22,7 +21,5 @@ if args[0] == "build":
         (root / "image").write_text(args[2])
 elif args[:2] == ["image", "inspect"]:
     print(json.dumps([{"Id": f"{1:064d}", "Architecture": "arm64"}]))
-elif args[0] == "run":
-    (root / "container").write_text(args[3])
 else:
-    runpy.run_path(str(Path(os.environ["SOURCE"]) / "tests/fixtures/readiness_ssh.py"))
+    raise AssertionError(args)

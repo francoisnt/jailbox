@@ -2,7 +2,6 @@ from pathlib import Path
 import sys
 import unittest
 import os
-import re
 import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -70,7 +69,7 @@ class Attachment(Machine):
                 remote_path="/home/jailbox/project",
                 project_id=self.name[-12:],
                 proxy_url=self.proxy,
-                git_relay="off",
+                git_relay="hold",
                 ephemeral_home=self.env.get("JAILBOX_CONFIG_EPHEMERAL_HOME", "false"),
             )
             self.assertEqual(
@@ -110,12 +109,11 @@ class Attachment(Machine):
         (self.project / "private").mkdir()
         (self.project / "jailbox.conf").touch()
         (self.project / "custom.conf").write_text(
-            "DEV_IMAGE=localhost/convergence\nHIDDEN_PATHS=private\n"
+            "DEV_IMAGE=localhost/convergence\nREADONLY_PATHS=private\n"
         )
         for _ in range(2):
             self.command(ROOT / "bin/jailbox", "--config", "custom.conf", "--no-editor")
-            argv = (self.engine / f"container.{self.name}.argv").read_bytes().split(b"\0")
-            self.assertIn(b"mask=/home/jailbox/project/private", argv)
+            self.assertIn("ro\tprivate", self.rules())
             self.observe(
                 "First check.*launch policy.*jailbox exec.*jailbox shell.*environment.*protections.*editor hosts.*jailbox stop.*original launch.*--config.*matching machine environment",
                 public=True,
@@ -157,6 +155,8 @@ class Attachment(Machine):
             "PortBindings",
             "Mounts",
             "legacy-identity",
+            "host-project",
+            "extra-mount",
             ".Config.Env",
             '.Destination "/run/jailbox"',
         ):
@@ -172,13 +172,14 @@ class Attachment(Machine):
             "hardening",
             "proxy-env",
             "direct-route",
-            "mount:0",
+            "root-mount",
         ):
             with self.subTest(failure=failure):
                 self.observe(
                     STOP, public=failure == "hardening", CONVERGENCE_SESSION_RESULT=failure
                 )
-        self.observe("SSH validation command failed", CONVERGENCE_SSH_FAILURE="true")
+        self.observe("host forwarding is unavailable", CONVERGENCE_SSH_FAILURE="true")
+        self.observe("SSH validation command failed", CONVERGENCE_SESSION_FAILURE="true")
 
     def test_home_and_credential_checks(self):
         self.launch("up")
@@ -259,7 +260,7 @@ class Attachment(Machine):
         self.observe()
         self.observe(
             "required command not found: ssh-keygen",
-            **self.tools("no-keygen", "bash dirname basename podman ssh"),
+            **self.tools("no-keygen", "bash dirname basename podman git ssh"),
         )
         for suffix in ("\t", "\n"):
             self.observe("ASCII control character", XDG_STATE_HOME=str(self.root / suffix))
@@ -295,7 +296,7 @@ class Attachment(Machine):
         self.env.update(JAILBOX_CONFIG_EPHEMERAL_HOME="true")
         self.launch("up")
         result = self.observe(
-            "correct host project ownership and permissions",
+            "check clone ownership and permissions",
             CONVERGENCE_SESSION_RESULT="project-write",
         )
         self.assertNotRegex(result.stderr, b"jailbox stop|jailbox --clean")
@@ -324,7 +325,7 @@ class Attachment(Machine):
         full = self.observe()
         restricted = self.tools(
             "attach-only",
-            "bash dirname basename podman ssh ssh-keygen cat tr cut sed id stat wc tail cmp awk sha256sum shasum",
+            "bash dirname basename podman git ssh ssh-keygen cat tr cut sed id stat wc tail cmp awk sha256sum shasum",
         )
         self.assertEqual(full.stdout, self.observe(**restricted).stdout)
         self.terminal(restricted)
@@ -359,12 +360,6 @@ class Attachment(Machine):
         for lane in ("writable-directory", "writable-file"):
             self.env.update(JAILBOX_CONFIG_WRITABLE_PATHS_0=lane)
             reuse()
-            self.observe(
-                STOP,
-                public=True,
-                CONVERGENCE_BAD_PROPERTY=f'.Destination "/home/jailbox/project/{lane}"',
-            )
-            self.observe(STOP, public=True, CONVERGENCE_SESSION_RESULT="lane-mount")
             if lane == "writable-directory":
                 link = protected / "link"
                 link.symlink_to("../../writable-file")
@@ -389,37 +384,8 @@ class Attachment(Machine):
             JAILBOX_CONFIG_WRITABLE_PATHS_2=base,
         )
         reuse()
-        self.observe(
-            STOP,
-            public=True,
-            CONVERGENCE_BAD_PROPERTY=f'.Destination "/home/jailbox/project/{base}/policy"',
-        )
         del self.env["JAILBOX_CONFIG_WRITABLE_PATHS_2"]
         self.observe(STOP, public=True)
-        for key in ("READONLY_PATHS_0", "READONLY_PATHS_1", "WRITABLE_PATHS_0", "WRITABLE_PATHS_1"):
-            del self.env["JAILBOX_CONFIG_" + key]
-        for hidden in ("writable-file", "writable-directory"):
-            self.launch("stop")
-            self.env.update(JAILBOX_CONFIG_HIDDEN_PATHS_0=hidden)
-            reuse()
-            for prop in ("CreateCommand", "{{range .Mounts}}{{if not"):
-                self.observe(STOP, public=True, CONVERGENCE_BAD_PROPERTY=prop)
-            self.observe(STOP, public=True, CONVERGENCE_SESSION_RESULT="hidden-mask")
-            del self.env["JAILBOX_CONFIG_HIDDEN_PATHS_0"]
-            self.observe(STOP, public=True)
-        self.launch("stop")
-        self.env.update(JAILBOX_CONFIG_HIDDEN_PATHS_0="writable-file")
-        self.log.write_bytes(b"")
-        result = self.launch("up", env={"CONVERGENCE_REJECT_MASK": "true"}, status=None)
-        self.assertIn(b"jailbox stop", result.stderr)
-        self.assertNotIn(b"Sandbox is ready", result.stdout)
-        self.assertEqual(len(re.findall(r"(?m)^run .*--cidfile ", self.log.read_text())), 1)
-        self.assertFalse(
-            (self.engine / f"container.{self.name}").exists() or self.generation.exists()
-        )
-        self.assertTrue((self.engine / "home").is_dir())
-        self.launch("up")
-        self.observe(public=True)
 
 
 if __name__ == "__main__":

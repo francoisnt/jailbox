@@ -235,9 +235,6 @@ def exercise_checks(fixture):
         case = seed_case(fixture, f"check-{mode}")
         for path in ("protected", "review", "ordinary"):
             write_file(case.project / path, "base\n", 0o644)
-        exclude = case.project / case.host("rev-parse", "--git-path", "info/exclude").stdout.strip()
-        exclude.parent.mkdir(mode=0o700, exist_ok=True)
-        write_file(exclude, "/private\n")
         case.host("add", "protected", "review", "ordinary")
         case.host("commit", "-qm", "path policy baseline")
         case.host("push", "origin", "main")
@@ -261,7 +258,7 @@ def exercise_checks(fixture):
             EPHEMERAL_HOME="false",
             READONLY_PATHS_0="protected",
             REVIEW_REQUIRED_PATHS_0="review",
-            HIDDEN_PATHS_0="private",
+            READONLY_PATHS_1="private",
         )
         case.host("remote", "add", "jailbox-check", case.remote.url)
         case.refuse_launch("up", "a host Git remote already uses jailbox-check")
@@ -421,11 +418,11 @@ def exercise_checks(fixture):
         case.git("commit", "--amend", "--no-edit", "--no-verify")
         case.refuse_sandbox(("git", "push", "jailbox-check", "HEAD"), 'read-only path "protected"')
 
-        case.git("switch", "-qc", "hidden-work", "review-work")
-        case.shell("printf 'hidden\n' > private")
+        case.git("switch", "-qc", "reserved-work", "review-work")
+        case.shell("printf 'reserved\n' > private")
         case.git("add", "-f", "private")
-        refused(case.git("commit", "-qm", "hidden change", check=False), '"private"')
-        case.git("commit", "-qm", "hidden change", "--no-verify")
+        refused(case.git("commit", "-qm", "reserved change", check=False), '"private"')
+        case.git("commit", "-qm", "reserved change", "--no-verify")
         case.refuse_sandbox(("git", "push", "jailbox-check", "HEAD"), '"private"')
 
         case.git("switch", "-qc", "automatic-merge", "review-work")
@@ -485,7 +482,7 @@ def exercise_checks(fixture):
             require(f'not serving branch "{name}"' in report, report)
             case.absent_review(name)
         case.absent_review("blocked-work")
-        case.absent_review("hidden-work")
+        case.absent_review("reserved-work")
 
         prepared = json.loads(case.cli("review-prepare", "merge-work").stdout)
         require(prepared["candidate"] == merged, "review could not read the withheld branch")
@@ -497,7 +494,7 @@ def exercise_checks(fixture):
         require(case.review_tip("review-work") == review, "host fetch withheld approved history")
         require(case.review_tip("merge-work") == merged, "host fetch withheld the approved merge")
         case.absent_review("blocked-work")
-        case.absent_review("hidden-work")
+        case.absent_review("reserved-work")
         output = case.git("push", "jailbox-check", "HEAD")
         require(
             "pushed commits only" in output.stderr and "Nothing was published" in output.stderr,
@@ -540,16 +537,3 @@ def exercise_checks(fixture):
         )
         require(config.read_bytes() == personal, "fresh launch changed personal configuration")
         case.cli("--clean")
-
-    off = seed_case(fixture, "check-off")
-    off.env = fixture.project_config(DEV_IMAGE="jailbox-test-fedora", GIT_RELAY="off")
-    off.cli("up", timeout=600)
-    require(off.git_series("Fedora") >= (2, 54), "off fixture needs Git with configured hooks")
-    require("jailbox-check" not in off.git("remote").stdout.splitlines(), "relay-off check remote")
-    hook = off.git("config", "--get", "hook.jailbox-commit-check.command", check=False)
-    require(hook.returncode == 1 and not hook.stdout, "relay-off commit hook")
-    require(
-        "jailbox-check" not in off.value("cat", "/run/jailbox/path-policy.txt"),
-        "relay-off rules mention the check remote",
-    )
-    off.cli("--clean")

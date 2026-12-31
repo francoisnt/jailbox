@@ -788,25 +788,18 @@ def exercise_uninstall(fixture, cases):
             require(case.server_refs() == refs, "uninstall changed upstream refs")
 
 
-def exercise_direct_cleanup(fixture):
-    """Git may run only after removal and must never run the checkout hook."""
+def exercise_review_cleanup(fixture):
+    """A failed uninstall must preserve the receipt for safe cleanup."""
     for action in ("clean", "uninstall"):
-        case = seed_case(fixture, f"direct-{action}")
+        case = seed_case(fixture, f"cleanup-{action}")
         case.cli("up")
         case.host("fetch", "jailbox")
         require(case.host("for-each-ref", "refs/remotes/jailbox/").stdout, "missing review refs")
-        case.cli("stop")
-        case.env = fixture.project_config(GIT_RELAY="off")
-        case.cli("up")
         marker = fixture.root / f"ran-{action}"
         hook = case.project / ".git/hooks/reference-transaction"
-        case.sandbox("git", "config", "core.hooksPath", ".git/hooks")
-        case.shell(
-            "mkdir -p .git/hooks && printf '%s\\n' '#!/bin/sh' "
-            + shlex.quote(f"touch {shlex.quote(str(marker))}")
-            + " > .git/hooks/reference-transaction && chmod +x .git/hooks/reference-transaction"
-        )
-        require(hook.exists(), "sandbox did not write host Git metadata")
+        case.host("config", "core.hooksPath", ".git/hooks")
+        hook.parent.mkdir(exist_ok=True)
+        write_file(hook, f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", 0o755)
         config = case.project / ".git/config"
         before = config.read_bytes()
         require(b'[remote "jailbox"]' in before, "missing review registration")
@@ -826,7 +819,29 @@ exec {shlex.quote(git)} "$@"
         try:
             if action == "uninstall":
                 with restored_installation(fixture):
-                    uninstall(fixture, (case,), "y", unsafe=True)
+                    writer = case.container + "-writer"
+                    fixture.reserve("container", writer, fixture.resources)
+                    fixture.podman(
+                        "run",
+                        "--detach",
+                        "--name",
+                        writer,
+                        "--network=none",
+                        "--volume",
+                        f"{case.project}:/checkout:rw,Z",
+                        "--pull=never",
+                        DEV_IMAGE,
+                        "sleep",
+                        "infinity",
+                    )
+                    try:
+                        output = uninstall(fixture, (case,), "y", unsafe=True)
+                        require(
+                            "a container can write to the host repository" in output,
+                            "uninstall missed the writable checkout mount",
+                        )
+                    finally:
+                        fixture.podman("rm", "-f", "--time", "0", writer)
                     running = fixture.run(
                         "podman",
                         "container",
@@ -843,10 +858,14 @@ exec {shlex.quote(git)} "$@"
                         / "git-relay/review-registration"
                     )
                     require(receipt.exists(), "unsafe uninstall forgot the review registration")
-                require(config.read_bytes() == before and not marker.exists(), "uninstall used Git")
+                require(
+                    config.read_bytes() == before and not marker.exists(),
+                    "failed uninstall changed the checkout",
+                )
+                probe.unlink()
             case.cli("--clean")
         finally:
-            probe.unlink()
+            probe.unlink(missing_ok=True)
         require(not marker.exists(), "clean used Git too early or executed a checkout hook")
         require(
             b'[remote "jailbox"]' not in config.read_bytes()

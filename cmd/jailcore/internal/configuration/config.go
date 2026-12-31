@@ -21,17 +21,17 @@ type Config struct {
 }
 
 // Allow lists are sets. Every path declaration retains order and repetitions
-// in the digest, independently of the effective mount boundaries.
+// in the digest, independently of the effective policy.
 var arrayKinds = map[string]string{
 	"EGRESS_ALLOW": "set", "GIT_RELAY_ALLOW": "set",
-	"READONLY_PATHS": "ro", "WRITABLE_PATHS": "rw", "HIDDEN_PATHS": "hidden",
+	"READONLY_PATHS": "ro", "WRITABLE_PATHS": "rw",
 	"REVIEW_REQUIRED_PATHS": "review", "PROTECTION_ANCHORS": "anchor",
 }
 
 func checkKinds() error {
 	for _, key := range configapi.ArrayKeys {
 		switch arrayKinds[key] {
-		case "ro", "rw", "review", "anchor", "hidden", "set":
+		case "ro", "rw", "review", "anchor", "set":
 		default:
 			return fmt.Errorf("missing or invalid configuration array mapping for '%s'", key)
 		}
@@ -154,14 +154,14 @@ func (c Config) validate() error {
 		return errors.New("SETUP_INPUT_SCRIPT requires HOME_SETUP_SCRIPT")
 	}
 	for _, key := range scripts {
-		if path := c.Scalars[key]; path != "" && !pathpolicy.ValidMountPath(path) {
+		if path := c.Scalars[key]; path != "" && !pathpolicy.ValidConfigPath(path) {
 			return fmt.Errorf("invalid %s path '%s'", key, path)
 		}
 	}
 	switch c.Scalars["GIT_RELAY"] {
-	case "direct", "hold", "off":
+	case "direct", "hold":
 	default:
-		return errors.New("invalid GIT_RELAY (expected exactly direct, hold or off)")
+		return errors.New("invalid GIT_RELAY (expected exactly direct or hold)")
 	}
 	if _, err := hostinputs.ParseAllow(c.Arrays["GIT_RELAY_ALLOW"]); err != nil {
 		return err
@@ -177,22 +177,11 @@ func (c Config) validate() error {
 		if arrayKinds[key] == "set" {
 			continue
 		}
-		for i, path := range c.Arrays[key] {
-			if !pathpolicy.ValidMountPath(path) {
+		for _, path := range c.Arrays[key] {
+			if !pathpolicy.ValidConfigPath(path) {
 				return fmt.Errorf("invalid %s path '%s' (use a non-empty project-relative path without dot segments, colons, or a trailing slash)", key, path)
-			}
-			if arrayKinds[key] == "hidden" {
-				for _, prev := range c.Arrays[key][:i] {
-					if path != prev && overlap(path, prev) {
-						return fmt.Errorf("overlapping %s paths: %s and %s", key, prev, path)
-					}
-				}
 			}
 		}
 	}
 	return nil
-}
-
-func overlap(a, b string) bool {
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }

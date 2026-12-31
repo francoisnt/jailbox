@@ -30,7 +30,7 @@ func TestStrictGrammar(t *testing.T) {
 			t.Errorf("accepted %q", v)
 		}
 	}
-	for _, k := range []string{"DEV_IMAGE", "HIDDEN_PATHS"} {
+	for _, k := range []string{"DEV_IMAGE", "READONLY_PATHS"} {
 		_, err := parsePolicy("test", "# header\n"+k+"=secret\n\n# comment\n"+k+"=secret")
 		if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "line 5: duplicate setting '"+k+"' (first set on line 2)") {
 			t.Error(err)
@@ -72,7 +72,7 @@ func TestFilePolicy(t *testing.T) {
 	if err != nil || !slices.Equal(p["PROTECTION_ANCHORS"], []string{"jailbox.conf"}) {
 		t.Fatal(p, err)
 	}
-	put(t, filepath.Join(project, "selected,prod"), "\t# header\r\n DEV_IMAGE=\"alpine:3\" \r\nEDITOR=code\nEGRESS_ALLOW='x,x,y'\nPROTECTION_ANCHORS=a,a,jailbox.conf\nREVIEW_REQUIRED_PATHS=b\nHIDDEN_PATHS=\nWRITABLE_PATHS=src,build,src")
+	put(t, filepath.Join(project, "selected,prod"), "\t# header\r\n DEV_IMAGE=\"alpine:3\" \r\nEDITOR=code\nEGRESS_ALLOW='x,x,y'\nPROTECTION_ANCHORS=a,a,jailbox.conf\nREVIEW_REQUIRED_PATHS=b\nREADONLY_PATHS=\nWRITABLE_PATHS=src,build,src")
 	p, err = loadPolicy(project, "selected,prod")
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestFilePolicy(t *testing.T) {
 	if !slices.Equal(hosts, []string{"x", "y", "github.com", "release-assets.githubusercontent.com"}) || strings.Contains(warning.String(), "secret") || !strings.Contains(warning.String(), "JAILBOX_CONFIG_UNKNOWN") {
 		t.Error(hosts, warning.String())
 	}
-	expected := []string{"OTHER=a\nb", "JAILBOX_CONFIG_DEV_IMAGE=alpine:3", "JAILBOX_CONFIG_EGRESS_ALLOW_0=x", "JAILBOX_CONFIG_EGRESS_ALLOW_1=y", "JAILBOX_CONFIG_EGRESS_ALLOW_2=github.com", "JAILBOX_CONFIG_EGRESS_ALLOW_3=release-assets.githubusercontent.com", "JAILBOX_CONFIG_PROTECTION_ANCHORS_0=a", "JAILBOX_CONFIG_PROTECTION_ANCHORS_1=a", "JAILBOX_CONFIG_PROTECTION_ANCHORS_2=jailbox.conf", "JAILBOX_CONFIG_PROTECTION_ANCHORS_3=selected,prod", "JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_0=b", "JAILBOX_CONFIG_HIDDEN_PATHS=", "JAILBOX_CONFIG_WRITABLE_PATHS_0=src", "JAILBOX_CONFIG_WRITABLE_PATHS_1=build", "JAILBOX_CONFIG_WRITABLE_PATHS_2=src"}
+	expected := []string{"OTHER=a\nb", "JAILBOX_CONFIG_DEV_IMAGE=alpine:3", "JAILBOX_CONFIG_EGRESS_ALLOW_0=x", "JAILBOX_CONFIG_EGRESS_ALLOW_1=y", "JAILBOX_CONFIG_EGRESS_ALLOW_2=github.com", "JAILBOX_CONFIG_EGRESS_ALLOW_3=release-assets.githubusercontent.com", "JAILBOX_CONFIG_PROTECTION_ANCHORS_0=a", "JAILBOX_CONFIG_PROTECTION_ANCHORS_1=a", "JAILBOX_CONFIG_PROTECTION_ANCHORS_2=jailbox.conf", "JAILBOX_CONFIG_PROTECTION_ANCHORS_3=selected,prod", "JAILBOX_CONFIG_REVIEW_REQUIRED_PATHS_0=b", "JAILBOX_CONFIG_READONLY_PATHS=", "JAILBOX_CONFIG_WRITABLE_PATHS_0=src", "JAILBOX_CONFIG_WRITABLE_PATHS_1=build", "JAILBOX_CONFIG_WRITABLE_PATHS_2=src"}
 	slices.Sort(env)
 	slices.Sort(expected)
 	if !slices.Equal(expected, env) {
@@ -158,10 +158,10 @@ func TestInitialize(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(root, "jailbox.conf"))
-	if !strings.HasSuffix(string(raw), "# .env\n# .git/hooks\n# .git/config\n# AGENTS.md\n# CLAUDE.md\n# .github/workflows\n") || !bytes.Contains(raw, []byte("# EPHEMERAL_HOME=false\n")) || !bytes.Contains(raw, []byte("# OR build a development image.")) {
+	if !strings.HasSuffix(string(raw), "# .env\n# AGENTS.md\n# CLAUDE.md\n# .github/workflows\n") || !bytes.Contains(raw, []byte("# EPHEMERAL_HOME=false\n")) || !bytes.Contains(raw, []byte("# OR build a development image.")) {
 		t.Fatal(string(raw))
 	}
-	for _, note := range []string{".git/config and .git/hooks suggestions apply to direct mounts only", "skip private Git metadata", "docs/path-policy.md", "direct can rewrite any branch you can"} {
+	for _, note := range []string{"skip private Git metadata", "docs/path-policy.md", "direct can rewrite any branch you can"} {
 		if !strings.Contains(string(raw), note) {
 			t.Errorf("init missing %q", note)
 		}

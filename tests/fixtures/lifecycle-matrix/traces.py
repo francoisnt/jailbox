@@ -36,7 +36,7 @@ def trace(command, policy):
             "new-ephemeral": [
                 "home-creation-and-ownership",
                 "development-container",
-                "launch-write-probes",
+                "launch-readiness",
             ],
             "home-setup": ["setup-recipient", "setup-execution", "setup-record-publication"],
             "resume": ["proxy-start", "development-start"],

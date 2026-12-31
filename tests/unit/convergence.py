@@ -32,21 +32,16 @@ class Convergence(FaultMachine):
             if path == self.root:
                 break
             path.chmod(0o700)
-        self.refuse_up("could not open Git relay cache lock", JAILBOX_CONFIG_GIT_RELAY="off")
+        self.refuse_up("could not open Git relay cache lock")
         self.no_actions("run|start|volume create")
         self.assertFalse(self.generation.exists())
         lock.rmdir()
         lock.parent.rmdir()
 
     def test_invalid_protected_paths(self):
-        (self.project / "writable/protected").mkdir(parents=True)
-        for key, missing in (("WRITABLE_PATHS", "missing-lane"), ("HIDDEN_PATHS", "missing-mask")):
-            for value in ("../outside", missing):
-                options = {f"JAILBOX_CONFIG_{key}_0": value}
-                if key == "WRITABLE_PATHS":
-                    options["JAILBOX_CONFIG_READONLY_PATHS_0"] = "writable/protected"
-                self.refusal(key, **options)
-                self.assertFalse(self.log.read_bytes() or self.generation.exists())
+        for key in ("WRITABLE_PATHS", "READONLY_PATHS"):
+            self.refusal(key, **{f"JAILBOX_CONFIG_{key}_0": "../outside"})
+            self.assertFalse(self.log.read_bytes() or self.generation.exists())
 
     def test_failed_resource_mutation(self):
         for kind in ("network", "volume"):
@@ -67,7 +62,7 @@ class Convergence(FaultMachine):
         log.write_bytes(b"")
         self.up(CONVERGENCE_SSH_LOG=str(log), **env)
         self.assertRegex(log.read_text(), rf"(?m)^readiness session {phase} ")
-        if phase == "full":
+        if phase == "reuse":
             self.assertNotRegex(log.read_text(), r"(?m)^readiness session launch ")
 
     def test_pull_and_reuse(self):
@@ -78,9 +73,19 @@ class Convergence(FaultMachine):
         marker.write_text("retained")
         before = self.snapshot()
         self.reset_log()
-        self.session("full")
+        self.session("reuse")
         self.assertEqual(before, self.snapshot())
         self.no_actions("build|probe|run|start|stop|rm|network create|volume create")
+
+    def failed_start(self):
+        forwarding = self.generation.parent / "forwarding"
+        before = {p: data for p, data in self.snapshot().items() if forwarding not in p.parents}
+        result = self.refuse_up(
+            "could not start development container", CONVERGENCE_FAIL_START=self.name
+        )
+        self.assertIn(b"sandbox convergence failed", result.stderr)
+        self.assertFalse(forwarding.exists())
+        self.assertEqual(before, self.snapshot())
 
     def test_resume_after_failed_start(self):
         self.up()
@@ -89,16 +94,13 @@ class Convergence(FaultMachine):
         self.reset_log()
         status = Path(str(self.container) + ".status")
         status.write_text("exited\n")
-        before = self.snapshot()
         keys = self.keys()
-        result = self.refuse_up(
-            "could not start development container", CONVERGENCE_FAIL_START=self.name
-        )
-        self.assertIn(b"sandbox convergence failed", result.stderr)
-        self.assertEqual(before, self.snapshot())
-        self.session("launch")
+        self.failed_start()
         self.no_actions("build|probe")
         self.assertEqual(keys, self.keys())
+        self.refuse_up("host forwarding is unavailable")
+        self.launch("stop")
+        self.session("launch")
         self.assertEqual(marker.read_text(), "retained")
 
     def test_recreated_network_blocks_resume(self):
@@ -158,7 +160,7 @@ class Convergence(FaultMachine):
         for failure in (
             "authorized-keys",
             "sockets",
-            "mount:0",
+            "root-mount",
             "hardening",
             "proxy-env",
             "direct-route",
@@ -177,10 +179,10 @@ class Convergence(FaultMachine):
         self.up()
         self.assertIn(
             "refusing sandbox reuse",
-            self.refusal("SSH validation command failed", CONVERGENCE_SSH_FAILURE="true"),
+            self.refusal("SSH validation command failed", CONVERGENCE_SESSION_FAILURE="true"),
         )
         error = self.refusal(
-            "correct host project ownership and permissions",
+            "check clone ownership and permissions",
             CONVERGENCE_SESSION_RESULT="project-write",
         )
         self.assertNotRegex(error, "jailbox stop|jailbox --clean")
@@ -318,6 +320,7 @@ class Convergence(FaultMachine):
         self.enable_egress()
         self.up()
         self.container.unlink()
+        self.launch("service", "dev", "retire", self.generation.parent / "forwarding")
         shutil.rmtree(self.generation)
         self.refuse_up("Retained container", CONVERGENCE_FAIL_CREATE=self.name)
         self.assertFalse(self.generation.exists())
@@ -398,10 +401,8 @@ class Convergence(FaultMachine):
         self.assertFalse(self.log.read_bytes())
         self.up()
         self.command("podman", "stop", self.name)
-        before = self.snapshot()
         self.reset_log()
-        self.refuse_up("could not start development container", CONVERGENCE_FAIL_START=self.name)
-        self.assertEqual(before, self.snapshot())
+        self.failed_start()
         self.assertEqual(self.log.read_text().splitlines(), ["start " + self.name])
         self.launch("stop")
         self.assertEqual(record.read_text().strip(), port)

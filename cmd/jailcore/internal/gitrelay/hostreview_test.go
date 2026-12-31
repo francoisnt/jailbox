@@ -15,7 +15,6 @@ import (
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
-	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
@@ -559,7 +558,7 @@ func TestHostReviewIgnoresMalformedRetentionRef(t *testing.T) {
 	}
 }
 
-func TestHostReviewRefusesRelayOffRelaunchBeforeGit(t *testing.T) {
+func TestHostReviewRefusesMismatchedGenerationBeforeGit(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
 	p := prepareReviewForTest(t, r, "sandbox-work")
 	m, err := r.state.readManifest()
@@ -577,21 +576,21 @@ func TestHostReviewRefusesRelayOffRelaunchBeforeGit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A relay-off launch rotates the SSH key without publishing a manifest.
+	// A mismatched generation rotates the SSH key without publishing a manifest.
 	r.write(filepath.Dir(r.sshConfig), "key.pub", "different live generation")
 	ctx := context.Background()
 	_, err = r.reviewProject().prepare(ctx, "sandbox-work", io.Discard)
-	if !errors.Is(err, errReviewRelayInactive) {
-		t.Fatalf("prepare after relay-off launch: %v", err)
+	if !errors.Is(err, errReviewLaunchMismatch) || !strings.Contains(err.Error(), "deletes ephemeral homes") {
+		t.Fatalf("prepare after key rotation: %v", err)
 	}
-	expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), "without the recorded Git relay")
+	expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), "SSH credentials do not match the recorded launch")
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("review ran Git without a matching relay: %v", err)
 	}
 	r.expectHostUnchanged()
 }
 
-func TestHostReviewApplyAfterStopDrainsBeforeDirectMount(t *testing.T) {
+func TestHostReviewApplyAfterStopDrainsBeforeRelaunch(t *testing.T) {
 	r := startReviewFixture(t, ModeHold, false)
 	clone := r.state.ClonePath()
 	r.write(clone, "tracked", "reviewed change\n")
@@ -649,10 +648,9 @@ exec "$RELAY_TEST_HOST_GIT" "$@"
 		}
 	}
 
-	// A direct-mount launch publishes fresh credentials, then waits for
-	// existing admissions to finish before mounting the host checkout.
-	r.write(filepath.Dir(key), "key.pub", "new direct-mount generation")
-	r.write(filepath.Dir(r.sshConfig), filepath.Base(r.sshConfig), "Host direct\n")
+	// A new credential generation must not admit reviews against the old relay.
+	r.write(filepath.Dir(key), "key.pub", "new SSH generation")
+	r.write(filepath.Dir(r.sshConfig), filepath.Base(r.sshConfig), "Host replacement\n")
 	blocked, cancelWait := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancelWait()
 	if err := Quiesce(blocked, r.state.root, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
@@ -661,9 +659,9 @@ exec "$RELAY_TEST_HOST_GIT" "$@"
 
 	refuse, cancelRefuse := context.WithTimeout(ctx, time.Second)
 	defer cancelRefuse()
-	expectReviewAgain(t, applyReviewForTest(refuse, r, p, io.Discard), "without the recorded Git relay")
-	if _, err := r.reviewProject().prepare(refuse, "sandbox-work", io.Discard); !errors.Is(err, errReviewRelayInactive) {
-		t.Fatalf("prepare under the new direct-mount generation: %v", err)
+	expectReviewAgain(t, applyReviewForTest(refuse, r, p, io.Discard), "SSH credentials do not match the recorded launch")
+	if _, err := r.reviewProject().prepare(refuse, "sandbox-work", io.Discard); !errors.Is(err, errReviewLaunchMismatch) {
+		t.Fatalf("prepare under the new SSH generation: %v", err)
 	}
 
 	release()
@@ -722,81 +720,28 @@ func TestHostReviewAppliesAfterRegistrationRollback(t *testing.T) {
 	r.expectHostUnchanged()
 }
 
-func TestHostReviewRefusesRelayOffWorktree(t *testing.T) {
-	for _, fromLinked := range []bool{true, false} {
-		name := "linked worktree is mounted"
-		if fromLinked {
-			name = "main checkout is mounted"
-		}
-		t.Run(name, func(t *testing.T) {
-			r := startReviewFixture(t, ModeHold, false)
-			main, linked := r.project, filepath.Join(r.root, "linked checkout")
-			r.run(main, "worktree", "add", "-qb", "destination", linked)
-			peer := linked
-			if fromLinked {
-				peer, r.project = main, linked
-				updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.Project = []byte(linked) })
-			}
-			r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "candidate")
-			p := prepareReviewForTest(t, r, "sandbox-work")
-			ctx := context.Background()
-			projectState := filepath.Join(r.stateHome, "jailbox", "projects", hostinputs.ProjectID(peer))
-			generation := filepath.Join(projectState, "ssh-generation")
-			if err := os.MkdirAll(generation, 0700); err != nil {
-				t.Fatal(err)
-			}
-			r.write(generation, "key.pub", "a different public key")
-			r.write(generation, "ssh_config", "Host peer\n")
-			if !fromLinked {
-				// This worktree ran with the relay before its direct mount.
-				m, err := r.state.readManifest()
-				if err != nil {
-					t.Fatal(err)
-				}
-				m.Project, m.SSHConfig = []byte(peer), []byte(filepath.Join(generation, "ssh_config"))
-				other := StateLayout{root: filepath.Join(projectState, "git-relay")}
-				if err := os.Mkdir(other.root, 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := other.writeManifest(m); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cause := fmt.Sprintf("worktree %q has a sandbox running without the Git relay; stop that sandbox first", peer)
-			if _, err := r.reviewProject().prepare(ctx, "sandbox-work", io.Discard); err == nil || err.Error() != cause {
-				t.Fatalf("prepare under another worktree's direct mount: %v", err)
-			}
-			expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), cause)
-			if got := r.run(linked, "rev-parse", "HEAD"); got != r.base {
-				t.Fatalf("refusal moved the target to %s", got)
-			}
-			if err := os.Remove(filepath.Join(generation, "ssh_config")); err != nil {
-				t.Fatal(err)
-			}
-			cause = fmt.Sprintf("could not determine sandbox state for worktree %q", peer)
-			expectReviewAgain(t, applyReviewForTest(ctx, r, p, io.Discard), cause)
-			if !fromLinked {
-				moved := linked + "-moved"
-				if err := os.Rename(linked, moved); err != nil {
-					t.Fatal(err)
-				}
-				cause = fmt.Sprintf("could not resolve worktree %q", linked)
-				_, prepareErr := r.reviewProject().prepare(ctx, "sandbox-work", io.Discard)
-				if err := os.Rename(moved, linked); err != nil {
-					t.Fatal(err)
-				}
-				if prepareErr == nil || !strings.Contains(prepareErr.Error(), cause) {
-					t.Fatalf("prepare with missing linked worktree: %v", prepareErr)
-				}
-			}
+func TestHostReviewLinkedWorktree(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, false)
+	main, linked := r.project, filepath.Join(r.root, "linked checkout")
+	r.run(main, "worktree", "add", "-qb", "destination", linked)
+	r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "candidate")
+	p := prepareReviewForTest(t, r, "sandbox-work")
+	ctx := context.Background()
+	moved := linked + "-moved"
+	if err := os.Rename(linked, moved); err != nil {
+		t.Fatal(err)
+	}
+	cause := fmt.Sprintf("could not resolve worktree %q", linked)
+	_, prepareErr := r.reviewProject().prepare(ctx, "sandbox-work", io.Discard)
+	if err := os.Rename(moved, linked); err != nil {
+		t.Fatal(err)
+	}
+	if prepareErr == nil || !strings.Contains(prepareErr.Error(), cause) {
+		t.Fatalf("prepare with missing linked worktree: %v", prepareErr)
+	}
 
-			if err := os.RemoveAll(generation); err != nil {
-				t.Fatal(err)
-			}
-			if err := applyReviewForTest(ctx, r, p, io.Discard); err != nil {
-				t.Fatalf("apply after the other sandbox stopped: %v", err)
-			}
-		})
+	if err := applyReviewForTest(ctx, r, p, io.Discard); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -912,26 +857,17 @@ func TestApprovalPublicationAcrossEndpoints(t *testing.T) {
 	fetch("review-required path")
 	updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.ReadOnly = toBytes([]string{"protected"}) })
 	fetch("")
-	for _, hidden := range []bool{false, true} {
-		r.relaunch(ModeDirect, false, PushAllow{})
-		reason := "read-only path"
-		updateReviewTestManifest(t, r, func(m *LaunchManifest) {
-			m.ReviewPaths = toBytes([]string{"review"})
-			if hidden {
-				m.Hidden = toBytes([]string{"review"})
-			} else {
-				m.ReadOnly = toBytes([]string{"protected", "review"})
-			}
-		})
-		if hidden {
-			reason = "hidden path"
-		}
-		check(reason)
-		fetch(reason)
-	}
+	r.relaunch(ModeDirect, false, PushAllow{})
+	reason := "read-only path"
+	updateReviewTestManifest(t, r, func(m *LaunchManifest) {
+		m.ReviewPaths = toBytes([]string{"review"})
+		m.ReadOnly = toBytes([]string{"protected", "review"})
+	})
+	check(reason)
+	fetch(reason)
 
 	updateReviewTestManifest(t, r, func(m *LaunchManifest) {
-		m.ReadOnly, m.Hidden = toBytes([]string{"protected"}), nil
+		m.ReadOnly = toBytes([]string{"protected"})
 	})
 	fetch("")
 	path := filepath.Join(r.state.approvalsPath(), p.Token)

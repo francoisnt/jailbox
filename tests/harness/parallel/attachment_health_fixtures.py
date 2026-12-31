@@ -34,12 +34,8 @@ class Health(Observer):
                             "--read-only",
                             "--cap-drop=ALL",
                             "--security-opt=no-new-privileges",
-                            "--security-opt",
-                            "mask=/home/jailbox/project/writable-lane/hidden:/home/jailbox/project/writable-file",
                             "-v",
-                            f"{f.project}/writable-lane:/home/jailbox/project/writable-lane:Z,rw,rprivate",
-                            "-v",
-                            f"{f.project}/attachment-policy:/home/jailbox/project/attachment-policy:Z,ro,rprivate",
+                            f"{f.clone}:/home/jailbox/project:Z,rprivate",
                             "image",
                         ]
                     )
@@ -63,31 +59,28 @@ class Health(Observer):
 
             with patch.object(rows, "observe", side_effect=observe) as observed:
                 rows.health(f)
-                self.assertEqual(observed.call_count, 25)
+                self.assertEqual(observed.call_count, 19)
                 observed.assert_any_call(f, "health-upstream", "running", "allow", snapshots=True)
-            self.assertEqual(f.construct.call_count, 13)
-            self.assertEqual(f.expect.call_args_list, [call("stop"), call("up")] * 12)
-            self.assertEqual(f.marker.call_args_list, [call("keep")] * 12)
-            self.assertEqual((len(replays), len(signals)), (10, 2))
+            self.assertEqual(f.construct.call_count, 10)
+            self.assertEqual(f.expect.call_args_list, [call("stop"), call("up")] * 9)
+            self.assertEqual(f.marker.call_args_list, [call("keep")] * 9)
+            self.assertEqual((len(replays), len(signals)), (7, 2))
             for target in (
                 "--read-only=false",
                 "--cap-drop=CHOWN",
-                "attachment-policy:Z,rw,rprivate",
+                "other:/home/jailbox/project:Z,rprivate",
                 "/run/podman/podman.sock:ro,Z",
-                "writable-lane:Z,ro,rprivate",
-                "writable-lane/protected/extra:Z,rw,rprivate",
-                "mask=/proc/kcore",
-                "hidden/data:Z,rw,rprivate",
-                "writable-file:ro,Z,rprivate",
+                "project:Z,ro,rprivate",
+                "project/extra:Z,rw,rprivate",
             ):
                 self.assertIn(target, "\n".join(replays))
-            self.assertEqual(sum("--security-opt=no-new-privileges" in s for s in replays), 9)
+            self.assertEqual(sum("--security-opt=no-new-privileges" in s for s in replays), 6)
             times = {}
             for line in (f.case / "health-times").read_text().splitlines():
                 variant, phase, stamp = line.split("|")
                 self.assertGreater(float(stamp), 0)
                 times.setdefault(variant, []).append(phase)
-            self.assertEqual(len(times), 13)
+            self.assertEqual(len(times), 10)
             for variant, phases in times.items():
                 self.assertEqual(
                     phases,

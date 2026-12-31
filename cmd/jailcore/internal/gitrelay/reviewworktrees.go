@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 func listReviewWorktrees(ctx context.Context, git, project string) ([]string, error) {
@@ -69,102 +67,42 @@ func listReviewWorktrees(ctx context.Context, git, project string) ([]string, er
 	return worktrees, nil
 }
 
-func (state StateLayout) checkOtherReviewWorktrees(ctx context.Context, m LaunchManifest) error {
+func (state StateLayout) checkReviewWorktrees(ctx context.Context, m LaunchManifest) error {
 	current := string(m.Project)
 	worktrees, err := listReviewWorktrees(ctx, string(m.Git), current)
 	if err != nil {
 		return err
 	}
-	projects := filepath.Dir(filepath.Dir(state.root))
 	for _, directory := range worktrees {
-		root, err := state.resolveReviewWorktree(directory)
-		if err != nil {
+		if err := state.checkReviewWorktree(directory); err != nil {
 			return err
-		}
-		if root == current {
-			continue
-		}
-		name := strconv.QuoteToASCII(directory)
-		err = checkWorktreeSandbox(filepath.Join(projects, hostinputs.ProjectID(root)), root)
-		if errors.Is(err, errReviewRelayInactive) {
-			return fmt.Errorf("worktree %s has a sandbox running without the Git relay; stop that sandbox first", name)
-		}
-		if err != nil {
-			return fmt.Errorf("could not determine sandbox state for worktree %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
-func (state StateLayout) resolveReviewWorktree(directory string) (string, error) {
+func (state StateLayout) checkReviewWorktree(directory string) error {
 	name := strconv.QuoteToASCII(directory)
 	root, err := filepath.EvalSymlinks(directory)
 	if err != nil {
-		return "", fmt.Errorf("could not resolve worktree %s; repair its Git worktree registration", name)
+		return fmt.Errorf("could not resolve worktree %s; repair its Git worktree registration", name)
 	}
 	relay, err := os.Stat(state.root)
 	if err != nil {
-		return "", errors.New("could not inspect Git relay state while checking host worktrees")
+		return errors.New("could not inspect Git relay state while checking host worktrees")
 	}
 	// Compare directory identities so alternate spellings on a
 	// case-insensitive filesystem are checked against the same boundary.
 	for path := root; ; path = filepath.Dir(path) {
 		info, err := os.Stat(path)
 		if err != nil || !info.IsDir() {
-			return "", fmt.Errorf("could not inspect worktree directory %s; repair its Git worktree registration", name)
+			return fmt.Errorf("could not inspect worktree directory %s; repair its Git worktree registration", name)
 		}
 		if os.SameFile(info, relay) {
-			return "", fmt.Errorf("worktree %s is inside Git relay state; move it outside that directory", name)
+			return fmt.Errorf("worktree %s is inside Git relay state; move it outside that directory", name)
 		}
 		if filepath.Dir(path) == path {
-			return root, nil
-		}
-	}
-}
-
-func checkWorktreeSandbox(projectState, project string) error {
-	sshDir := filepath.Join(projectState, "ssh-generation")
-	for _, dir := range []string{projectState, sshDir} {
-		if _, err := os.Lstat(dir); os.IsNotExist(err) {
 			return nil
-		} else if err != nil {
-			return err
-		}
-		if _, err := OpenStateLayout(dir); err != nil {
-			return errors.New("unsafe project or SSH generation directory")
 		}
 	}
-	sshConfig := filepath.Join(sshDir, "ssh_config")
-	for _, path := range []string{sshConfig, filepath.Join(sshDir, "key.pub")} {
-		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return errors.New("unreadable or incomplete SSH generation; run jailbox stop in that worktree " + stopHomeWarning)
-		}
-	}
-	// A first relay-off launch has credentials but no relay manifest. An
-	// older manifest still needs to match the current credentials.
-	m := LaunchManifest{SSHConfig: []byte(sshConfig)}
-	relayDir := filepath.Join(projectState, "git-relay")
-	if _, err := os.Lstat(relayDir); !os.IsNotExist(err) {
-		if err != nil {
-			return err
-		}
-		state, err := OpenStateLayout(relayDir)
-		if err != nil {
-			return err
-		}
-		recorded, err := state.readManifest()
-		if err == nil {
-			if string(recorded.Project) != project || string(recorded.SSHConfig) != sshConfig {
-				return errors.New("the relay manifest belongs to another project or SSH directory")
-			}
-			m = recorded
-		} else if !errors.Is(err, errNoLaunchManifest) {
-			return err
-		}
-	}
-	running, err := reviewSandboxState(m)
-	if err == nil && !running {
-		return errors.New("the SSH generation changed during inspection; retry the review")
-	}
-	return err
 }

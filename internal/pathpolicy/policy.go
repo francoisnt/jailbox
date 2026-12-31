@@ -1,4 +1,4 @@
-// Package pathpolicy resolves project mount and publication rules.
+// Package pathpolicy resolves clone permissions and publication rules.
 package pathpolicy
 
 import (
@@ -14,14 +14,13 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// PathPolicy describes ordinary project policy independently of runtime mounts.
+// PathPolicy describes the configured project paths.
 type PathPolicy struct {
 	RootWritable bool
 	ReadOnly     []string
 	Writable     []string
 	Review       []string
 	Anchors      []string
-	Hidden       []string
 }
 
 // PathClass order is the exact-path tie breaker and publication severity.
@@ -31,8 +30,8 @@ const (
 	Writable PathClass = iota
 	Review
 	ReadOnly
-	Hidden
 	pathClassCount
+	Uncomparable // Fail closed on paths or rules that cannot be compared safely.
 )
 
 type Rule struct {
@@ -81,9 +80,9 @@ func (policy Classifier) rootClass() PathClass {
 }
 
 func (policy PathPolicy) literalClassifier() Classifier {
-	rules := make([]Rule, 0, len(policy.Writable)+len(policy.Review)+len(policy.ReadOnly)+len(policy.Hidden))
+	rules := make([]Rule, 0, len(policy.Writable)+len(policy.Review)+len(policy.ReadOnly))
 	for class, paths := range [...][]string{
-		Writable: policy.Writable, Review: policy.Review, ReadOnly: policy.ReadOnly, Hidden: policy.Hidden,
+		Writable: policy.Writable, Review: policy.Review, ReadOnly: policy.ReadOnly,
 	} {
 		for _, path := range paths {
 			rules = append(rules, Rule{PathClass(class), path})
@@ -134,17 +133,14 @@ func (policy PathPolicy) Classifier() Classifier {
 	return literal
 }
 
-// classAt resolves explicit rules by specificity, with hidden paths always
-// winning. Automatic anchors never grant write access or lose review
+// classAt resolves explicit rules by specificity. Automatic anchors never
+// grant write access or lose review
 // protection to an explicit writable declaration.
 func (policy Classifier) classAt(path string) PathClass {
 	class, specificity := policy.rootClass(), 0
 	for _, rule := range policy.rules {
 		if !atOrBelow(path, rule.Path) {
 			continue
-		}
-		if rule.Class == Hidden {
-			return Hidden
 		}
 		if n := len(rule.Path); n > specificity || n == specificity && rule.Class > class {
 			class, specificity = rule.Class, n
@@ -161,7 +157,7 @@ func (policy Classifier) classAt(path string) PathClass {
 func (policy Classifier) Classify(path string) PathClass {
 	key, ok := CanonicalPath(path)
 	if policy.unverifiable || !ok {
-		return Hidden
+		return Uncomparable
 	}
 	class := policy.classifyLiteral(path)
 	if policy.normalized != nil {

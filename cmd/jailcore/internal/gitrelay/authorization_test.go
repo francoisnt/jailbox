@@ -6,12 +6,12 @@ import (
 )
 
 func TestRelayModeSpellings(t *testing.T) {
-	for _, value := range []string{"hold", "direct", "off"} {
+	for _, value := range []string{"hold", "direct"} {
 		if mode, err := ParseMode(value); err != nil || string(mode) != value {
 			t.Errorf("mode %q: %q, %v", value, mode, err)
 		}
 	}
-	for _, value := range []string{"", "DIRECT", "true", " direct"} {
+	for _, value := range []string{"", "off", "DIRECT", "true", " direct"} {
 		if _, err := ParseMode(value); err == nil {
 			t.Errorf("invalid mode %q accepted", value)
 		}
@@ -39,18 +39,17 @@ func TestSeparateRelayAuthorization(t *testing.T) {
 			t.Errorf("non-authorized request accepted: %q", request)
 		}
 	}
-	for _, mode := range []string{"direct", "off"} {
-		policy, err := NewAuthorization(Mode(mode), []string{"origin"}, review)
-		if err != nil {
-			t.Fatal(err)
+
+	policy, err := NewAuthorization(ModeDirect, []string{"origin"}, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, service := range []string{"git-upload-pack", "git-receive-pack"} {
+		if err := policy.Check("origin", service); err != nil {
+			t.Errorf("direct %s: %v", service, err)
 		}
-		for _, service := range []string{"git-upload-pack", "git-receive-pack"} {
-			if err := policy.Check("origin", service); (err == nil) != (mode == "direct") {
-				t.Errorf("%s %s: %v", mode, service, err)
-			}
-			if err := policy.Check("unknown", service); err == nil {
-				t.Errorf("%s accepted unknown remote", mode)
-			}
+		if err := policy.Check("unknown", service); err == nil {
+			t.Errorf("direct accepted unknown remote")
 		}
 	}
 	blocked, err := NewAuthorization(ModeHold, []string{"origin"}, Registration{Remote: ReviewRemote{Name: "jailbox"}})

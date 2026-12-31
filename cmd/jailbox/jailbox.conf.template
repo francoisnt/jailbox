@@ -26,23 +26,18 @@ PIDS_LIMIT=256
 # Project paths and network
 
 # Comma-separated paths, relative to the project root.
-# Launch inputs receive automatic review protection (read-only without the relay).
+# Launch inputs receive automatic review protection.
+# READONLY_PATHS blocks publication even for names that do not exist yet.
 READONLY_PATHS=
 
 # Paths editable in a relay clone but requiring host review before publication.
-# Without the relay, these paths are read-only.
 REVIEW_REQUIRED_PATHS=
 
 # Additional automatic review protection, without granting write access.
 PROTECTION_ANCHORS=
 
-# Non-empty makes the project read-only except for these paths.
+# Non-empty limits publication to these paths, subject to other protections.
 WRITABLE_PATHS=
-
-# Reserve private host paths. In Git projects, these must be ignored and untracked.
-# With the relay, they may be absent; without it they must exist and are masked.
-# This does not exclude them from image builds or remove them from Git history.
-HIDDEN_PATHS=
 
 # Empty permits unrestricted networking.
 # List exact hosts separated by commas for HTTP (80) and HTTPS (443).
@@ -64,17 +59,14 @@ SETUP_INPUT_SCRIPT=
 
 # Sandbox Git works in its own clone of this checkout. hold: fetch host
 # remotes, and fetch sandbox work on the host from the jailbox remote.
-# direct: also push to host remotes with host credentials. off: mount the
-# host checkout directly, potentially exposing writable Git metadata.
+# direct: also push to host remotes with host credentials.
 GIT_RELAY=hold
 # Protect branches on the server first. direct can rewrite any branch you can.
 # Extra push permissions for direct (comma-separated): delete, tags.
 GIT_RELAY_ALLOW=
 # true applies the host repository's own Git connection settings to relayed
-# transfers and runs commands they name. Never enable this while another
-# sandbox can write the host Git configuration.
+# transfers and runs commands they name. Review these settings before enabling.
 GIT_RELAY_PROJECT_CONFIG=false
 
-# The .git/config and .git/hooks suggestions apply to direct mounts only.
 # Clone permission changes skip private Git metadata. See docs/path-policy.md.
 # Add selected suggestions comma-separated to the single READONLY_PATHS assignment.

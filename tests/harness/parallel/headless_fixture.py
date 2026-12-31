@@ -85,7 +85,7 @@ class Headless(unittest.TestCase):
         for name in ("jailbox.conf", "config/runtime.conf"):
             path = self.project / name
             path.write_text(
-                "GIT_RELAY=off\nREADONLY_PATHS=protected-policy\nPROTECTION_ANCHORS=jailbox.conf,config/runtime.conf\n"
+                "GIT_RELAY=hold\nREADONLY_PATHS=protected-policy\nPROTECTION_ANCHORS=jailbox.conf,config/runtime.conf\n"
             )
             data = subprocess.check_output(
                 [sys.executable, ROOT / "tests/lib/frontend_policy.py", self.project, path]

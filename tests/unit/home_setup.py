@@ -27,7 +27,7 @@ class Setup(FaultMachine):
             SCRIPTS,
             SETUP_TEST_PROJECT=str(self.project),
             SETUP_TEST_ROOT=str(self.root),
-            CONVERGENCE_EXEC_PROJECT=str(self.project),
+            CONVERGENCE_EXEC_PROJECT=str(self.generation.parent / "git-relay/clone"),
             CONVERGENCE_REAL_SLEEP=shutil.which("sleep"),
         )
         self.calls = self.root / "calls"
@@ -41,11 +41,12 @@ class Setup(FaultMachine):
             ("provider", r"printf 'home-setup-test-payload\000\377\n\n'" + "\n" + provider),
             ("setup", 'cat > "$SETUP_TEST_ROOT/received"\n' + setup),
         ]:
+            directory = "SETUP_TEST_PROJECT" if name == "provider" else "CONVERGENCE_EXEC_PROJECT"
             path = self.project / name
             path.write_text(f"""#!/bin/sh
 set -eu
 test "$#" = 0
-test "$PWD" = "$SETUP_TEST_PROJECT"
+test "$PWD" = "${directory}"
 printf '%s\\n' {name} >> "$SETUP_TEST_ROOT/calls"
 {body}
 """)
@@ -64,7 +65,7 @@ printf '%s\\n' {name} >> "$SETUP_TEST_ROOT/calls"
 
     def protected(self):
         for name in ("setup", "provider"):
-            self.assertIn(f"/home/jailbox/project/{name}:Z,ro,rprivate", self.log.read_text())
+            self.assertIn(f"anchor\t{name}", self.rules())
 
     def test_validation(self):
         (self.project / "scripts").mkdir()
@@ -76,7 +77,6 @@ printf '%s\\n' {name} >> "$SETUP_TEST_ROOT/calls"
             (self.project / "setup").chmod(0o644)
             self.failed("readable executable regular file", **{key: "setup"})
             self.scripts()
-        self.failed("conflicts with HIDDEN_PATHS", JAILBOX_CONFIG_HIDDEN_PATHS_0="provider")
         self.failed(
             "SETUP_INPUT_SCRIPT requires HOME_SETUP_SCRIPT", JAILBOX_CONFIG_HOME_SETUP_SCRIPT=""
         )

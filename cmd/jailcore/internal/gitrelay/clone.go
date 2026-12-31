@@ -42,12 +42,8 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 	if err != nil {
 		return nil, fmt.Errorf("cannot resolve project path: %w", err)
 	}
-	marker, err := hostinputs.CheckoutMarkerRoot(root)
-	if err != nil {
-		return nil, errors.New("could not inspect project Git checkout; check directory permissions and Git metadata")
-	}
-	if marker == "" {
-		return nil, nil
+	if err := hostinputs.RequireCheckout(root); err != nil {
+		return nil, err
 	}
 	if !filepath.IsAbs(git) {
 		return nil, errors.New(gitVersionAdvice)
@@ -91,7 +87,7 @@ func detectCheckout(ctx context.Context, git, project string, needBranch bool) (
 		commit, err = inspectionOutput(store.command(ctx, git, "rev-parse", "--verify", id+"^{commit}"))
 	}
 	if err != nil || !validObjectID(strings.TrimSuffix(string(commit), "\n")) {
-		return nil, errors.New("cannot read the host HEAD commit. For a new repository, review and commit the intended files on a branch before launching. Otherwise check HEAD and repository access")
+		return nil, errors.New("cannot read the host HEAD commit. Creating a sandbox clone requires at least one commit on the current branch. For a new repository, review and commit the intended files before launching. Otherwise check HEAD and repository access")
 	}
 	checkout.Commit = strings.TrimSuffix(string(commit), "\n")
 	return checkout, nil
@@ -165,7 +161,7 @@ func prepareClone(ctx context.Context, git string, checkout Checkout, root, temp
 		return err
 	}
 	if err := requireComplete(ctx, git, temporary); err != nil {
-		return fmt.Errorf("%w. On the host, %s, or use a complete clone. GIT_RELAY=off mounts the host checkout directly and can expose writable Git metadata", err, unshallow)
+		return fmt.Errorf("%w. On the host, %s, or use a complete clone", err, unshallow)
 	}
 	// The temporary remote points at the host checkout, not its upstream.
 	// Remove it before the sandbox can see or modify the clone.

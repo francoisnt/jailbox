@@ -11,7 +11,6 @@ import (
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/inventory"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podmantest"
-	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
 func TestContainerArguments(t *testing.T) {
@@ -19,7 +18,7 @@ func TestContainerArguments(t *testing.T) {
 	c := Config{
 		Name: "dev", Generation: "/state", Label: label, UID: "1001",
 		Network: "private", Volume: "home", User: "jailbox", Port: "50222",
-		Source: "/work tree", Remote: "/project", Writable: true,
+		Source: "/work tree", Remote: "/project",
 		Limits: Limits{Memory: "4g", CPU: "2", PIDs: "256"},
 	}
 	want := []string{"--name", "dev", "--cidfile", "/state/container-id", "--http-proxy=false", "--env", "JAILBOX_SSH_PROXY_URL=", "--label", label,
@@ -32,7 +31,7 @@ func TestContainerArguments(t *testing.T) {
 		t.Fatalf("arguments %q, %v", got, err)
 	}
 	for _, change := range []func(*Config){
-		func(c *Config) { c.Network = "" }, func(c *Config) { c.Generation = "" }, func(c *Config) { c.Port = "0" }, func(c *Config) { c.UID = "0" }, func(c *Config) { c.Label = "invalid" }, func(c *Config) { c.Overlays = []pathpolicy.Rule{{Class: pathpolicy.Review, Path: "bad"}} }, func(c *Config) { c.Proxy = "http://example.org:8888" },
+		func(c *Config) { c.Network = "" }, func(c *Config) { c.Generation = "" }, func(c *Config) { c.Port = "0" }, func(c *Config) { c.UID = "0" }, func(c *Config) { c.Label = "invalid" }, func(c *Config) { c.Proxy = "http://example.org:8888" },
 	} {
 		bad := c
 		change(&bad)
@@ -40,16 +39,10 @@ func TestContainerArguments(t *testing.T) {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	c.Writable = false
-	c.Overlays = []pathpolicy.Rule{{Class: pathpolicy.Writable, Path: "app"}, {Class: pathpolicy.ReadOnly, Path: "app/bin"}, {Class: pathpolicy.Writable, Path: "app/bin/out"}}
-	c.Hidden = []string{"-option/*[literal]", "dir,comma", "app/private"}
 	c.Proxy = "http://10.240.32.2:8888"
 	c.Limits = Limits{Memory: "1.5g", CPU: "0.5", PIDs: "1024"}
 	want[6] = "JAILBOX_SSH_PROXY_URL=http://10.240.32.2:8888"
-	want = append(want[:len(want)-6], "/work tree:/project:Z,ro,rprivate",
-		"-v", "/work tree/app:/project/app:Z,rw,rprivate", "-v", "/work tree/app/bin:/project/app/bin:Z,ro,rprivate",
-		"-v", "/work tree/app/bin/out:/project/app/bin/out:Z,rw,rprivate", "--security-opt", "mask=/project/-option/*[literal]:/project/dir,comma:/project/app/private",
-		"--memory=1.5g", "--cpus=0.5", "--pids-limit=1024", "--cap-drop=ALL", "--security-opt=no-new-privileges")
+	want = append(want[:len(want)-5], "--memory=1.5g", "--cpus=0.5", "--pids-limit=1024", "--cap-drop=ALL", "--security-opt=no-new-privileges")
 	if got, err := c.Arguments(); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("filtered arguments %q, %v", got, err)
 	}
@@ -57,7 +50,7 @@ func TestContainerArguments(t *testing.T) {
 
 func TestLaunchFailure(t *testing.T) {
 	dir := t.TempDir()
-	config := Config{Name: "dev", Generation: dir, Label: "jailbox.config-digest=" + strings.Repeat("a", 64), UID: "1001", Network: "network", Volume: "home", User: "jailbox", Port: "50222", Source: "/work", Remote: "/project", Writable: true}
+	config := Config{Name: "dev", Generation: dir, Label: "jailbox.config-digest=" + strings.Repeat("a", 64), UID: "1001", Network: "network", Volume: "home", User: "jailbox", Port: "50222", Source: "/work", Remote: "/project"}
 	image := "wrapper"
 	called := false
 	failure := errors.New("creation failed")

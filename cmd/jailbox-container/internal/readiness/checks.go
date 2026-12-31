@@ -59,7 +59,7 @@ func run(check readiness.Check, diagnostics io.Writer) readiness.Result {
 		s, ok := parseSession(args)
 		if ok {
 			result.Exit = 0
-			result.Output = []byte(s.check(os.DirFS("/"), currentCredentials, os.Remove) + "\n")
+			result.Output = []byte(s.check(os.DirFS("/"), currentCredentials) + "\n")
 		}
 		return result
 	case "denial":

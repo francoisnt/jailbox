@@ -57,12 +57,7 @@ func shebang(file *os.File, key string) error {
 
 func (c Config) setup(root *os.Root, key, mode string) error {
 	path := c.Scalars[key]
-	for _, hidden := range c.Arrays["HIDDEN_PATHS"] {
-		if overlap(path, hidden) {
-			return fmt.Errorf("%s path '%s' conflicts with HIDDEN_PATHS path '%s'", key, path, hidden)
-		}
-	}
-	// A running container can still have a valid bind after a host rename.
+	// An existing container does not need the original setup scripts.
 	if mode == "mounted" {
 		return nil
 	}
@@ -84,24 +79,9 @@ func (c Config) setup(root *os.Root, key, mode string) error {
 	return shebang(f, key)
 }
 
-func (c Config) checkReadonly(project string, relay bool) error {
-	root, err := os.OpenRoot(project)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for _, path := range c.Arrays["READONLY_PATHS"] {
-		if _, err := checkPath(root, "READONLY_PATHS", path, relay); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Each resolution binds mount and publication decisions to the same declarations.
 type Policy = pathpolicy.Resolved
 
-func (c Config) Resolve(project, mode, containerfile string, relay bool) (Policy, error) {
+func (c Config) Resolve(project, mode, containerfile string) (Policy, error) {
 	if mode != "mounted" && mode != "initialize" && mode != "bind" {
 		return Policy{}, errors.New("invalid setup validation mode")
 	}
@@ -118,7 +98,7 @@ func (c Config) Resolve(project, mode, containerfile string, relay bool) (Policy
 			continue
 		}
 		for _, path := range c.Arrays[key] {
-			if _, err := checkPath(root, key, path, relay); err != nil {
+			if _, err := checkPath(root, key, path, true); err != nil {
 				return Policy{}, err
 			}
 			if err := declarations.Add(kind, path); err != nil {
@@ -154,11 +134,7 @@ func (c Config) Resolve(project, mode, containerfile string, relay bool) (Policy
 			}
 		}
 	}
-	return declarations.Resolve(relay)
-}
-
-func (c Config) CheckReadonly(project string, relay bool) error {
-	return c.checkReadonly(project, relay)
+	return declarations.Resolve()
 }
 
 func (c Config) Stage(project, key string, dest *os.File) error {

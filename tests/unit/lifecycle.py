@@ -6,7 +6,7 @@ import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from cli_case import Project
-from cli_fixture import ROOT
+from cli_fixture import ROOT, committed_project
 
 RESOURCES = {
     "container": ("", "-proxy"),
@@ -21,6 +21,7 @@ DEV = {"JAILBOX_CONFIG_DEV_IMAGE": "example.invalid/dev"}
 class Lifecycle(Project):
     def setUp(self):
         super().setUp()
+        committed_project(self.project)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.podman = self.bin / "podman"
@@ -104,7 +105,7 @@ class Lifecycle(Project):
         self.config.write_text("NOT A CONFIG\n")
         self.uninstall()
         (self.root / "podman").rename(self.podman)
-        for tool in ("ssh", "ssh-keygen"):
+        for tool in ("ssh", "ssh-keygen", "git"):
             (self.bin / tool).symlink_to(shutil.which(tool))
         for cmd in ("stop", "reset", "status", "ssh-config", "--clean"):
             self.launch(cmd)

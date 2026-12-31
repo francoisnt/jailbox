@@ -137,8 +137,8 @@ processes; it never accesses private core state.
 The frontend parses and composes configuration for core, including its required
 protection anchors. Core owns machine path-policy validation and resolution;
 do not duplicate that policy logic in the frontend.
-Keep path-policy precedence and mode-specific protection outcomes in one
-auditable, declarative source. Derive or verify mount policy, relay publication
+Keep path-policy precedence and protection outcomes in one
+auditable, declarative source. Derive or verify clone permissions, relay publication
 policy and documentation against it; do not maintain independent copies of
 the rules. Cover the declared outcomes with an explicit case grid in tests.
 Jailbox runtime must not patch or modify externally installed editor extensions
@@ -286,24 +286,16 @@ documented security-model change:
 - No Docker or Podman socket mounted into the development container.
 - Project-scoped runtime state outside the project tree.
 - Fresh SSH credentials and strict host-key checking.
-- With the Git relay active, host Git never runs in a directory the sandbox
+- Host Git never runs in a directory the sandbox
   can write. Sandbox requests may inspect only host history needed by
   `jailbox-check` and, with `GIT_RELAY_PROJECT_CONFIG=true`, the selected
   remote's connection and authentication settings against launch permissions.
   These inspections must leave the checkout unchanged, run no configured
   programs or hooks, and never contact remotes or fetch missing objects.
   Fail the request if inspection fails. Authorized transfers are separate.
-  Without the relay, the sandbox can modify the host repository's
-  Git metadata. In that checkout, permit only read-only host Git inspections
-  for hidden-path validation. They must not run configured programs, fetch
-  missing objects or contact remotes. An inspection failure must block launch.
-- Protected project paths are validated before launch. With the relay, file
-  permissions in the writable clone are advisory and only the relay enforces
-  publication. Enforced read-only mounts remain in use without the relay.
-  Hidden declarations
-  reserve publication names with the relay, and mask existing paths only
-  without it. Git launch and validation require hidden paths to be ignored
-  and untracked in the host index and current committed tree. Relay path
+- The sandbox mounts only its independent clone at the project path. Validate
+  protected paths against the host checkout before launch. Clone permissions
+  are advisory. The relay enforces publication. Relay path
   publication applies the stricter literal and canonical caseless Unicode
   outcome; normalized matching must never expand writable lanes. The relay socket
   accepts only Git transfers and readiness probes. Review-required

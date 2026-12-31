@@ -24,7 +24,7 @@ type reviewProject struct {
 func openHostReview(ctx context.Context, relayDir, project string) (StateLayout, LaunchManifest, error) {
 	state, err := OpenStateLayout(relayDir)
 	if err != nil {
-		return state, LaunchManifest{}, errors.New("Git relay state is unavailable; launch the sandbox with the Git relay")
+		return state, LaunchManifest{}, errors.New("Git relay state is unavailable; launch the sandbox")
 	}
 	m, err := state.readManifest()
 	if err != nil {
@@ -146,7 +146,7 @@ func (project reviewProject) prepare(ctx context.Context, branch string, diagnos
 	var prepared reviewprotocol.Prepared
 	admission, err := BeginTransfer(ctx, project.relayDir)
 	if err != nil {
-		return prepared, errors.New("Git relay state is unavailable; launch the sandbox with the Git relay")
+		return prepared, errors.New("Git relay state is unavailable; launch the sandbox")
 	}
 	defer admission.Close()
 	state, m, err := openHostReview(ctx, project.relayDir, project.root)
@@ -160,7 +160,7 @@ func (project reviewProject) prepare(ctx context.Context, branch string, diagnos
 	if !running {
 		return prepared, errors.New("sandbox is stopped or the Git relay is inactive; launch it to prepare a review")
 	}
-	if err := state.checkOtherReviewWorktrees(ctx, m); err != nil {
+	if err := state.checkReviewWorktrees(ctx, m); err != nil {
 		return prepared, err
 	}
 	ref := ""

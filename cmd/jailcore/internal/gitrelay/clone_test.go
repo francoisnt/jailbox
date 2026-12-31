@@ -201,8 +201,8 @@ func TestCheckoutLayoutAndLinkedWorktree(t *testing.T) {
 	if err := os.Mkdir(plain, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if checkout, err := DetectCheckout(context.Background(), "", plain); checkout != nil || err != nil {
-		t.Fatalf("non-Git project requires Git: %v, %v", checkout, err)
+	if checkout, err := DetectCheckout(context.Background(), "", plain); checkout != nil || err == nil || !strings.Contains(err.Error(), "git init") {
+		t.Fatalf("non-Git project accepted or missing advice: %v, %v", checkout, err)
 	}
 	sub := filepath.Join(f.project, "subdirectory")
 	if err := os.Mkdir(sub, 0755); err != nil {

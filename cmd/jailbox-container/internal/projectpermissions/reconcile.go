@@ -33,12 +33,12 @@ func Run(diagnostics io.Writer, launch bool) error {
 }
 
 func permissionPolicy(file io.Reader, launch bool) (pathpolicy.PathPolicy, bool, error) {
-	policy, relay, err := pathpolicy.ReadRulesFile(file)
+	policy, err := pathpolicy.ReadRulesFile(file)
 	if err != nil {
 		return pathpolicy.PathPolicy{}, false, err
 	}
 	// Launch also repairs permissions left by an earlier, stricter policy.
-	return policy, relay && (launch || !policy.RootWritable || len(policy.ReadOnly) != 0), nil
+	return policy, launch || !policy.RootWritable || len(policy.ReadOnly) != 0, nil
 }
 
 func reconcile(git, project string, policy pathpolicy.PathPolicy, diagnostics io.Writer) error {

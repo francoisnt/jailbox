@@ -7,10 +7,9 @@ import shutil
 import subprocess
 import tempfile
 import time
-from uuid import uuid4
 
+from cli_fixture import committed_project
 from runner_log import ROOT
-from stages import cleanup
 
 SANDBOX = ROOT / "tests/lib/sandbox"
 HARDENED = ["--cap-drop=ALL", "--security-opt=no-new-privileges"]
@@ -45,123 +44,6 @@ def restart(ctr, config):
                 f"could not restart fixture '{ctr}' on port {port}\n{output}\nCheck for a lingering listener or overlapping test run."
             )
         time.sleep(1)
-
-
-def lanes(stage, image, uid):
-    # Keep the files and image if a dependent removal fails.
-    # A temporary directory suffix can end in "_", invalid before the image's "-dev".
-    name = f"jailbox-writable-{uuid4().hex}"
-    root = Path(tempfile.mkdtemp())
-    project = root / "project"
-    transport = root / "transport"
-    lane = project / "lane"
-    protected = lane / "protected"
-    generated = protected / "generated"
-    hidden = generated / "restricted/output/hidden"
-    try:
-        hidden.mkdir(parents=True)
-        (lane / "hidden/child").mkdir(parents=True)
-        stage.run("git", "-C", project, "init", "-q")
-        (project / ".git/hooks").mkdir(exist_ok=True)
-        (project / ".git/info").mkdir(exist_ok=True)
-        with (project / ".git/info/exclude").open("a") as f:
-            print(
-                "/lane/Containerfile\n/lane/hidden/\n/lane/protected/generated/restricted/output/hidden/",
-                file=f,
-            )
-        for folder in (project, *lane.rglob("*"), lane, project / ".git/hooks"):
-            folder.chmod(0o755)
-        (project / ".git/config").chmod(0o644)
-        for path, text in [
-            (project / "single", "original"),
-            (lane / "policy", "protected"),
-            (lane / "hidden/.secret", "secret"),
-            (hidden / "data", "secret"),
-            *(
-                (folder / "Containerfile", f"FROM {image}\n")
-                for folder in (lane, lane / "hidden", generated)
-            ),
-        ]:
-            path.write_text(text)
-            path.chmod(0o644)
-        for path, target in [
-            (protected / "link", "generated"),
-            (generated / "readonly-link", ".."),
-            (generated / "hidden-link", "restricted/output/hidden"),
-            (protected / "broken", "missing"),
-            (protected / "cycle", "cycle"),
-            (protected / "project-root", "../.."),
-        ]:
-            path.symlink_to(target)
-        transport.mkdir()
-        ssh = transport / "ssh"
-        shutil.copy(ROOT / "tests/fixtures/mount_ssh.py", ssh)
-        ssh.chmod(0o700)
-        env = dict(os.environ, PATH=f"{transport}:{os.environ['PATH']}", RUNTIME_MOUNT_PROBE=name)
-
-        def launch(shape, policy):
-            stage.run(*wrapper("Lanes", project, name, uid, shape, policy), env=env)
-
-        def probe(script, *args):
-            stage.run(
-                "podman",
-                "exec",
-                "-i",
-                name,
-                "bash",
-                "-s",
-                *args,
-                input=(SANDBOX / f"check-{script}.sh").read_bytes(),
-            )
-
-        def remove():
-            stage.run("podman", "rm", "-f", "--time", "0", name)
-
-        launch("alternating", "writable")
-        probe("writable-paths")
-        stage.check(True, "writable lanes, regular files, nested protection and Git commits")
-        probe("path-policy")
-        assert (lane / "Containerfile").read_bytes() == (generated / "Containerfile").read_bytes()
-        assert (hidden / "data").read_text() == "secret"
-        remove()
-        stage.check(True, "alternating exceptions preserve automatic files and hidden contents")
-        for shape, mask in (("exact", "lane/Containerfile"), ("ancestor", "lane/hidden")):
-            source = project / mask if shape == "exact" else project / mask / "Containerfile"
-            link = project / "hardlink"
-            link.unlink(missing_ok=True)
-            os.link(source, link)
-            copy = project / "copy"
-            shutil.copy(source, copy)
-            expected = source.read_bytes()
-            for policy in ("writable", "readonly"):
-                launch(shape, policy)
-                mounts = stage.run(
-                    "podman",
-                    "container",
-                    "inspect",
-                    name,
-                    "--format",
-                    "{{range .Mounts}}{{println .Destination}}{{end}}",
-                )
-                if any(
-                    Path(dest).is_relative_to("/project/" + mask) for dest in mounts.splitlines()
-                ):
-                    raise AssertionError("hidden policy emitted a re-exposing overlay")
-                try:
-                    probe("hidden-paths", "--", shape, policy, project)
-                except subprocess.CalledProcessError as exc:
-                    raise AssertionError(f"hidden {shape} under {policy} parent") from exc
-                assert source.read_bytes() == expected and link.read_bytes() == copy.read_bytes()
-                assert (lane / "hidden/.secret").read_text() == "secret" and (
-                    lane / "hidden/child"
-                ).is_dir()
-                remove()
-                stage.check(True, f"native {shape} mask under {policy} parent")
-    finally:
-        with cleanup():
-            stage.run("podman", "rm", "-f", "--time", "0", "--ignore", name)
-            stage.run("podman", "image", "rm", "--ignore", name + "-dev")
-            shutil.rmtree(root)
 
 
 def bad_runtime(stage, image, ssh, ctr, root):
@@ -319,20 +201,16 @@ def contract(stage, root, ctr, image, dev, port):
         "jailbox",
     )
     assert re.fullmatch("[1-9][0-9]{0,4}", uid)
-    lanes(stage, image, uid)
     project = root / "project"
     home = root / "home"
     auth = root / "auth"
-    for folder in (project, home, auth):
+    source = root / "source"
+    for folder in (source, home, auth):
         folder.mkdir(mode=0o700)
-    stage.run("git", "-c", "init.templateDir=", "init", "-q", project)
-    (project / ".git/hooks").mkdir(exist_ok=True)
-    (project / ".github/workflows").mkdir(parents=True)
-    (project / ".github/workflows").chmod(0o755)
-    for file in ("Containerfile", "Dockerfile"):
-        (project / file).write_text("FROM scratch\n")
-        (project / file).chmod(0o644)
-    stage.run(*wrapper("Security", dev, auth, str(port), project))
+    committed_project(source)
+    stage.run("git", "clone", "--no-local", "--template=", source, project)
+    commit = stage.run("git", "-C", source, "rev-parse", "HEAD")
+    stage.run(*wrapper("Security", dev, auth, str(port), source, project, commit))
     stage.check(True, "isolated probes, managed SSH keys and immutable rules")
     directory = auth / "ssh-generation"
     bad_runtime(stage, image, directory, ctr, root)
@@ -372,10 +250,6 @@ def contract(stage, root, ctr, image, dev, port):
         f"{directory}/rules:/run/jailbox:ro,Z",
         "-v",
         f"{project}:/home/jailbox/project:Z",
-        "-v",
-        f"{project}/Containerfile:/home/jailbox/project/Containerfile:Z,ro",
-        "-v",
-        f"{project}/.git/hooks:/home/jailbox/project/.git/hooks:Z,ro",
         image,
     )
     stage.check(True, "SSH host key pinned before creation")
@@ -409,10 +283,8 @@ def contract(stage, root, ctr, image, dev, port):
     stage.run(*ssh, "bash -s", input=(SANDBOX / "check-runtime-dir.sh").read_bytes())
     stage.run(
         *ssh,
-        """grep -Fxq 'Git relay: off' /run/jailbox/path-policy.txt &&
-        ! chmod u+w /run/jailbox/path-policy.txt 2>/dev/null &&
-        keys=$(git -C /home/jailbox/project config --local --name-only --list) &&
-        ! printf '%s\\n' "$keys" | grep -q '^hook[.]jailbox-path-permissions'""",
+        """grep -Fxq 'Git relay: hold' /run/jailbox/path-policy.txt &&
+        ! chmod u+w /run/jailbox/path-policy.txt 2>/dev/null""",
     )
     remote("test -d /home/jailbox")
     reader = """awk '$5 == "/" { count++; split($6, options, ","); print options[1] } END { exit count != 1 }' /proc/self/mountinfo"""
@@ -437,5 +309,3 @@ def contract(stage, root, ctr, image, dev, port):
         remote("! test -S " + path)
     remote("""awk '/^CapEff:/ {print $2}' /proc/1/status""", "0000000000000000")
     forwarding(stage, ssh, ctr)
-    stage.run(*wrapper("Decoys", config, project))
-    stage.check(True, "writable decoys detected without mutation")

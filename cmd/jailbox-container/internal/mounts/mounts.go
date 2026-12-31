@@ -10,8 +10,8 @@ import (
 )
 
 type mount struct {
-	options, kind      string
-	private, duplicate bool
+	options   string
+	duplicate bool
 }
 type Table map[string]mount
 
@@ -40,12 +40,7 @@ func Parse(data string) (Table, error) {
 		}
 		path := unescape.Replace(f[4])
 		_, duplicate := table[path]
-		m := mount{options: f[5], kind: f[sep+1], private: true, duplicate: duplicate}
-		for _, opt := range f[6:sep] {
-			if strings.HasPrefix(opt, "shared:") || strings.HasPrefix(opt, "master:") || strings.HasPrefix(opt, "propagate_from:") {
-				m.private = false
-			}
-		}
+		m := mount{options: f[5], duplicate: duplicate}
 		table[path] = m
 	}
 	return table, nil
@@ -54,19 +49,6 @@ func Parse(data string) (Table, error) {
 func (t Table) Mode(path, mode string) bool {
 	m, ok := t[path]
 	return ok && !m.duplicate && slices.Contains(strings.Split(m.options, ","), mode)
-}
-
-func (t Table) Mask(path, kind string) bool {
-	m, ok := t[path]
-	if !ok || m.duplicate || !m.private {
-		return false
-	}
-	for child := range t {
-		if strings.HasPrefix(child, path+"/") {
-			return false
-		}
-	}
-	return kind == "file" || kind == "directory" && m.kind == "tmpfs" && t.Mode(path, "ro")
 }
 
 func (t Table) Immutable(path string) error {

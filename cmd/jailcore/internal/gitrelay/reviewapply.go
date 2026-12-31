@@ -13,7 +13,7 @@ func (r reviewAgain) Error() string { return string(r) }
 func (project reviewProject) apply(ctx context.Context, request ReviewRequest, diagnostics io.Writer) error {
 	admission, err := BeginTransfer(ctx, project.relayDir)
 	if err != nil {
-		return reviewAgain("Git relay state is unavailable; launch the sandbox with the Git relay")
+		return reviewAgain("Git relay state is unavailable; launch the sandbox")
 	}
 	defer admission.Close()
 	state, m, err := openHostReview(ctx, project.relayDir, project.root)
@@ -24,8 +24,7 @@ func (project reviewProject) apply(ctx context.Context, request ReviewRequest, d
 	if !validObjectID(candidate) || len(candidate) != len(m.Commit) {
 		return reviewAgain("the candidate commit ID is invalid")
 	}
-	// A relay-off launch must be able to drain admitted reviews. Refuse
-	// pending approvals for that generation before waiting on another review.
+	// Check the SSH generation before waiting for another review.
 	if _, err := reviewSandboxState(m); err != nil {
 		if state.hasApproval(request) {
 			return nil
@@ -42,12 +41,11 @@ func (project reviewProject) apply(ctx context.Context, request ReviewRequest, d
 		return nil
 	}
 
-	// A relay-off launch publishes its generation before draining admissions.
-	// Recheck it before using the host repository.
+	// Recheck the generation before using the host repository.
 	if _, err := reviewSandboxState(m); err != nil {
 		return reviewAgain(err.Error())
 	}
-	if err := state.checkOtherReviewWorktrees(ctx, m); err != nil {
+	if err := state.checkReviewWorktrees(ctx, m); err != nil {
 		return reviewAgain(err.Error())
 	}
 	git, retained := string(m.Git), state.retainedReviews()

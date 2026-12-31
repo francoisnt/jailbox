@@ -9,7 +9,6 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/fault"
@@ -20,13 +19,9 @@ var version = regexp.MustCompile(`^(dev|[0-9]+\.[0-9]+\.[0-9]+)$`)
 
 type Target struct{ Config, Host, Release string }
 type Proof struct{ Challenge, Expected string }
-type Mask struct{ Kind, Path string }
 
 type Session struct {
-	Mode, Remote, Proxy       string
-	Writable                  bool
-	Write, Required, Optional []string
-	Hidden                    []Mask
+	Mode, Remote, Proxy string
 }
 type Batch struct {
 	checks          []readiness.Check
@@ -48,26 +43,13 @@ func (b *Batch) Proof(p Proof) {
 }
 
 func (b *Batch) Session(s Session) error {
-	b.label = s.Mode
 	switch s.Mode {
-	case "full", "mounts":
-	case "reuse":
-		// Reuse reports image warnings on up with attachment's read-only wire checks.
-		s.Mode = "full"
-	case "launch":
-		if len(b.checks) != 0 {
-			return errors.New("launch write probes must be the first readiness check")
-		}
+	case "full", "reuse", "launch":
+		b.label = s.Mode
 	default:
 		return errors.New("invalid session readiness arguments")
 	}
-	values := []string{s.Mode, s.Remote, s.Proxy, strconv.FormatBool(s.Writable), strconv.Itoa(len(s.Write)), strconv.Itoa(2 * len(s.Hidden)), strconv.Itoa(len(s.Required))}
-	values = append(values, s.Write...)
-	for _, m := range s.Hidden {
-		values = append(values, m.Kind, m.Path)
-	}
-	values = append(values, s.Required...)
-	b.add("session", append(values, s.Optional...)...)
+	b.add("session", s.Remote, s.Proxy)
 	return nil
 }
 
@@ -145,16 +127,10 @@ func evaluate(b Batch, transcript []byte, overflow bool, status int) Failure {
 
 func validSessionToken(token string) bool {
 	switch token {
-	case "identity", "authorized-keys", "project-write", "lane-write", "hidden-mask", "lane-mount",
-		"probe-cleanup", "sockets", "hardening", "proxy-env", "direct-route":
+	case "identity", "authorized-keys", "project-write", "root-mount", "sockets", "hardening", "proxy-env", "direct-route":
 		return true
 	}
-	index, ok := strings.CutPrefix(token, "mount:")
-	if !ok || len(index) > 9 {
-		return false
-	}
-	n, err := strconv.Atoi(index)
-	return err == nil && n >= 0 && strconv.Itoa(n) == index
+	return false
 }
 
 func (b Batch) Run(ctx context.Context, target Target, stderr io.Writer, execute func(*exec.Cmd) error) (Failure, error) {
@@ -185,7 +161,7 @@ func (b Batch) Run(ctx context.Context, target Target, stderr io.Writer, execute
 	transcript := readiness.Buffer{Limit: readiness.MaxChecks * (2*readiness.OutputLimit + 256)}
 	cmd.Stdout = &transcript
 	if b.label == "launch" {
-		err = fault.Do("launch-write-probes", func() error { return execute(cmd) })
+		err = fault.Do("launch-readiness", func() error { return execute(cmd) })
 	} else {
 		err = execute(cmd)
 	}

@@ -56,26 +56,18 @@ func parseConnection(data string) (connection, error) {
 
 func summary(p policy, c connection, hosts []string) string {
 	var b strings.Builder
-	programs := "false"
-	if c["git_relay"] == "off" {
-		fmt.Fprintln(&b, "Workspace is a direct mount. Edits to writable files change the host checkout immediately. Git publication is outside the relay.")
-		if p.get("WRITABLE_PATHS") != "" {
-			fmt.Fprintln(&b, "Host writes are limited to configured writable paths, subject to path protections.")
-		}
+	programs := p.get("GIT_RELAY_PROJECT_CONFIG")
+	fmt.Fprintln(&b, "Workspace is an independent Git clone. Edits stay separate from host files.")
+	if c["git_relay"] == "hold" {
+		fmt.Fprintln(&b, "Git relay holds pushes for host publication.")
 	} else {
-		programs = p.get("GIT_RELAY_PROJECT_CONFIG")
-		fmt.Fprintln(&b, "Workspace is an independent Git clone. Edits stay separate from host files.")
-		if c["git_relay"] == "hold" {
-			fmt.Fprintln(&b, "Git relay holds pushes for host publication.")
-		} else {
-			extra := p.get("GIT_RELAY_ALLOW")
-			if extra == "" {
-				extra = "none"
-			}
-			fmt.Fprintf(&b, "Direct Git pushes are allowed subject to publication checks. Extra permissions %s. %s\n", extra, directWarning)
+		extra := p.get("GIT_RELAY_ALLOW")
+		if extra == "" {
+			extra = "none"
 		}
-		fmt.Fprintln(&b, "Git relay transfers use host networking outside sandbox filtering.")
+		fmt.Fprintf(&b, "Direct Git pushes are allowed subject to publication checks. Extra permissions %s. %s\n", extra, directWarning)
 	}
+	fmt.Fprintln(&b, "Git relay transfers use host networking outside sandbox filtering.")
 	if c["proxy_url"] == "" {
 		fmt.Fprintln(&b, "Networking is unrestricted. Sandbox programs can send data to the internet.")
 	} else {

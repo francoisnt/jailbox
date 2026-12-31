@@ -20,7 +20,7 @@ unrestricted by default; choose additional restrictions to match your work.
 - Rootless Podman containers (`--userns=keep-id`)
 - Fresh client and server SSH key pairs per container, with strict pinned host-key checking
 - No container runtime sockets mounted
-- Independent Git clone by default for Git projects, with host-side review of
+- Independent Git clone, with host-side review of
   committed work and no upstream publication through the relay in hold mode
 - Strict sshd configuration (key auth only, local TCP forwarding only, no TCP
   listeners opened inside the container, agent and X11 forwarding explicitly
@@ -41,41 +41,20 @@ unrestricted by default; choose additional restrictions to match your work.
   be created. Private Git inspection files must be outside the checkout.
   Normal projects beneath the home directory remain supported.
 - Project access and publication follow the authoritative
-  [path-policy reference](path-policy.md). With the relay, the whole clone is
+  [path-policy reference](path-policy.md). The whole clone is
   mounted writable. Advisory permissions help prevent accidental edits.
   File owners and some tools can override them, and Git can replace files.
-  The relay alone enforces publication. Without the relay, project mounts
-  enforce read-only rules.
+  The relay alone enforces publication. The clone mount uses private propagation.
 - Launch configuration and selected inputs always come from the trusted host
   checkout, not writable clone files. The selected home setup script runs
   from a separate read-only runtime location.
-- Without the relay, unsupported masking fails creation without retrying
-  with weaker protection. Project mounts
-  use private propagation.
-- Native masking hides original contents and prevents their modification through
-  the masked path. Filenames can remain visible. Reads or directory listings may
-  succeed with empty results, and file writes may succeed while discarding data;
-  the original host content stays unchanged. The sandbox cannot delete or replace
-  the mask. Other hardlinks and copies remain readable. Changed hidden policy
-  requires explicit `stop`/`up` recovery, like other configuration changes.
-- Masks apply only at runtime. Containerfiles can read or copy hidden paths from
-  `DEV_BUILD_CONTEXT` during image builds. Keep secrets outside the build context
-  or exclude them with container ignore files. jailbox does not edit ignore files
-  or remove secrets from images, caches, Git history, logs, or existing copies.
-- With the Git relay enabled, untracked host files are not copied into the clone.
-  Hidden paths reserve publication names, not runtime masks. Both Git modes
-  refuse launch or validation when hidden paths are not ignored and untracked;
-  see the [path-policy reference](path-policy.md#requirements-for-every-configured-path).
-  This does not remove previously tracked content from history, remotes,
-  retained clones or other copies. Hidden-path validation uses read-only Git
-  queries without running configured programs. Without the relay, the
-  sandbox can alter Git metadata, including which commits appear to exist.
-  A commit ID can help detect accidental checkout replacement, but cannot
-  establish repository integrity. Any project reuse check must read only
-  local Git data, without running configured programs or fetching objects.
+- Untracked host files stay out of the clone. Containerfiles can still read
+  or copy them from `DEV_BUILD_CONTEXT`. Keep secrets outside that context
+  or exclude them with container ignore files. Path rules do not remove
+  secrets from images, history, remotes, caches or retained clones.
 - Changing path policy requires explicit stop and relaunch. Configuration
   digests include the original declared order and repetitions, even when
-  effective mounts and publication rules are unchanged. Machine callers
+  effective publication rules are unchanged. Machine callers
   reproducing file-driven launches must include their protection anchors.
 - Symlinks inside configured directories are not scanned and do not propagate
   policy. Making `src` read-only does not protect a writable destination reached
@@ -85,12 +64,9 @@ unrestricted by default; choose additional restrictions to match your work.
   creating or retargeting them alone does not require recreation. Explicit
   configured paths still cannot contain symlink components, and trusted build
   inputs are validated separately. External links do not introduce host mounts.
-  Hidden directories do not hide linked destinations elsewhere; a link to a
-  masked pathname still encounters the mask.
 - Protection is pathname-based: pre-existing writable hard-link aliases can
   still modify the same inode.
-- Read-only overlays protect integrity, not secrecy: code in the sandbox can
-  still read their contents.
+- Read-only files are readable by sandbox code.
 - Paths are validated before launch and rechecked while mount arguments are
   assembled, but host-side filesystem races before Podman resolves each bind
   source are not eliminated.
@@ -167,12 +143,12 @@ sandbox home and follow its retention policy.
 ## Host permissions
 
 The [file launch prompts](development.md#host-permissions) cover the
-setup provider and recipient together, mounting the original Git checkout, repository Git programs and direct pushes. A machine caller takes responsibility for those decisions.
+setup provider and recipient together, repository Git programs and direct pushes. A machine caller takes responsibility for those decisions.
 Core checks both private setup copies before running the provider. This
 check does not cover other code,
 interpreters or data loaded by these programs.
 
-With the relay off, edits can immediately change host files and writable Git metadata. A mount grant follows the physical project path across stops and changes to writable paths. Core checks the approved project and workspace type before giving access and applies the current path policy. Successful human reset or full cleanup revokes stored grants. Machine cleanup does not. SSH disables agent forwarding independently of the isolated editor profile. Personal proxy settings cannot create a direct network route.
+Successful human reset or full cleanup revokes stored grants. Machine cleanup does not. SSH disables agent forwarding independently of the isolated editor profile. Personal proxy settings cannot create a direct network route.
 
 Grants are private to the host user (directory mode `0700`, file mode
 `0600`). With `GIT_RELAY_PROJECT_CONFIG=true`, saved Git program and
@@ -200,8 +176,7 @@ for resume.
 
 ## Git relay
 
-With `GIT_RELAY=hold` (default) or `direct` in a Git project, the sandbox works
-in a clone in jailbox state. Host Git never runs in a directory the sandbox can
+The sandbox works in a clone in jailbox state. Host Git never runs in a directory the sandbox can
 write. Launch can read the host history to create the clone and seed relay
 copies. Local history checks do not run project-configured programs.
 Review first refreshes mirrors. These fetches can run programs selected by
@@ -280,7 +255,7 @@ copy.
   review remote, an explicit check or a direct push. Each other commit still
   needs its own trust or approval under those rules. A changed path policy
   invalidates the match. The approval itself leaves host Git state in place.
-- A direct mount can leave changed Git settings and hooks behind even after stop. Cleanup first removes the development container or verifies absence. Uninstall leaves it running. Before removing a review remote, both commands check Podman mounts for write access to the checkout and shared Git directory. They skip removal on uncertain inspection, disable hook files and the filesystem monitor for removal, and skip repositories with hooks defined in Git configuration or repository-level includes that can load settings from outside the checked paths. Inspect the checkout before [manual removal](development.md#uninstalling).
+- Cleanup first removes the development container or verifies absence. Uninstall leaves it running. Before removing a review remote, both commands check Podman mounts for write access to the checkout and shared Git directory. They skip removal on uncertain inspection, disable hook files and the filesystem monitor for removal, and skip repositories with hooks defined in Git configuration or repository-level includes that can load settings from outside the checked paths. Inspect the checkout before [manual removal](development.md#uninstalling).
 - The review remote checks branches on every fetch, including the last
   complete branch snapshot when the sandbox is stopped. An interrupted
   sandbox refresh blocks stopped fetches until a live refresh succeeds.
@@ -346,30 +321,8 @@ copy.
   client leaves its input open. Admission waits at most 10 seconds.
   Unreferenced relay objects become eligible for cleanup after two days.
   Reachable history remains in use, and these limits do not cap total disk use.
-- A direct-mount launch publishes its new SSH generation before waiting for
-  admitted review preparation and application to finish. The generation
-  blocks new reviews before and while that sandbox uses the writable mount.
-  Force-killing a review command's core process (for example, with
-  `SIGKILL`) can release the relay lock while Git is still running, so wait
-  for Git and its subprocesses to exit before launching that project
-  without the relay.
-  A sandbox running without the relay on another worktree of the same
-  repository can change shared Git data and hooks, so review refuses if it
-  finds one during its initial check. The check is a snapshot. It cannot
-  detect a relay-off sandbox started in another worktree after the check.
-  Relay transfers do not perform this sibling worktree check.
-  `GIT_RELAY_PROJECT_CONFIG=true` is unsupported while another sandbox can
-  modify the host repository's Git configuration, including through a linked
-  worktree with `GIT_RELAY=off`. That direct mount can expose writable Git
-  metadata shared by the worktrees.
-  Review also refuses worktrees inside the project's relay state, including
-  its sandbox clone.
-  With `GIT_RELAY=off` the sandbox can write the host `.git`, so host Git in the
-  project can run programs the sandbox planted. Protecting `.git/hooks` and
-  `.git/config` with `READONLY_PATHS` mitigates accidents only. Host `.git`
-  changes from earlier `off` sessions can still run during host-side
-  transfers: check `.git/hooks` and `.git/config` once when switching from
-  `off`.
+- Review refuses host worktrees inside the project's relay state, including
+  the sandbox clone.
 
 ## Network enforcement
 

@@ -40,7 +40,6 @@ def baseline(f, contract, policy):
             f.construct(
                 "absent", "egress", "none", "true" if policy == "new-ephemeral" else "false"
             )
-        f.hidden_lane()
     elif (contract, policy) in (("launch", "home-setup"), ("reset", "false")):
         reset = contract == "reset"
         f.construct("absent", "egress" if reset else "plain", "none", "false" if reset else "true")
@@ -131,7 +130,7 @@ def attachment(f, actual, live=False):
     if not receipt.is_file() or not (f.generation / "ssh_config").is_file():
         return "refuse"
     forwarding = f.state / "forwarding"
-    if not live and f.env["JAILBOX_CONFIG_GIT_RELAY"] != "off":
+    if not live:
         if not (
             (forwarding / "manifest").is_file()
             and (forwarding / "control.sock").is_socket()
@@ -311,9 +310,7 @@ def interrupted(f, command, policy, point, fault, event):
         require("resource git-clean" not in events, "review cleanup followed failed removal")
     if launch and policy in ("false", "none", "resume"):
         port_record(f, event, fault, result, old)
-    observe_fault(
-        f, "interrupted", "readiness", policy == "git-relay-resume" or event == "resource start"
-    )
+    observe_fault(f, "interrupted", "readiness", resume or event == "resource start")
     handled = result.returncode != 0 and fault != "barrier"
     recovery = "stop" if launch else command
     if launch and policy.startswith("git-relay"):

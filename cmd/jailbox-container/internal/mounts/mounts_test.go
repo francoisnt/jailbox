@@ -11,7 +11,6 @@ func TestMountFlags(t *testing.T) {
 12 11 0:1 /a/b /project/a/b rw - ext4 /dev/root rw
 13 12 0:1 /a/b/c /project/a/b/c ro - ext4 /dev/root rw
 14 13 0:1 /a/b/c/d /project/a/b/c/d rw - ext4 /dev/root rw
-15 14 0:2 / /project/a/b/c/d/hidden ro - tmpfs tmpfs ro
 16 10 0:1 / /name\040with\011space\012\134134 ro,nosuid - tmpfs tmpfs rw
 `
 	table, err := Parse(data)
@@ -25,16 +24,6 @@ func TestMountFlags(t *testing.T) {
 	}
 	if _, err := Parse(data + "bad"); err == nil {
 		t.Fatal("partial mount table accepted")
-	}
-}
-
-func TestMask(t *testing.T) {
-	const row = "1 2 0:1 / /mask ro - tmpfs tmpfs rw\n"
-	for _, data := range []string{row, row + row, row + "1 2 0:3 / /mask/child ro - tmpfs tmpfs ro\n", strings.Replace(row, " ro ", " rw ", 1), strings.Replace(row, "tmpfs", "ext4", 1), strings.Replace(row, " - ", " shared:1 - ", 1), strings.Replace(row, " - ", " master:1 - ", 1), strings.Replace(row, " - ", " propagate_from:1 - ", 1)} {
-		table, err := Parse(data)
-		if err != nil || table.Mask("/mask", "directory") != (data == row) || table.Mask("/absent", "file") {
-			t.Fatal(data, err)
-		}
 	}
 }
 

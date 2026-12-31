@@ -124,7 +124,7 @@ LAUNCH = """internal-network external-network proxy-container development-contai
 state-directories proxy-filter-permissions proxy-config-permissions ssh-allocation
 ssh-server-directory ssh-client-key ssh-server-key ssh-authorization ssh-private-permissions
 ssh-public-permissions path-policy-file store-ssh-port ssh-publication ssh-staging-cleanup
-launch-write-probes""".split()
+launch-readiness""".split()
 RELAY = [
     "git-clone",
     "path-policy-file",
@@ -149,7 +149,7 @@ REQUIRED = {
     "launch.new-ephemeral": [
         "home-creation-and-ownership",
         "development-container",
-        "launch-write-probes",
+        "launch-readiness",
     ],
     "launch.resume": ["development-start", "proxy-start"],
     "launch.plain-network": ["plain-network"],

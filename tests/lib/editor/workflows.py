@@ -35,6 +35,7 @@ class Editor(Session):
         self.timeout = timeout
         self.binary = Path(binary)
         self.editor = self.binary.name
+        self.clone = self.state / "git-relay/clone"
         self.tools = self.root / ".vscode/test-editor-bin"
         self.policy = self.root / "jailbox.conf"
         self.settings = self.profile / "User/settings.json"
@@ -100,16 +101,17 @@ class Editor(Session):
             )
         return env
 
-    def fresh(self, purpose):
+    def fresh(self, purpose, workspace=None):
         # The proof extension runs its HTTPS control only for the initial -egress task.
         self.run_id = f"{uuid4().hex}-{purpose}"
-        (self.root / RUN).write_text(self.run_id + "\n")
+        workspace = workspace or self.clone
+        (workspace / RUN).write_text(self.run_id + "\n")
         for name in self.artifacts:
-            (self.root / name).unlink(missing_ok=True)
+            (workspace / name).unlink(missing_ok=True)
 
     def fixture(self):
         self.tools.mkdir(parents=True)
-        self.fresh(self.name)
+        self.fresh(self.name, self.root)
         self.env["PATH"] = f"{self.tools}:{self.env['PATH']}"
         (self.root / "README.txt").write_text(f"jailbox editor smoke fixture for {self.name}\n")
         script = self.root / ".vscode/jailbox-validate.sh"
@@ -139,6 +141,25 @@ class Editor(Session):
             setup.write_text("#!/bin/sh\nexit 37\n")
             setup.chmod(0o755)
         self.policy.write_text(config)
+        self.git_identity(
+            self.logs / f"{self.name}.gitconfig", "Editor Fixture", "fixture@example.invalid"
+        )
+        self.run("git", "init", "--template=", "-q", "-b", "main")
+        self.run(
+            "git",
+            "add",
+            "README.txt",
+            "jailbox.conf",
+            ".vscode/tasks.json",
+            ".vscode/jailbox-validate.sh",
+            RUN,
+        )
+        if self.name == "debian":
+            protected = self.root / "editor-protected.txt"
+            protected.write_text("protected file\n")
+            protected.chmod(0o644)
+            self.run("git", "add", protected.name)
+        self.run("git", "commit", "-qm", "editor fixture")
 
     def launch(self):
         env = dict(self.machine(), JAILBOX_TEST_SEED_SETTINGS="1")
@@ -194,17 +215,17 @@ touch "$HOME/.jailbox-test-home-setup"
             "/home/jailbox/project",
         )
         self.ready(baseline)
-        until((self.root / ACTIVE).is_file, self.timeout)
+        until((self.clone / ACTIVE).is_file, self.timeout)
 
     def validate(self):
-        result = self.root / RESULT
+        result = self.clone / RESULT
         until(result.is_file, self.timeout + 60)
         records = result.read_text().splitlines()
         print(records)
         assert {f"run_id={self.run_id}", "task_exit_code=0"} <= set(records)
         if "task_source=workspace" not in records:
             print("Task supplied by editor API after discovery timed out")
-        proof = self.root / PROOF
+        proof = self.clone / PROOF
         assert proof.is_file() and not proof.is_symlink()
         expected = {
             f"run_id={self.run_id}",
@@ -221,10 +242,10 @@ touch "$HOME/.jailbox-test-home-setup"
         proxy = read_proxy(
             self.root, CORE, self.logs / f"{self.name}.editor-connection", self.machine()
         )
-        for path in (self.settings, self.root / SETTINGS):
+        for path in (self.settings, self.clone / SETTINGS):
             check_settings(path, self.config, self.root)
         if self.name == "egress":
-            assert "allowed_https=yes" in (self.root / RESULT).read_text().splitlines()
+            assert "allowed_https=yes" in (self.clone / RESULT).read_text().splitlines()
             assert proxy and proxy != f"http://10.240.{self.subnet}.2:8888"
 
     def reopen(self, mode, *args):
@@ -250,7 +271,7 @@ touch "$HOME/.jailbox-test-home-setup"
         self.reopen("reopen")
         self.reopen("resume")
         assert comment in self.settings.read_text().splitlines()
-        check_settings(self.root / SETTINGS, self.config, self.root)
+        check_settings(self.clone / SETTINGS, self.config, self.root)
         if self.name != "egress":
             return
         self.close()
@@ -298,32 +319,15 @@ touch "$HOME/.jailbox-test-home-setup"
         self.run(CLI, "stop")
         log = self.logs / "debian.git-relay"
         log.mkdir()
-        self.git_identity(log / "gitconfig", "Editor Fixture", "fixture@example.invalid")
         self.env["PATH"] = f"{CLI.parent}:{self.env['PATH']}"
         with self.policy.open("a") as stream:
             print("GIT_RELAY=direct\nREADONLY_PATHS=editor-protected.txt", file=stream)
         mode = ".jailbox-editor-git-mode"
-        (self.root / mode).write_text("direct\n")
-        protected = self.root / "editor-protected.txt"
-        protected.write_text("protected file\n")
-        protected.chmod(0o644)
+        (self.clone / mode).write_text("direct\n")
 
         def git(*args):
             return self.run("git", *args)
 
-        git("init", "-q", "-b", "main")
-        git(
-            "add",
-            "README.txt",
-            "jailbox.conf",
-            "setup-home.sh",
-            protected.name,
-            ".vscode/tasks.json",
-            ".vscode/jailbox-validate.sh",
-            RUN,
-            mode,
-        )
-        git("commit", "-qm", "editor-fixture")
         original = git("rev-parse", "HEAD")
         for remote in ("origin", "fork"):
             server = log / f"{remote}.git"
@@ -334,8 +338,7 @@ touch "$HOME/.jailbox-test-home-setup"
         hook.parent.mkdir(exist_ok=True)
         hook.write_text("#!/bin/sh\nexit 1\n")
         hook.chmod(0o755)
-        clone = self.state / "git-relay/clone"
-        result = clone / ".jailbox-editor-git-result"
+        result = self.clone / ".jailbox-editor-git-result"
 
         def launch(policy):
             self.run(CLI, input=b"yes\n" if policy == "direct" else b"")
@@ -360,7 +363,7 @@ touch "$HOME/.jailbox-test-home-setup"
         self.run(CLI, "stop")
         git("fetch", "-q", "jailbox")
         assert git("rev-parse", "refs/remotes/jailbox/editor-work") == tip
-        (clone / mode).write_text("hold\n")
+        (self.clone / mode).write_text("hold\n")
         result.unlink()
         self.policy.write_text(
             self.policy.read_text().replace("GIT_RELAY=direct", "GIT_RELAY=hold")

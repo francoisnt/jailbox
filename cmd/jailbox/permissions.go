@@ -21,7 +21,7 @@ type permission struct {
 	once                      bool
 }
 
-const warning = "GIT_RELAY_PROJECT_CONFIG=true lets Git run programs on your host with your permissions during fetches and pushes, including fetches triggered by jailbox review. The host repository's Git connection and authentication settings in .git/config and included Git configuration files can select those programs. A fetch address can also select a helper, including after URL rewriting. Reusing an active launch checks for address changes. After jailbox stop, a fresh launch can reuse this permission to run programs even if the fetch address selects a different helper. Direct pushes need separate approval. Do not enable this if another sandbox can change those settings, including through a linked worktree."
+const warning = "GIT_RELAY_PROJECT_CONFIG=true lets Git run programs on your host with your permissions during fetches and pushes, including fetches triggered by jailbox review. The host repository's Git connection and authentication settings in .git/config and included Git configuration files can select those programs. A fetch address can also select a helper, including after URL rewriting. Reusing an active launch checks for address changes. After jailbox stop, a fresh launch can reuse this permission to run programs even if the fetch address selects a different helper. Direct pushes need separate approval."
 
 const directWarning = "Set up branch protection on the server first because direct allows history rewrites on any branch using your own rights, including any right to bypass protection."
 
@@ -136,12 +136,8 @@ func projectID(project string) string { return hostinputs.ProjectID(project) }
 func (p policy) permissions(ctx context.Context, project string) (hostinputs.LaunchDigest, error) {
 	provider, recipient := p.get("SETUP_INPUT_SCRIPT"), p.get("HOME_SETUP_SCRIPT")
 	mode, programs, allow := p.get("GIT_RELAY"), p.get("GIT_RELAY_PROJECT_CONFIG"), p.get("GIT_RELAY_ALLOW")
-	workspace, err := hostinputs.Workspace(project, mode)
-	if err != nil {
-		return "", err
-	}
-	if mode != "direct" && mode != "hold" && mode != "off" {
-		return "", errors.New("invalid GIT_RELAY (expected direct, hold or off)")
+	if mode != "direct" && mode != "hold" {
+		return "", errors.New("invalid GIT_RELAY (expected direct or hold)")
 	}
 	if programs != "true" && programs != "false" {
 		return "", errors.New("invalid GIT_RELAY_PROJECT_CONFIG (expected true or false)")
@@ -154,6 +150,9 @@ func (p policy) permissions(ctx context.Context, project string) (hostinputs.Lau
 			return "", err
 		}
 	}
+	if err := hostinputs.RequireCheckout(project); err != nil {
+		return "", err
+	}
 	id := projectID(project)
 	var requests []permission
 	var pair, relay string
@@ -165,10 +164,7 @@ func (p policy) permissions(ctx context.Context, project string) (hostinputs.Lau
 		}
 		requests = append(requests, permission{"setup", pair, fmt.Sprintf("Run SETUP_INPUT_SCRIPT %q on your host as you and send its output to HOME_SETUP_SCRIPT %q in the sandbox.", provider, recipient), false})
 	}
-	if workspace == "checkout" {
-		requests = append(requests, permission{"mount", "checkout", "Mount the original Git checkout directly? Edits affect host files immediately. Git metadata may be writable. Project settings can change which paths are writable.", false})
-	}
-	if workspace == "clone" && (mode == "direct" || programs == "true") {
+	if mode == "direct" || programs == "true" {
 		git, err := exec.LookPath("git")
 		if err != nil {
 			return "", err
@@ -218,7 +214,7 @@ func (p policy) permissions(ctx context.Context, project string) (hostinputs.Lau
 		return "", err
 	}
 	return hostinputs.LaunchInputs{
-		Project: project, Workspace: workspace, SetupDigest: pair, RelayScope: relay,
+		Project: project, SetupDigest: pair, RelayScope: relay,
 		RelayMode: mode, ProjectConfig: programs, Allow: allow,
 	}.Digest(), nil
 }

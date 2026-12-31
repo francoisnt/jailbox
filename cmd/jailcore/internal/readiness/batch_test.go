@@ -78,7 +78,7 @@ func TestRelayOnlyAttachmentBatch(t *testing.T) {
 	proof := strings.Repeat("b", 64)
 	var b Batch
 	b.Proof(Proof{"challenge", proof})
-	err := b.Session(Session{Mode: "full", Remote: "/project", Writable: true, Required: []string{"/"}})
+	err := b.Session(Session{Mode: "full", Remote: "/project"})
 	if err != nil || len(b.checks) != 2 {
 		t.Fatalf("batch: %+v, %v", b, err)
 	}
@@ -89,9 +89,6 @@ func TestRelayOnlyAttachmentBatch(t *testing.T) {
 	}
 	if got := evaluate(b, []byte(encoded(pr, session)), false, 255); got != (Failure{Kind: "session", Reason: "transport", Status: 255}) {
 		t.Fatalf("final transport failure attributed to %+v", got)
-	}
-	if err := b.Session(Session{Mode: "launch"}); err == nil {
-		t.Fatal("launch write probes accepted behind a host-verified proof")
 	}
 }
 
@@ -158,10 +155,10 @@ func TestUpstreamIsAdvisoryAfterDenial(t *testing.T) {
 	}
 }
 
-func TestReuseReportsWarningsWithReadOnlyChecks(t *testing.T) {
+func TestReuseLabelAndSessionArguments(t *testing.T) {
 	var b Batch
-	err := b.Session(Session{Mode: "reuse", Remote: "/project", Writable: true, Required: []string{"/"}})
-	if err != nil || b.label != "reuse" || string(b.checks[0].Args[0]) != "full" {
+	err := b.Session(Session{Mode: "reuse", Remote: "/project"})
+	if err != nil || b.label != "reuse" || len(b.checks[0].Args) != 2 || string(b.checks[0].Args[0]) != "/project" {
 		t.Fatal(b, err)
 	}
 }

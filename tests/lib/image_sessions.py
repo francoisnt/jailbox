@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from cli_fixture import committed_project
 from project_identity import prefix
 from resource_ledger import project_resources
 
@@ -35,13 +36,13 @@ def run(*args, cwd=None, env=None, data=b"", check=True):
 
 class Session:
     def __init__(self, project):
+        committed_project(project)
         self.project = project
         self.name = prefix(project)
         self.tag = "localhost/" + self.name + "-fixture"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("JAILBOX_CONFIG_")}
         self.env.update(
             JAILBOX_CONFIG_DEV_IMAGE=self.tag,
-            JAILBOX_CONFIG_GIT_RELAY="off",
             JAILBOX_CONFIG_PROTECTION_ANCHORS="",
             TOOL="host",
             HOST_ONLY="private",
@@ -205,7 +206,7 @@ CMD ["exit","25"]
 test "$(cat "$HOME/go/seed")" = original
 test ! -e /tmp/injected
 cd /home/jailbox/project
-touch writable
+touch writable && test -f writable
 test "$OTHER" = image
 export XDG_CACHE_HOME=$HOME/cache GIT_EDITOR=personal GIT_MARKER=changed
 test "$(printenv XDG_CACHE_HOME GIT_EDITOR GIT_MARKER)" = "$(printf '%s\\n' "$HOME/cache" personal changed)"
@@ -220,7 +221,7 @@ mv "$HOME/.gitconfig" "$HOME/.config/git/config"
 git config --file "$HOME/.config/git/config" user.name Retained
 echo 'user-agent = retained-tool' > "$HOME/.curlrc"
 """)
-    assert (case.project / "writable").exists()
+    assert not (case.project / "writable").exists()
     case.build("""FROM localhost/jailbox-test-debian
 RUN mkdir -p /home/jailbox/go && echo replacement > /home/jailbox/go/seed
 ENV TOOL=second XDG_CONFIG_HOME=/etc PATH="/usr/bin:/bin:/usr/sbin:/sbin:." bad-name=private-omission
@@ -286,9 +287,9 @@ echo setup-complete""",
     received = case.core("exec", "cat", data=payload)
     assert received.stdout == payload and not received.stderr
     assert case.core("exec", "printenv", "BASH_ENV", "ENV").stdout == b"/startup\n/startup\n"
-    script = case.project / "requested"
-    script.write_text("#!/bin/bash\necho requested\n")
-    script.chmod(0o755)
+    case.script("""cd /home/jailbox/project
+printf '#!/bin/bash\\necho requested\\n' > requested
+chmod +x requested""")
     assert case.core("exec", "./requested").stdout == b"startup-marker\nrequested\n"
     case.core(
         "exec",

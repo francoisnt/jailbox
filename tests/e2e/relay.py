@@ -29,7 +29,7 @@ from relay_additional import (
     exercise_remotes,
     exercise_review,
     exercise_collision,
-    exercise_direct_cleanup,
+    exercise_review_cleanup,
     exercise_empty_uninstall,
     exercise_uninstall,
 )
@@ -103,7 +103,7 @@ CASES = (
     (1, "authenticated host and sandbox transports", smoke),
     (1, "configured Git permission hooks", exercise_permissions_hooks),
     (1, "conditional HTTPS credentials and hook ownership", exercise_project_config),
-    (1, "cleanup after switching to a direct mount", exercise_direct_cleanup),
+    (1, "review remote cleanup with a checkout hook", exercise_review_cleanup),
     (1, "retained runtime relay contract", exercise_retained),
     (1, "relay transfer interruption", exercise_cancellation),
     (1, "uninstall without registered review remotes", exercise_empty_uninstall),

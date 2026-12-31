@@ -16,7 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/lib"))
 from editor.proof import check_settings
-from cli_fixture import install_editor_client
+from cli_fixture import committed_project, install_editor_client
 
 
 def terminal_interrupt(cli, project, env, trace):
@@ -40,6 +40,7 @@ def terminal_interrupt(cli, project, env, trace):
 def exercise(root):
     project = root / "checkout"
     project.mkdir()
+    committed_project(project)
     project_id = hashlib.sha256(os.fsencode(project)).hexdigest()[:12]
     config = project / "jailbox.conf"
     runtime = root / "runtime"
@@ -60,7 +61,7 @@ def exercise(root):
     settings = profile / "User/settings.json"
     ssh = '/host/a "quoted"\\ssh config é 😀'
     remote = '/remote/a "quoted"\\project é 😀'
-    valid = f"ssh_config\t{ssh}\0ssh_host\ttest\0remote_path\t{remote}\0project_id\t{project_id}\0proxy_url\thttp://10.0.0.2:8888\0git_relay\toff\0ephemeral_home\tfalse\0".encode()
+    valid = f"ssh_config\t{ssh}\0ssh_host\ttest\0remote_path\t{remote}\0project_id\t{project_id}\0proxy_url\thttp://10.0.0.2:8888\0git_relay\thold\0ephemeral_home\tfalse\0".encode()
     records.write_bytes(valid + b"future_field\topaque\tvalue\n\xff\0")
     env = dict(
         PATH=str(tools),

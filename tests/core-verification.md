@@ -18,9 +18,9 @@ Machine tests call `bin/jailcore` directly. The frontend suites separately cover
 
 | Checks | Where failures are caught |
 | --- | --- |
-| Configuration, selected build input and mount order | [Configuration tests](../cmd/jailcore/internal/configuration/) cover invalid inputs, symlink substitution, suppressed lanes and automatic file protection. `review_paths.py` checks frontend composition and public validation. `attachment.py` checks labels after relocation. |
+| Configuration, selected build input and path rules | [Configuration tests](../cmd/jailcore/internal/configuration/) cover invalid inputs, symlink substitution, nested exceptions and automatic file protection. `review_paths.py` checks frontend composition and public validation. `attachment.py` checks labels after relocation. |
 | Publication and launch rules | [Launch rules](../cmd/jailcore/internal/pathpolicy/launch_test.go) check absent paths, warnings, launch metadata, permissions and refusal to overwrite. `TestSelectedAnchors` checks the exact publication rules with and without review. |
-| SSH and proxy observations | [Session tests](../cmd/jailcore/internal/resources/session_test.go) check framing, refusal and transport failures. [Container tests](../cmd/jailbox-container/internal/readiness/) cover account, mount, marker cleanup, process, proxy and route checks. `validation_batches.py` runs the runtime decoy assertions with simulated SSH. |
+| SSH and proxy observations | [Session tests](../cmd/jailcore/internal/resources/session_test.go) check framing, refusal and transport failures. [Container tests](../cmd/jailbox-container/internal/readiness/) cover account, mount, process, proxy and route checks. |
 | Wrapper setup and startup | [Wrapper tests](../cmd/jailbox-container/internal/wrapper/) cover account collisions and exhaustion, package failures, installation modes, keys and daemon launch. `container_start.py` runs the default command and its version check. Runtime exercises each positive image and rejects a conflicting account. |
 | Personal client settings | The headless Debian and egress stages exercise curl and wget in fresh homes, then reuse and resume with symlinks and unusual settings through launch, shell and exec. The matrix checks exact preference bytes. |
 | Permission inputs and relay setup | `host_permissions.py` replays the frontend request through `up` and stops at the first image probe. `host_review.py` prepares and stops a real relay session with simulated Podman and SSH. `TestScopeRequiresActiveSession` rejects a missing session. |
@@ -71,12 +71,11 @@ final relaunch proof for equivalent contracts.
 | Project identity and SSH state layout | Go project naming tests, `project_state.py`, `lifecycle.py` and `machine_inventory.py` compare against independent fixture names and check failed helper output before Podman |
 | Setup, retention defaults and reporting through both launch interfaces | `home_setup.py`, connection records and launch summaries, headless and editor workflows |
 | Resource absence, fresh inventory, failed producers with plausible output, exact status framing | [Go inventory tests](../cmd/jailcore/internal/inventory/) cover every presence combination and failure before removal. `machine_inventory.py`, all matrix status observations |
-| Running versus stopped versus unsupported container state; structure, hardening, mounts, and failed inspections | [Go lifecycle tests](../cmd/jailcore/internal/commands/), `convergence.py`, `validation_batches.py`, runtime security, constructed matrix and health variants |
+| Running versus stopped versus unsupported container state; structure, hardening, mounts, and failed inspections | [Go lifecycle tests](../cmd/jailcore/internal/commands/), `convergence.py`, runtime security, constructed matrix and health variants |
 | Ordinary/internal/external network suitability, attachment identity, recreated networks, unrelated members, subnet collision | Go network tests, `TestProxyAttachments`, `convergence.py`, corresponding matrix rows and runtime egress |
 | Persistent/ephemeral/legacy/empty/corrupt/newline home metadata, ownership, data retention and recovery precedence | [Go lifecycle tests](../cmd/jailcore/internal/commands/), `lifecycle.py`, all home and combined-defect matrix rows; marker assertions before/after interrupted recovery |
 | SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `TestCredentialDamage`, `project_state.py`, Go credential tests and the live host-key mismatch check, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
-| A mount exposing a hidden file fails the probe. Passive probes skip shutdown grace and remove the container before its image and files. | `runtime_restart.py` with simulated Podman, real mount checks in runtime |
-| Developer-owned Git settings | `lifecycle_git.py` isolates the host fixture. Runtime checks direct checkout lookup, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects a bind mount at `/home/jailbox/.gitconfig`. |
+| Developer-owned Git settings | `lifecycle_git.py` isolates the host fixture. Runtime checks clone-local settings, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects a bind mount at `/home/jailbox/.gitconfig`. |
 | Runtime files, safe publication, cleanup ownership and failure propagation | `TestContainerArguments`, `test_cleanup.py`, existing fault-role requirements and interrupted cleanup assertions |
 | Exact names, wildcards, malformed targets, HTTP and CONNECT ports, direct route denial and internal-only listener on launch and resume | `TestEgressEntries`, `TestProxyTargets`, `TestWildcardUpstream`, [runtime probes](lib/egress.py), [raw proxy requests](lib/sandbox/check-proxy-targets.sh) and `egress_tests.py` |
 | Effective filter equivalence, configuration file safety and live SSH proxy delivery | Go network tests, `TestResumeReceipt`, `TestSessionEnvironment`, runtime egress, editor task inheritance |
@@ -95,8 +94,8 @@ final relaunch proof for equivalent contracts.
 ## Running machine health
 
 The matrix replays the [actual launch arguments](lib/health_variants.py)
-with one fault at a time. Ten cases cover hardening, mount permissions,
-unexpected overlays and masks. Two more interrupt SSH or the proxy.
+with one fault at a time. Seven cases cover hardening, clone source and permissions,
+engine sockets and unexpected overlays. Two more interrupt SSH or the proxy.
 Each damaged machine must still report running, refuse attachment, give
 recovery advice and pass attachment after stop and relaunch with its home
 marker intact. The upstream case must allow attachment.
@@ -168,14 +167,9 @@ home launch fault fixture uses a writable exception inside a read-only child
 of a directory lane; its SSH launch probe is a
 required fault boundary. Snapshot selection stays bounded at 46 comparisons. Selected
 snapshots include the small project fixture to catch attachment mutations.
-The alternating mount fixture runs `check-writable-paths.sh`
-against overlays selected by the real planner on every positive image. It
-requires in-place writes to a single file, denies sibling creation and file
-replacement, and checks read-only files and directories inside a writable
-directory. A commit must succeed while Git config and hooks resist writes.
-Separate writable file and directory decoys must each fail validation with
-their identity, modes, modification times and contents intact. SSH reads
-the live root mount flags using the same command as a writable-root control.
+Headless launch checks that the sandbox sees the committed file, omits
+untracked host files and can commit without changing the host checkout.
+SSH reads the live root mount flags using the same command as a writable-root control.
 
 The [shutdown comparison](../plans/research/test-efficiency.md) recorded
 wrapper stage times of 27s on Alpine, 39s on Debian, 51s on Fedora and 41s
@@ -185,24 +179,10 @@ were 75–83s, 102–112s, 99–113s and 99–117s. All 20 shutdown waits disapp
 One later run, different processors and a changed Fedora image limit that
 comparison. These measurements predate the Go container migration.
 
-Portable `review_paths`, `validation_batches`, `attachment`, and `schema_consumer`
-checks cover rejection and read-only observation; runtime wrapper checks prove
-kernel enforcement, regular-file writes and protected Git commits. Effective
-path-policy coverage adds repeated alternation, automatic file protection inside
-an exception, silent overlap suppression and user-managed symlink destinations.
-
-Hidden-path coverage gives the running/stopped rows native file and
-ancestor masks. Three health variants remove masks or add unauthorized overlays
-at/below masked destinations, including a foreign source at an exact file mask.
-Fresh-home and retained-home launch interruption fixtures include masks, so
-native creation failure and subsequent cleanup run in the fault sweep.
-Portable hidden-path and attachment checks
-cover policy/refusal and batched inspection; runtime fixtures build selected
-Containerfiles before masking and assert hidden contents, denied deletion and
-replacement, writable siblings, readable aliases, and unchanged host contents.
-These native-mask fixtures use the relay-off policy. The relay gate uses ignored
-host-only names, tests initial clone separation and ordinary filesystem access
-with both relay modes, and checks publication refusals.
+Portable `review_paths`, `attachment` and `schema_consumer` check policy
+validation and attachment without mutation. The relay gate exercises advisory
+permissions and enforced publication, including a read-only path that was
+absent from both checkouts at launch.
 
 The runtime gate compares noninteractive SSH startup with `exec`, checks
 binary input and exit status, and breaks the session proxy settings to
@@ -236,14 +216,13 @@ HTTPS Git servers with test credentials. Its cases cover:
 - Host review of live and stopped branches, pruning, read-only review remotes,
   linked worktrees, remote-name collisions and missing review helpers.
 - Clone separation, trusted launch inputs, advisory file permissions, writable lanes
-  and Git metadata, and hidden-path revalidation.
+  and Git metadata.
 - Publication and review policy in direct and hold modes, including
   exact host-reviewed commits and refusal to publish them to another remote;
   ordinary Git operations and restored file permissions.
 - The check remote in hold and direct mode, including empty fetches,
   check-only pushes, Fedora pre-commit refusals and recovery guidance when
-  a check cannot run. Relay-off projects have neither the remote nor the
-  hook. Host review excludes refused branches and accepts review-required
+  a check cannot run. Host review excludes refused branches and accepts review-required
   branches.
 - Large-transfer integrity, terminal cancellation and relay-client
   disconnection, with independent host-process termination checks.

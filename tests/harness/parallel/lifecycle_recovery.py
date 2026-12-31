@@ -152,7 +152,9 @@ class Recovery(unittest.TestCase):
                 resources.remove(("container" if args[0] == "rm" else args[0], args[2]))
 
         f.podman = engine
+        f.git = Mock(side_effect=["origin\njailbox", ""])
         f.reset()
+        f.git.assert_called_with("remote", "remove", "jailbox")
         self.assertFalse(f.state.exists() or (f.fixture / "saved-key").exists())
         self.assertEqual(resources, retained)
 

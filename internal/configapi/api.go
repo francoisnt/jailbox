@@ -77,7 +77,6 @@ var keys = []Key{
 	{"REVIEW_REQUIRED_PATHS", "array", "machine", ""},
 	{"PROTECTION_ANCHORS", "array", "machine", ""},
 	{"WRITABLE_PATHS", "array", "machine", ""},
-	{"HIDDEN_PATHS", "array", "machine", ""},
 	{"GIT_RELAY_ALLOW", "array", "machine", ""},
 	{"EDITOR", "scalar", "frontend", ""},
 }
@@ -141,7 +140,7 @@ var Public = Surface{
 			{"ssh_config", "^/.+$"}, {"ssh_host", "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"},
 			{"remote_path", "^/.+$"}, {"project_id", "^[0-9a-f]{12}$"},
 			{"proxy_url", "^(http://([0-9]{1,3}[.]){3}[0-9]{1,3}:" + ProxyPort + ")?$"},
-			{"git_relay", "^(hold|direct|off)$"}, {"ephemeral_home", "^(true|false)$"},
+			{"git_relay", "^(hold|direct)$"}, {"ephemeral_home", "^(true|false)$"},
 		}},
 		"review-prepare": {Ignore: Optional, Fields: []Field{
 			{"branch", "base64"}, {"remote", "base64"}, {"candidate", "string"}, {"token", "string"},

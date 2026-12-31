@@ -98,7 +98,7 @@ class Setup(Fixture):
                 }
             )
         )
-        shutil.copy(case.settings, case.root / SETTINGS)
+        shutil.copy(case.settings, case.clone / SETTINGS)
         with patch("editor.workflows.read_proxy", return_value="") as proxy:
             case.verify_settings()
             env = proxy.call_args.args[-1]
@@ -136,7 +136,7 @@ class Setup(Fixture):
     def test_activation(self):
         case = self.case
         case.profile = self.logs / "profile with spaces"
-        (case.root / ACTIVE).touch()
+        (case.clone / ACTIVE).touch()
         with (
             patch.object(case, "connections", return_value={b"old"}),
             patch.object(case, "ready") as ready,
@@ -163,7 +163,7 @@ class Setup(Fixture):
 
     def test_reopen(self):
         case = self.case
-        marker = case.root / ".jailbox-editor-run-id"
+        marker = case.clone / ".jailbox-editor-run-id"
         self.assertTrue(marker.read_text().strip().endswith("-egress"))
         for mode in ("resume", "reopen", "launch-error", "close-error"):
             events = []
@@ -179,13 +179,13 @@ class Setup(Fixture):
                     return
                 self.assertEqual(args, (CLI,))
                 self.assertFalse(marker.read_text().strip().endswith("-egress"))
-                self.assertFalse(any((case.root / name).exists() for name in case.artifacts))
+                self.assertFalse(any((case.clone / name).exists() for name in case.artifacts))
                 events.append("launch")
                 if mode == "launch-error":
                     raise OSError()
 
             for name in case.artifacts:
-                (case.root / name).touch()
+                (case.clone / name).touch()
             with (
                 patch.object(case, "close", close),
                 patch.object(case, "connections", return_value={b"old"}),
@@ -227,7 +227,7 @@ class Setup(Fixture):
                     case.occupy()
                     for name in ("network-names", "subnets"):
                         self.assertTrue((self.logs / f"{case.ctr}.{name}").read_bytes())
-                        self.assertFalse((case.root / name).exists())
+                        self.assertFalse((case.clone / name).exists())
                 else:
                     with self.assertRaisesRegex(RuntimeError, "inspect failed"):
                         case.occupy()

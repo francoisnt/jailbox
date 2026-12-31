@@ -270,8 +270,8 @@ func describeProtection(refused HistoryResult, limit, idLength int) string {
 			case pathpolicy.Review:
 				rule = "review-required"
 				suffix = " (needs host review)"
-			case pathpolicy.Hidden:
-				rule = "hidden"
+			case pathpolicy.Uncomparable:
+				rule = "unverifiable"
 			}
 			reasons = append(reasons, fmt.Sprintf("commit %s changes %s path %s%s%s",
 				comparison.Commit[:min(idLength, len(comparison.Commit))], rule, strconv.QuoteToASCII(violation.Path),

@@ -8,15 +8,15 @@ import (
 )
 
 // Declarations retains the original explicit paths independently of the
-// resolved mount boundaries. Automatic launch inputs do not produce warnings.
+// effective permissions. Automatic launch inputs do not produce warnings.
 type Declarations struct {
 	PathPolicy
 	ExplicitPaths []string
 }
 
-// ValidMountPath restricts configured paths to the mount record grammar.
+// ValidConfigPath restricts configured paths to the project path grammar.
 // Git history classification separately supports arbitrary filename bytes.
-func ValidMountPath(path string) bool {
+func ValidConfigPath(path string) bool {
 	return ValidPath(path) && !strings.Contains(path, ":") &&
 		strings.IndexFunc(path, func(r rune) bool { return r < 32 || r == 127 }) == -1
 }
@@ -39,8 +39,6 @@ func (policy *Declarations) Add(kind, path string) error {
 		policy.Review = append(policy.Review, path)
 	case "anchor", "automatic-anchor":
 		policy.Anchors = append(policy.Anchors, path)
-	case "hidden":
-		policy.Hidden = append(policy.Hidden, path)
 	default:
 		return errors.New("invalid path policy record")
 	}
@@ -50,7 +48,7 @@ func (policy *Declarations) Add(kind, path string) error {
 	return nil
 }
 
-// ReadPolicy reads root, ro/rw, review, anchor and hidden records defining
+// ReadPolicy reads root, ro/rw, review, and anchor records defining
 // the project policy.
 func ReadPolicy(input io.Reader) (Declarations, error) {
 	var policy Declarations

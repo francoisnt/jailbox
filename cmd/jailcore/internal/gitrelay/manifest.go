@@ -33,7 +33,6 @@ type LaunchManifest struct {
 	Writable      [][]byte  `json:"writable"`
 	ReviewPaths   [][]byte  `json:"review_paths"`
 	Anchors       [][]byte  `json:"anchors"`
-	Hidden        [][]byte  `json:"hidden"`
 	Remotes       [][]byte  `json:"remotes"`
 	Review        []byte    `json:"review"`
 	ReviewAddress string    `json:"review_address"`
@@ -103,7 +102,7 @@ func toStrings(values [][]byte) []string {
 
 func (m LaunchManifest) policy() pathpolicy.PathPolicy {
 	return pathpolicy.PathPolicy{RootWritable: m.RootWritable, ReadOnly: toStrings(m.ReadOnly),
-		Writable: toStrings(m.Writable), Review: toStrings(m.ReviewPaths), Anchors: toStrings(m.Anchors), Hidden: toStrings(m.Hidden)}
+		Writable: toStrings(m.Writable), Review: toStrings(m.ReviewPaths), Anchors: toStrings(m.Anchors)}
 }
 
 func (m LaunchManifest) checkout() Checkout {
@@ -120,7 +119,7 @@ func (m LaunchManifest) authorization() (Authorization, error) {
 
 func (m LaunchManifest) valid() bool {
 	_, err := m.authorization()
-	return err == nil && m.Mode != ModeOff && filepath.IsAbs(string(m.Project)) &&
+	return err == nil && filepath.IsAbs(string(m.Project)) &&
 		filepath.IsAbs(string(m.Git)) && validObjectID(m.Commit) && len(m.SSHGeneration) == 64 && validObjectID(m.SSHGeneration)
 }
 

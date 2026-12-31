@@ -46,15 +46,17 @@ def simulate(kind, args, config):
             raise ValueError(kind)
 
 
-def main(config):
+def main(config, label):
     if os.environ.get("CONVERGENCE_SSH_FAILURE") == "true":
         return 255
     for check in json.load(sys.stdin):
         kind = check["Kind"]
+        if kind == "session" and os.environ.get("CONVERGENCE_SESSION_FAILURE") == "true":
+            return 255
         args = [os.fsdecode(base64.b64decode(value)) for value in check["Args"] or []]
         if log := os.environ.get("CONVERGENCE_SSH_LOG"):
             with open(log, "a") as stream:
-                print("readiness", kind, *args, file=stream)
+                print("readiness", kind, label, *args, file=stream)
         status, output = simulate(kind, args, config)
         record = {"Kind": kind, "Exit": status}
         if output:

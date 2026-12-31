@@ -1,9 +1,11 @@
 from pathlib import Path
 import sys
 import unittest
+import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from cli_case import Project
+from cli_fixture import committed_project
 
 
 class Validate(Project):
@@ -12,6 +14,9 @@ class Validate(Project):
         alias.symlink_to(self.project)
         tools = self.root / "bin"
         tools.mkdir()
+        committed_project(self.project)
+        (tools / "ssh").symlink_to(shutil.which("ssh"))
+        (tools / "git").symlink_to(shutil.which("git"))
         self.env.update(PATH=str(tools), PWD=str(alias))
 
         def validate(valid, *args, **env):

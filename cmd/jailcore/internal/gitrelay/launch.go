@@ -104,27 +104,14 @@ func absoluteLocalURL(root, url string) string {
 	return filepath.Join(root, url)
 }
 
-// Detect reports whether the relay applies to a project: "relay" for the top
-// level of a Git checkout, "none" outside any checkout.
-func Detect(ctx context.Context, project, git string) (string, error) {
-	checkout, err := detectCheckout(ctx, git, project, false)
-	if err != nil {
-		return "", err
-	}
-	if checkout == nil {
-		return "none", nil
-	}
-	return "relay", nil
-}
-
 // PrepareSandboxClone creates the clone on first launch and leaves an
 // existing clone untouched.
-func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, diagnostics io.Writer, hidden ...string) error {
+func PrepareSandboxClone(ctx context.Context, relayDir, git, project string, diagnostics io.Writer) error {
 	var filled FilledCopies
-	return filled.Prepare(ctx, relayDir, git, project, diagnostics, hidden...)
+	return filled.Prepare(ctx, relayDir, git, project, diagnostics)
 }
 
-func (filled *FilledCopies) Prepare(ctx context.Context, relayDir, git, project string, diagnostics io.Writer, hidden ...string) (result error) {
+func (filled *FilledCopies) Prepare(ctx context.Context, relayDir, git, project string, diagnostics io.Writer) (result error) {
 	state, err := OpenStateLayout(relayDir)
 	if err != nil {
 		return err
@@ -150,7 +137,7 @@ func (filled *FilledCopies) Prepare(ctx context.Context, relayDir, git, project 
 			result = errors.Join(result, filled.remove())
 		}
 	}()
-	checkout, err := launchCheckout(ctx, git, project)
+	checkout, err := DetectCheckout(ctx, git, project)
 	if err != nil {
 		return err
 	}
@@ -162,7 +149,7 @@ func (filled *FilledCopies) Prepare(ctx context.Context, relayDir, git, project 
 	if err != nil {
 		return errors.New("could not check host work left out of the sandbox clone")
 	}
-	err = state.createClone(ctx, git, *checkout, remoteNames(remotes), diagnostics, filled, hidden...)
+	err = createClone(ctx, git, *checkout, state.ClonePath(), remoteNames(remotes), diagnostics, filled)
 	if err != nil {
 		return err
 	}
@@ -183,12 +170,12 @@ func hostWorkLeftBehind(ctx context.Context, git, relayDir string, checkout Chec
 		{"diff-index", "--cached", "--raw", "--no-ext-diff", "--no-renames", checkout.Commit, "--"},
 		{"ls-files", "--others", "--exclude-standard", "-z"},
 	} {
-		changes, err := hiddenInspection(ctx, git, checkout.Root, args...)
+		changes, err := worktreeInspection(ctx, git, checkout.Root, args...)
 		if err != nil || len(changes) > 0 {
 			return len(changes) > 0, err
 		}
 	}
-	index, err := hiddenInspection(ctx, git, checkout.Root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	index, err := worktreeInspection(ctx, git, checkout.Root, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
 		return false, err
 	}
@@ -204,22 +191,6 @@ func hostWorkLeftBehind(ctx context.Context, git, relayDir string, checkout Chec
 	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_INDEX_FILE="+strings.TrimSuffix(string(index), "\n"))
 	changes, err := cmd.Output()
 	return len(changes) > 0, err
-}
-
-// Bind hidden-path validation to the exact commit selected for creation.
-func (state StateLayout) createClone(ctx context.Context, git string, checkout Checkout, remotes []string, diagnostics io.Writer, filled *FilledCopies, hidden ...string) error {
-	if err := ValidateHiddenPaths(ctx, git, checkout.Root, checkout.Commit, hidden); err != nil {
-		return err
-	}
-	return createClone(ctx, git, checkout, state.ClonePath(), remotes, diagnostics, filled)
-}
-
-func launchCheckout(ctx context.Context, git, project string) (*Checkout, error) {
-	checkout, err := DetectCheckout(ctx, git, project)
-	if err == nil && checkout == nil {
-		err = errors.New("the project is not a Git checkout")
-	}
-	return checkout, err
 }
 
 // LaunchSettings are the host decisions for one launch.
@@ -247,7 +218,7 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 	if err != nil {
 		return "", Registration{}, err
 	}
-	checkout, err := launchCheckout(ctx, git, project)
+	checkout, err := DetectCheckout(ctx, git, project)
 	if err != nil {
 		return "", Registration{}, err
 	}
@@ -307,7 +278,7 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 		Mode:          settings.Mode, Allow: settings.Allow, ProjectConfig: settings.ProjectConfig,
 		Project: []byte(checkout.Root), Commit: checkout.Commit, Git: []byte(git),
 		RootWritable: settings.Policy.RootWritable, ReadOnly: toBytes(settings.Policy.ReadOnly),
-		Writable: toBytes(settings.Policy.Writable), ReviewPaths: toBytes(settings.Policy.Review), Anchors: toBytes(settings.Policy.Anchors), Hidden: toBytes(settings.Policy.Hidden),
+		Writable: toBytes(settings.Policy.Writable), ReviewPaths: toBytes(settings.Policy.Review), Anchors: toBytes(settings.Policy.Anchors),
 		Remotes:   toBytes(remoteNames(remotes)),
 		Container: settings.Container,
 	}

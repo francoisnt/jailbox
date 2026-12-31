@@ -76,8 +76,6 @@ func TestRejections(t *testing.T) {
 		{"SETUP_INPUT_SCRIPT=x", "requires HOME_SETUP_SCRIPT"},
 		{"HOME_SETUP_SCRIPT=../x", "invalid HOME_SETUP_SCRIPT"},
 		{"HOME_SETUP_SCRIPT=x|SETUP_INPUT_SCRIPT=./y", "invalid SETUP_INPUT_SCRIPT"},
-		{"HIDDEN_PATHS_0=a|HIDDEN_PATHS_1=a/b", "overlapping"},
-		{"HIDDEN_PATHS_0=a/b|HIDDEN_PATHS_1=a", "overlapping"},
 	} {
 		entries := strings.Split(row.values, "|")
 		for i := range entries {
@@ -126,7 +124,7 @@ func TestDeclarations(t *testing.T) {
 		t.Fatal("skipped lexical check")
 	}
 	c := load(t, "FUTURE_PATHS_0=first value", "FUTURE_PATHS_1=second")
-	stream, err := c.stream("dev", false, "")
+	stream, err := c.stream("dev", "")
 	if err != nil || !strings.Contains(stream, "array\tFUTURE_PATHS\t2\nvalue\tfirst value\nvalue\tsecond\n") {
 		t.Fatal(stream, err)
 	}
@@ -138,7 +136,7 @@ func TestDeclarations(t *testing.T) {
 
 func digest(t *testing.T, c Config) string {
 	t.Helper()
-	d, err := c.Digest("1.2.3", false, "")
+	d, err := c.Digest("1.2.3", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,11 +145,11 @@ func digest(t *testing.T, c Config) string {
 
 func TestDigest(t *testing.T) {
 	c := load(t, "DEV_IMAGE=example.invalid/dev:tag", "EGRESS_ALLOW_0=b.example.com", "EGRESS_ALLOW_1=a.example.com", "EGRESS_ALLOW_2=b.example.com", "READONLY_PATHS_0=z", "READONLY_PATHS_1=a")
-	const want = "85104f7e2953746c684332fc8b72717f533787e5798cdd64d31df306bfdb2cd1"
+	const want = "a6409da5724b9c06294e6ea8d106342518efcb7e71bf266982d7924e9a337066"
 	if got := digest(t, c); got != want {
 		t.Fatalf("canonical digest %s", got)
 	}
-	stream, err := c.stream("1.2.3", false, "")
+	stream, err := c.stream("1.2.3", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,18 +161,15 @@ func TestDigest(t *testing.T) {
 		}
 	}
 	for _, v := range []string{"dev", "1.2.4"} {
-		if got, err := c.Digest(v, false, ""); err != nil || got == want {
+		if got, err := c.Digest(v, ""); err != nil || got == want {
 			t.Fatal("version not bound", got, err)
 		}
 	}
-	if got, err := c.Digest("1.2.3", true, ""); err != nil || got == want {
-		t.Fatal("relay activation not bound", got, err)
-	}
 	for _, v := range []string{"bad\tfield", "bad\nfield"} {
-		if _, err := c.Digest(v, false, ""); err == nil {
+		if _, err := c.Digest(v, ""); err == nil {
 			t.Fatal("accepted malformed version")
 		}
-		if _, err := c.Digest("dev", false, v); err == nil {
+		if _, err := c.Digest("dev", v); err == nil {
 			t.Fatal("accepted malformed path")
 		}
 	}
@@ -231,7 +226,7 @@ func TestMissingContainerfile(t *testing.T) {
 			if err != nil || s.path != "" {
 				t.Errorf("attach %q, parentIsFile=%t: %v %v", tc.configured, parentIsFile, s, err)
 			}
-			if stream, err := c.stream("dev", false, s.path); err != nil || !strings.HasSuffix(stream, "containerfile\tmissing\n") {
+			if stream, err := c.stream("dev", s.path); err != nil || !strings.HasSuffix(stream, "containerfile\tmissing\n") {
 				t.Fatal(stream, err)
 			}
 		}
@@ -266,16 +261,16 @@ func TestBuildSelection(t *testing.T) {
 	if err != nil || b.path != path {
 		t.Fatal(b, err)
 	}
-	before, _ := c.Digest("dev", false, path)
-	if d, _ := explicit.Digest("dev", false, path); d == before {
+	before, _ := c.Digest("dev", path)
+	if d, _ := explicit.Digest("dev", path); d == before {
 		t.Fatal("lost configured spelling")
 	}
 	writeFile(t, path, "FROM alpine")
-	if d, _ := c.Digest("dev", false, path); d != before {
+	if d, _ := c.Digest("dev", path); d != before {
 		t.Fatal("hashed mutable content")
 	}
 	for _, other := range []string{root + "/nested/Containerfile", physicalTemp(t) + "/Containerfile"} {
-		if d, _ := c.Digest("dev", false, other); d == before {
+		if d, _ := c.Digest("dev", other); d == before {
 			t.Fatal("lost path identity")
 		}
 	}

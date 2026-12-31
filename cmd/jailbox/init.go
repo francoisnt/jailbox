@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/francoisnt/jailbox/internal/hostinputs"
 )
 
 //go:embed jailbox.conf.template _assets/Containerfile.template
@@ -48,7 +50,7 @@ func publishTemplates(ctx context.Context, project string, names []string) (resu
 			return err
 		}
 		if name == "jailbox.conf" {
-			for _, candidate := range []string{".env", ".git/hooks", ".git/config", "AGENTS.md", "CLAUDE.md", ".github/workflows"} {
+			for _, candidate := range []string{".env", "AGENTS.md", "CLAUDE.md", ".github/workflows"} {
 				if _, err := os.Stat(filepath.Join(project, candidate)); err == nil {
 					data = append(data, "# "+candidate+"\n"...)
 				}
@@ -86,6 +88,9 @@ func publishTemplates(ctx context.Context, project string, names []string) (resu
 		if _, err := fmt.Println("Created", name); err != nil {
 			return err
 		}
+	}
+	if _, err := fmt.Println("Launch requires a Git checkout with a commit on the current branch. Starting without Git?", hostinputs.GitSetup); err != nil {
+		return err
 	}
 	return ctx.Err()
 }

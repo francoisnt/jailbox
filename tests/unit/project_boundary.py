@@ -5,6 +5,7 @@ import os
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from cli_case import Project
+from cli_fixture import committed_project
 
 
 class Boundary(Project):
@@ -14,6 +15,7 @@ class Boundary(Project):
         self.state.mkdir()
         self.env.update(HOME=str(home), JAILBOX_CONFIG_DEV_IMAGE="example.invalid/dev")
         for path in (home / "project", self.project):
+            committed_project(path)
             self.launch("validate", cwd=path)
         for path in ("/", self.root, home):
             self.assertIn(

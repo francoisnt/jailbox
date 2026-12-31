@@ -202,36 +202,9 @@ the project. Directly selected external inputs would need an explicit policy.
 
 ## Filesystem race hardening
 
-### Preserve file protection after host-side replacement
-
-Investigate read-only file mounts disappearing during a running session.
-In a reported v0.5.2 session, Podman still recorded read-only mounts for
-`jailbox.conf` and `.git/config`, but both were absent from the live mount
-table and the editor could modify `jailbox.conf`. Stop/relaunch restored its
-protection. Host-side file replacement is a suspected cause, not yet reproduced
-for this incident: Linux permits removal of a mount point when its underlying
-entry is replaced from another mount namespace.
-
-Reproduce with a disposable project before choosing a fix. Assess a read-only
-project base with explicit writable directories, using existing `WRITABLE_PATHS`:
-loss of an individual overlay then leaves the underlying path read-only unless
-a writable ancestor exposes it. Protected files inside writable directories
-still need a solution. Compare the workflow and repository-layout constraints
-with the cost of a filesystem layer that enforces protection by path.
-
-A host watchdog could detect loss and stop the sandbox, but cannot eliminate
-the writable interval; do not present monitoring or launch-time revalidation
-as continuous protection. Any eventual design must cover active editor sessions,
-host replacement and rename behavior, and protections nested under writable
-paths. Agree on the security contract and tradeoffs before implementation.
-
 ### Close validation-to-mount races
 
-The current design can recheck paths immediately before constructing Podman
-mount arguments, but Podman resolves those paths later. Explore whether
-descriptor-relative filesystem APIs, lifecycle locking, or another design can
-bind validation to the object ultimately mounted. Document residual host-side
-races if they cannot be eliminated.
+Podman resolves clone and runtime bind sources after jailbox checks them. Explore whether descriptor-relative filesystem APIs, lifecycle locking or another design can bind validation to the object ultimately mounted. Document remaining host-side races.
 
 ## Release and assurance
 
@@ -251,24 +224,7 @@ Revisit a professional audit once the Go migration has settled and adoption or o
 
 ### Configurable symlink handling
 
-Consider optional symlink discovery, warnings, explicit target-coverage
-enforcement, or automatic policy propagation. Plan 09 leaves destination
-policy to users without scanning contained links. A future design must justify
-the benefit and walk cost, define behavior for read-only, writable, and hidden
-paths, and distinguish validation-time checks from runtime protection. Account
-for broken links, retargeting, conflicts, host/container resolution differences,
-and an option to ignore links.
-
-### Hide gitignored paths automatically
-
-Consider an option that hides every existing Git-ignored project path, so
-local secrets such as `.env` stay out of the sandbox without listing each one
-in `HIDDEN_PATHS`. Many ignored paths are build outputs or dependency folders
-the sandbox must write, so a design must define exceptions, how they combine
-with writable lanes, and what happens to ignored files created after launch,
-since masks cover only paths that exist at launch. Determine ignored paths
-without running host Git in the sandbox-modifiable checkout, or with a
-documented safe invocation, and account for nested and global ignore files.
+Consider optional symlink discovery, warnings or target coverage in the clone. Policy applies to pathnames today. Justify the walk cost and account for broken or retargeted links, conflicting rules, and differences between host and sandbox resolution. Distinguish advisory permissions from publication checks.
 
 ### Refuse private addresses in the proxy
 
@@ -288,33 +244,7 @@ Jailbox would then store secrets and depend on each API's format and on tools th
 
 ### SELinux development-container policy
 
-jailbox currently uses Podman's private `:Z` relabel option on the project and
-other bind mounts. On an SELinux-enforcing host, this allows the confined
-development container to access the checkout, but it persistently changes local
-filesystem labels that Git does not track or restore. Repeated private labels on
-nested project overlays may also be redundant.
-
-Reassess the development-container policy independently of the numbered path
-and command plans. Compare at least:
-
-- retaining private `:Z` labeling, ideally once on each independent bind source
-  with nested project mounts inheriting the project label;
-- using `--security-opt label=disable` and no `z`/`Z` suffixes for development-
-  container binds, accepting that rootless Podman, namespaces, mount selection,
-  dropped capabilities, and `no-new-privileges` become the principal host
-  boundary; and
-- exposing an explicit strict configuration choice between those modes without
-  any silent fallback from private labeling to disabled labeling.
-
-Keep the proxy container's label policy separate: it does not mount the project
-and has no equivalent repository-relabeling concern. Any selected design must
-document whether checkout labels persist after `stop`, `--clean`, failure, or
-uninstall; must not attempt to guess and restore prior labels; and must be
-tested on a disposable Fedora VM where `getenforce` reports exactly `Enforcing`.
-Non-enforcing CI can report a skip but cannot verify the SELinux contract.
-
-The numbered plans preserve the existing `:Z` convention in the meantime and
-do not depend on resolving this investigation.
+Podman's private `:Z` labels persist on the sandbox clone and runtime bind sources. Compare keeping them with disabling labeling for development containers or offering an explicit choice. Account for the loss of confinement, never fall back silently, and keep proxy policy separate. Document label persistence through cleanup and failures without guessing prior labels. Test on a disposable Fedora VM with SELinux enforcing.
 
 ### Go migration and next release
 
@@ -349,7 +279,7 @@ does not have. Until then, the `hold` mode of the Git relay
 
 For now, do most work in the sandbox. To share later host commits, push from the host to a shared remote and fetch or pull in the sandbox. Revisit direct transfer only if this workflow proves insufficient.
 
-A possible fetch-only `jailbox-host` remote would expose host branches and tags, including future unpublished work on unrelated branches. Uncommitted edits would stay private, but hidden-path validation covers only the current host index and committed tree. Other history may expose hidden files. Refuse pushes even in `direct` mode and keep any such remote separate from `jailbox-check`, which serves no objects.
+A possible fetch-only `jailbox-host` remote would expose host branches and tags, including future unpublished work on unrelated branches. Uncommitted edits would stay private, but older commits could expose files since removed from the checkout. Refuse pushes even in `direct` mode and keep any such remote separate from `jailbox-check`, which serves no objects.
 
 ### Relayed Git submodules
 
@@ -358,17 +288,6 @@ Submodule addresses come from `.gitmodules`, which the sandbox can edit, so
 relaying them with host credentials needs a list of allowed addresses taken
 from host state, not from the sandbox. Public submodules already work through
 the sandbox's normal network access.
-
-### Relay transfers beside a relay-off worktree
-
-With `GIT_RELAY_PROJECT_CONFIG=true`, relay transfers run host Git with the
-repository's configuration. A sandbox launched without the relay in another
-worktree of the same repository can edit that shared configuration, so a
-relayed fetch or push from the first sandbox could run programs it names.
-Host review refuses while such a sandbox runs, but only checks once, so a
-sandbox launched just after the check is missed; relay transfers do not
-check at all. Consider coordination across the shared repository, or
-document the combination as unsupported.
 
 ### Shallow host checkouts
 

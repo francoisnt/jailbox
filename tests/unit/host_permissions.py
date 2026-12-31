@@ -10,7 +10,7 @@ import tempfile
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from cli_fixture import install_editor_client, prepare
+from cli_fixture import committed_project, install_editor_client, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def exercise(root):
     project = root / "checkout"
     project.mkdir()
+    committed_project(project)
     alias = root / "alias"
     alias.symlink_to(project)
     project_id = hashlib.sha256(os.fsencode(project)).hexdigest()[:12]
@@ -75,7 +76,7 @@ def exercise(root):
         ), result.stderr
         return True
 
-    def launch(answer="", *, status=0, editor=False, mode="off", filtered=False):
+    def launch(answer="", *, status=0, editor=False, mode="hold", filtered=False):
         trace.write_text("")
         proxy = "http://10.0.0.2:8888" if filtered else ""
         records.write_bytes(
@@ -98,16 +99,16 @@ def exercise(root):
         else:
             assert calls == ["core:up", "core:connection-info"]
             assert "ephemeral" in text
-            assert ("independent Git clone" if mode != "off" else "direct mount") in text
+            assert "independent Git clone" in text
             assert ("example.com" if filtered else "send data to the internet") in text
             if editor and filtered:
                 assert "update.code.visualstudio.com" in text
-            if mode != "off":
-                assert "host networking" in text
+            assert "host networking" in text
         return text
 
     for invalid in (
         "GIT_RELAY=invalid",
+        "GIT_RELAY=off",
         "GIT_RELAY_PROJECT_CONFIG=1",
         "GIT_RELAY_ALLOW=SENSITIVE",
         "GIT_RELAY_ALLOW=force-default",
@@ -167,28 +168,12 @@ def exercise(root):
     def git(*args):
         subprocess.run(["git", *args], cwd=project, env=env, check=True)
 
-    git("init", "-q", "--template=", "--initial-branch=main")
-    git(
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "commit",
-        "--allow-empty",
-        "-qm",
-        "base",
-    )
     mode_file = state / "jailbox/launch-modes" / project_id
     mount = grants / f"{project_id}-mount"
     for editor in (False, True):
-        config.write_text("EDITOR=code\nGIT_RELAY=off\n")
-        for reply in ("", "n\n", "yes"):
-            assert "original Git checkout" in launch(reply, status=1, editor=editor)
-        assert "Git metadata" in launch("yes\n", editor=editor)
-        assert matches_launch()
-        config.write_text(
-            "EDITOR=code\nGIT_RELAY=off\nWRITABLE_PATHS=one,two\nREADONLY_PATHS=one/private\n"
-        )
+        mount.write_text("obsolete")
+        mount.chmod(0o600)
+        config.write_text("EDITOR=code\nWRITABLE_PATHS=one,two\nREADONLY_PATHS=one/private\n")
         launch(editor=editor)
         assert (
             b"JAILBOX_CONFIG_READONLY_PATHS_0=one/private" in Path(f"{trace}.up.env").read_bytes()
@@ -217,12 +202,11 @@ def exercise(root):
                     assert ("unpublished" in result.stderr) == (command == "--clean")
                 assert mode_file.exists() == (fail or not called)
                 assert mount.exists() == (fail or not called or command == "stop")
-            config.write_text("EDITOR=code\nGIT_RELAY=off\n")
-            if command != "stop":
-                launch(status=1, editor=editor)
-                if command == "--clean":
-                    break
-            launch("yes\n" if command == "reset" else "", editor=editor)
+            config.write_text("EDITOR=code\n")
+            if command == "--clean":
+                break
+            launch(editor=editor)
+            mount.touch(mode=0o600)
             config.write_text("invalid")
 
     git("remote", "add", "origin", "git@example.com:team/repo.git")
@@ -237,7 +221,6 @@ def exercise(root):
             for word in (
                 "GIT_RELAY_PROJECT_CONFIG=true",
                 ".git/config",
-                "linked worktree",
                 "fetch address",
                 "helper",
                 "URL rewriting",

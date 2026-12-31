@@ -27,11 +27,8 @@ func TestLaunchRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Resolve(host, "initialize", "", false); err == nil || !strings.Contains(err.Error(), "path does not exist") {
-		t.Fatal(err)
-	}
-	p, err := c.Resolve(host, "initialize", "", true)
-	if err != nil || !p.Writable || len(p.Overlays)+len(p.Hidden) != 0 {
+	p, err := c.Resolve(host, "initialize", "")
+	if err != nil {
 		t.Fatal(p, err)
 	}
 	var warnings strings.Builder

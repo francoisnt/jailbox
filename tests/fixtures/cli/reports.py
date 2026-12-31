@@ -77,7 +77,11 @@ def container(name, path):
                 for mount in mount_records
                 if mount["Destination"] != DEFECT.removeprefix('.Destination "').removesuffix('"')
             ]
-        elif DEFECT.startswith("{{range .Mounts"):
+        elif DEFECT == "host-project":
+            for mount in mount_records:
+                if mount["Destination"] == "/home/jailbox/project":
+                    mount["Source"] = os.environ["CONVERGENCE_PROJECT"]
+        elif DEFECT == "extra-mount":
             mount_records.append(
                 {"Type": "bind", "Destination": "/extra", "Source": "/tmp", "RW": True}
             )
@@ -108,7 +112,6 @@ def container(name, path):
             "User": "tinyproxy" if proxy else "1000:1000",
             "Env": env,
             "Labels": current_labels,
-            "CreateCommand": [] if DEFECT == "CreateCommand" else args,
         },
         "HostConfig": {
             "ReadonlyRootfs": DEFECT != "ReadonlyRootfs",

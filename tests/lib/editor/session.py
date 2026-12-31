@@ -86,7 +86,7 @@ class Session(Workspace):
             ".vscode/tasks.json",
             *self.artifacts,
         ):
-            path = self.root / name
+            path = self.clone / name
             print(name, path.read_text(errors="replace") if path.is_file() else "(missing)")
         for folder, count in [(self.launch_logs, 80), (self.profile / "logs", 160)]:
             for path in folder.rglob("*"):

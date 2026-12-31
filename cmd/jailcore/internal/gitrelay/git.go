@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -13,7 +14,6 @@ import (
 
 // The default local inspection and preparation operations do not use the
 // caller's Git context, user configuration, credentials or remote transports.
-// Hidden-path inspection selectively restores the effective ignore sources.
 func gitCommand(ctx context.Context, git, directory, protocols string, args ...string) *relayCommand {
 	cmd := newRelayCommand(ctx, git, args...)
 	cmd.Dir = directory
@@ -98,4 +98,27 @@ func openInspectionStore(ctx context.Context, git, root string) (inspectionStore
 
 func (s inspectionStore) command(ctx context.Context, git string, args ...string) *relayCommand {
 	return localInspection(withObjectDirectories(ctx, []string{s.objects}), git, s.dir, args...)
+}
+
+// Worktree inspection restores the host ignore sources for the dirty-work warning.
+func worktreeInspection(ctx context.Context, git, root string, args ...string) ([]byte, error) {
+	cmd := localInspection(ctx, git, root, args...)
+	var env []string
+	for _, entry := range cmd.Env {
+		if !strings.HasPrefix(entry, "GIT_CONFIG_GLOBAL=") && !strings.HasPrefix(entry, "GIT_CONFIG_NOSYSTEM=") {
+			env = append(env, entry)
+		}
+	}
+	for _, key := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	cmd.Env = env
+	return inspectionOutput(cmd)
+}
+
+func exitCode(err error, code int) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == code
 }

@@ -36,3 +36,6 @@ class Fixture(unittest.TestCase):
         self.case = Editor(self.stage, self.logs / "codium", 1)
         self.addCleanup(shutil.rmtree, self.case.root, ignore_errors=True)
         self.case.fixture()
+        self.case.clone.mkdir(parents=True)
+        marker = ".jailbox-editor-run-id"
+        shutil.copy(self.case.root / marker, self.case.clone / marker)

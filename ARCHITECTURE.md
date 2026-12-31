@@ -60,7 +60,7 @@ invocations keep the session's settings. Client variables are ignored.
 Core passes the live proxy address through the container environment and
 validates it on reuse; startup validates the address before creating SSH options.
 
-Core also owns the Git relay, enabled by default for Git projects. The
+Core also owns the Git relay. The
 sandbox works in an independent clone and uses normal Git commands and editor
 Git tools. The relay transfers Git data between that clone and host-managed
 repositories, using host credentials without sending them into the sandbox.
@@ -69,9 +69,7 @@ Host review records approvals in private state alongside the relay caches.
 The default hold mode refuses upstream pushes; direct mode permits publication.
 Core opens a dedicated SSH connection with a reverse Unix socket only for
 the active relay. The host accepts Git transfers and readiness probes on that
-socket. Hidden declarations are publication rules, not mount masks, in a
-clone. Host Git checks hidden paths against effective ignore rules, the index
-and selected commit before launch, including reuse.
+socket.
 See [Git in the sandbox](docs/development.md#use-git-in-the-sandbox) and the [relay trust boundary](docs/security.md#git-relay).
 
 One Go module at the repository root contains all three programs. The core program handles
@@ -158,14 +156,14 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Proxy container | Filters HTTP(S) requests in egress mode | Needed only for filtered networking |
 | Plain network, or internal and external networks | Connect the selected topology | Project-scoped; cleanup considers all three names |
 | Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Persistent by default. Only a recorded `true` for `jailbox.ephemeral-home` triggers removal on `stop` |
-| Project bind mount | Exposes the sandbox clone at `/home/jailbox/project`, or the host project when relay is inactive | Writes affect the mounted working tree |
+| Project bind mount | Exposes the sandbox clone at `/home/jailbox/project` | Writes affect the mounted working tree |
 | Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
 | Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | Rebuildable repositories retain a completed branch snapshot after `stop` unless a later refresh invalidated it. Approval records persist until `--clean`. |
-| Project path rules | Enforced mounts on the host project or advisory file permissions in the relay clone | The launch rules are mounted read-only at `/run/jailbox/path-policy.txt` until the container is removed |
+| Project path rules | Advisory clone permissions and enforced relay publication rules | The launch rules are mounted read-only at `/run/jailbox/path-policy.txt` until the container is removed |
 | Host runtime state | Holds SSH credentials/configuration and other project state outside the checkout | SSH generation follows the container; full cleanup removes project state |
 | Derived images | Cache built development, wrapper, and proxy images | Retained by `stop`; exact derived names removed by `--clean` |
 
-With the relay, launch inputs still come from the original host project.
+Launch inputs still come from the original host project.
 First launch takes the transfer and review locks before cleaning up and
 creating the clone. It fills independent caches from the unpublished
 clone and publishes the clone last. An initial fill marker distinguishes
@@ -252,7 +250,7 @@ the parser's duplicate-key rule.
 | Does a new container need a newly built image? | Missing-container decision and selected build inputs |
 
 The digest includes the exact jailbox version, effective machine configuration,
-whether the Git relay applies, and selected Containerfile identity. It covers
+and selected Containerfile identity. It covers
 **references, not file contents** for build inputs:
 editing a Containerfile at the same path or updating a tag does not make an
 existing container automatically rebuild. `stop` followed by a fresh launch
@@ -262,7 +260,7 @@ registry freshness or reproducible bytes.
 The digest treats egress hosts and Git relay permissions as sets. It preserves
 the order and repetitions of all configured path lists, including protection
 anchors and review-required paths. Each time core checks project paths, it
-derives the ordered mounts, relay publication policy and sandbox rules file
+derives clone permissions, relay publication policy and sandbox rules file
 from the same declarations. Before creating a container, core checks the
 paths again because they can change during image preparation. Proxy rendering
 and reuse comparison sort and deduplicate hosts in bytewise order, matching the
@@ -322,8 +320,7 @@ change the image store before container or network mutation begins.
 For an eligible launch, core tracks attempted creations so failures can be
 cleaned up safely. It creates or reuses the required networks and proxy,
 prepares runtime mounts and SSH material for a new development container,
-prepares or reuses the Git clone and relay state if enabled, assembles project
-mounts, creates or reuses the home volume, and starts the development container.
+prepares or reuses the Git clone and relay state, mounts the clone, creates or reuses the home volume, and starts the development container.
 A compatible stopped development container is started with its existing
 generation instead.
 Core reconnects a stopped container to the Git relay after retiring the
@@ -516,14 +513,13 @@ Disconnecting SSH also does not guarantee every remote process has terminated.
 The development container has a read-only root filesystem, dropped Linux
 capabilities, and `no-new-privileges`. Its writable areas include the project,
 home volume, and designated temporary filesystems. Protected project files are
-validated and overmounted read-only. Core protects its known build inputs;
+checked for publication by the relay. Core protects its known build inputs;
 the frontend contributes anchors for the policy files it consumes.
 Launch and attachment reject a project that contains the host home or jailbox
 state directory, before sandbox access or creation. Explicit configured paths
 cannot contain symlink components. Symlinks inside configured directories do
 not extend protection or introduce host mounts; see the
-[path rules](docs/security.md#important-realities). Writable hard-link aliases
-remain outside the integrity guarantee of a pathname overlay.
+[path rules](docs/security.md#important-realities).
 
 In unfiltered mode the development container has normal outbound networking.
 In filtered mode it attaches only to an internal network with no direct external
@@ -689,7 +685,7 @@ version policy are described in the [automation guide](docs/automation.md#versio
 | Term | Meaning here |
 |---|---|
 | Allowlist | Exact names and explicit wildcard entries the HTTP(S) proxy permits when filtering is enabled |
-| Anchor | A path that requires host review for publication when otherwise writable. Without the relay, anchors are mounted read-only. |
+| Anchor | A path that requires host review for publication when otherwise writable. |
 | Attachment | Connecting to an existing validated running sandbox without lifecycle repair |
 | Bootstrap hosts | Editor download destinations added by the frontend to an enabled allowlist |
 | Canonical path | The resolved physical path used for identity or trusted input selection |

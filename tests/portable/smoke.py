@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from release_install import uninstall, verify
+from cli_fixture import committed_project
 from distribution import installation, unpack, platform as native_platform
 from syntax import ROOT, check
 
@@ -105,10 +106,11 @@ class Install(unittest.TestCase):
             script.write_text("#!/bin/sh\nexit 77\n")
             script.chmod(0o755)
         subprocess.run([self.cli, "init"], cwd=project, check=True)
+        committed_project(project)
         config = project / "jailbox.conf"
         self.assertIn("GIT_RELAY=hold", config.read_text().splitlines())
         config.write_text(
-            "DEV_IMAGE=local/setup-test\nGIT_RELAY=off\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n"
+            "DEV_IMAGE=local/setup-test\nHOME_SETUP_SCRIPT=setup-home\nSETUP_INPUT_SCRIPT=setup-input\n"
         )
         subprocess.run([self.cli, "--config", config.name, "validate"], cwd=project, check=True)
         for name in ("README.md", "VERSION"):

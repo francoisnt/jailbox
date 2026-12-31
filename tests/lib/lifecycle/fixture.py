@@ -10,15 +10,6 @@ from runner_log import ROOT, timestamp
 from .processes import Commands, append, require
 
 FILESYSTEM = Path(__file__).with_name("filesystem.py")
-LANES = (
-    "running",
-    "stopped",
-    "health-writable-mount",
-    "health-undeclared-overlay",
-    "health-missing-mask",
-    "health-mask-overlay",
-    "health-mask-socket",
-)
 
 
 def directory(path):
@@ -73,12 +64,13 @@ class Fixture(Commands):
         runtime.mkdir(parents=True)
         shutil.copy2(core, runtime / "jailcore")
         self.git("init", "-q")
-        append(self.project / ".git/info/exclude", "writable-lane/hidden/\nwritable-file")
         result = self.run(ROOT / "bin/jailbox", "init", check=False, merge=True)
         (self.log / "init").write_bytes(
             b"".join(timestamp(line) + b"\n" for line in result.stdout.splitlines())
         )
         result.check_returncode()
+        self.git("add", "jailbox.conf")
+        self.git("commit", "-qm", "matrix project")
         (self.project / "jailbox.conf").chmod(0o644)
         self.defaults()
 
@@ -91,7 +83,7 @@ class Fixture(Commands):
             DEV_IMAGE="jailbox-test-debian",
             EGRESS_ALLOW="",
             EPHEMERAL_HOME="false",
-            GIT_RELAY="off",
+            GIT_RELAY="hold",
         )
 
     @property
@@ -113,7 +105,7 @@ class Fixture(Commands):
                     else:
                         self.podman(kind, "rm", name)
         self.podman("unshare", "rm", "-rf", "--", self.state)
-        if self.origin.is_dir() and "jailbox" in self.git("remote").splitlines():
+        if "jailbox" in self.git("remote").splitlines():
             self.git("remote", "remove", "jailbox")
         (self.fixture / "saved-key").unlink(missing_ok=True)
         self.defaults()
@@ -139,13 +131,6 @@ class Fixture(Commands):
     def filesystem(self, *roots):
         return self.run("podman", "unshare", sys.executable, FILESYSTEM, "snapshot", *roots).stdout
 
-    def hidden_lane(self):
-        lane = self.project / "writable-lane"
-        directory(lane)
-        directory(lane / "hidden")
-        data(lane / "hidden/data", "secret")
-        self.configure(HIDDEN_PATHS_0="writable-lane/hidden")
-
     def nested_lane(self):
         for name in (
             "writable-lane",
@@ -168,23 +153,10 @@ class Fixture(Commands):
                 if key == "health-upstream"
                 else "example.com"
             )
-        if key == "health-protected-mount":
-            data(self.project / "attachment-policy", "protected\n")
-            self.configure(READONLY_PATHS_0="attachment-policy")
-        if key in LANES:
-            self.hidden_lane()
-            data(self.project / "writable-file", "file lane\n")
-            directory(self.project / "writable-lane/protected")
-            if key == "stopped":
-                self.configure(WRITABLE_PATHS_0="writable-file")
-            else:
-                self.nested_lane()
-                directory(self.project / "writable-lane/protected/generated/policy")
-                self.configure(
-                    HIDDEN_PATHS_1="writable-file",
-                    WRITABLE_PATHS_2="writable-lane/protected/generated",
-                    READONLY_PATHS_1="writable-lane/protected/generated/policy",
-                )
+        if key == "running":
+            self.nested_lane()
+        if key == "stopped":
+            self.configure(WRITABLE_PATHS_0="writable-file")
         if policy in ("true", "false"):
             self.configure(EPHEMERAL_HOME=policy)
         if key == "partial-ssh":
@@ -268,7 +240,11 @@ class Fixture(Commands):
             self.podman("stop", proxy)
         elif key in ("networks-only", "missing-dev"):
             self.podman("rm", "-f", dev, *([proxy] if key == "networks-only" else []))
+            self.run(ROOT / "bin/jailcore", "service", "dev", "retire", self.state / "forwarding")
             shutil.rmtree(self.generation)
+            # Model surviving networks and home without a prior launch manifest.
+            self.git("remote", "remove", "jailbox")
+            self.podman("unshare", "rm", "-rf", "--", self.relay)
         elif key in ("missing-proxy", "orphan-ssh"):
             self.podman("rm", "-f", proxy if key == "missing-proxy" else dev)
         elif key == "missing-network":

@@ -135,8 +135,8 @@ func Select(ctx context.Context, project string) (string, error) {
 		}
 		git = resolved
 	}
-	result, err := Detect(ctx, project, git)
-	if err != nil || result == "none" {
+	_, err := detectCheckout(ctx, git, project, false)
+	if err != nil {
 		return "", err
 	}
 	return git, nil

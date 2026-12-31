@@ -33,7 +33,6 @@ class PodmanVersion(Machine):
         }
         self.assertEqual(checked | exempt, {c["Name"] for c in surface()["Jailcore"]})
         trace = self.root / "calls"
-        self.env["JAILBOX_CONFIG_GIT_RELAY"] = "off"
         self.env.update(CONVERGENCE_PODMAN_CALLS=str(trace), CONVERGENCE_VERSION="4.3.1")
         refused = checked | {"connection-info", "review-prepare", "review-apply"}
         for name in sorted(checked | exempt):

@@ -51,7 +51,7 @@ configure. A VM boundary and container restrictions provide different protection
 | SSH agent forwarding disabled | ✅ | ❌ automatic | ❌ automatic | ? | ? | ⚙️ | ❌ automatic |
 | No automatic host Git credential-helper sharing | ✅ | ❌ | ❌ | N/A laptop⁵ | N/A laptop⁵ | ⚙️ | ? |
 | Working project writable | ✅ by default⁶ | ✅ usual setup | ✅ usual setup | ✅ remote copy | ✅ remote copy | ⚙️ | ✅ direct mode |
-| Selected build/config files automatically read-only | ◐ without relay⁶ | ? | ? | ? | ? | ⚙️ | ❌ direct mode |
+| Selected build/config files automatically read-only | ❌ review protection⁶ | ? | ? | ? | ? | ⚙️ | ❌ direct mode |
 | Refuses reuse when requested policy changes | ✅ | ? | ? | ? | ? | ? | ? |
 | Verifies runtime protections before attachment | ✅ | ? | ? | ? | ? | ? | ? |
 
@@ -60,9 +60,8 @@ configure. A VM boundary and container restrictions provide different protection
 5. Remote services can supply credentials of their own. Codespaces automatically
    provides a scoped GitHub token and can inject authorized secrets; Ona provides
    source-control and secret integrations. N/A does not mean credential-free.
-6. Without the Git relay, jailbox protects selected build and configuration
-   files with read-only mounts. With the relay, otherwise writable copies in
-   the clone require host review before publication; this protection does not
+6. Jailbox protects otherwise writable copies in
+   the clone by requiring host review before publication. This does not
    grant write access. Launch inputs still come from the host checkout. See
    [automatic path rules](path-policy.md#automatic-path-rules).
 
@@ -72,19 +71,17 @@ does not revoke existing sessions. See [attachment behavior](automation.md#conne
 
 ## Project-file controls
 
-With the Git relay, hidden paths reserve private host names against publication;
-ignored, untracked host contents are not copied into the clone. Without the
-relay, jailbox masks existing hidden paths at runtime. Neither mode excludes
-contents from image builds or removes them from Git history.
+The clone omits untracked host files. Image builds can still copy them,
+and committed content can remain in Git history.
 
 | Criterion | jailbox | Dev Containers | DevPod | Codespaces | Ona | Coder | Docker Sandboxes |
 |---|---|---|---|---|---|---|---|
-| Selected read-only paths | ✅ mounts or relay advisory permissions | ⚙️ mounts | ⚙️ mounts | ? | ? | ⚙️ template | ✅ workspace mount |
-| Read-only project with writable exceptions | ✅ mounts or relay advisory permissions | ⚙️ nested mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? nested paths |
-| Hide selected project contents | ◐ clone separation or masks | ⚙️ overlay mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? |
-| Unified read-only / writable / hidden policy | ✅ mode-dependent | ❌ mount recipe | ? | ? | ? | ⚙️ custom template | ? |
-| Edit host working tree directly | ✅ non-Git or relay off | ✅ local mounts | ⚙️ provider | ❌ remote checkout | ❌ cloud checkout | ⚙️ deployment | ✅ direct mode |
-| Separate clone with explicit import of edits | ✅ default for Git projects | ⚙️ manual workflow | ? | ⚙️ Git workflow | ⚙️ Git workflow | ⚙️ template | ✅ clone mode |
+| Selected read-only paths | ◐ advisory permissions and relay checks | ⚙️ mounts | ⚙️ mounts | ? | ? | ⚙️ template | ✅ workspace mount |
+| Read-only project with writable exceptions | ◐ advisory permissions and relay checks | ⚙️ nested mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? nested paths |
+| Hide selected project contents | ❌ | ⚙️ overlay mounts | ⚙️ provider/mounts | ? | ? | ⚙️ template | ? |
+| Unified read-only / writable / hidden policy | ❌ | ❌ mount recipe | ? | ? | ? | ⚙️ custom template | ? |
+| Edit host working tree directly | ❌ | ✅ local mounts | ⚙️ provider | ❌ remote checkout | ❌ cloud checkout | ⚙️ deployment | ✅ direct mode |
+| Separate clone with explicit import of edits | ✅ | ⚙️ manual workflow | ? | ⚙️ Git workflow | ⚙️ Git workflow | ⚙️ template | ✅ clone mode |
 
 Mount recipes are building blocks, not verified equivalents to jailbox's path
 validation and precedence rules. Docker's filesystem governance controls which
