@@ -2,7 +2,7 @@
 
 ## Intent
 
-Run after the maintainer review in 17.1.3, publication of v0.6.0 and completion of 17.2. Plan 12 remains deferred. Neither VM support nor the planned orchestrator is a prerequisite.
+Run after the maintainer review in 17.1.4, publication of v0.6.0 and completion of 17.2. Plan 12 remains deferred. Neither VM support nor the planned orchestrator is a prerequisite.
 
 Help developers do their everyday work in a sandbox with their coding agents, while the host keeps the Git credentials and decides what gets published. Handing an agent one task while continuing in the host checkout is the second use, not the lead. [R5](#r5-lead-with-working-in-the-sandbox) Make jailbox easy to try and useful in everyday work. Developers should be able to predict what a command will do, see what happened and know what to do next without learning how jailbox works internally. Put the example where developers already look for tools like jailbox.
 

@@ -270,11 +270,21 @@ since masks cover only paths that exist at launch. Determine ignored paths
 without running host Git in the sandbox-modifiable checkout, or with a
 documented safe invocation, and account for nested and global ignore files.
 
-### Stricter network proxy
+### Refuse private addresses in the proxy
 
-The current proxy checks the hostname in a request but cannot verify the name inside an encrypted connection. For code that deliberately abuses this, consider a separate strict mode that also checks the TLS server name, refuses private and reserved addresses after name lookup, connects to the same address it checked, and passes the encrypted traffic through unread.
+An allowed name works wherever its DNS points, including a private address. This lets users reach an internal server on purpose, but the name's owner could also point it at the user's own network. The maintainer accepted this for now. Neither tinyproxy nor nginx can refuse such addresses alone. Reconsider if users ask, or together with checking the server name in encrypted connections. Never decrypt application traffic.
 
-Prototype before adding a setting. Squid was the leading candidate because it can check the TLS name without decrypting. It is a much larger component, and its `ssl_bump` directive is documented through Squid 7 but not Squid 8. Envoy describes its equivalent extension as unproven with untrusted clients. A proxy written for jailbox would add security-critical parsers to maintain. Never decrypt application traffic.
+### Projects that need several containers
+
+Investigate letting jailbox start a few services that the project lists, such as a database or cache, beside the sandbox on its private network. The host would control which images run. Start with existing images, not full Compose support. The sandbox itself would still not start containers, which needs access that jailbox removes on purpose or a virtual machine.
+
+Settle how containers find each other by name, how local traffic avoids the proxy, whether services get outbound access and share the proxy's limits, where their data lives, and how launch, reuse, stop, reset and cleanup include them. Existing checks expect only jailbox's own containers.
+
+### Keeping API keys out of the sandbox
+
+A program in the sandbox can read and leak any API key it is given. Consider a service controlled by the host that the sandbox calls at a local address. It adds the key and forwards the request to one configured API over HTTPS, so a hostile program could use the key while the sandbox runs but not steal it.
+
+Jailbox would then store secrets and depend on each API's format and on tools that let users change the API address. Settle that larger role first, along with limits on use and what gets logged. Never intercept or decrypt other traffic. The [egress proxy investigation](research/egress-proxy-investigation.md) checks that the choice of proxy leaves room for this.
 
 ### SELinux development-container policy
 
@@ -308,7 +318,7 @@ do not depend on resolving this investigation.
 
 ### Go migration and next release
 
-The Go migration is complete. Plan 17.1.3 prepares the migration and plans 13 through 17.1.2 for release together as v0.6.0.
+The Go migration is complete. Plan 17.1.3 prepares the migration and plans 13 through 17.1.2.7 for release together as v0.6.0, and plan 17.1.4 covers the maintainer's review and the release.
 
 ### VM execution (deferred)
 
@@ -461,6 +471,10 @@ If both editors work with their native settings, revisit the automatic allowlist
 ### Repository-owned editor configuration and extensions
 
 Consider how projects can declare and retain settings and extensions through editor-native files committed to the repository. Cover both editors, local and remote extensions, workspace trust, version selection and bootstrap networking. Plan 11.1 owns preservation of developer preferences in the isolated profile and the settings jailbox needs to connect.
+
+### Space for temporary files
+
+`/tmp` in the development container is held in memory and limited to 512 MB. On 2026-12-30, a full local run of jailbox's development checks failed because it filled up. Setting `TMPDIR=/var/tmp` worked around it, but tools that can only write to `/tmp` still hit the limit. Reassess how much temporary space everyday builds and tests need, and how developers should get it, weighing memory use.
 
 ### Development image compatibility
 
