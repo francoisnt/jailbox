@@ -90,7 +90,7 @@ def main():
     if not TAG.fullmatch(args.version) or not SHA.fullmatch(args.commit):
         parser.error("expected a release version and full Git commit ID")
     try:
-        notes = args.notes.read_text(encoding="utf-8")
+        notes = args.notes.read_bytes().decode("utf-8")
         if not notes.strip():
             raise ValueError("release notes are empty")
         assets = release_assets(args.version, args.dist)

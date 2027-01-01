@@ -19,6 +19,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 sys.path.insert(0, str(ROOT / "tests/fixtures/release"))
+import go_versions
 import publish_release as publication
 import release_notes as notes
 import public_api
@@ -41,6 +42,8 @@ OBSERVED = {
     "RUNTIME_PODMAN_VERSION": "5.8.1",
 }
 HIGHLIGHTS = b"- Upgrade with **this command**.\n\n  `jailbox --version`  \n- Next change.\n\n"
+GO_VERSION = go_versions.module_series() + ".3"
+ASSESSED = ["--assessed-go-version", GO_VERSION]
 WORKFLOW_ENV = {"RELEASE_EVENT": "push", "GITHUB_OUTPUT": "outputs"}
 MATRIX = "<!-- BEGIN GENERATED: tested-matrix -->\n{}\n<!-- END GENERATED: tested-matrix -->\n"
 BADGE_URL = "https://github.com/example/repo/actions/workflows/checks.yml"
@@ -71,6 +74,8 @@ class ReleaseNotesTests(unittest.TestCase):
         self.repo.mkdir()
         self.env = dict(
             os.environ,
+            ASSESSED_GO_VERSION=GO_VERSION,
+            RESOLVED_GO_VERSION=GO_VERSION,
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_AUTHOR_NAME="Fixture",
@@ -94,6 +99,8 @@ class ReleaseNotesTests(unittest.TestCase):
             "scripts/record_compatibility.py",
             "scripts/lib/compatibility_branch.py",
             "scripts/lib/release_git.py",
+            "scripts/lib/go_versions.py",
+            "scripts/go-series.sh",
             "scripts/lib/release_selection.py",
             "scripts/lib/compatibility_history.py",
             "scripts/lib/dependency_updates.py",
@@ -502,6 +509,72 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("Full Git comparison", preview)
         self.assertEqual((self.work / "calls").read_text(), "draft\n")
 
+    def test_reviewed_notes_after_raising_version(self):
+        self.put("plans/research/v1.2.4-release-notes.md", "First preview")
+        path = "plans/research/v2.0.0-release-notes.md"
+        reviewed = "### Final preview\n\n" + "Keep this line.  \n" * 300
+        self.put(path, reviewed)
+        target = self.commit("Review both versions")
+        self.remote()
+        result = self.run_cmd("python3", "scripts/release.py", *ASSESSED, input_text="major\ny\n")
+        first, final = result.stdout.split("request a higher bump")
+        self.assertIn("First preview", first)
+        self.assertNotIn(reviewed, first)
+        self.assertNotIn("First preview", final)
+        self.assertLess(
+            final.index(reviewed), final.index("Dispatch the release workflow for v2.0.0")
+        )
+        self.assertFalse((self.work / "calls").exists())
+        self.git("fetch", "--tags", "origin")
+        tag = self.git("tag", "--list", "release-request-*")
+        annotation = self.git("cat-file", "tag", tag)
+        self.assertNotIn("Final preview", annotation)
+        self.assertNotIn(base64.b64encode(reviewed.encode()).decode(), annotation)
+        self.put(path, "Uncommitted replacement")
+        for event in ("push", "workflow_dispatch"):
+            self.run_cmd(
+                "python3",
+                "scripts/select_release_request.py",
+                RELEASE_EVENT=event,
+                REQUEST_TAG=tag,
+                BUMP="major",
+                GITHUB_OUTPUT=event,
+            )
+            output = (self.repo / event).read_text()
+            self.assertIn("version=v2.0.0\n", output)
+            self.assertIn("highlights=\n", output)
+        body = self.render(
+            target,
+            "--verified",
+            RELEASE_HIGHLIGHTS=base64.b64encode(HIGHLIGHTS).decode(),
+            **OBSERVED,
+        )
+        self.assertIn("## Highlights\n\n" + reviewed + "\n\n## Verified with", body)
+        self.assertNotIn(HIGHLIGHTS.decode(), body)
+        self.assertIn("## Install or upgrade", body)
+
+    def test_unusable_reviewed_notes_stop_release(self):
+        path = self.repo / "plans/research/v1.2.4-release-notes.md"
+        path.parent.mkdir(parents=True)
+        for data in (b"", b"  \n", b"\xff", None):
+            if data is None:
+                path.unlink()
+                path.symlink_to("../../README.md")
+            else:
+                path.write_bytes(data)
+            target = self.commit("Unusable reviewed notes")
+            for command in (
+                ["scripts/release.py", "--dry-run", "--yes"],
+                ["scripts/select_release_request.py"],
+                ["scripts/lib/release_notes.py", "render", "v1.2.4", "v1.2.3", self.base, target],
+            ):
+                result = self.run_cmd(
+                    "python3", *command, RELEASE_EVENT="workflow_dispatch", check=False
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+        self.assertFalse((self.work / "calls").exists())
+
     def test_local_request_direct_dispatch_and_reused_ref(self):
         self.put("cmd/jailbox/main.go", "update\n")
         summary = "The installer explains how to update an existing sandbox."
@@ -555,7 +628,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("git push", trace.read_text())
 
         result = self.run_cmd(
-            "python3", "scripts/release.py", "--yes", "--bump", "minor", **wrapper_env
+            "python3", "scripts/release.py", "--yes", *ASSESSED, "--bump", "minor", **wrapper_env
         )
         self.assertIn(HIGHLIGHTS.decode(), result.stdout)
         self.assertIn("Requested minimum bump minor", result.stdout)
@@ -620,10 +693,12 @@ class ReleaseNotesTests(unittest.TestCase):
             "python3",
             "scripts/select_release_request.py",
             REQUEST_TAG=tag,
+            check=False,
             **dict(WORKFLOW_ENV, GITHUB_OUTPUT="replaced"),
         )
-        self.assertIn("invalid for this release", replaced.stderr)
-        self.assertIn("highlights=\n", (self.repo / "replaced").read_text())
+        self.assertNotEqual(replaced.returncode, 0)
+        self.assertIn("request tag object changed", replaced.stderr)
+        self.assertFalse((self.repo / "replaced").exists())
         self.run_cmd(
             "python3",
             "scripts/select_release_request.py",
@@ -736,7 +811,7 @@ class ReleaseNotesTests(unittest.TestCase):
         env = dict(self.env, CODEX_TEST_MODE="timeout", CODEX_FIXTURE_PIDS=str(pids))
         child_stopped = False
         with subprocess.Popen(
-            ["python3", "scripts/release.py", "--yes"],
+            ["python3", "scripts/release.py", "--yes", *ASSESSED],
             cwd=self.repo,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -776,6 +851,9 @@ class ReleaseNotesTests(unittest.TestCase):
                     os.killpg(process.pid, signal.SIGKILL)
 
     def test_publish_retry_and_failed_history_write(self):
+        reviewed = "Reviewed release text.\n" * 200
+        self.put("plans/research/v2.0.0-release-notes.md", reviewed)
+        target = self.commit("Review notes")
         remote = self.remote()
         version = "v2.0.0"
         dist = self.work / "dist"
@@ -800,20 +878,21 @@ class ReleaseNotesTests(unittest.TestCase):
         repo = "repos/example/repo"
         github = GitHubRelease(repo, create_tag)
         with patch.object(publication, "gh_api", github.api):
-            first = self.render(self.base, "--verified", **OBSERVED)
+            first = self.render(target, "--verified", **OBSERVED)
             with self.assertRaises(subprocess.CalledProcessError):
-                publication.publish(repo, version, self.base, first, assets)
+                publication.publish(repo, version, target, first, assets)
             self.assertEqual(github.tags, {})
             self.assertEqual(github.published, [])
             self.assertEqual(len(github.releases), 1)
 
             run = dict(OBSERVED, TEST_RUN_URL=OBSERVED["TEST_RUN_URL"].removesuffix("2") + "3")
-            second = self.render(self.base, "--verified", **run)
+            second = self.render(target, "--verified", **run)
             github.fail_upload = False
-            publication.publish(repo, version, self.base, second, assets)
+            publication.publish(repo, version, target, second, assets)
             self.assertEqual(github.published, [2])
             self.assertEqual(list(github.releases), [2])
             self.assertEqual(github.releases[2]["body"], second)
+            self.assertIn(reviewed, second)
             self.assertNotIn(OBSERVED["TEST_RUN_URL"], github.releases[2]["body"])
 
         failed = self.run_cmd(
@@ -821,13 +900,13 @@ class ReleaseNotesTests(unittest.TestCase):
             "scripts/record_compatibility.py",
             version,
             check=False,
-            TESTED_COMMIT=self.base,
+            TESTED_COMMIT=target,
             **run,
         )
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("could not fetch the compatibility branch", failed.stderr)
         self.assertEqual(
-            self.git("--git-dir", str(remote), "rev-parse", f"refs/tags/{version}"), self.base
+            self.git("--git-dir", str(remote), "rev-parse", f"refs/tags/{version}"), target
         )
         self.assertEqual(github.published, [2])
 

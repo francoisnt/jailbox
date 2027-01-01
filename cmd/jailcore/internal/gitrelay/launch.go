@@ -157,7 +157,7 @@ func (filled *FilledCopies) Prepare(ctx context.Context, relayDir, git, project 
 
 	fmt.Fprintf(diagnostics, "Created the sandbox Git clone from branch %s.\n", strconv.Quote(checkout.Branch))
 	if dirty {
-		fmt.Fprintln(diagnostics, "Warning: Only committed work is copied. Staged, unstaged and untracked changes stay on the host.")
+		fmt.Fprintln(diagnostics, "Warning: Only committed work is copied. Uncommitted edits stay on the host, including staged changes and untracked files such as ignored local settings.")
 	}
 	return nil
 }

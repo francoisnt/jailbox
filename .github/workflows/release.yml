@@ -9,6 +9,10 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      assessed_go_version:
+        description: "Exact Go version used to assess the candidate (1.N.P)"
+        type: string
+        required: true
       first_major:
         description: "Release v1.0.0 (only valid before any v1+ tag exists)"
         type: boolean
@@ -79,6 +83,8 @@ jobs:
         env:
           RELEASE_EVENT: ${{ github.event_name }}
           REQUEST_TAG: ${{ github.ref_name }}
+          ASSESSED_GO_VERSION: ${{ inputs.assessed_go_version }}
+          RESOLVED_GO_VERSION: ${{ steps.resolve.outputs.version }}
           FIRST_MAJOR: ${{ inputs.first_major }}
           BUMP: ${{ inputs.bump }}
         run: python3 scripts/select_release_request.py

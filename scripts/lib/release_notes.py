@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY_URL = "https://github.com/francoisnt/jailbox"
 MAX_HIGHLIGHT_BYTES = 4096
 CODEX_TIMEOUT = 60
-REQUEST_HEADER = "jailbox release highlights v1"
+REQUEST_HEADER = "jailbox release request v2"
 
 SHIPPED_PINS = {
     "BASE_IMAGE_DEBIAN": "Starter Containerfile base",
@@ -379,30 +379,46 @@ Newly archived plan excerpts:
     return "", ""
 
 
-def request_highlights(tag, previous_tag, previous, target):
-    # The request name binds the tag object even if a subsequent push reuses
-    # that ref and GitHub supplies only the peeled commit in its event.
+def read_request(tag, release):
+    # Bind the assessed version to the original tag object, even if the ref is reused.
     tag_object = tag.rsplit("-", 1)[-1]
     if not SHA.fullmatch(tag_object):
-        return ""
+        raise ValueError("missing annotated request with the assessed Go version")
+    ref = f"refs/tags/{tag}"
+    if git("rev-parse", "--verify", ref).decode("ascii").strip() != tag_object:
+        raise ValueError("request tag object changed")
+    if git("rev-parse", f"{tag_object}^{{commit}}").decode("ascii").strip() != release.target:
+        raise ValueError("request tag points to a different commit")
+    annotation = git("cat-file", "tag", tag_object).decode("ascii")
+    fields = annotation.partition("\n\n")[2].splitlines()
+    if len(fields) != 6 or fields[0] != REQUEST_HEADER or fields[3] != release.target:
+        raise ValueError("invalid release request or missing assessed Go version")
+    assessed, encoded = fields[4:]
     try:
-        ref = f"refs/tags/{tag}"
-        actual = git("rev-parse", "--verify", ref, quiet=True).decode("ascii").strip()
-        if actual != tag_object:
-            raise ValueError("request tag object changed")
-        if git("rev-parse", f"{tag_object}^{{commit}}").decode("ascii").strip() != target:
-            raise ValueError("request tag points to a different commit")
-        annotation = git("cat-file", "tag", tag_object, quiet=True).decode("ascii")
-        fields = annotation.partition("\n\n")[2].splitlines()
-        if len(fields) != 5 or fields[:4] != [REQUEST_HEADER, previous_tag, previous, target]:
-            raise ValueError("request annotation or release range differs")
-        encoded = fields[4]
+        if fields[1:3] != [release.tag, release.previous]:
+            raise ValueError("release range differs")
         if encoded:
             decode_highlights(encoded)
-        return encoded
-    except (subprocess.CalledProcessError, ValueError):
+    except ValueError:
         warn("release request annotation or highlights are invalid for this release")
-        return ""
+        encoded = ""
+    return assessed, encoded
+
+
+def reviewed_notes(target, version):
+    path = f"plans/research/{version}-release-notes.md"
+    entry = git("ls-tree", target, "--", path)
+    if not entry:
+        return None
+    if not entry.startswith((b"100644 blob ", b"100755 blob ")):
+        raise ValueError(f"{path} must be a regular file")
+    try:
+        text = git("cat-file", "blob", f"{target}:{path}").decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path} must be UTF-8") from error
+    if not text.strip() or "\x00" in text:
+        raise ValueError(f"{path} must contain nonempty Markdown")
+    return text
 
 
 def markdown_text(text):
@@ -491,8 +507,8 @@ def main():
     try:
         if not TAG.fullmatch(args.version):
             parser.error("invalid release version")
-        highlights = ""
-        if encoded := os.environ.get("RELEASE_HIGHLIGHTS"):
+        highlights = reviewed_notes(args.target, args.version)
+        if not highlights and (encoded := os.environ.get("RELEASE_HIGHLIGHTS")):
             try:
                 highlights = decode_highlights(encoded)
             except ValueError:

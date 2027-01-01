@@ -10,8 +10,9 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import go_versions
 from release_git import commit, git
-from release_notes import request_highlights, SHA
+from release_notes import read_request, reviewed_notes, SHA
 from release_selection import BUMPS, inspect_release
 
 
@@ -66,9 +67,22 @@ def main():
         parser.error("unsupported release event")
     release = inspect_release()
     version, reason = release.select(minimum, bool(first))
+    if tag:
+        assessed, highlights = read_request(tag, release)
+    else:
+        assessed = os.environ.get("ASSESSED_GO_VERSION")
+        highlights = ""
+    newest = os.environ.get("RESOLVED_GO_VERSION")
+    if not assessed:
+        raise ValueError("missing assessed Go version")
+    if go_versions.resolve(requested=assessed) != newest:
+        raise ValueError(
+            f"Supply the assessed Go version matching the newest patch ({newest}). "
+            "If the patch changed, rebuild and reassess the candidate."
+        )
+    reviewed_notes(release.target, version)
     print(f"Bump reason: {reason}", file=sys.stderr)
     if output := os.environ.get("GITHUB_OUTPUT"):
-        highlights = request_highlights(tag, release.tag, release.previous, release.target)
         with open(output, "a") as stream:
             print(f"version={version}\ncommit={release.target}", file=stream)
             print(f"previous_tag={release.tag}\nprevious_commit={release.previous}", file=stream)

@@ -187,8 +187,14 @@ def toolchains(release, gates):
     series = subprocess.check_output(["bash", ROOT / "scripts/go-series.sh"], text=True).strip()
     assert f"golang:{series}-trixie " in (ROOT / "Containerfile").read_text()
     select = job(release, "select-version")
+    assert re.search(
+        r"(?m)^      assessed_go_version:\n(?:        .*\n)*?        required: true$", release
+    )
+    assert "REQUESTED:" not in select
     lines(
         select,
+        "          ASSESSED_GO_VERSION: ${{ inputs.assessed_go_version }}",
+        "          RESOLVED_GO_VERSION: ${{ steps.resolve.outputs.version }}",
         "      go_version: ${{ steps.resolve.outputs.version }}",
         "          go-version: ${{ steps.resolve.outputs.version }}",
         "        run: python3 scripts/plan_updates.py --check",

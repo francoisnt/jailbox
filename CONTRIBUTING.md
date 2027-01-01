@@ -559,7 +559,7 @@ that buffer their own output can delay individual lines.
 Releases are initiated manually and gated in CI: `scripts/release.py`
 previews the automatic version and allows a higher bump interactively or with
 `--bump patch|minor|major`. It pushes an ephemeral request tag carrying that
-minimum and the optional highlights. The Release workflow re-selects the
+minimum, the assessed Go version and any drafted highlights. The Release workflow re-selects the
 version and prepares a draft with the notes and assets after validation.
 Publishing the draft creates the version tag at the tested commit.
 Each release runs lint, portable, runtime, the full matrix, both editors, and
@@ -600,11 +600,33 @@ changing that syntax. A value label alone cannot establish what callers can pass
 minimum when those changes require it. Advice stays local and never sets the
 version or enters the published notes. CI and `--print-version` skip Codex.
 
-Run `just release` or `python3 scripts/release.py` to see the automatic selection,
-optionally raise the bump, and confirm dispatch. Use `--bump minor` or
-`--bump major` to specify a minimum explicitly. `--bump patch` is also accepted.
-The higher of the automatic and requested bumps wins locally and in CI.
-`--yes` skips prompts and still drafts highlights when Codex is available.
+Commit reviewed highlights as UTF-8 Markdown in
+`plans/research/vX.Y.Z-release-notes.md` for the chosen tag. Both the preview
+and publication use that text from the release commit under **Highlights**.
+The other sections are generated as usual. The draft size limit does not apply.
+An empty or unreadable file stops the release. Raising the version at the
+prompt shows a fresh preview for the final tag before confirmation.
+
+Record the exact Go version used to build the candidate you assessed.
+Check that the files to ship still match that candidate. Both request methods
+start publication automatically once checks pass. For v0.6.0 choose one of these
+after review.
+
+1. From the clean, up-to-date default branch, run
+   `python3 scripts/release.py --bump minor --assessed-go-version 1.N.P`
+   (or `just release` with the same arguments). Replace `1.N.P` with the
+   recorded version without the `go` prefix. Review the preview and confirm.
+   `--yes` skips both prompts.
+2. In Actions, run **Release** from the default branch. Choose `minor` for
+   `bump` and enter the same exact version in `assessed_go_version`.
+
+CI resolves the newest patch of the series in `go.mod` independently.
+A missing, invalid or different assessed version stops the workflow before
+the gates. If the patch changed, rebuild and repeat the affected assessment
+with the new patch before requesting another release.
+
+For versions without a reviewed file, Actions started manually uses Git
+commit titles. Local requests can include a draft even with `--yes`.
 To enable drafting, install the Codex CLI, sign in with `codex login`, and put
 `codex` on your PATH. The release script prepares the Git context and runs
 Codex once for highlights and optional bump advice with read-only access, low reasoning effort, and a 60-second limit.
@@ -613,22 +635,22 @@ The script falls back to Git commit titles if Codex is unavailable or the
 draft fails validation.
 
 `just release --dry-run` uses the same bump selection and highlight drafting
-as a local release, with verification marked pending. It stops before creating or
+as a local release, with verification marked pending. Previews and
+`--print-version` need no assessed Go version. The preview stops before creating or
 pushing a request tag. It uses local tags if the fetch fails, and falls back
 to Git titles if Codex is unavailable. Use `--dry-run --yes` to skip the bump
 prompt. `--print-version` prints only the chosen version.
 
-You can also start the Actions Release workflow from the default branch.
-This uses Git commit titles for highlights and offers the
-same minimum-bump choice, defaulting to `auto`. A major bump before 1.0 produces
-`v1.0.0`; `--first-major` remains
-available only before 1.0 and cannot be combined with an explicit bump in
-either entry path. Overrides apply only to their release request.
+Both methods take the higher of the automatic bump and any requested
+minimum (`patch`, `minor` or `major`). Actions defaults to `auto`.
+A major bump before 1.0 produces `v1.0.0`. Use `--first-major` or
+`first_major` only before 1.0 and without an explicit bump.
 
 Local requests use annotated tags named `release-request-<object-id>`,
 `release-request-first-major-<object-id>`, or
-`release-request-bump-<level>-<object-id>`. CI uses the annotation's highlights
-when its previous release and tested commit match CI's selection.
+`release-request-bump-<level>-<object-id>`. CI requires the original
+annotation for the assessed version. Draft highlights apply only when the
+previous release and tested commit match CI's selection.
 
 To build and validate a release locally with Python 3 and the checkout's Go series, run
 `python3 scripts/build_tarball.py v1.2.3` with the desired tag. To check the files

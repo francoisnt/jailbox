@@ -135,8 +135,9 @@ development image, or select another [compatible image](docs/image-compatibility
 
 **Each sandbox has its own clone.** Start from the top
 level of your checkout. The first launch copies committed work, including
-unpublished commits, but not staged, unstaged or untracked changes. Launch
-configuration and build inputs still come from the host project.
+unpublished commits. Staged and unstaged edits and untracked files such as
+ignored local settings stay on the host. Launch configuration and build
+inputs still come from the host project.
 
 By default, sandbox programs can write to their working tree and send data to the internet.
 Read-only files are still readable. Configure the restrictions below before

@@ -374,8 +374,9 @@ history. Work found only on another local branch stays on the host.
 A branch without an upstream works. If Git cannot
 read the branch's tracking settings, launch stops before installing the
 clone. Fix the host configuration or its permissions and retry.
-Staged, unstaged and untracked host changes stay on the host. Launch inputs such as the home setup script
-still come from the host project, committed or not. Host commits made later
+The clone starts from commits, so staged and unstaged changes and untracked
+files, including ignored local settings, stay on the host. Launch inputs
+such as the home setup script still come from the host project, committed or not. Host commits made later
 reach the sandbox only through a host remote. The clone survives `stop` and
 relaunch, including uncommitted work. Even with writable lanes, clone
 permission changes skip private Git metadata, including `.git/config`

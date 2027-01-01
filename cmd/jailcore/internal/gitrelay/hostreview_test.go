@@ -1034,12 +1034,16 @@ func TestInitialCloneDirtyWarning(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.write(f.project, ".git/info/attributes", "tracked filter=probe\n")
+			f.write(f.project, ".git/info/exclude", "local.settings\n")
+			f.write(f.project, "local.settings", "ignored")
 			for i := range 2 {
 				var out bytes.Buffer
 				if err := PrepareSandboxClone(t.Context(), dir, f.git, f.project, &out); err != nil {
 					t.Fatal(err)
 				}
-				if strings.Contains(out.String(), "Only committed work") != (kind != "clean" && i == 0) {
+				wantWarning := kind != "clean" && i == 0
+				if strings.Contains(out.String(), "Only committed work") != wantWarning ||
+					strings.Contains(out.String(), "ignored local settings") != wantWarning {
 					t.Fatalf("wrong notice: %s", out.String())
 				}
 				expectMissing(t, marker)

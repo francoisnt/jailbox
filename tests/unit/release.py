@@ -12,7 +12,16 @@ class Release(Tools):
         super().setUp()
         for key in ("GITHUB_OUTPUT", "RELEASE_BRANCH", "REQUEST_TAG", "FIRST_MAJOR", "BUMP"):
             self.env.pop(key, None)
-        self.copy("scripts/release.py", "scripts/select_release_request.py", "go.mod")
+        self.copy(
+            "scripts/release.py",
+            "scripts/select_release_request.py",
+            "scripts/go-series.sh",
+            "go.mod",
+        )
+        series = self.command("bash", "scripts/go-series.sh").stdout.decode().strip()
+        self.go = series + ".3"
+        self.assessed = ["--assessed-go-version", self.go]
+        self.env.update(RESOLVED_GO_VERSION=self.go, ASSESSED_GO_VERSION=self.go)
         for folder in ("scripts/lib", "internal/configapi", "internal/cmd/apidiff"):
             shutil.copytree(
                 ROOT / folder, self.project / folder, ignore=shutil.ignore_patterns("__pycache__")
@@ -80,7 +89,7 @@ class Release(Tools):
                 commit(baseline)
 
     def test_requests(self):
-        self.git("tag", "v0.8.2")
+        self.publish_fixture("v0.8.2")
 
         def select(expected, **env):
             result = self.script("select_release_request", status=0 if expected else None, **env)
@@ -88,19 +97,53 @@ class Release(Tools):
             if not expected:
                 self.assertTrue(result.stderr)
 
+        def pushed(expected, *args):
+            self.script("release", "--yes", *self.assessed, *args)
+            self.git("fetch", "--tags", "origin")
+            (tag,) = self.git("tag", "--list", "release-request-*").splitlines()
+            select(expected, RELEASE_EVENT="push", REQUEST_TAG=tag, ASSESSED_GO_VERSION="")
+            self.git("tag", "-d", tag)
+            self.git("push", "origin", ":refs/tags/" + tag)
+
         for level, expected in [("patch", "v0.8.3"), ("minor", "v0.9.0"), ("major", "v1.0.0")]:
-            select(expected, RELEASE_EVENT="push", REQUEST_TAG="release-request-bump-" + level)
+            pushed(expected, "--bump", level)
             select(expected, RELEASE_EVENT="workflow_dispatch", FIRST_MAJOR="false", BUMP=level)
-        select("v0.8.3", RELEASE_EVENT="push", REQUEST_TAG="release-request")
-        select("v1.0.0", RELEASE_EVENT="push", REQUEST_TAG="release-request-first-major")
+        pushed("v0.8.3")
+        select(None, RELEASE_EVENT="push", REQUEST_TAG="release-request")
+        pushed("v1.0.0", "--first-major")
         select(None, RELEASE_EVENT="push", REQUEST_TAG="v9.9.9")
         for bump in ("minor", "major"):
             select(None, RELEASE_EVENT="workflow_dispatch", FIRST_MAJOR="true", BUMP=bump)
         select(None, RELEASE_EVENT="workflow_dispatch", BUMP="invalid")
         select("v0.8.3", RELEASE_EVENT="workflow_dispatch", BUMP="auto")
 
-    def publish_fixture(self):
-        self.git("tag", "v1.2.3")
+    def test_assessed_go_version(self):
+        self.publish_fixture()
+        for args in ([], ["--assessed-go-version", "invalid"]):
+            self.script("release", "--yes", *args, status=None)
+        self.assertFalse(self.git("ls-remote", "--refs", "origin", "refs/tags/release-request-*"))
+        target = self.git("rev-parse", "HEAD")
+        for assessed in ("", "invalid", self.go + "0", self.go):
+            with self.subTest(assessed=assessed):
+                message = f"jailbox release request v2\nv1.2.3\n{target}\n{target}\n{assessed}\n\n"
+                self.git("tag", "-fa", "fixture", "--cleanup=verbatim", "-m", message)
+                oid = self.git("rev-parse", "fixture")
+                tag = "release-request-" + oid
+                self.git("update-ref", "refs/tags/" + tag, oid)
+                for event in ("workflow_dispatch", "push"):
+                    output = self.root / f"{event}-{assessed}"
+                    self.script(
+                        "select_release_request",
+                        RELEASE_EVENT=event,
+                        REQUEST_TAG=tag if event == "push" else "",
+                        ASSESSED_GO_VERSION=assessed if event == "workflow_dispatch" else self.go,
+                        GITHUB_OUTPUT=str(output),
+                        status=0 if assessed == self.go else None,
+                    )
+                    self.assertEqual(output.exists(), assessed == self.go)
+
+    def publish_fixture(self, version="v1.2.3"):
+        self.git("tag", version)
         self.git("init", "--bare", "-q", "-b", "master", self.root / "origin")
         self.git("remote", "add", "origin", self.root / "origin")
         self.git("push", "-qu", "--tags", "origin", "master")
@@ -110,7 +153,12 @@ class Release(Tools):
     def test_prompt(self):
         self.publish_fixture()
         result = self.command(
-            sys.executable, "scripts/release.py", "--bump", "minor", data=b"major\ny\n"
+            sys.executable,
+            "scripts/release.py",
+            *self.assessed,
+            "--bump",
+            "minor",
+            data=b"major\ny\n",
         )
         for text in (
             b"Automatic bump: patch.",
@@ -119,7 +167,7 @@ class Release(Tools):
             b"Selected version: v2.0.0",
         ):
             self.assertIn(text, result.stdout)
-        self.script("release", "--yes")
+        self.script("release", "--yes", *self.assessed)
         requests = self.git(
             "ls-remote", "--refs", "origin", "refs/tags/release-request-*"
         ).splitlines()
@@ -154,7 +202,7 @@ class Release(Tools):
         check("push", "refs/tags/release-request")
         self.git("commit", "--allow-empty", "-qm", "ahead")
         check("push", "refs/tags/release-request", None)
-        self.script("release", "--yes", status=None)
+        self.script("release", "--yes", *self.assessed, status=None)
 
     def test_invalid(self):
         for tag in ("v09.2.3", "v9.02.3", "v9.2.03"):
@@ -171,6 +219,7 @@ class Release(Tools):
                 result = self.script(
                     "release",
                     "--yes",
+                    *self.assessed,
                     "--bump",
                     "minor",
                     status=None,
