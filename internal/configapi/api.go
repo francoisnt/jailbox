@@ -122,6 +122,7 @@ var Public = Surface{
 		lifecycle(cleanCommand),
 		execCommand,
 		shellCommand,
+		{Name: "project-check", Help: "Check the project directory for jailbox", Arguments: true},
 		{Name: "review-prepare", Help: "Prepare checked sandbox commits: review-prepare [BRANCH]", Arguments: true},
 		{Name: "review-apply", Help: "Record approval: review-apply BRANCH CANDIDATE TOKEN", Arguments: true},
 		{Name: "config-schema", Help: "Print machine configuration key names and types"},
@@ -134,6 +135,7 @@ var Public = Surface{
 	},
 	Results: []string{Applied, ReviewAgain},
 	Outputs: map[string]Output{
+		"project-check": {Ignore: Fixed, Fields: []Field{{"state", "ok|pending|confirm"}, {"directory", "opaque"}}},
 		"status":        {Ignore: Fixed, Fields: []Field{{"state", "running|stopped|absent"}}},
 		"config-schema": {Ignore: NewKeys, Fields: []Field{{"key", "name"}, {"type", "scalar|array"}}},
 		"connection-info": {Ignore: Trailing, Fields: []Field{
@@ -250,7 +252,7 @@ func (s Surface) Validate() error {
 		}
 		results[r] = true
 	}
-	for _, name := range []string{"status", "config-schema", "connection-info", "review-prepare"} {
+	for _, name := range []string{"status", "config-schema", "connection-info", "review-prepare", "project-check"} {
 		if len(s.Outputs[name].Fields) == 0 {
 			return fmt.Errorf("missing fields for %s", name)
 		}

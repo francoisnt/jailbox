@@ -6,6 +6,7 @@ import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from cli_case import FaultMachine
+from project_identity import seed_identity
 
 
 class Convergence(FaultMachine):
@@ -26,6 +27,7 @@ class Convergence(FaultMachine):
         return {p: p.read_bytes() for p in self.generation.rglob("*") if p.is_file()}
 
     def test_relay_lock_preflight(self):
+        seed_identity(self.generation.parent, self.launch("project-check"))
         lock = self.generation.parent / "git-relay/transfers.lock"
         lock.mkdir(parents=True)
         for path in (lock, *lock.parents):

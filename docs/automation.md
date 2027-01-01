@@ -50,6 +50,18 @@ on failure. Serialize lifecycle operations for each project, including launch
 and subsequent connection inspection. For an interactive login shell, run
 `jailcore shell` before stopping, from a terminal.
 
+If saved state belongs to another directory or lacks its identity record,
+`up`, `shell`, `exec` and `connection-info` refuse reuse. Core never prompts.
+Restore the original checkout or run [jailbox in a terminal](development.md#replacing-a-checkout).
+Host review and Git transfers require a successful launch after confirmation.
+An unreadable or malformed record must be repaired. Inventory and cleanup
+remain available. `reset` retains the record and clone. `jailcore --clean`
+deletes both, including unpublished work.
+
+`project-check` is for the bundled frontend to check the directory before
+asking for host permissions and record a terminal decision. Scripts should
+stop on refusal and leave that decision to the developer.
+
 For editor or SSH integrations, use `connection-info` to obtain validated
 connection records. Its binary output and parsing contract are described below.
 
@@ -183,6 +195,7 @@ jailcore reset         # Save needed home files first. Stop and permanently dele
 jailcore --clean       # Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
 jailcore exec          # Run a command: exec [--] CMD [ARG...]
 jailcore shell         # Open an interactive login shell in a running sandbox
+jailcore project-check # Check the project directory for jailbox
 jailcore review-prepare # Prepare checked sandbox commits: review-prepare [BRANCH]
 jailcore review-apply  # Record approval: review-apply BRANCH CANDIDATE TOKEN
 jailcore config-schema # Print machine configuration key names and types

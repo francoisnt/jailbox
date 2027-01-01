@@ -40,6 +40,19 @@ unrestricted by default; choose additional restrictions to match your work.
   directories by identity, including ancestors of state that has yet to
   be created. Private Git inspection files must be outside the checkout.
   Normal projects beneath the home directory remain supported.
+- To guard against accidental reuse at the same path, jailbox compares the
+  directory's inode and creation time with a private record outside the
+  project. An inode alone can be reused on filesystems without creation
+  times. Replacing the contents of the same directory goes undetected.
+  This check cannot establish trust in a project.
+- If the directory changes or its record is missing from existing state,
+  launch, `shell` and `exec` require [terminal confirmation](development.md#replacing-a-checkout).
+  Declining leaves state unchanged. Agreeing keeps the old clone, home and
+  any credentials they contain, records the directory and clears remembered
+  host permissions. Review those permissions again at launch. Until launch
+  succeeds, the relay refuses new Git requests, including host review and
+  fetches from the sandbox.
+
 - Project access and publication follow the authoritative
   [path-policy reference](path-policy.md). The whole clone is
   mounted writable. Advisory permissions help prevent accidental edits.

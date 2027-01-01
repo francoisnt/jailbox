@@ -25,6 +25,7 @@ class PodmanVersion(Machine):
             "status",
             "ssh-config",
             "connection-info",
+            "project-check",
             "review-prepare",
             "review-apply",
             "stop",

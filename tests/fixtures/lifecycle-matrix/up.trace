@@ -1,6 +1,5 @@
 resource internal-network
 resource external-network
-resource state-directories
 resource proxy-filter-permissions
 resource proxy-config-permissions
 resource proxy-container

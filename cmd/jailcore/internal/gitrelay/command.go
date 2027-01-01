@@ -159,7 +159,10 @@ func Scope(ctx context.Context, git, project string, projectConfig bool, mode Mo
 		if err != nil {
 			return "", err
 		}
-		m, err := state.readActiveManifest()
+		m, err := state.launchSettings()
+		if err == nil {
+			err = m.loadSession()
+		}
 		if err != nil {
 			return "", err
 		}

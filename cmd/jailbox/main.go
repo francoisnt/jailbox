@@ -240,9 +240,23 @@ func (in invocation) execute(ctx context.Context) error {
 		}
 		return nil
 	}
+	var directory string
+	var pending bool
+	if in.command != "validate" {
+		directory, pending, err = confirmProject(ctx, project, core)
+		if err != nil {
+			return err
+		}
+	}
+	policyError := func(err error) error {
+		if pending && (in.command == "shell" || in.command == "exec") {
+			return fmt.Errorf("%w\n%s", err, hostinputs.RecoveryAdvice)
+		}
+		return err
+	}
 	p, err := loadPolicy(project, in.config)
 	if err != nil {
-		return err
+		return policyError(err)
 	}
 	mode := "headless"
 	switch in.command {
@@ -252,7 +266,7 @@ func (in invocation) execute(ctx context.Context) error {
 		mode, err = rememberedMode(project)
 	}
 	if err != nil {
-		return err
+		return policyError(err)
 	}
 	env, hosts := p.environment(os.Environ(), mode, os.Stderr)
 	invoke := func(stdout io.Writer, args ...string) error {
@@ -264,7 +278,7 @@ func (in invocation) execute(ctx context.Context) error {
 	if in.command != "" && in.command != "--no-editor" {
 		return invoke(os.Stdout, append([]string{in.command}, in.args...)...)
 	}
-	checksum, err := p.permissions(ctx, project)
+	checksum, err := p.permissions(ctx, project, directory)
 	if err != nil {
 		return err
 	}
@@ -328,24 +342,62 @@ func rememberedMode(project string) (string, error) {
 	return strings.TrimSuffix(string(data), "\n"), err
 }
 
-func forget(project string, grants bool) error {
-	remove := func(name string, suffixes ...string) error {
-		dir, err := stateDirectory(project, name, false)
-		if err != nil {
-			return err
-		}
-		var result error
-		for _, suffix := range suffixes {
-			path := filepath.Join(dir, projectID(project)+suffix)
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				result = errors.Join(result, err)
-			}
-		}
-		return result
+func removeRecords(project, name string, suffixes ...string) error {
+	dir, err := stateDirectory(project, name, false)
+	if err != nil {
+		return err
 	}
-	err := remove("launch-modes", "")
+	var result error
+	for _, suffix := range suffixes {
+		path := filepath.Join(dir, projectID(project)+suffix)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+func forgetGrants(project string) error {
+	return removeRecords(project, "permissions", "-mount", "-setup", "-programs", "-direct")
+}
+
+func forget(project string, grants bool) error {
+	err := removeRecords(project, "launch-modes", "")
 	if grants {
-		err = errors.Join(err, remove("permissions", "-mount", "-setup", "-programs", "-direct"))
+		err = errors.Join(err, forgetGrants(project))
 	}
 	return err
+}
+
+func confirmProject(ctx context.Context, project string, core func(...string) *exec.Cmd) (string, bool, error) {
+	cmd := core("project-check")
+	cmd.Stdout = nil
+	data, err := cmd.Output()
+	if err != nil {
+		return "", false, err
+	}
+	status, token, ok := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
+	if !ok || token == "" || strings.ContainsAny(token, " \n\r\t") {
+		return "", false, errors.New("invalid project-check response")
+	}
+	switch status {
+	case "ok", "pending":
+		return token, status == "pending", nil
+	case "confirm":
+	default:
+		return "", false, errors.New("invalid project-check response")
+	}
+	const reason = "This directory differs from the one the sandbox was created for, or its record is missing."
+	const recovery = "Put the original checkout back or start fresh with 'jailbox --clean', which deletes unpublished work."
+	if _, err := fmt.Fprint(os.Stderr, reason+" Keeping it clears remembered host permissions. Keep using the existing sandbox? [y/N] "); err != nil {
+		return "", false, err
+	}
+	answer, err := readAnswer(ctx, bufio.NewReader(os.Stdin))
+	if err != nil || !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
+		return "", false, errors.New("Cancelled. " + recovery)
+	}
+	if err := forgetGrants(project); err != nil {
+		return "", false, fmt.Errorf("could not clear remembered permissions: %w", err)
+	}
+	return token, true, core("project-check", token).Run()
 }

@@ -31,7 +31,13 @@ def trace(command, policy):
         ops = relay
     elif command == "up":
         if policy in ("none", "false"):
-            return launch + (["resource home-creation-and-ownership"] if policy == "none" else [])
+            if policy == "none":
+                return [
+                    "resource state-directories",
+                    *launch,
+                    "resource home-creation-and-ownership",
+                ]
+            return launch
         ops = {
             "new-ephemeral": [
                 "home-creation-and-ownership",

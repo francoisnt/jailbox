@@ -18,5 +18,17 @@ def subnet_offset(name):
     return int(name[-12:-4], 16) % 16383 % 200
 
 
+def seed_identity(state, result):
+    """Give synthetic retained resources the stamp of the fixture directory."""
+    status, token = result.stdout.split()
+    if status != b"ok":
+        raise AssertionError(result)
+    state.mkdir(parents=True, exist_ok=True)
+    state.chmod(0o700)
+    record = state / "project-identity"
+    record.write_bytes(b"ready " + token + b"\n")
+    record.chmod(0o600)
+
+
 if __name__ == "__main__":
     print(prefix(sys.argv[1]))

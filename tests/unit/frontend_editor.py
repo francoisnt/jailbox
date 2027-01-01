@@ -124,6 +124,7 @@ def exercise(root):
         ("up",),
         ("config-schema",),
         ("connection-info",),
+        ("project-check",),
         ("ssh-config",),
         ("review-prepare",),
         ("review-apply",),
@@ -137,11 +138,17 @@ def exercise(root):
         {"FAKE_INVENTORY": "missing"},
     ):
         assert "resolved editor" in call(status=1, **changes)
-        assert "core:" not in trace.read_text()
+        assert (
+            trace.read_text().splitlines()[0] == "core:project-check"
+            and "core:up" not in trace.read_text()
+        )
     diagnostic = call(status=1, HOME="relative", FAKE_INVENTORY="missing")
     assert "profile home must be an absolute" in diagnostic
     assert "missing required extension jeanp413.open-remote-ssh" in diagnostic
-    assert "core:" not in trace.read_text()
+    assert (
+        trace.read_text().splitlines()[0] == "core:project-check"
+        and "core:up" not in trace.read_text()
+    )
     call("validate", status=43, FAKE_RESULT="43")
     assert trace.read_text() == "core:validate\n"
     for args in [(), ("--no-editor",)]:
@@ -185,6 +192,7 @@ def exercise(root):
         assert f"Could not open {name}" in diagnostic
         assert "sandbox is running" in diagnostic and "jailbox shell" in diagnostic
         assert trace.read_text().splitlines() == [
+            "core:project-check",
             f"inventory:{name}",
             "core:up",
             "core:connection-info",
@@ -210,7 +218,7 @@ def exercise(root):
         (tools / name).rename(root / name)
         for command in ("exec", "shell"):
             call(command, "true") if command == "exec" else call(command)
-            assert trace.read_text() == f"core:{command}\n"
+            assert trace.read_text() == f"core:project-check\ncore:{command}\n"
             assert policy(command) == policy("up")
         (root / name).rename(tools / name)
         if name == "codium":

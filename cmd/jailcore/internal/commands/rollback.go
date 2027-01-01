@@ -2,14 +2,14 @@ package commands
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
-	"syscall"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/inventory"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podman"
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/projectidentity"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
 )
 
@@ -115,7 +115,8 @@ func (l *launch) rollback() {
 			removed = true
 		}
 	}
-	if !dev && drained {
+	// A reused sandbox cannot use a new registration while Git is suspended.
+	if !dev && drained || l.identityCheck.Pending && l.state.dev != "absent" {
 		if err := l.changes.registration.Rollback(l.ctx, l.paths.relay, l.git, l.project, os.Stderr); err != nil {
 			failed, drained = true, false
 			fmt.Fprintf(os.Stderr, "Error: incomplete host review registration rollback. Retained relay state in %q. %v\n", l.paths.relay, err)
@@ -132,8 +133,6 @@ func (l *launch) rollback() {
 	for _, path := range slices.Backward(l.changes.paths) {
 		needed := dev
 		switch path {
-		case l.paths.dir:
-			needed = dev || proxy
 		case l.paths.dir + "/tinyproxy-filter", l.paths.dir + "/tinyproxy.conf":
 			needed = proxy
 		case l.paths.relay, l.paths.relay + "/clone":
@@ -143,9 +142,24 @@ func (l *launch) rollback() {
 			fmt.Fprintf(os.Stderr, "Retained launch material '%s' for recovery.\n", path)
 			continue
 		}
-		if err := l.removePath(path); err != nil {
+		if err := os.RemoveAll(path); err != nil {
 			failed = true
 			fmt.Fprintf(os.Stderr, "Error: cleanup retained host material '%s'. %v\n", path, err)
+		}
+	}
+	// Only a first launch owns the record. Keep it if any resource
+	// survived, cleanup was uncertain, or host files remain.
+	if l.changes.identity && !failed && !dev && !proxy && !l.home.retain {
+		files, err := os.ReadDir(l.paths.dir)
+		if err == nil && len(files) == 1 && files[0].Name() == projectidentity.File {
+			err = os.Remove(filepath.Join(l.paths.dir, projectidentity.File))
+			if err == nil && l.changes.stateDir {
+				err = os.Remove(l.paths.dir)
+			}
+		}
+		if err != nil {
+			failed = true
+			fmt.Fprintln(os.Stderr, "Error: could not clean up project identity:", err)
 		}
 	}
 	if l.changes.collision {
@@ -183,15 +197,4 @@ func (l *launch) rollback() {
 		}
 		fmt.Fprintln(os.Stderr, l.stopAdvice())
 	}
-}
-
-func (l *launch) removePath(path string) error {
-	if path == l.paths.dir {
-		err := os.Remove(path)
-		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTEMPTY) {
-			return nil
-		}
-		return err
-	}
-	return os.RemoveAll(path)
 }

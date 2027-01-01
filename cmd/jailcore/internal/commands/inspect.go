@@ -11,6 +11,7 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/configuration"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/gitrelay"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podman"
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/projectidentity"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/readiness"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
 	"github.com/francoisnt/jailbox/internal/configapi"
@@ -34,6 +35,7 @@ type sandbox struct {
 	*machine
 	configuration.Config
 	snapshot             compatibility.Snapshot
+	identityCheck        projectidentity.Check
 	policy               configuration.Policy
 	build                configuration.Build
 	git                  string
@@ -72,7 +74,7 @@ func (m *machine) load(mode string) (*sandbox, error) {
 			return nil, err
 		}
 	}
-	if err = configuration.Boundary(m.project, os.Getenv("HOME"), strings.TrimSuffix(m.paths.dir, "/projects/"+m.id)); err != nil {
+	if err = m.boundary(); err != nil {
 		return nil, err
 	}
 	if m.checkVersion {
@@ -141,6 +143,9 @@ func (s *sandbox) observe(attach bool) error {
 		if row, ok := entries[name]; !ok || row.Error != "" {
 			return fmt.Errorf("could not determine whether %s '%s' exists with Podman; resolve the inspection failure before choosing recovery", kind, name)
 		}
+	}
+	if err := s.checkProject(); err != nil {
+		return err
 	}
 	return s.checkHome(attach)
 }

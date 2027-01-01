@@ -69,7 +69,7 @@ func stateDirectory(project, name string, create bool) (string, error) {
 	return dir, nil
 }
 
-func authorize(ctx context.Context, project, id string, requests []permission, input io.Reader, output io.Writer) error {
+func authorize(ctx context.Context, project, id, directory string, requests []permission, input io.Reader, output io.Writer) error {
 	if len(requests) == 0 {
 		return nil
 	}
@@ -80,7 +80,7 @@ func authorize(ctx context.Context, project, id string, requests []permission, i
 	reader := bufio.NewReader(input)
 	for _, request := range requests {
 		path := filepath.Join(dir, id+"-"+request.name)
-		value := hostinputs.Digest(project, request.name, request.digest) + "\n"
+		value := hostinputs.Digest(project, directory, request.name, request.digest) + "\n"
 		if !request.once {
 			if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				if !privatePath(path, 0600) {
@@ -133,7 +133,7 @@ func saveGrant(dir, path, value string) error {
 
 func projectID(project string) string { return hostinputs.ProjectID(project) }
 
-func (p policy) permissions(ctx context.Context, project string) (hostinputs.LaunchDigest, error) {
+func (p policy) permissions(ctx context.Context, project, directory string) (hostinputs.LaunchDigest, error) {
 	provider, recipient := p.get("SETUP_INPUT_SCRIPT"), p.get("HOME_SETUP_SCRIPT")
 	mode, programs, allow := p.get("GIT_RELAY"), p.get("GIT_RELAY_PROJECT_CONFIG"), p.get("GIT_RELAY_ALLOW")
 	if mode != "direct" && mode != "hold" {
@@ -210,11 +210,11 @@ func (p policy) permissions(ctx context.Context, project string) (hostinputs.Lau
 			requests = append(requests, permission{"direct", grant, fmt.Sprintf("Allow direct Git pushes from the sandbox as you to %s. Extra push permissions (GIT_RELAY_ALLOW) %s.", strings.Join(descriptions, ", "), strconv.Quote(displayAllow)) + " " + directWarning, once})
 		}
 	}
-	if err := authorize(ctx, project, id, requests, os.Stdin, os.Stderr); err != nil {
+	if err := authorize(ctx, project, id, directory, requests, os.Stdin, os.Stderr); err != nil {
 		return "", err
 	}
 	return hostinputs.LaunchInputs{
-		Project: project, SetupDigest: pair, RelayScope: relay,
+		Project: project, Directory: directory, SetupDigest: pair, RelayScope: relay,
 		RelayMode: mode, ProjectConfig: programs, Allow: allow,
 	}.Digest(), nil
 }

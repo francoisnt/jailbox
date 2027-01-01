@@ -91,6 +91,9 @@ func RunReviewHelper(ctx context.Context, args []string, directory, stateHome st
 		case "connect git-receive-pack\n":
 			return errors.New("the jailbox review remote is read-only")
 		case "connect git-upload-pack\n":
+			if err := state.checkProject(m); err != nil {
+				return err
+			}
 			return serveReview(ctx, git, project, state, m, reader, output, diagnostics)
 		case "\n":
 			return nil

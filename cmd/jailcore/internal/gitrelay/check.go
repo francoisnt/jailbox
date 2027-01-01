@@ -79,6 +79,9 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 		return refuseTransfer(output, err)
 	}
 	defer lock.Close()
+	if err := state.checkProject(m); err != nil {
+		return refuseTransfer(output, err)
+	}
 	ctx, cancel := context.WithTimeoutCause(superviseTransfers(ctx, lock), checkWorkLimit, errCheckTimeout)
 	defer cancel()
 	refuse := func(err error) error {

@@ -121,7 +121,7 @@ COVERED_BY = {
 
 # Each pattern must occur at least once, irrespective of the trace length.
 LAUNCH = """internal-network external-network proxy-container development-container
-state-directories proxy-filter-permissions proxy-config-permissions ssh-allocation
+proxy-filter-permissions proxy-config-permissions ssh-allocation
 ssh-server-directory ssh-client-key ssh-server-key ssh-authorization ssh-private-permissions
 ssh-public-permissions path-policy-file store-ssh-port ssh-publication ssh-staging-cleanup
 launch-readiness""".split()
@@ -146,7 +146,7 @@ HOME = "remove volume .*-home"
 CLEAN_STATE = ("git-clean", "state-removal")
 REQUIRED = {
     "launch.false": LAUNCH,
-    "launch.none": [*LAUNCH, "home-creation-and-ownership"],
+    "launch.none": [*LAUNCH, "state-directories", "home-creation-and-ownership"],
     "launch.new-ephemeral": [
         "home-creation-and-ownership",
         "development-container",

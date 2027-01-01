@@ -40,6 +40,7 @@ type rollbackInventory struct {
 	registration          gitrelay.Registration
 	filled                gitrelay.FilledCopies
 	forwarding, collision bool
+	identity, stateDir    bool
 }
 
 type launch struct {
@@ -63,10 +64,30 @@ func up(m *machine, _ []string) error {
 	if err = l.prepare(); err != nil {
 		return err
 	}
+	if err = l.recheckProject(); err != nil {
+		return err
+	}
+	if l.identityCheck.Missing {
+		l.changes.stateDir = missing(l.paths.dir)
+		if err = resources.CreateState(l.ctx, l.paths.dir); err != nil {
+			return err
+		}
+		if err = l.identityCheck.Store(l.ctx, l.paths.dir, l.project, false); err != nil {
+			return err
+		}
+		l.identityCheck.Missing = false
+		l.changes.identity = true
+	}
 	l.converging = true
 	err = l.converge()
 	if err == nil {
-		err = l.ctx.Err()
+		err = l.recheckProject()
+		if err == nil && l.identityCheck.Pending && l.state.dev != "absent" {
+			l.changes.registration, err = gitrelay.RestoreReview(l.ctx, l.paths.relay, l.git, l.project, l.id, os.Stderr)
+		}
+		if err == nil && l.identityCheck.Pending {
+			err = l.identityCheck.Store(l.ctx, l.paths.dir, l.project, false)
+		}
 	}
 	if err != nil {
 		// The original failure owns the exit status, including during a second
@@ -102,7 +123,7 @@ func (l *launch) inputDigest(staged hostinputs.SetupScripts) (hostinputs.LaunchD
 		return "", err
 	}
 	return hostinputs.LaunchInputs{
-		Project: l.project, SetupDigest: pair, RelayScope: l.permissions.scope,
+		Project: l.project, Directory: l.identityCheck.Token(), SetupDigest: pair, RelayScope: l.permissions.scope,
 		RelayMode: l.Scalars["GIT_RELAY"], ProjectConfig: l.Scalars["GIT_RELAY_PROJECT_CONFIG"],
 		Allow: strings.Join(l.Arrays["GIT_RELAY_ALLOW"], ","),
 	}.Digest(), nil
@@ -129,10 +150,10 @@ func (l *launch) checkInputs() error {
 }
 
 func (l *launch) prepare() error {
-	if err := l.detect(); err != nil {
+	if err := l.observe(false); err != nil {
 		return err
 	}
-	if err := l.observe(false); err != nil {
+	if err := l.detect(); err != nil {
 		return err
 	}
 	if err := l.inspect("launch"); err != nil {
@@ -270,13 +291,6 @@ func (l *launch) images() error {
 	return err
 }
 
-func (l *launch) runtimeDir() error {
-	if missing(l.paths.dir) {
-		l.changes.paths = append(l.changes.paths, l.paths.dir)
-	}
-	return resources.CreateState(l.ctx, l.paths.dir)
-}
-
 func (l *launch) networkSetup() error {
 	if l.snapshot.Networks[l.route.network].Data == nil {
 		l.changes.attempted = append(l.changes.attempted, inventory.Network(l.route.network))
@@ -309,7 +323,7 @@ func (l *launch) networkSetup() error {
 	case "running":
 		return nil
 	case "absent":
-		if err = l.runtimeDir(); err != nil {
+		if err = resources.CreateState(l.ctx, l.paths.dir); err != nil {
 			return err
 		}
 		files := l.proxyFiles(subnet)
@@ -332,7 +346,7 @@ func (l *launch) networkSetup() error {
 }
 
 func (l *launch) create() error {
-	if err := l.runtimeDir(); err != nil {
+	if err := resources.CreateState(l.ctx, l.paths.dir); err != nil {
 		return err
 	}
 	l.changes.paths = append(l.changes.paths, l.paths.generation)
@@ -421,6 +435,9 @@ func (l *launch) converge() error {
 		if err := l.checkInputs(); err != nil {
 			return err
 		}
+	}
+	if err := l.recheckProject(); err != nil {
+		return err
 	}
 	if err := l.start(); err != nil {
 		return err

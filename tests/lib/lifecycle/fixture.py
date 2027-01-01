@@ -1,11 +1,12 @@
 """One disposable project per worker. Reconstruct it before each command."""
 
+from functools import cached_property
 import os
 from pathlib import Path
 import shutil
 import sys
 
-from project_identity import prefix, subnet_offset
+from project_identity import prefix, seed_identity, subnet_offset
 from runner_log import ROOT, timestamp
 from .processes import Commands, append, require
 
@@ -144,6 +145,10 @@ class Fixture(Commands):
             WRITABLE_PATHS_1="writable-lane/protected/generated",
         )
 
+    @cached_property
+    def directory_check(self):
+        return self.run(self.cli, "project-check")
+
     def construct(self, key, mode, policy, requested):
         self.reset()
         if mode == "egress":
@@ -159,6 +164,8 @@ class Fixture(Commands):
             self.configure(WRITABLE_PATHS_0="writable-file")
         if policy in ("true", "false"):
             self.configure(EPHEMERAL_HOME=policy)
+        if key.startswith("home-") or key in ("partial-ssh", "corrupt-and-digest"):
+            seed_identity(self.state, self.directory_check)
         if key == "partial-ssh":
             partial = self.state / ".ssh-generation.interrupted"
             partial.mkdir(parents=True)

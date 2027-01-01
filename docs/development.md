@@ -104,6 +104,38 @@ work), runtime state, containers, networks, and derived images.
 See the [lifecycle reference](automation.md#lifecycle) for exact retention,
 inspection, and recovery rules.
 
+### Replacing a checkout
+
+Jailbox finds a sandbox by the physical path of the project. To recognize
+the directory itself, it saves its file number (inode) and creation time
+outside the checkout. Linked worktrees have separate sandboxes. Cloning
+again at the same path, restoring a backup or moving to another disk and
+back can give you a different directory, even for the same repository.
+
+If the directory differs or saved state lacks its record, launch, `shell`
+and `exec` ask whether to keep using the sandbox. They refuse unless both
+standard input and standard error are terminals. Piped command input stays
+untouched.
+
+- **No, Enter or end of input** leaves everything unchanged. Put the original
+  checkout back or save your work and run `jailbox --clean` to start fresh.
+  This deletes unpublished work too.
+- **Yes** keeps the sandbox and records the new directory immediately, even
+  if the command then fails. It clears remembered host permissions. Launch
+  asks for them again. Sandbox Git transfers through the relay, host review
+  and `git fetch jailbox` stay blocked until a launch succeeds.
+
+Use `jailbox shell` to save work if the sandbox is healthy and its settings
+still match. Otherwise restore the original settings first if you need files
+from an ephemeral home. Then run `jailbox stop` followed by `jailbox`. Stop
+keeps the clone and a persistent home but deletes an ephemeral home.
+Reset keeps the directory record with the clone. Full cleanup removes both.
+
+This check misses a project replaced inside the same directory. On filesystems
+without creation times it can also miss a replacement that reuses the inode.
+If the record is damaged, check its permissions or restore it from a trusted
+backup before retrying.
+
 ### Host permissions
 
 Both `jailbox` and `jailbox --no-editor` ask before granting host access.

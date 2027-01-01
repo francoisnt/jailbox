@@ -36,6 +36,9 @@ func (project reviewProject) apply(ctx context.Context, request ReviewRequest, d
 		return err
 	}
 	defer lock.Close()
+	if err := state.checkProject(m); err != nil {
+		return reviewAgain(err.Error())
+	}
 	ctx = superviseTransfers(ctx, lock)
 	if state.hasApproval(request) {
 		return nil

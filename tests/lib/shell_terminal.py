@@ -22,7 +22,9 @@ PROBE = (
 
 
 class Terminal:
-    def __init__(self, command, cwd, output, stdin_pipe=False, stdout_pipe=False, env=None):
+    def __init__(
+        self, command, cwd, output, stdin_pipe=False, stdout_pipe=False, env=None, stderr_tty=False
+    ):
         self.master, self.slave = os.openpty()
         self.resize(31, 97)
         # No echo: typed commands must not masquerade as execution evidence.
@@ -53,7 +55,7 @@ class Terminal:
                 cwd=cwd,
                 stdin=subprocess.PIPE if stdin_pipe else self.slave,
                 stdout=subprocess.PIPE if stdout_pipe else self.slave,
-                stderr=self.error,
+                stderr=self.slave if stderr_tty else self.error,
                 preexec_fn=child_terminal,
                 pass_fds=(self.slave,),
                 env=dict(os.environ if env is None else env, TERM="xterm"),

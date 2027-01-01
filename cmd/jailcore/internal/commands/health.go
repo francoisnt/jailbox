@@ -128,9 +128,6 @@ func (m *machine) attach() (*sandbox, error) {
 	if s.snapshot.Containers[s.names.Dev].Data == nil {
 		return nil, errors.New("development sandbox is absent. " + relaunch)
 	}
-	if err = resources.CheckPath(s.ctx, s.paths.dir); err != nil {
-		return nil, err
-	}
 	if err = s.detect(); err != nil {
 		return nil, err
 	}
@@ -146,5 +143,8 @@ func (m *machine) attach() (*sandbox, error) {
 	if err = s.checkForwarding(); err != nil {
 		return nil, err
 	}
-	return s, s.health()
+	if err := s.health(); err != nil {
+		return nil, err
+	}
+	return s, s.recheckProject()
 }

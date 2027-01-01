@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/projectidentity"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/service"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
@@ -300,13 +301,8 @@ func PrepareLaunch(ctx context.Context, relayDir, git, project string, settings 
 	if err := state.writeHooks(settings.Core); err != nil {
 		return "", Registration{}, err
 	}
-	registration, err := state.registerReview(ctx, git, checkout.Root, settings.ProjectID, diagnostics)
+	registration, err := state.publishReview(ctx, git, settings.ProjectID, manifest, diagnostics)
 	if err != nil {
-		return "", registration, err
-	}
-	manifest.Review = []byte(registration.Remote.Name)
-	manifest.ReviewAddress, manifest.ReviewReady = registration.Remote.Address, registration.Available
-	if err := state.writeManifest(manifest); err != nil {
 		return "", registration, err
 	}
 	return checkout.Commit, registration, writeSandboxRemoteNames(settings.ServerDir, remoteNames(remotes))
@@ -472,6 +468,42 @@ func (state StateLayout) writeHooks(core string) error {
 	quoted := "'" + strings.ReplaceAll(core, "'", `'\''`) + "'"
 	script := fmt.Sprintf("#!/bin/sh\nexec %s %s\n", quoted, strings.Join(service.Args("git-proc-receive"), " "))
 	return privatefile.Write(hooks, "proc-receive", []byte(script), 0700)
+}
+
+// RestoreReview registers the replacement checkout without changing the
+// running sandbox's launch permissions or its upstream addresses.
+func RestoreReview(ctx context.Context, relayDir, git, project, projectID string, diagnostics io.Writer) (Registration, error) {
+	state, unlock, err := lockRegistration(ctx, relayDir, diagnostics)
+	if err != nil {
+		return Registration{}, err
+	}
+	defer unlock()
+	manifest, err := state.launchSettings()
+	if err != nil {
+		return Registration{}, err
+	}
+	if string(manifest.Project) != project {
+		return Registration{}, errors.New("Git relay launch belongs to another project")
+	}
+	// The checkout could have changed while we waited for a transfer.
+	check, err := projectidentity.Inspect(filepath.Dir(relayDir), project)
+	if err != nil {
+		return Registration{}, err
+	}
+	if !check.Pending || check.Changed {
+		return Registration{}, errors.New("project changed during registration. Run 'jailbox' again")
+	}
+	return state.publishReview(ctx, git, projectID, manifest, diagnostics)
+}
+
+func (state StateLayout) publishReview(ctx context.Context, git, projectID string, manifest LaunchManifest, diagnostics io.Writer) (Registration, error) {
+	registration, err := state.registerReview(ctx, git, string(manifest.Project), projectID, diagnostics)
+	if err != nil {
+		return registration, err
+	}
+	manifest.Review = []byte(registration.Remote.Name)
+	manifest.ReviewAddress, manifest.ReviewReady = registration.Remote.Address, registration.Available
+	return registration, state.writeManifest(manifest)
 }
 
 // registerReview registers the host review remote, replacing an owned

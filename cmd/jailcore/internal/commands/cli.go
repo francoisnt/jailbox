@@ -19,6 +19,7 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/gitrelay"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/inventory"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podman"
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/projectidentity"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
 	"github.com/francoisnt/jailbox/internal/argv"
 	"github.com/francoisnt/jailbox/internal/buildversion"
@@ -135,6 +136,7 @@ func handlers() map[string]handler {
 		"reset":           {func(m *machine, _ []string) error { return m.teardown("reset") }, exempt},
 		"--clean":         {func(m *machine, _ []string) error { return m.teardown("--clean") }, exempt},
 		"ssh-config":      {func(m *machine, _ []string) error { return m.ops.Instructions(m.ctx, m.target()) }, exempt},
+		"project-check":   {projectCheck, exempt},
 		"review-prepare":  {reviewPrepare, exempt},
 		"review-apply":    {reviewApply, exempt},
 		"exec":            {execute, requireMinimum},
@@ -235,6 +237,13 @@ func Run(args []string) int {
 		return int(status)
 	}
 	fmt.Fprintln(os.Stderr, "Error:", err)
+	// A refusal can precede configuration loading or inventory. Once SSH
+	// starts it replaces this process, so remote exit codes never get advice.
+	if m != nil && (args[0] == "shell" || args[0] == "exec") && m.boundary() == nil && resources.CheckPath(ctx, m.paths.dir) == nil {
+		if c, e := projectidentity.Inspect(m.paths.dir, m.project); e == nil && !c.Changed && c.Pending {
+			fmt.Fprintln(os.Stderr, hostinputs.RecoveryAdvice)
+		}
+	}
 	var f failure
 	if errors.As(err, &f) {
 		return f.code

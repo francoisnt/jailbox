@@ -67,12 +67,6 @@ the locking contract.
 
 Start with the Go core from 11.2.3. A per-project file lock held for each lifecycle command would stop two terminals from changing the same sandbox at once. Covering a sequence of commands, which the planned orchestrator needs, can follow separately.
 
-### Recognizing a replaced project
-
-A sandbox is tied to the project's path. If an unrelated project later takes that path, it can reuse the earlier project's home, cached credentials, sandbox clone and approval to mount the checkout directly. Consider asking before reuse when the project appears to have been replaced.
-
-No check fully proves identity. Remembering a host commit requires running Git on a checkout the sandbox may have changed, and forks share commits. Comparing the identity of the project's `.git` entry on disk avoids running Git but needs testing across filesystems, linked worktrees and restored backups. Until then, `jailbox --clean` before replacing a project removes its saved state.
-
 ### Consolidated sandbox health check
 
 Consider a read-only health-check command for the current project if practical

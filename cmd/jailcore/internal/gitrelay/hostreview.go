@@ -63,6 +63,9 @@ func (state StateLayout) refreshReviewMirror(ctx context.Context, m LaunchManife
 		return err
 	}
 	defer lock.Close()
+	if err := state.checkProject(m); err != nil {
+		return err
+	}
 	ctx = superviseTransfers(ctx, lock)
 	mirror, err := state.CachePath(MirrorCache, name)
 	if err != nil {
@@ -181,6 +184,9 @@ func (project reviewProject) prepare(ctx context.Context, branch string, diagnos
 		return prepared, err
 	}
 	defer lock.Close()
+	if err := state.checkProject(m); err != nil {
+		return reviewprotocol.Prepared{}, err
+	}
 	return state.prepareCheckedReview(superviseTransfers(ctx, lock), m, ref, diagnostics)
 }
 

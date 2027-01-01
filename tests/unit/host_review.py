@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 from cli_fixture import prepare as cli_tools
+from shell_terminal import Terminal
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CLI = ROOT / "bin/jailbox"
@@ -206,6 +207,30 @@ def exercise(root):
         run(CORE, "review-prepare", "a", "b", status=2)
         run(CLI, "review", "a", "b", status=2)
         run(CORE, "review-apply", "sandbox", candidate, "", "old-token", status=2)
+
+        # Losing even just the record must suspend the active relay. Consent
+        # survives the missing config and a later launch failure.
+        def suspended():
+            assert b"Run 'jailbox' first" in transfer("embedded", 128)
+            for args in ([CLI, "review"], [git, "fetch", "jailbox"]):
+                result = subprocess.run(args, cwd=project, env=env, input=b"", capture_output=True)
+                assert result.returncode and b"Run 'jailbox' first" in result.stderr, result
+
+        (relay.parent / "project-identity").unlink()
+        suspended()
+        with Terminal(
+            [CLI, "exec", "true"], project, root / "recover", env=env, stderr_tty=True
+        ) as tty:
+            tty.send(b"yes\n")
+            tty.finish(expected=1)
+        assert b"jailbox.conf is required" in tty.data
+        suspended()
+        env["CONVERGENCE_SESSION_RESULT"] = "hardening"
+        run(CORE, "up", status=1)
+        del env["CONVERGENCE_SESSION_RESULT"]
+        suspended()
+        run(CORE, "up")
+        assert transfer("embedded", 42) == b""
         assert not run(git, "ls-remote", "jailbox", "refs/heads/sandbox")
         result = prepare()
         assert result["launch_inputs"] and result["token"]

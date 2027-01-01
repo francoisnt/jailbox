@@ -201,7 +201,18 @@ func TestRollbackSurvivors(t *testing.T) {
 				t.Fatal(err)
 			}
 			l.changes.paths = []string{l.paths.generation}
+			if err := os.Mkdir(l.paths.dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			record := l.paths.dir + "/project-identity"
+			if err := os.WriteFile(record, []byte("initial"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			l.changes.identity = true
 			l.rollback()
+			if missing(record) != (tc.fail == "") {
+				t.Fatal("identity must survive exactly when resources do")
+			}
 			if !slices.Equal(e.mutations, tc.want) || missing(l.paths.generation) != (tc.fail != "dev") {
 				t.Fatal(e.mutations)
 			}

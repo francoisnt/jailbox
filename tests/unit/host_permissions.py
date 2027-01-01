@@ -45,6 +45,9 @@ def exercise(root):
     # Replay the frontend's exact request with ordinary jailcore. Stop at
     # the first image probe so no host script or remote transfer can run.
     tools = prepare(root, project)
+    env["FAKE_DIRECTORY_CHECK"] = subprocess.check_output(
+        [ROOT / "bin/jailcore", "project-check"], cwd=project, env=env | tools, text=True
+    ).strip()
 
     def matches_launch():
         entries = Path(f"{trace}.up.env").read_bytes().split(b"\0")
@@ -94,6 +97,7 @@ def exercise(root):
         assert "SENSITIVE" not in text
         assert result.returncode == status, (result.returncode, text)
         calls = [line for line in trace.read_text().splitlines() if line.startswith("core:")]
+        assert calls.pop(0) == "core:project-check"
         if status:
             assert calls == (["core:up"] if status == 43 else []), calls
         else:

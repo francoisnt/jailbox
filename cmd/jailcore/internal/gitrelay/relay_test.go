@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/projectidentity"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
@@ -57,7 +58,14 @@ func newRelayFixture(t *testing.T, mode Mode, projectConfig bool) relayFixture {
 	if err := os.MkdirAll(relay, 0700); err != nil {
 		t.Fatal(err)
 	}
-	var err error
+	dir := filepath.Dir(relay)
+	check, err := projectidentity.Inspect(dir, r.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = check.Store(t.Context(), dir, r.project, false); err != nil {
+		t.Fatal(err)
+	}
 	if r.state, err = OpenStateLayout(relay); err != nil {
 		t.Fatal(err)
 	}
@@ -941,5 +949,117 @@ func TestDirectDeletionLease(t *testing.T) {
 				t.Errorf("wrong independent update result: %s", output)
 			}
 		})
+	}
+}
+
+func TestReplacedProjectBlocksGit(t *testing.T) {
+	r := newRelayFixture(t, ModeDirect, false)
+	dir := filepath.Dir(r.state.root)
+	path := filepath.Join(dir, projectidentity.File)
+	check := func() {
+		t.Helper()
+		for _, remote := range []string{"origin", forwardproto.CheckRemote} {
+			for _, service := range []string{"git-upload-pack", "git-receive-pack"} {
+				var out strings.Builder
+				if err := Transfer(t.Context(), r.state.root, remote, service, strings.NewReader(""), &out, io.Discard); err == nil || !strings.Contains(out.String(), "Run 'jailbox' first") {
+					t.Fatalf("%s %s: %v %s", remote, service, err, out.String())
+				}
+			}
+		}
+		review := reviewProject{r.state.root, r.project}
+		_, prepare := review.prepare(t.Context(), "main", io.Discard)
+		apply := review.apply(t.Context(), ReviewRequest{}, io.Discard)
+		fetch := RunReviewHelper(t.Context(), []string{"jailbox", relayTestProjectID}, r.project, r.stateHome, strings.NewReader("capabilities\n"), io.Discard, io.Discard)
+		for _, err := range []error{prepare, apply, fetch} {
+			if err == nil || !strings.Contains(err.Error(), "Run 'jailbox' first") {
+				t.Fatalf("expected project refusal, got %v", err)
+			}
+		}
+	}
+	if err := os.Rename(r.project, r.project+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(r.project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := os.Remove(r.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(r.project+".old", r.project); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	c, err := projectidentity.Inspect(dir, r.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store(t.Context(), dir, r.project, true); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestReplacementReviewRegistration(t *testing.T) {
+	emptyPodman(t)
+	r := newRelayFixture(t, ModeHold, false)
+	ctx := t.Context()
+	if err := os.Rename(r.project, r.project+".old"); err != nil {
+		t.Fatal(err)
+	}
+	r.run(r.root, "clone", "-q", r.upstream, r.project)
+	dir := filepath.Dir(r.state.root)
+	c, err := projectidentity.Inspect(dir, r.project)
+	if err != nil || !c.Changed {
+		t.Fatal("replacement not detected", err)
+	}
+	if _, err := RestoreReview(ctx, r.state.root, r.git, r.project, relayTestProjectID, io.Discard); err == nil {
+		t.Fatal("registered a replacement without confirmation")
+	}
+	if err := c.Store(ctx, dir, r.project, true); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() Registration {
+		t.Helper()
+		reg, err := RestoreReview(ctx, r.state.root, r.git, r.project, relayTestProjectID, io.Discard)
+		if err != nil || !reg.Created {
+			t.Fatal("registration failed", err)
+		}
+		return reg
+	}
+	if err := restore().Rollback(ctx, r.state.root, r.git, r.project, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.run(r.project, "remote"); got != "origin" {
+		t.Fatal("unexpected remotes after rollback", got)
+	}
+	restore()
+	installReviewHelper(t, r)
+	fakeSSH(t, r.root, r.git, r.state.ClonePath())
+	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fetch := func() (string, error) {
+		data, err := gitCommand(ctx, r.git, r.project, "jailbox", "fetch", "jailbox").CombinedOutput()
+		return string(data), err
+	}
+	if output, err := fetch(); err == nil || !strings.Contains(output, "Run 'jailbox' first") {
+		t.Fatalf("pending registration: %v %s", err, output)
+	}
+	c, err = projectidentity.Inspect(dir, r.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store(ctx, dir, r.project, false); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := fetch(); err != nil {
+		t.Fatalf("restored registration: %v %s", err, output)
+	}
+	if got := r.run(r.project, "rev-parse", "refs/remotes/jailbox/main"); got != r.base {
+		t.Fatal("unexpected fetched branch", got)
 	}
 }

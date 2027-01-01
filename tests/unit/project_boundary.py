@@ -26,6 +26,15 @@ class Boundary(Project):
                 "validate", env={"XDG_STATE_HOME": str(self.project / suffix)}, status=None
             )
             self.assertIn(b"contains jailbox runtime state", result.stderr)
+        # The state root can be outside the checkout while the per-project
+        # directory would be inside it.
+        projects = self.state / "jailbox/projects"
+        projects.mkdir(parents=True)
+        self.assertIn(
+            b"contains jailbox runtime state",
+            self.launch("project-check", cwd=projects, status=1).stderr,
+        )
+        self.assertFalse(list(projects.iterdir()))
         alias = self.root / "alias"
         alias.symlink_to(self.project)
         dangling = self.root / "dangling"

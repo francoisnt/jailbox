@@ -9,6 +9,7 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/fault"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/gitrelay"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/inventory"
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/projectidentity"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
 )
 
@@ -76,7 +77,7 @@ func (m *machine) teardown(action string) error {
 			if err := m.ctx.Err(); err != nil {
 				return err
 			}
-			return os.RemoveAll(m.paths.dir)
+			return m.removeState()
 		}); err != nil {
 			return err
 		}
@@ -109,4 +110,33 @@ func (m *machine) teardown(action string) error {
 		fmt.Println("✅ Stopped")
 	}
 	return nil
+}
+
+// Leave the identity in place until every other project file has gone.
+func (m *machine) removeState() error {
+	if err := resources.CheckPath(m.ctx, m.paths.dir); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(m.paths.dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == projectidentity.File {
+			continue
+		}
+		if err := os.RemoveAll(m.paths.dir + "/" + entry.Name()); err != nil {
+			return err
+		}
+	}
+	if err := m.ctx.Err(); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(m.paths.dir + "/" + projectidentity.File); err != nil {
+		return err
+	}
+	return os.Remove(m.paths.dir)
 }

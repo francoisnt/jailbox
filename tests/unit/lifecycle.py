@@ -6,6 +6,7 @@ import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from cli_case import Project
+from project_identity import seed_identity
 from cli_fixture import ROOT, committed_project
 
 RESOURCES = {
@@ -141,6 +142,7 @@ class Lifecycle(Project):
             self.assertTrue(all(p.is_file() for p in others))
 
     def test_legacy(self):
+        seed_identity(self.local, self.launch("project-check"))
         for suffix in RESOURCES["container"]:
             for label in ("", f"jailbox.project={self.project}", "jailbox.project=/somewhere/else"):
                 path = self.add("container", suffix, label)
@@ -214,6 +216,7 @@ class Lifecycle(Project):
         self.launch("--clean", env=env)
 
     def test_recovery(self):
+        seed_identity(self.local, self.launch("project-check"))
         for policy in POLICIES:
             for requested in ("false", "true"):
                 with self.subTest(policy=policy, requested=requested):
@@ -258,6 +261,7 @@ class Lifecycle(Project):
         self.assertTrue(network.exists())
 
     def test_interrupted(self):
+        seed_identity(self.local, self.launch("project-check"))
         home = self.home("false")
         network = self.add("network", "-net", "jailbox.config-digest=stale")
         out = self.output("up", None, **DEV)

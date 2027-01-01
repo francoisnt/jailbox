@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/projectidentity"
 	"github.com/francoisnt/jailbox/internal/pathpolicy"
 )
 
@@ -135,6 +136,19 @@ func (state StateLayout) writeManifest(m LaunchManifest) error {
 }
 
 func (state StateLayout) readManifest() (LaunchManifest, error) {
+	m, err := state.launchSettings()
+	if err == nil {
+		err = state.checkProject(m)
+	}
+	return m, err
+}
+
+func (state StateLayout) checkProject(m LaunchManifest) error {
+	return projectidentity.RequireGit(filepath.Dir(state.root), string(m.Project))
+}
+
+// Launch must still validate the previous scope while Git is suspended.
+func (state StateLayout) launchSettings() (LaunchManifest, error) {
 	var m LaunchManifest
 	data, err := privatefile.Read(filepath.Join(state.root, manifestFile), 1<<20)
 	if err != nil {

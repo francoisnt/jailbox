@@ -76,6 +76,9 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 		return refuseTransfer(output, err)
 	}
 	defer lock.Close()
+	if err := state.checkProject(m); err != nil {
+		return refuseTransfer(output, err)
+	}
 	ctx = superviseTransfers(ctx, lock)
 	mirror, err := state.CachePath(MirrorCache, remote)
 	if err == nil {

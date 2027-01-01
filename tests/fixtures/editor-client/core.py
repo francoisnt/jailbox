@@ -25,6 +25,9 @@ if name == "--version":
 trace = env["FAKE_TRACE"]
 with open(trace, "a") as stream:
     print("core:" + name, file=stream)
+if name == "project-check":
+    print(env.get("FAKE_DIRECTORY_CHECK", "ok fixture"))
+    sys.exit(0)
 if env.get("FAKE_WAIT") == "true":
     os.execlp("sleep", "sleep", "10")
 if name == "up" and env.get("FAKE_INTERRUPT") == "true":
