@@ -9,8 +9,9 @@ import shutil
 import subprocess
 import tempfile
 import time
+from project_identity import seed_identity
 from resource_ledger import record
-from workspace import LIB, image
+from workspace import CORE, LIB, image
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,15 @@ class Cache:
         if not self.valid(path):
             print("Editor server cache miss", path)
             return False
+        # Once the volume exists, core requires a matching directory record.
+        check = subprocess.run(
+            [CORE, "project-check"],
+            cwd=case.root,
+            env=case.env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            check=True,
+        )
         helper = case.ctr + "-seed"
         record(case.stage.ledger, [("volume", case.home), ("container", helper)])
         case.run("podman", "volume", "create", "--opt", "o=uid=0,gid=0", case.home)
@@ -97,6 +107,7 @@ class Cache:
             print("Cache seeding failed, retrying with a fresh home")
             case.run("podman", "volume", "rm", "-f", case.home)
             return False
+        seed_identity(case.state, check)
         print("Editor server cache hit", path)
         return True
 

@@ -8,6 +8,8 @@ import io
 from unittest.mock import patch, Mock, call
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from cli_fixture import prepare
+from workspace import CORE
 from editor.fixture import Fixture
 from editor.cache import Cache
 from editor.session import until
@@ -142,13 +144,35 @@ class Sessions(Fixture):
         self.assertTrue(cache.valid(path))
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(path.stat().st_uid, os.getuid())
-        with patch.object(self.case, "run") as run:
-            self.assertTrue(cache.seed(self.case))
-            self.assertIn(f"{os.getuid()}:{os.getgid()}", run.call_args.args)
-            self.assertIn("container " + self.case.ctr + "-seed", self.stage.ledger.read_text())
+        case = self.case
+        case.env.update(prepare(self.logs, case.root))
+        case.state = Path(case.env["CONVERGENCE_GENERATION"]).parent
+        with patch.object(case, "run") as run:
             run.side_effect = [None, subprocess.CalledProcessError(1, []), None]
-            self.assertFalse(cache.seed(self.case))
-            run.assert_called_with("podman", "volume", "rm", "-f", self.case.home)
+            self.assertFalse(cache.seed(case))
+            run.assert_called_with("podman", "volume", "rm", "-f", case.home)
+        self.assertFalse(case.state.exists())
+
+        # Use the real project check and the portable Podman volume fixture.
+        # Only the container extracting the archive needs a stand-in.
+        before = len(self.stage.ledger.read_text())
+        run_command = case.run
+
+        def seed_command(*args, **kwargs):
+            if args[:2] != ("podman", "run"):
+                return run_command(*args, **kwargs)
+
+        with patch.object(case, "run", side_effect=seed_command) as run:
+            self.assertTrue(cache.seed(case))
+            self.assertIn(f"{os.getuid()}:{os.getgid()}", run.call_args.args)
+            self.assertIn("container " + case.ctr + "-seed", self.stage.ledger.read_text()[before:])
+        self.assertTrue(case.run(CORE, "project-check").startswith("ok "))
+        (case.state / "project-identity").unlink()
+        result = subprocess.run(
+            [CORE, "project-check"], cwd=case.root, env=case.env, input=b"", capture_output=True
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"Cannot verify the original project directory", result.stderr)
 
 
 if __name__ == "__main__":
