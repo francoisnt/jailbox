@@ -84,7 +84,7 @@ func sortedRefs(tips map[string]string) []string {
 	return refs
 }
 
-// PublishCheckedBranches checks a complete incoming branch snapshot before
+// PublishCheckedBranches checks every available incoming branch before
 // copying any objects. It copies only approved commit tips into a separate
 // private served repository, then replaces its refs.
 // Existing destination history must be supplied explicitly from trusted state.

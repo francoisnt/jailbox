@@ -96,22 +96,21 @@ func (state StateLayout) prepareIncoming(incoming string, out io.Writer) (bool, 
 	if !info.IsDir() {
 		return false, errors.New("invalid incoming Git relay repository")
 	}
-	marker, err := privatefile.Read(filepath.Join(incoming, branchSnapshotFile), 32)
+	snapshot, err := readBranchSnapshot(incoming)
 	if err != nil {
 		return false, err
 	}
-	if marker != nil {
-		if string(marker) != "complete\n" {
-			return false, errors.New("invalid sandbox branch snapshot marker")
-		}
+	switch snapshot {
+	case snapshotComplete:
 		return false, nil
-	}
-	pending, err := privatefile.Read(filepath.Join(incoming, initialFill), 32)
-	if err != nil {
-		return false, err
-	}
-	if string(pending) == "pending\n" {
-		return true, os.RemoveAll(incoming)
+	case "":
+		pending, err := privatefile.Read(filepath.Join(incoming, initialFill), 32)
+		if err != nil {
+			return false, err
+		}
+		if string(pending) == "pending\n" {
+			return true, os.RemoveAll(incoming)
+		}
 	}
 	backup, err := os.MkdirTemp(state.root, ".recovery-")
 	if err != nil {

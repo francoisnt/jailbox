@@ -121,7 +121,16 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 			return err
 		}
 	} else {
-		if !completeBranchSnapshot(incoming) {
+		snapshot, err := readBranchSnapshot(incoming)
+		if err != nil {
+			return err
+		}
+		switch snapshot {
+		case snapshotUnfinished:
+			fmt.Fprintln(diagnostics, "Warning: Sandbox stopped or Git relay inactive. The last sandbox branch update did not finish. Branches may be old or missing.")
+		case snapshotComplete:
+			fmt.Fprintln(diagnostics, "Sandbox stopped or Git relay inactive; checking its last branch snapshot, which may be older than its latest work.")
+		case "":
 			return errors.New("no sandbox branch snapshot is available for stopped review fetch")
 		}
 	}
@@ -139,9 +148,6 @@ func serveReview(ctx context.Context, git, project string, state StateLayout, m 
 		return err
 	}
 	release()
-	if !running {
-		fmt.Fprintln(diagnostics, "Sandbox stopped or Git relay inactive; checking its last branch snapshot, which may be older than its latest work.")
-	}
 	for _, branch := range refused {
 		fmt.Fprintf(diagnostics, "jailbox: not serving branch %s: %s\n",
 			strconv.QuoteToASCII(strings.TrimPrefix(branch.Ref, "refs/heads/")), allProtectionReasons(branch.Comparisons))
@@ -199,21 +205,44 @@ func reviewSandboxRunning(m LaunchManifest) (bool, error) {
 	return running, err
 }
 
-const branchSnapshotFile = "jailbox-branch-snapshot"
+// Only a repository that completed a refresh can have either marker.
+// An empty replacement for a damaged repository starts without one.
+const (
+	branchSnapshotFile = "jailbox-branch-snapshot"
+	snapshotComplete   = "complete\n"
+	snapshotUnfinished = "unfinished\n"
+)
 
-func completeBranchSnapshot(incoming string) bool {
+func readBranchSnapshot(incoming string) (string, error) {
 	data, err := privatefile.Read(filepath.Join(incoming, branchSnapshotFile), 32)
-	return err == nil && string(data) == "complete\n"
+	if err != nil || data == nil {
+		return "", err
+	}
+	switch string(data) {
+	case snapshotComplete, snapshotUnfinished:
+		return string(data), nil
+	default:
+		return "", errors.New("invalid sandbox branch snapshot marker")
+	}
 }
 
 func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchManifest, incoming string) error {
 	git := string(m.Git)
 	// The review lock excludes snapshot readers. Git must prune a before
 	// writing a/b (and vice versa), so interruption can leave partial refs.
-	if err := os.Remove(filepath.Join(incoming, branchSnapshotFile)); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("could not invalidate the sandbox branch snapshot: %w", err)
+	snapshot, err := readBranchSnapshot(incoming)
+	if err != nil {
+		// A damaged marker cannot prove that a refresh ever completed.
+		// Remove it before Git runs so a failed retry leaves no marker.
+		if removeErr := os.Remove(filepath.Join(incoming, branchSnapshotFile)); removeErr != nil {
+			return errors.Join(err, removeErr)
+		}
+	} else if snapshot == snapshotComplete {
+		if err := privatefile.Write(incoming, branchSnapshotFile, []byte(snapshotUnfinished), 0600); err != nil {
+			return err
+		}
 	}
-	err := refreshIncoming(ctx, git, incoming, m)
+	err = refreshIncoming(ctx, git, incoming, m)
 	if err != nil && !errors.As(err, new(incompleteHistory)) {
 		broken, inspectErr := brokenHistory(ctx, git, incoming)
 		if inspectErr != nil {
@@ -230,7 +259,7 @@ func (state StateLayout) refreshReviewIncoming(ctx context.Context, m LaunchMani
 		return ctx.Err()
 	}
 	if err == nil {
-		return privatefile.Write(incoming, branchSnapshotFile, []byte("complete\n"), 0600)
+		return privatefile.Write(incoming, branchSnapshotFile, []byte(snapshotComplete), 0600)
 	}
 	return writeFailure("could not refresh the sandbox's branches; no new review state was published", err)
 }

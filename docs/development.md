@@ -493,10 +493,10 @@ folder named in the host error. If you saw only a sandbox error, retry
 the operation from the host with `jailbox review BRANCH` or `git fetch jailbox`
 as appropriate, or stop and repeat the original launch. Restore access to
 the files and their parent directories, check free space and retry first.
-A failed inspection before refresh leaves the last completed snapshot
-available for a stopped review fetch. Once a sandbox branch refresh begins,
-a failure or interruption makes stopped fetches unavailable. With the
-sandbox running, run `git fetch jailbox` on the host to refresh the snapshot.
+A failed branch update serves nothing. After `jailbox stop`, you can still
+[fetch the available branches](#review-and-publish-from-the-host) if this
+copy completed at least one update. A new copy, including a replacement
+for a damaged one, needs a successful update with the sandbox running.
 
 If the failure persists, for example because the cache has a malformed
 Git configuration, keep the sandbox clone in place. **Do not run
@@ -626,6 +626,14 @@ and reports the commits and paths. Use `git fetch --prune jailbox` to remove
 tracking refs for withheld branches fetched earlier. When the sandbox is
 stopped, the relay rechecks the last branch snapshot using current trust
 and approvals and the path policy of the last relay launch.
+
+If a fetch or review failed partway through updating sandbox branches,
+each stopped fetch warns that branches may be old or missing. This also
+applies when Git skipped a branch because its history was cut off.
+**`git fetch --prune jailbox` can remove a host tracking branch that is
+temporarily missing from the copy.** The sandbox keeps its work. To get
+a current copy and clear the warning, run `git fetch jailbox` on the host
+with the sandbox running. `jailbox review` still needs a running sandbox.
 
 The review remote is read-only. If Git already has a conflicting remote
 name, launch reports it and skips registration. Resolve the conflict, then

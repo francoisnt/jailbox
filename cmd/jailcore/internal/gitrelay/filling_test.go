@@ -87,8 +87,8 @@ func TestInitialCopies(t *testing.T) {
 	r := newRelayFixture(t, ModeHold, false)
 	clone := r.state.ClonePath()
 	incoming := testCachePath(t, r.state, IncomingCache, "")
-	if completeBranchSnapshot(incoming) {
-		t.Fatal("initial fill marked complete")
+	if snapshot, err := readBranchSnapshot(incoming); err != nil || snapshot != "" {
+		t.Fatal("unexpected initial snapshot", snapshot, err)
 	}
 	paths := []string{incoming}
 	for _, name := range []string{"origin", "fork"} {
@@ -228,6 +228,14 @@ func TestRestartAfterInterruptedFill(t *testing.T) {
 }
 
 func TestMissingClonePreservesOlderIncoming(t *testing.T) {
+	for _, phase := range []string{"first", "later"} {
+		t.Run(phase, func(t *testing.T) {
+			testMissingCloneAfterFailedRefresh(t, phase == "first")
+		})
+	}
+}
+
+func testMissingCloneAfterFailedRefresh(t *testing.T, first bool) {
 	r := startReviewFixture(t, ModeHold, false)
 	r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "only copy")
 	p := prepareReviewForTest(t, r, "sandbox-work")
@@ -235,8 +243,9 @@ func TestMissingClonePreservesOlderIncoming(t *testing.T) {
 	if err := os.RemoveAll(r.state.ClonePath()); err != nil {
 		t.Fatal(err)
 	}
+	var diagnostics strings.Builder
 	prepare := func() {
-		if err := PrepareSandboxClone(t.Context(), r.state.root, r.git, r.project, io.Discard); err != nil {
+		if err := PrepareSandboxClone(t.Context(), r.state.root, r.git, r.project, &diagnostics); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -244,15 +253,23 @@ func TestMissingClonePreservesOlderIncoming(t *testing.T) {
 	if r.run(incoming, "rev-parse", "sandbox-work") != p.Candidate {
 		t.Fatal("lost completed snapshot")
 	}
-	if err := os.Remove(filepath.Join(incoming, branchSnapshotFile)); err != nil {
-		t.Fatal(err)
+	if first {
+		// Simulate the same refs arriving before the first refresh completes.
+		if err := os.Remove(filepath.Join(incoming, branchSnapshotFile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.write(filepath.Join(r.root, "fake-ssh-bin"), "ssh", "#!/bin/sh\nexit 1\n")
+	if _, err := r.reviewProject().prepare(t.Context(), "sandbox-work", io.Discard); err == nil || !strings.Contains(err.Error(), "could not refresh") {
+		t.Fatal("expected a failed branch refresh", err)
 	}
 	if err := os.RemoveAll(r.state.ClonePath()); err != nil {
 		t.Fatal(err)
 	}
 	prepare()
 	backups, err := filepath.Glob(filepath.Join(r.state.root, ".recovery-*/incoming"))
-	if err != nil || len(backups) != 1 || r.run(backups[0], "rev-parse", "sandbox-work") != p.Candidate {
+	if err != nil || len(backups) != 1 || !strings.Contains(diagnostics.String(), filepath.Dir(backups[0])) ||
+		r.run(backups[0], "rev-parse", "sandbox-work") != p.Candidate {
 		t.Fatal(err, backups)
 	}
 }

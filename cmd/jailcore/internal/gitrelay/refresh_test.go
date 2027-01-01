@@ -369,7 +369,9 @@ func TestFailedReviewRefreshPreservesCheckedSnapshot(t *testing.T) {
 	}
 	before := r.run(served, "for-each-ref", "--format=%(refname) %(objectname)")
 	hostBefore := r.run(r.project, "for-each-ref", "--format=%(refname) %(objectname)")
-	r.sandbox(clone, "branch", "-m", "new-work")
+	r.sandbox(clone, "switch", "-q", "--detach")
+	r.sandbox(clone, "branch", "-D", "work")
+	r.sandbox(clone, "switch", "-qc", "work/sub")
 	r.write(clone, "tracked", "unreviewed work")
 	r.sandbox(clone, "commit", "-qam", "new work")
 	newTip := r.sandbox(clone, "rev-parse", "HEAD")
@@ -397,6 +399,16 @@ func TestFailedReviewRefreshPreservesCheckedSnapshot(t *testing.T) {
 		}
 	}
 	assertUnchanged()
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	r.run(r.project, "update-ref", "-d", "refs/remotes/jailbox/work")
+	for range 2 {
+		output, err = client()
+		expectUnfinishedFetch(t, output, err)
+		assertUnchanged()
+	}
+	r.write(r.root, "ssh_config", "Host fixture\n")
 
 	// Cancel an in-flight native incoming fetch at a known rendezvous. Call
 	// the production helper with the same cancellation context as its CLI.
@@ -405,9 +417,9 @@ func TestFailedReviewRefreshPreservesCheckedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	incoming := testCachePath(t, r.state, IncomingCache, "")
-	// Start with a fresh marker after the transport failure above.
-	marker := filepath.Join(incoming, branchSnapshotFile)
-	if err := os.WriteFile(marker, []byte("complete\n"), 0600); err != nil {
+	// Start this interruption from a completed copy, independently of
+	// the connection failure above.
+	if err := os.WriteFile(filepath.Join(incoming, branchSnapshotFile), []byte("complete\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	hooks := filepath.Join(incoming, "hooks")
@@ -421,7 +433,7 @@ func TestFailedReviewRefreshPreservesCheckedSnapshot(t *testing.T) {
 	if err := os.WriteFile(hook, []byte(`#!/bin/sh
 if [ "$1" = prepared ]; then
     while read -r old new ref; do
-        if [ "$ref" = refs/heads/new-work ]; then exec "$RELAY_TEST_GATE"; fi
+        if [ "$ref" = refs/heads/work/sub ]; then exec "$RELAY_TEST_GATE"; fi
     done
 fi
 `), 0700); err != nil {
@@ -454,31 +466,72 @@ fi
 		t.Fatal(err)
 	}
 	// Killing Git in the prepared transaction can strand its lock file.
-	if err := os.Remove(filepath.Join(incoming, "refs/heads/new-work.lock")); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(filepath.Join(incoming, "refs/heads/work/sub.lock")); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	if r.run(incoming, "for-each-ref", "--format=%(refname)", "refs/heads/work", "refs/heads/new-work") != "" {
-		t.Fatal("did not interrupt between pruning work and writing new-work")
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatal("snapshot still marked complete", err)
+	if r.run(incoming, "for-each-ref", "--format=%(refname)", "refs/heads/work", "refs/heads/work/sub") != "" {
+		t.Fatal("did not interrupt between pruning work and writing work/sub")
 	}
 	if err := os.Remove(r.sshConfig); err != nil {
 		t.Fatal(err)
 	}
 	output, err = client()
-	r.expectRefused(output, err, "no sandbox branch snapshot")
-	assertUnchanged()
+	expectUnfinishedFetch(t, output, err)
+	if r.run(r.project, "for-each-ref", "--format=%(refname)", "refs/remotes/jailbox/work") != "" ||
+		r.run(r.project, "rev-parse", "jailbox/main") != r.base || r.sandbox(clone, "rev-parse", "work/sub") != newTip {
+		t.Fatal("prune should remove only the missing tracking branch")
+	}
 	if err := os.WriteFile(r.sshConfig, []byte("Host fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if output, err := client(); err != nil {
 		t.Fatalf("recovered review fetch: %v: %s", err, output)
 	}
-	if r.run(r.project, "rev-parse", "refs/remotes/jailbox/new-work") != newTip ||
-		r.run(r.project, "for-each-ref", "--format=%(refname)", "refs/remotes/jailbox/work") != "" ||
+	if r.run(r.project, "rev-parse", "refs/remotes/jailbox/work/sub") != newTip ||
 		r.run(r.project, "rev-parse", "HEAD") != r.base {
 		t.Fatal("successful retry did not publish and prune the expected checked branches")
+	}
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := client(); err != nil || strings.Contains(output, "did not finish") {
+		t.Fatalf("stopped fetch after recovery: %v: %s", err, output)
+	}
+}
+
+func expectUnfinishedFetch(t *testing.T, output string, err error) {
+	t.Helper()
+	if err != nil || !strings.Contains(output, "update did not finish") || !strings.Contains(output, "old or missing") {
+		t.Fatalf("expected stopped fetch with unfinished update warning: %v: %s", err, output)
+	}
+}
+
+func TestStoppedFetchRequiresFirstSuccessfulRefresh(t *testing.T) {
+	r := startReviewFixture(t, ModeHold, false)
+	incoming := testCachePath(t, r.state, IncomingCache, "")
+	fetch := func() (string, error) {
+		out, err := gitCommand(t.Context(), r.git, r.project, "jailbox", "fetch", "jailbox").CombinedOutput()
+		return string(out), err
+	}
+	for _, phase := range []string{"initial", "replacement"} {
+		if phase == "replacement" {
+			if err := os.Remove(filepath.Join(incoming, "HEAD")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.write(filepath.Join(r.root, "fake-ssh-bin"), "ssh", "#!/bin/sh\nexit 1\n")
+		out, err := fetch()
+		r.expectRefused(out, err, "could not refresh")
+		if err := os.Remove(r.sshConfig); err != nil {
+			t.Fatal(err)
+		}
+		out, err = fetch()
+		r.expectRefused(out, err, "no sandbox branch snapshot")
+		r.write(r.root, "ssh_config", "Host fixture\n")
+		fakeSSH(t, r.root, r.git, r.state.ClonePath())
+		if out, err := fetch(); err != nil {
+			t.Fatal(phase, err, out)
+		}
 	}
 }
 
@@ -652,8 +705,22 @@ func TestIncompleteReviewSnapshot(t *testing.T) {
 	if err := fetch(); err != nil {
 		t.Fatal(err)
 	}
-	r.sandbox(clone, "branch", "-m", "replacement")
 	marker := filepath.Join(incoming, branchSnapshotFile)
+	if err := os.Truncate(marker, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetch(); err == nil {
+		t.Fatal("stopped fetch accepted an empty marker")
+	}
+	r.write(r.root, "ssh_config", "Host fixture\n")
+	if err := fetch(); err != nil {
+		t.Fatal("live fetch did not repair an empty marker", err)
+	}
+	r.expectFile(incoming, branchSnapshotFile, "complete\n")
+	r.sandbox(clone, "branch", "-m", "replacement")
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
@@ -662,7 +729,7 @@ func TestIncompleteReviewSnapshot(t *testing.T) {
 	}
 	r.write(marker, "keep", "")
 	if err := fetch(); err == nil || r.run(incoming, "rev-parse", "sandbox-work") != r.base {
-		t.Fatal("refresh proceeded without invalidation")
+		t.Fatal("refresh proceeded with a marker that could not be removed")
 	}
 	if err := os.RemoveAll(marker); err != nil {
 		t.Fatal(err)
@@ -674,12 +741,16 @@ func TestIncompleteReviewSnapshot(t *testing.T) {
 	}
 	m.Git = failingGit(t, r)
 	t.Setenv("TEST_FAIL_COMMAND", "fsck")
+	if err := os.WriteFile(marker, []byte("invalid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	r.write(incoming, "refs/heads/replacement.lock", "keep")
 	err = r.state.refreshReviewIncoming(t.Context(), m, incoming)
 	if err == nil || !strings.Contains(err.Error(), incoming) || r.run(incoming, "for-each-ref", "--format=%(refname)", "refs/heads/sandbox-work") != "" {
 		t.Fatal("expected failed inspection after pruning", err)
 	}
 	r.expectFile(incoming, "refs/heads/replacement.lock", "keep")
+	expectMissing(t, marker)
 	if err := os.Remove(filepath.Join(incoming, "refs/heads/replacement.lock")); err != nil {
 		t.Fatal(err)
 	}

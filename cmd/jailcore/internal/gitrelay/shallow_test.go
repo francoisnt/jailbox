@@ -77,8 +77,11 @@ func TestShallowRefresh(t *testing.T) {
 			r := startReviewFixture(t, ModeHold, true)
 			clone := r.state.ClonePath()
 			prepareReviewForTest(t, r, "sandbox-work")
-			fetch := func() error { return gitCommand(t.Context(), r.git, r.project, "jailbox", "fetch", "jailbox").Run() }
-			if err := fetch(); err != nil {
+			fetch := func() (string, error) {
+				out, err := gitCommand(t.Context(), r.git, r.project, "jailbox", "fetch", "jailbox").CombinedOutput()
+				return string(out), err
+			}
+			if _, err := fetch(); err != nil {
 				t.Fatal(err)
 			}
 			repo := filepath.Join(clone, ".git")
@@ -89,6 +92,11 @@ func TestShallowRefresh(t *testing.T) {
 				r.advance(repo, ref, "missing")
 				r.advance(repo, ref, "cut")
 			} else {
+				updateReviewTestManifest(t, r, func(m *LaunchManifest) { m.ReviewPaths = toBytes([]string{"tracked"}) })
+				r.sandbox(clone, "switch", "-qc", "pending")
+				r.write(clone, "tracked", "needs review")
+				r.sandbox(clone, "commit", "-qam", "pending")
+				r.sandbox(clone, "switch", "-q", "sandbox-work")
 				r.sandbox(clone, "commit", "-qm", "missing", "--allow-empty")
 				r.sandbox(clone, "commit", "-qm", "cut", "--allow-empty")
 			}
@@ -106,24 +114,32 @@ func TestShallowRefresh(t *testing.T) {
 				out, err := r.try(clone, "fetch", "origin")
 				r.expectRefused(out, err, "--unshallow REMOTE")
 			}
-			for _, running := range []bool{true, false} {
-				if !running {
-					if err := os.Remove(r.sshConfig); err != nil {
-						t.Fatal(err)
-					}
+			// Stop immediately after the failed review, before another live fetch.
+			if err := os.Remove(r.sshConfig); err != nil {
+				t.Fatal(err)
+			}
+			out, err := fetch()
+			if source == "sandbox" {
+				expectUnfinishedFetch(t, out, err)
+				if !strings.Contains(out, `not serving branch "pending"`) || !strings.Contains(out, "needs host review") ||
+					r.run(r.project, "for-each-ref", "--format=%(refname)", "refs/remotes/jailbox/pending") != "" ||
+					r.run(r.project, "rev-parse", "jailbox/ordinary") != r.base {
+					t.Fatal("partial snapshot did not enforce review", out)
 				}
-				if err := fetch(); (err == nil) != (source == "upstream") {
-					t.Fatal(running, err)
-				}
+			} else if err != nil || strings.Contains(out, "did not finish") {
+				t.Fatal(err, out)
 			}
 			r.write(r.root, "ssh_config", "Host fixture\n")
+			if out, err := fetch(); (err == nil) != (source == "upstream") {
+				t.Fatal(err, out)
+			}
 			if err := os.Remove(filepath.Join(repo, "shallow")); err != nil {
 				t.Fatal(err)
 			}
 			prepareReviewForTest(t, r, "sandbox-work")
 			r.write(repo, "shallow", r.base+"\n")
 			prepareReviewForTest(t, r, "sandbox-work")
-			if err := fetch(); err != nil {
+			if _, err := fetch(); err != nil {
 				t.Fatal(err)
 			}
 		})

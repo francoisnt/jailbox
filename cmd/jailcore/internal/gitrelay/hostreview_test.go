@@ -1152,11 +1152,10 @@ func TestApprovalIgnoresPartialSnapshot(t *testing.T) {
 	r.sandbox(r.state.ClonePath(), "commit", "--allow-empty", "-qm", "pending")
 	p := prepareReviewForTest(t, r, "sandbox-work")
 	incoming := testCachePath(t, r.state, IncomingCache, "")
-	for _, path := range []string{r.sshConfig, filepath.Join(incoming, branchSnapshotFile)} {
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Remove(r.sshConfig); err != nil {
+		t.Fatal(err)
 	}
+	r.write(incoming, branchSnapshotFile, "unfinished\n")
 	r.run(incoming, "update-ref", "-d", "refs/heads/sandbox-work")
 	var out strings.Builder
 	if err := applyReviewForTest(t.Context(), r, p, &out); err != nil || strings.Contains(out.String(), "snapshot has changed") {

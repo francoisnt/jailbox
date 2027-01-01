@@ -269,15 +269,16 @@ copy.
   needs its own trust or approval under those rules. A changed path policy
   invalidates the match. The approval itself leaves host Git state in place.
 - Cleanup first removes the development container or verifies absence. Uninstall leaves it running. Before removing a review remote, both commands check Podman mounts for write access to the checkout and shared Git directory. They skip removal on uncertain inspection, disable hook files and the filesystem monitor for removal, and skip repositories with hooks defined in Git configuration or repository-level includes that can load settings from outside the checked paths. Inspect the checkout before [manual removal](development.md#uninstalling).
-- The review remote checks branches on every fetch, including the last
-  complete branch snapshot when the sandbox is stopped. An interrupted
-  sandbox refresh blocks stopped fetches until a live refresh succeeds.
-  The relay withholds an entire
-  failing branch. This keeps ordinary fetches and merges from delivering
-  refused work by branch. The host user can still request previously stored
-  objects by ID. A tracking ref retained from an earlier fetch can be pruned.
-  After approval, the separately confirmed integration uses ordinary host
-  Git and can run its hooks.
+- The review remote checks every available branch on each fetch and
+  withholds an entire failing branch. This keeps ordinary fetches and
+  merges from delivering refused work by branch. The host user can still
+  request previously stored objects by ID. After approval, the separately
+  confirmed integration uses ordinary host Git and can run its hooks.
+- A failed update serves nothing. Once the host copy has completed an
+  update, stopped fetches can use it even after a later interruption.
+  Until the next successful update, each such fetch warns that branches
+  may be old or missing. Running `git fetch --prune jailbox` can remove a
+  host tracking branch missing from that copy. The sandbox keeps its work.
 - Pending reviews keep checked objects in private storage. A later
   preparation expires pending reviews older than seven days. Retention refs
   do not establish trusted history and the review remote never advertises

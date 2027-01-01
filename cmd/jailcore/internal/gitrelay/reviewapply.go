@@ -120,7 +120,11 @@ func (state StateLayout) warnReviewMovement(ctx context.Context, m LaunchManifes
 		return
 	}
 	incoming, err := state.CachePath(IncomingCache, "")
-	if err != nil || !completeBranchSnapshot(incoming) {
+	if err != nil {
+		return
+	}
+	// A missing branch during an unfinished refresh is not evidence of movement.
+	if snapshot, err := readBranchSnapshot(incoming); err != nil || snapshot != snapshotComplete {
 		return
 	}
 	tips, err := branchTips(ctx, string(m.Git), incoming)
