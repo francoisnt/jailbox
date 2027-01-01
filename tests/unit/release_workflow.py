@@ -69,6 +69,7 @@ def publication(release, pr, gates):
         assert "lifecycle_jobs:" not in caller
     lines(job(pr, "test-gates"), "      run_macos: false")
     assert "run_macos:" not in test
+    assert "macos_only:" not in release + pr
     settings = gates.splitlines()
     assert (
         sum(
@@ -117,6 +118,19 @@ def publication(release, pr, gates):
         lines(record, f"          {variable}: " + output("publish", field))
 
 
+def macos_checks(workflow, gates):
+    lines(workflow, '    branches: ["macos/**"]', "  contents: read", "      macos_only: true")
+    lines(workflow, "    uses: ./.github/workflows/test-gates.yml")
+    assert "secrets" not in workflow and "write" not in workflow
+    for name in ("lint", "runtime", "relay", "matrix"):
+        lines(job(gates, name), "    if: ${{ !inputs.macos_only }}")
+    lines(job(gates, "editor"), "    if: inputs.run_editor && !inputs.macos_only")
+    lines(job(gates, "portable"), "          JAILBOX_TEST_KEEP_GOING: ${{ inputs.macos_only }}")
+    settings = gates.splitlines()
+    defaults = [settings[i + 1 : i + 4] for i, v in enumerate(settings) if v == "      macos_only:"]
+    assert len(defaults) == 2 and all("        default: false" in v for v in defaults)
+
+
 def gate_jobs(gates, pr):
     for name in GATES:
         step = "python3 tests/ci/editor_gate.py test" if name == "editor" else f"tests/run {name}"
@@ -132,7 +146,7 @@ def gate_jobs(gates, pr):
     portable = job(gates, "portable")
     lines(
         portable,
-        """        os: ${{ fromJSON(inputs.run_macos && '["ubuntu-24.04", "macos-latest"]' || '["ubuntu-24.04"]') }}""",
+        """        os: ${{ fromJSON(inputs.macos_only && '["macos-latest"]' || inputs.run_macos && '["ubuntu-24.04", "macos-latest"]' || '["ubuntu-24.04"]') }}""",
     )
     relay = job(gates, "relay")
     lines(
@@ -144,7 +158,8 @@ def gate_jobs(gates, pr):
         "        shard: [1, 2]",
         "          JAILBOX_RELAY_SHARD: ${{ matrix.shard }}/2",
     )
-    assert not re.search(r"(?m)^    if:", relay)
+    # Only macOS-only runs may skip it. Release and PR callers never set that input.
+    assert re.findall(r"(?m)^    if:.*", relay) == ["    if: ${{ !inputs.macos_only }}"]
     assert len(re.findall(r"(?m)^        if:", relay)) == 1
     upload = relay.split("      - name: Upload relay logs\n")[1].split("\n      - ")[0]
     lines(
@@ -265,6 +280,7 @@ release, check, gates = (p.read_text() for p in paths)
 pr = (WORKFLOWS / "pr-checks.yml").read_text()
 publication(release, pr, gates)
 gate_jobs(gates, pr)
+macos_checks((WORKFLOWS / "macos-checks.yml").read_text(), gates)
 toolchains(release, gates)
 daily(check)
 print("Release workflow contract passed")

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Wait for the newest CI run of a commit on a branch, stopping at its first failed job.
 
-Usage: watch_ci.py OWNER/REPO BRANCH COMMIT_SHA [--once]
+Usage: watch_ci.py OWNER/REPO BRANCH COMMIT_SHA [--once] [--workflow FILE]
 
 Exits 0 when the run succeeds, 1 when a job fails, 2 when the outcome is
 unknown, and 3 when the run ends without success but no job failed, such as a
 cancelled run. --once reports the current state without waiting (2 if still
-running).
+running). --workflow names another workflow file, such as macos-checks.yml.
 """
 
 import argparse
@@ -36,10 +36,10 @@ def get(repo, path):
         return json.load(response)
 
 
-def poll(repo, branch, sha):
+def poll(repo, branch, sha, workflow):
     """Return (state, report), where state is absent, running or an EXIT_CODES key."""
     query = urllib.parse.urlencode({"branch": branch, "head_sha": sha, "per_page": 1})
-    runs = get(repo, f"workflows/pr-checks.yml/runs?{query}")["workflow_runs"]
+    runs = get(repo, f"workflows/{workflow}/runs?{query}")["workflow_runs"]
     if not runs:
         return "absent", "No CI run for this commit yet"
     run = runs[0]
@@ -77,12 +77,13 @@ def main():
     parser.add_argument("branch")
     parser.add_argument("sha")
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--workflow", default="pr-checks.yml")
     args = parser.parse_args()
     errors = absent = 0
     while True:
         delay = POLL_SECONDS
         try:
-            state, report = poll(args.repo, args.branch, args.sha)
+            state, report = poll(args.repo, args.branch, args.sha, args.workflow)
             errors = 0
         except (OSError, ValueError) as error:
             errors += 1

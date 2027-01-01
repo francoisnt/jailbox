@@ -59,6 +59,7 @@ def suite_pool(tests, suites, run, workers, results, cancellation, env):
         (run / group).mkdir(parents=True, exist_ok=True)
     gate, log = results.gate, results.log
     counts = Results(gate, log)
+    fail_fast = env.get("JAILBOX_TEST_KEEP_GOING") != "true"
     start = time.monotonic()
     interval = log.interval
     last = -interval
@@ -79,7 +80,7 @@ def suite_pool(tests, suites, run, workers, results, cancellation, env):
         return supervise(
             ["python3", "-I", "-B", tests / path],
             run / f"{path}.log",
-            env=dict(env, JAILBOX_TEST_JOB_LIMIT="1"),
+            env=dict(env, JAILBOX_TEST_JOB_LIMIT="1", JAILBOX_TEST_KEEP_GOING="false"),
         )
 
     def report(path, status, seconds):
@@ -98,8 +99,8 @@ def suite_pool(tests, suites, run, workers, results, cancellation, env):
     try:
         for exclusive, limit in ((False, workers), (True, 1)):
             jobs = [p for p in suites if (str(p.parent) == "harness/exclusive") == exclusive]
-            run_workers(jobs, limit, launch, report, progress, cancellation)
-            if counts.failed:
+            run_workers(jobs, limit, launch, report, progress, cancellation, fail_fast=fail_fast)
+            if counts.failed and fail_fast:
                 break
     finally:
         results.passed += counts.passed

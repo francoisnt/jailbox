@@ -219,7 +219,9 @@ and installs the pinned versions when the editor gate requests them.
 
 Releases run the portable gate and native installation checks on macOS. Pushes
 to `dev` and pull requests skip macOS. To check a branch there, start the Test
-Gates workflow manually with `run_macos` enabled, its default. Engine and transport doubles in those
+Gates workflow manually with `run_macos` enabled, its default, or push the commit
+to a `macos/` branch. That push runs only the macOS portable gate and reports every
+failing suite instead of stopping at the first. Delete the branch afterwards. Engine and transport doubles in those
 tests verify contracts, not real Podman Machine integration. Runtime, matrix,
 editor, and relay CI jobs run on Linux. Unlike Linux hosts, Macs need a Linux VM to
 run Podman containers. GitHub's hosted ARM Mac runners are already VMs and
@@ -331,7 +333,9 @@ A `.sh` suite fails discovery. Keep helpers in `tests/lib/`.
 Names without extensions must be unique across all three directories so development commands
 remain unambiguous. Distribution remains sequential because it writes fixed
 release-artifact paths. A failed suite stops new
-scheduling, joins active suites, and prevents subsequent gate phases. Nested
+scheduling, joins active suites, and prevents subsequent gate phases.
+`JAILBOX_TEST_KEEP_GOING=true`, set for `macos/` branches, runs the remaining
+suites before failing. Nested
 auto-sized tools inherit `JAILBOX_TEST_JOB_LIMIT=1`; that test-only variable can
 also cap portable, runtime, or editor concurrency for diagnosis without changing gate modes.
 

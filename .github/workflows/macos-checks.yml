@@ -1,0 +1,22 @@
+name: macOS Checks
+
+# Push a macos/ branch to run only the macOS portable gate. Pushes to dev and
+# pull requests skip it. Passing here does not replace the PR gates.
+on:
+  push:
+    branches: ["macos/**"]
+
+permissions:
+  contents: read
+
+# A newer push replaces the run for the same branch.
+concurrency:
+  group: macos-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-gates:
+    name: macOS portable
+    uses: ./.github/workflows/test-gates.yml
+    with:
+      macos_only: true

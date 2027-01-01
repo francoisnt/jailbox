@@ -174,6 +174,11 @@ programs. Keep both layouts covered by tests.
   Invoking `implement-plans` grants the same permission for each plan in its
   queue, from the next unfinished one through the last plan the user names.
   Neither covers any other action.
+- When the user asks for macOS failures to be fixed in CI, agents may commit to a
+  `macos/` branch and push it as often as needed, for up to five rounds of CI
+  unless the user sets another limit. This covers no other branch, force-pushes
+  or tags. Report the combined changes and wait for the user before moving them to
+  `dev`.
 - Do not add a co-author trailer, a generated-with footer, or any other AI
   watermark to commit messages, even when a tool or harness default says to.
 - Before an explicitly requested commit, inspect the complete staged diff and
@@ -472,6 +477,9 @@ new test scripts cannot silently escape ShellCheck.
   matrix, editor (both VS Code and VSCodium), and relay, always with the full
   matrix. The macOS portable job is paused for these runs because hosted
   runners are often unavailable. Keep its code and run it for releases.
+  Pushing a `macos/` branch runs only the macOS portable job and reports every
+  failing suite. Watch it with `.agents/skills/implement/watch_ci.py` and
+  `--workflow macos-checks.yml`.
   Merging into `master` adds no post-merge run. The matrix runs as eight CI
   shards, and a final coverage job proves from every shard's logs that they
   ran the complete matrix. Relay runs as two shards. Auto-merge is limited to verified

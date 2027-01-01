@@ -224,6 +224,25 @@ with tempfile.TemporaryDirectory() as directory:
     assert b"diagnostic for c_exclusive" in result.stdout
     assert b"Rerun: tests/run dev c_exclusive" in result.stdout
 
+# Keep-going runs report every suite, including exclusive ones, and still fail.
+with tempfile.TemporaryDirectory() as directory:
+    env = dict(
+        prepare(directory),
+        PORTABLE_FIXTURE_MODE="parallel-fail",
+        JAILBOX_TEST_KEEP_GOING="true",
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(runner), directory, "1"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=15,
+    )
+    assert result.returncode != 0, result.stdout
+    assert (Path(directory) / "run/summary").read_text().strip() == "4|1"
+    assert (Path(directory) / "z_new.end").exists()
+    assert b"Rerun: tests/run dev d" in result.stdout
+
 # Ambiguous dev names and missing discovery directories must fail before work.
 for invalid in ("duplicate", "shell-suite", "hyphen", "missing-directory", "unclassified"):
     with tempfile.TemporaryDirectory() as directory:
