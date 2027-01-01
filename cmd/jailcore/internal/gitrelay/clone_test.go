@@ -39,6 +39,9 @@ func newCloneFixture(t *testing.T) cloneFixture {
 		t.Fatal(err)
 	}
 	f.run(f.project, "init", "--initial-branch=main", "--template=", "--object-format=sha1")
+	// Git commit can leave maintenance running in the background. Its lock file
+	// would appear as a change when a test compares the checkout's files.
+	f.run(f.project, "config", "maintenance.auto", "false")
 	f.write(f.project, "tracked", "base")
 	f.run(f.project, "add", "tracked")
 	f.commit(f.project)
