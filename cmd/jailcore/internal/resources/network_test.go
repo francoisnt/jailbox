@@ -82,7 +82,7 @@ func TestProxyPolicy(t *testing.T) {
 	if err != nil || !matches(filter, patterns) {
 		t.Fatalf("proxy config %q, %v", content, err)
 	}
-	for _, line := range []string{"Port 8888", "Listen 10.240.57.2", "FilterDefaultDeny Yes", "FilterURLs Yes", "FilterType ere", "ConnectPort 443", "Allow 10.240.57.0/24"} {
+	for _, line := range []string{"Port 8888", "Listen 10.240.57.2", "FilterDefaultDeny Yes", "FilterURLs Yes", "FilterType ere", "ConnectPort 443", "MaxClients 64", "Allow 10.240.57.0/24"} {
 		key, _, _ := strings.Cut(line, " ")
 		if !slices.Contains(strings.Split(string(content), "\n"), line) || strings.Count("\n"+string(content), "\n"+key+" ") != 1 {
 			t.Fatalf("expected only %q in %q", line, content)
@@ -132,6 +132,9 @@ func TestProxyReadiness(t *testing.T) {
 			t.Errorf("accepted %q", data)
 		}
 	}
+	if err := probeResult("route-ok\nprobe-failed\n", nil); err == nil || !strings.Contains(err.Error(), "retry") {
+		t.Fatalf("missing busy proxy advice: %v", err)
+	}
 	if probeResult("route-ok\ndenied\n", io.ErrUnexpectedEOF) == nil {
 		t.Fatal("accepted failed command")
 	}
@@ -179,6 +182,7 @@ func TestProxyArguments(t *testing.T) {
 		"--network", "outside", "--network", "inside:ip=10.240.1.2",
 		"--user", "tinyproxy", "--read-only",
 		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev", "--tmpfs", "/run:rw,noexec,nosuid,nodev",
+		"--memory=134217728", "--memory-swap=134217728", "--cpus=2", "--pids-limit=256",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"-v", "/filter:/etc/tinyproxy/filter:ro,Z", "-v", "/conf:/etc/tinyproxy/tinyproxy.conf:ro,Z", "image",
 	}

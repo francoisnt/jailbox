@@ -213,6 +213,18 @@ func (state snapshot) container(name string) (*podman.Container, error) {
 	return c, nil
 }
 
+const (
+	ProxyMemory = 128 << 20
+	ProxyCPUs   = 2
+	ProxyPIDs   = 256
+)
+
+func proxyLimits(h *podman.HostConfig) bool {
+	// Podman's swap limit includes RAM. CPU quota is time per period.
+	return h.Memory == ProxyMemory && h.MemorySwap == ProxyMemory && h.PidsLimit == ProxyPIDs &&
+		h.CPUPeriod > 0 && h.CPUQuota/h.CPUPeriod == ProxyCPUs && h.CPUQuota%h.CPUPeriod == 0
+}
+
 type ProxyNetwork struct{ Name, Internal, External, IP string }
 
 func (state snapshot) CheckProxyNetwork(w ProxyNetwork) error {
@@ -221,6 +233,9 @@ func (state snapshot) CheckProxyNetwork(w ProxyNetwork) error {
 		return err
 	}
 	if err := hardening(c); err != nil {
+		return err
+	}
+	if err := containerProperty(c.Name, "proxy resource limits", proxyLimits(c.HostConfig)); err != nil {
 		return err
 	}
 	return attachments(c, state, []string{w.Internal, w.External}, w.IP)

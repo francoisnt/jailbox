@@ -11,6 +11,31 @@ from proxy_fixture import resolve, run_cases
 
 
 class Network(unittest.TestCase):
+    def test_proxy_memory_pressure(self):
+        usage = (
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+            "tmpfs 65536 0 65536 0% /tmp\n"
+            "shm 65536 0 65536 0% /dev/shm\n"
+        )
+        case = Mock()
+        case.run.side_effect = [usage, "", "137", "true"]
+        with patch.object(
+            subprocess, "run", side_effect=[Mock(returncode=0), Mock(returncode=137)]
+        ) as write:
+            egress.exhaust_memory(case, "proxy")
+            for call, path in zip(write.call_args_list, ("/tmp", "/dev/shm"), strict=True):
+                self.assertIn(f"of={path}/fill", call.args[0])
+                self.assertIn("count=65536", call.args[0])
+
+        case.run.side_effect = [usage.replace("65536 0 65536", "65536 1 65535")]
+        with self.assertRaisesRegex(RuntimeError, "insufficient tmpfs"):
+            egress.exhaust_memory(case, "proxy")
+
+        case.run.side_effect = [usage, "", "137", "false"]
+        with patch.object(subprocess, "run", return_value=Mock(returncode=137)):
+            with self.assertRaisesRegex(RuntimeError, "expected proxy OOM kill"):
+                egress.exhaust_memory(case, "proxy")
+
     def test_listener(self):
         address = "10.240.1.2:8888"
 
@@ -37,15 +62,21 @@ class Network(unittest.TestCase):
             (0, "192.0.2.1", ""),
         ]
 
-        def check(results):
+        def check(results, stopped=False):
             calls = [
                 subprocess.CompletedProcess([], status, out, err) for status, out, err in results
             ]
             with patch.object(subprocess, "run", side_effect=calls) as run:
-                egress.verify("config", "host")
+                egress.verify("config", "host", stopped=stopped)
                 self.assertEqual(run.call_count, len(calls))
 
         check(replies)
+        isolated = replies[:2] + replies[4:6]
+        for status in (7, 28):
+            check([*isolated, (status, "", "")], stopped=True)
+        for status in (0, 6, 22, 255):
+            with self.subTest(status=status), self.assertRaises(RuntimeError):
+                check([*isolated, (status, "", "")], stopped=True)
         for index, reply in [
             (0, (127, "", "")),
             (1, (255, "", "")),

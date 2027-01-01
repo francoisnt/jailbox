@@ -230,6 +230,14 @@ class Convergence(FaultMachine):
     def assert_attempts(self, count):
         self.assertEqual(self.log.read_text().splitlines().count("proxy-connect"), count)
 
+    def test_proxy_limits(self):
+        self.enable_egress()
+        defect = dict(CONVERGENCE_BAD_PROPERTY="proxy-limits")
+        self.refuse_up(r"(?s)proxy resource limits.*jailbox stop.*original launch", **defect)
+        self.assertFalse(self.proxy.exists())
+        self.up()
+        self.refusal("proxy resource limits.*jailbox stop.*original launch", **defect)
+
     def test_proxy_restart(self):
         self.enable_egress()
         self.up()

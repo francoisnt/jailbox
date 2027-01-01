@@ -793,8 +793,8 @@ external config directly rather than a symlinked spelling.
 
 Resource-limit values are passed to Podman verbatim; Podman validates them
 when the development container starts, so an unsupported value fails at
-launch with Podman's own diagnostic. The proxy sidecar's resources are core
-policy, not configuration.
+launch with Podman's own diagnostic. The [proxy limits](#outbound-hosts)
+are fixed separately.
 
 Annotated example:
 
@@ -843,6 +843,18 @@ you configure it yourself.
 The proxy allows plain HTTP on port 80 and HTTPS tunnels on port 443.
 Use `http://host/path` without an explicit `:80`. See
 [network enforcement](security.md#network-enforcement) for the limits.
+
+The proxy serves 64 connections at once, with 128 MiB of memory, no extra
+swap, 2 CPUs and 256 processes including threads. Additional connections
+may wait or fail. If a readiness check fails during busy downloads, retry
+after some connections close.
+
+If the proxy stops, even after running out of memory, the development
+container keeps running and your files stay intact. Outbound requests fail.
+`shell`, `exec` and `jailcore connection-info` report the stopped proxy.
+Repeat your original launch with the same settings to restart it. If jailbox
+reports incompatible proxy limits, save anything you need from an ephemeral
+home, run `jailbox stop` and repeat the launch.
 
 With filtering enabled, `jailbox` adds the selected editor's server download
 hosts. All programs in that sandbox can use them.

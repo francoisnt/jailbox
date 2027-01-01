@@ -141,8 +141,10 @@ func (p ProxyFiles) apply(write bool) error {
 }
 
 func (p Proxy) arguments() []string {
+	memory := strconv.Itoa(compatibility.ProxyMemory)
 	return []string{"--name", p.Name, "--label", p.Label, "--network", p.External, "--network", p.Internal + ":ip=" + p.IP,
 		"--user", "tinyproxy", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev", "--tmpfs", "/run:rw,noexec,nosuid,nodev",
+		"--memory=" + memory, "--memory-swap=" + memory, "--cpus=" + strconv.Itoa(compatibility.ProxyCPUs), "--pids-limit=" + strconv.Itoa(compatibility.ProxyPIDs),
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"-v", p.Files.Filter + ":/etc/tinyproxy/filter:ro,Z", "-v", p.Files.Conf + ":/etc/tinyproxy/tinyproxy.conf:ro,Z", p.Image}
 }
@@ -183,6 +185,8 @@ func probeResult(data string, err error) error {
 		switch data {
 		case "route-ok\ndenied\n":
 			return nil
+		case "route-ok\nprobe-failed\n":
+			return errors.New("proxy readiness probe failed. If the proxy is busy, retry after some connections close")
 		case "route-ok\nallowlist-failed\n":
 			return compatibility.Refusal("proxy did not demonstrate allowlist denial")
 		}

@@ -207,6 +207,11 @@ class Attachment(Machine):
         self.proxy = "http://10.240.57.2:8888"
         self.launch("up")
         self.observe(public=True)
+        self.observe(
+            "proxy resource limits.*jailbox stop.*original launch",
+            public=True,
+            CONVERGENCE_BAD_PROPERTY="proxy-limits",
+        )
         self.foreign("-net-internal")
         self.foreign("-net-external")
         self.observe(CONVERGENCE_UPSTREAM_FAILURE="true")

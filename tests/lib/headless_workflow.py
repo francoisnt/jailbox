@@ -265,6 +265,7 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
         egress.verify_listener(self.ctr + "-proxy", proxy)
         try:
             egress.verify_filter(self.stage, self.ctr + "-proxy", self.image, self.state)
+            egress.verify_capacity(self, proxy, LAUNCH)
             egress.verify(self.config, self.ctr)
         finally:
             print(rules)
@@ -285,6 +286,55 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
             )
             subprocess.run(["podman", "logs", self.ctr + "-proxy"])
         self.stage.check(True, "allowed requests succeed and network bypasses fail")
+
+    def proxy_recovery(self):
+        proxy = self.ctr + "-proxy"
+        identity = "{{.Id}} {{.State.StartedAt}}"
+        started = self.inspect(identity)
+        edit = "/home/jailbox/project/pending-edit"
+        self.remote(f"printf unsaved > {edit}")
+        egress.exhaust_memory(self, proxy)
+        assert self.inspect(identity) == started
+        assert self.remote(f"cat {edit}") == "unsaved"
+        egress.verify(self.config, self.ctr, stopped=True)
+
+        log = self.logs / "egress.stopped.shell"
+        self.run(
+            sys.executable,
+            LIB / "shell_terminal.py",
+            "--cwd",
+            self.root,
+            "--output",
+            log,
+            "--expect",
+            "refuse",
+            "--",
+            *LAUNCH,
+            "shell",
+        )
+        diagnostics = [Path(str(log) + ".stderr").read_bytes()]
+        for command, env in (
+            ([*LAUNCH, "exec", "true"], self.env),
+            (
+                [CORE, "connection-info"],
+                attachment.machine_environment(self.env, self.name, self.image),
+            ),
+        ):
+            result = subprocess.run(
+                command, cwd=self.root, env=env, capture_output=True, timeout=30
+            )
+            assert result.returncode and not result.stdout, result
+            diagnostics.append(result.stderr)
+        for message in diagnostics:
+            assert re.search(rb"proxy is (exited|stopped).*Repeat your original launch", message), (
+                message
+            )
+
+        self.run(*HEADLESS)
+        assert self.inspect(identity) == started
+        assert self.run(*LAUNCH, "exec", "cat", edit) == "unsaved"
+        self.remote("curl -q -fsS --max-time 10 https://api.ipify.org >/dev/null")
+        self.stage.check(True, "proxy memory exhaustion blocks egress and relaunch preserves work")
 
     def inspect(self, fmt="{{.Id}}"):
         return self.run("podman", "container", "inspect", self.ctr, "--format", fmt)
@@ -607,6 +657,7 @@ def exercise(stage, tools):
         with stage.phase("network-checks"):
             if case.name == "egress":
                 case.network()
+                case.proxy_recovery()
         with stage.phase("convergence"):
             case.converge()
         if case.name == "egress":

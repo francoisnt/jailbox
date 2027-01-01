@@ -39,6 +39,32 @@ func TestHardeningRequiresExplicitFields(t *testing.T) {
 	}
 }
 
+func TestProxyLimits(t *testing.T) {
+	fields := map[string]int64{"Memory": 134217728, "MemorySwap": 134217728, "PidsLimit": 256, "CpuPeriod": 100000, "CpuQuota": 200000}
+	check := func(want bool) {
+		t.Helper()
+		data, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h podman.HostConfig
+		if err := json.Unmarshal(data, &h); err != nil {
+			t.Fatal(err)
+		}
+		if proxyLimits(&h) != want {
+			t.Fatalf("limits %s: want accepted=%t", data, want)
+		}
+	}
+	check(true)
+	for key, value := range fields {
+		delete(fields, key)
+		check(false)
+		fields[key] = value + 1
+		check(false)
+		fields[key] = value
+	}
+}
+
 func TestNetworkIdentityAcrossPodmanShapes(t *testing.T) {
 	const name = "dev-net"
 	id := strings.Repeat("a", 64)

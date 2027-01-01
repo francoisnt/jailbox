@@ -48,9 +48,8 @@ def profile(container):
             print(f"Profile restoration also failed: {error}", file=sys.stderr)
 
 
-def exercise(project, container, output, stage, image):
+def machine_environment(clean, stage, image):
     frontend = stage == "frontend"
-    clean = {k: v for k, v in os.environ.items() if not k.startswith("JAILBOX_CONFIG_")}
     env = clean | POLICY
     if stage == "debian":
         env["JAILBOX_CONFIG_DEV_CONTAINERFILE"] = "Containerfile"
@@ -64,6 +63,13 @@ def exercise(project, container, output, stage, image):
         else ()
     )
     env.update({f"JAILBOX_CONFIG_EGRESS_ALLOW_{i}": host for i, host in enumerate(hosts)})
+    return env
+
+
+def exercise(project, container, output, stage, image):
+    frontend = stage == "frontend"
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("JAILBOX_CONFIG_")}
+    env = machine_environment(clean, stage, image)
     cli = [ROOT / "bin/jailbox", "--config", "config/runtime.conf"]
 
     def run(*args, **options):

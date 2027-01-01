@@ -54,6 +54,16 @@ def container(name, path):
                 networks[network]["Gateway"] = "10.89.0.1"
         elif arg == "--env":
             env.append(args[i + 1])
+    limits = {}
+    if proxy and DEFECT != "proxy-limits":
+        options = dict(arg.split("=", 1) for arg in args if arg.startswith("--") and "=" in arg)
+        limits = {
+            "Memory": int(options.get("--memory", 0)),
+            "MemorySwap": int(options.get("--memory-swap", 0)),
+            "CpuPeriod": 100000,
+            "CpuQuota": int(options.get("--cpus", 0)) * 100000,
+            "PidsLimit": int(options.get("--pids-limit", 0)),
+        }
     port_bindings = {}
     if "-p" in args:
         port = args[args.index("-p") + 1].split(":")[1]
@@ -114,6 +124,7 @@ def container(name, path):
             "Labels": current_labels,
         },
         "HostConfig": {
+            **limits,
             "ReadonlyRootfs": DEFECT != "ReadonlyRootfs",
             "Privileged": DEFECT == "Privileged",
             "CapAdd": None,

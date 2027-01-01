@@ -347,6 +347,14 @@ route. Jailbox leaves `~/.curlrc` and `~/.wgetrc` alone.
 The tinyproxy sidecar also has an external network. It listens only
 on its fixed internal address and accepts clients only from the internal subnet.
 
+The proxy has its own fixed limits of 128 MiB of memory with no extra swap,
+2 CPUs and 256 processes including threads. Jailbox checks these limits on
+launch, reuse and attachment. The proxy serves 64 connections at once.
+Further requests may wait or fail until a connection closes. If the proxy
+stops, including when it runs out of memory, outbound requests fail. The
+development container keeps running with its files intact. Repeat the
+original launch to restart the proxy.
+
 The proxy checks both the requested URL or tunnel target and the hostname
 it will connect to against the [effective list](development.md#outbound-hosts).
 These can differ when tinyproxy builds a URL from the HTTP `Host` header.
@@ -356,10 +364,11 @@ as an explicit `:80`, so the filter refuses that form. For HTTPS, clients
 request a CONNECT tunnel to `hostname:443`.
 
 **Use exact names if the port matters.** With exact entries alone, plain HTTP
-is limited to port 80. With a `*.` entry, a program can craft a `Host` header
-that makes another port look like part of the URL path. If DNS answers for
-that unusual name under the allowed domain, the program can reach another
-port there. The destination still has to match the allowlist.
+is limited to port 80. If the list contains any `*.` entry, even alongside
+exact names, a program can craft a `Host` header that makes another port
+look like part of the URL path. If DNS answers for that unusual name,
+the program can reach another port only within a domain covered by a
+`*.` entry. Exact names outside those domains retain the port 80 limit.
 
 TLS stays end to end. The proxy cannot inspect encrypted traffic or verify
 what protocol a program uses inside a tunnel. It does not pin the host's IP

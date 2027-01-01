@@ -62,19 +62,22 @@ type Config struct {
 }
 
 type HostConfig struct {
-	ReadonlyRootfs *bool
-	Privileged     *bool
-	CapAdd         Field[[]string]
-	Devices        Field[[]json.RawMessage]
-	SecurityOpt    []string
-	PidMode        *string
-	IpcMode        *string
-	UTSMode        *string
-	NetworkMode    *string
-	Tmpfs          map[string]string
-	UsernsMode     string
-	IDMappings     *IDMappings
-	PortBindings   Field[map[string][]PortBinding]
+	Memory, MemorySwap  int64
+	CPUPeriod, CPUQuota int64
+	PidsLimit           int64
+	ReadonlyRootfs      *bool
+	Privileged          *bool
+	CapAdd              Field[[]string]
+	Devices             Field[[]json.RawMessage]
+	SecurityOpt         []string
+	PidMode             *string
+	IpcMode             *string
+	UTSMode             *string
+	NetworkMode         *string
+	Tmpfs               map[string]string
+	UsernsMode          string
+	IDMappings          *IDMappings
+	PortBindings        Field[map[string][]PortBinding]
 }
 
 type IDMappings struct {
