@@ -2,6 +2,7 @@ from pathlib import Path
 import sys
 import subprocess
 import unittest
+import tempfile
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
@@ -12,29 +13,65 @@ from proxy_fixture import resolve, run_cases
 
 class Network(unittest.TestCase):
     def test_proxy_memory_pressure(self):
-        usage = (
-            "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
-            "tmpfs 65536 0 65536 0% /tmp\n"
-            "shm 65536 0 65536 0% /dev/shm\n"
-        )
-        case = Mock()
-        case.run.side_effect = [usage, "", "137", "true"]
-        with patch.object(
-            subprocess, "run", side_effect=[Mock(returncode=0), Mock(returncode=137)]
-        ) as write:
-            egress.exhaust_memory(case, "proxy")
-            for call, path in zip(write.call_args_list, ("/tmp", "/dev/shm"), strict=True):
-                self.assertIn(f"of={path}/fill", call.args[0])
-                self.assertIn("count=65536", call.args[0])
+        for tmp, shm in ((65536, 65536), (131072, 0), (120000, 12000), (65536, 65535)):
+            case = Mock()
+            case.run.return_value = (
+                "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+                f"tmpfs {tmp} 0 {tmp} 0% /tmp\n"
+                f"shm {shm} 0 {shm} 0% /dev/shm\n"
+            )
+            if tmp + shm < 131072:
+                with self.assertRaisesRegex(RuntimeError, "insufficient tmpfs"):
+                    egress.prepare_pressure(case, "proxy")
+                case.run.assert_called_once()
+                continue
+            last = egress.prepare_pressure(case, "proxy")
+            writes = [call.args for call in case.run.call_args_list if "dd" in call.args]
+            self.assertEqual(sum(int(args[-1].split("=")[1]) for args in writes), 65536)
+            self.assertEqual(last[-1], "count=65536")
+            for path, available in (("/tmp", tmp), ("/dev/shm", shm)):
+                used = sum(
+                    int(args[-1].split("=")[1])
+                    for args in [*writes, last]
+                    if args[-3].startswith(f"of={path}/")
+                )
+                self.assertLessEqual(used, available)
 
-        case.run.side_effect = [usage.replace("65536 0 65536", "65536 1 65535")]
-        with self.assertRaisesRegex(RuntimeError, "insufficient tmpfs"):
-            egress.exhaust_memory(case, "proxy")
+    def test_proxy_event_scope(self):
+        parent = Path("/sys/fs/cgroup/user.slice/libpod-parent.slice")
+        scope = parent / "libpod-abc.scope"
+        for path in (scope, scope / "container", parent / "libpod-abc"):
+            self.assertEqual(egress.enclosing_group(path, "abc"), parent)
+        with self.assertRaisesRegex(RuntimeError, "cannot locate proxy"):
+            egress.enclosing_group(scope, "other")
 
-        case.run.side_effect = [usage, "", "137", "false"]
-        with patch.object(subprocess, "run", return_value=Mock(returncode=137)):
-            with self.assertRaisesRegex(RuntimeError, "expected proxy OOM kill"):
-                egress.exhaust_memory(case, "proxy")
+    def test_proxy_requires_new_kernel_oom_and_kill_and_exit_137(self):
+        for oom, killed, status in ((2, 2, "137"), (2, 1, "137"), (1, 2, "137"), (2, 2, "1")):
+            with (
+                self.subTest(oom=oom, killed=killed, status=status),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                events = Path(directory) / "memory.events"
+                events.write_text("oom 1\noom_kill 1\n")
+                case = Mock()
+
+                def wait(*args, **kwargs):
+                    events.write_text(f"oom {oom}\noom_kill {killed}\n")
+                    return status
+
+                case.run.side_effect = wait
+                with (
+                    patch.object(egress, "proxy_events", return_value=events),
+                    patch.object(egress, "prepare_pressure", return_value=["dd"]),
+                    patch.object(
+                        subprocess, "run", return_value=subprocess.CompletedProcess([], 137)
+                    ),
+                ):
+                    if (oom, killed, status) == (2, 2, "137"):
+                        egress.exhaust_memory(case, "proxy")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "proxy OOM kill"):
+                            egress.exhaust_memory(case, "proxy")
 
     def test_listener(self):
         address = "10.240.1.2:8888"

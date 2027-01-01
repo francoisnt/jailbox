@@ -68,41 +68,79 @@ def verify(config, host, *, stopped=False):
     ip_address(probe("curl -q -fsS --max-time 10 http://api.ipify.org/").stdout.strip())
 
 
+def enclosing_group(group, container_id):
+    # crun can put the process in a child of the systemd scope. Both
+    # disappear on exit. Use the nearest ancestor outside this container.
+    for path in (group, *group.parents):
+        if path.name.removesuffix(".scope") == "libpod-" + container_id:
+            return path.parent
+    raise RuntimeError(f"cannot locate proxy {container_id} in {group}")
+
+
+def proxy_events(case, container):
+    container_id, pid = case.run(
+        "podman", "container", "inspect", container, "--format", "{{.Id}} {{.State.Pid}}"
+    ).split()
+    groups = Path(f"/proc/{int(pid)}/cgroup").read_text().splitlines()
+    (path,) = [line.removeprefix("0::/") for line in groups if line.startswith("0::/")]
+    group = Path("/sys/fs/cgroup") / path
+    if not path or ".." in group.parts or int((group / "memory.max").read_text()) != PROXY_MEMORY:
+        raise RuntimeError(f"unexpected proxy cgroup: {groups}")
+    return enclosing_group(group, container_id) / "memory.events"
+
+
+def oom_counts(events):
+    counts = dict(line.split() for line in events.read_text().splitlines())
+    return int(counts["oom"]), int(counts["oom_kill"])
+
+
 def exhaust_memory(case, container):
-    # Writes to tmpfs count against the cgroup, but not the writer's resident
-    # memory. Keep dd small even when it inherits a high OOM score from CI.
-    command = ["podman", "exec", container]
-    mounts = ("/tmp", "/dev/shm")
-    usage = case.run(*command, "df", "-Pk", *mounts)
-    free = {row[-1]: int(row[3]) for line in usage.splitlines()[1:] if (row := line.split())}
-    # Neither mount alone is guaranteed to hold the full limit.
-    remaining = PROXY_MEMORY // 1024
-    if sum(free[path] for path in mounts) < remaining:
-        raise RuntimeError(f"insufficient tmpfs space for proxy memory test: {usage}")
-    case.run(*command, "sh", "-c", "echo 1000 > /proc/1/oom_score_adj")
-    for path in mounts:
-        count = min(remaining, free[path])
-        if not count:
-            continue
-        pressure = subprocess.run(
-            [*command, "dd", "if=/dev/zero", f"of={path}/fill", "bs=1024", f"count={count}"],
-            capture_output=True,
-            timeout=20,
-        )
-        if pressure.returncode:
-            break
-        remaining -= count
-    else:
+    # Linux can charge the OOM to the scope and the kill to its child.
+    # The enclosing group's counters include both, and also cover siblings,
+    # so measure only the final write and require this proxy to exit 137.
+    events = proxy_events(case, container)
+    final_write = prepare_pressure(case, container)
+    initial_oom, initial_kills = oom_counts(events)
+    pressure = subprocess.run(final_write, capture_output=True, timeout=20)
+    if not pressure.returncode:
         raise RuntimeError("proxy exceeded its memory limit")
     try:
         status = case.run("podman", "wait", container, timeout=15)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(f"proxy still running after tmpfs write: {pressure}") from error
-    killed = case.run(
-        "podman", "container", "inspect", container, "--format", "{{.State.OOMKilled}}"
-    )
-    if (status, killed) != ("137", "true"):
-        raise RuntimeError(f"expected proxy OOM kill, got {status=}, {killed=}: {pressure}")
+    oom, kills = oom_counts(events)
+    evidence = f"{events}: oom {initial_oom} -> {oom}, oom_kill {initial_kills} -> {kills}"
+    if status != "137" or oom <= initial_oom or kills <= initial_kills:
+        raise RuntimeError(f"expected proxy OOM kill, got {status=}, {evidence}, {pressure}")
+    print(evidence)
+
+
+def prepare_pressure(case, container):
+    # Writes to tmpfs count against the cgroup, but not the writer's resident
+    # memory. Keep dd small even when it inherits a high OOM score from CI.
+    command = ["podman", "exec", container]
+    mounts = ("/tmp", "/dev/shm")
+    usage = case.run(*command, "df", "-Pk", *mounts, timeout=5)
+    free = {row[-1]: int(row[3]) for line in usage.splitlines()[1:] if (row := line.split())}
+    # Neither mount alone is guaranteed to hold the full limit. Fill half
+    # successfully before measuring, even if one mount has room for both.
+    half = (PROXY_MEMORY // 1024) // 2
+    smaller, larger = sorted(mounts, key=free.__getitem__)
+    if free[smaller] + free[larger] < 2 * half:
+        raise RuntimeError(f"insufficient tmpfs space for proxy memory test: {usage}")
+
+    def write(path, name, count):
+        return [*command, "dd", "if=/dev/zero", f"of={path}/{name}", "bs=1024", f"count={count}"]
+
+    # Reserve the last half on the larger mount so the first writes never
+    # bring the proxy close to its memory limit.
+    first = max(0, 2 * half - free[larger])
+    if first:
+        case.run(*write(smaller, "fill", first), timeout=20)
+    if first < half:
+        case.run(*write(larger, "fill", half - first), timeout=20)
+    case.run(*command, "sh", "-c", "echo 1000 > /proc/1/oom_score_adj", timeout=5)
+    return write(larger, "pressure", half)
 
 
 def verify_capacity(case, proxy, launch):
@@ -157,7 +195,10 @@ def verify_capacity(case, proxy, launch):
             )
             if result.returncode:
                 assert (
-                    b"proxy readiness probe failed" in result.stderr and b"retry" in result.stderr
+                    b"proxy readiness probe failed" in result.stderr
+                    and b"retry" in result.stderr
+                    and b"jailbox stop" in result.stderr
+                    and b"original launch" in result.stderr
                 ), result
             load.communicate(b"finish\n", timeout=20)
             assert load.returncode == 0

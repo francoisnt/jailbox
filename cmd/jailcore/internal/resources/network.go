@@ -186,7 +186,7 @@ func probeResult(data string, err error) error {
 		case "route-ok\ndenied\n":
 			return nil
 		case "route-ok\nprobe-failed\n":
-			return errors.New("proxy readiness probe failed. If the proxy is busy, retry after some connections close")
+			return compatibility.Refusal("proxy readiness probe failed. If the proxy is busy, retry after some connections close. If the problem persists, recreate the sandbox")
 		case "route-ok\nallowlist-failed\n":
 			return compatibility.Refusal("proxy did not demonstrate allowlist denial")
 		}

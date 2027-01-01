@@ -132,8 +132,9 @@ func TestProxyReadiness(t *testing.T) {
 			t.Errorf("accepted %q", data)
 		}
 	}
-	if err := probeResult("route-ok\nprobe-failed\n", nil); err == nil || !strings.Contains(err.Error(), "retry") {
-		t.Fatalf("missing busy proxy advice: %v", err)
+	var refusal compatibility.Refusal
+	if err := probeResult("route-ok\nprobe-failed\n", nil); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "retry") {
+		t.Fatalf("expected a refusal with retry advice: %v", err)
 	}
 	if probeResult("route-ok\ndenied\n", io.ErrUnexpectedEOF) == nil {
 		t.Fatal("accepted failed command")
