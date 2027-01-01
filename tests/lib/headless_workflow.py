@@ -180,9 +180,39 @@ class Headless(Workspace):
             input=(LIB / "sandbox" / f"check-{name}.sh").read_bytes(),
         )
 
+    def temporary_files(self):
+        # Check the actual memory budget and space left under Linux's tmpfs cap.
+        limit, used, filesystem, blocks, unit = self.remote(
+            "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current && "
+            "stat -f -c '%T %a %S' /tmp"
+        ).split()
+        if not limit.isdecimal() or not used.isdecimal():
+            raise RuntimeError("Cannot verify MEMORY_LIMIT for the /tmp write test")
+        if filesystem != "tmpfs":
+            raise AssertionError(f"Expected /tmp on tmpfs, found {filesystem}")
+        size_mib = 513
+        for budget, available in (
+            ("MEMORY_LIMIT after current usage", int(limit) - int(used)),
+            ("/tmp free space (normally half the machine's memory)", int(blocks) * int(unit)),
+        ):
+            if available < size_mib * 1024**2:
+                raise RuntimeError(
+                    f"The /tmp test needs {size_mib} MiB but {budget} leaves {available} bytes"
+                )
+        write = shlex.join(
+            ["dd", "if=/dev/zero", "of=data", "bs=1M", f"count={size_mib}", "iflag=fullblock"]
+        )
+        self.remote(
+            "dir=$(mktemp -d /tmp/jailbox.XXXXXXXX) && "
+            """trap 'rm -rf "$dir"' EXIT && """
+            f'cd "$dir" && {write} && rm data && cp /bin/true program && ./program'
+        )
+        self.stage.check(True, "/tmp holds more than 512 MiB and allows execution")
+
     def attach(self):
         if self.name == "debian":
             self.initial = self.port()
+            self.temporary_files()
         self.status("running")
         self.remote(
             """shell=$(grep -m1 '^jailbox:' /etc/passwd | cut -d: -f7); test -x "$shell" && command -v bash >/dev/null"""

@@ -51,7 +51,7 @@ func (c Config) Arguments() ([]string, error) {
 	args = append(args, developmentOptions()...)
 	args = append(args,
 		// Tools may unpack executables into /tmp. Only /run needs private ownership.
-		"--tmpfs", "/tmp:rw,size=512m", "--mount", "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true",
+		"--tmpfs", "/tmp:rw", "--mount", "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true",
 		"-v", c.Generation+"/server:/run/jailbox-sshd:ro,Z", "-v", c.Generation+"/path-policy:/run/jailbox:ro,Z",
 		"-v", c.Volume+":/home/"+c.User, "-p", "127.0.0.1:"+c.Port+":"+sandbox.SSHPort,
 		"-v", c.Source+":"+c.Remote+":Z,rprivate",

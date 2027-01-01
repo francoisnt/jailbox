@@ -385,10 +385,6 @@ If both editors work with their native settings, revisit the automatic allowlist
 
 Consider how projects can declare and retain settings and extensions through editor-native files committed to the repository. Cover both editors, local and remote extensions, workspace trust, version selection and bootstrap networking. Plan 11.1 owns preservation of developer preferences in the isolated profile and the settings jailbox needs to connect.
 
-### Space for temporary files
-
-`/tmp` in the development container is held in memory and limited to 512 MB. On 2026-12-30, a full local run of jailbox's development checks failed because it filled up. Setting `TMPDIR=/var/tmp` worked around it, but tools that can only write to `/tmp` still hit the limit. Reassess how much temporary space everyday builds and tests need, and how developers should get it, weighing memory use.
-
 ### Development image compatibility
 
 After v0.6.0, investigate compatibility issues when they block real project work. Reproduce the failing task and try a development stage, a separately built image or the tool's own settings first. Document verified fixes or explain the restriction in `docs/image-compatibility.md`. Propose a separate plan only when the remaining burden on developers justifies maintaining a jailbox change. The [image compatibility survey](research/image-compatibility-survey.md) records the original evidence and estimates.

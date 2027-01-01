@@ -23,7 +23,7 @@ func TestContainerArguments(t *testing.T) {
 	}
 	want := []string{"--name", "dev", "--cidfile", "/state/container-id", "--http-proxy=false", "--env", "JAILBOX_SSH_PROXY_URL=", "--label", label,
 		"--userns=keep-id:uid=1001,gid=1001", "--user", "1001:1001", "--network", "private", "--read-only", "--workdir=/", "--image-volume=ignore", "--no-healthcheck", "--stop-signal=SIGTERM",
-		"--tmpfs", "/tmp:rw,size=512m", "--mount", "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true",
+		"--tmpfs", "/tmp:rw", "--mount", "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true",
 		"-v", "/state/server:/run/jailbox-sshd:ro,Z", "-v", "/state/path-policy:/run/jailbox:ro,Z",
 		"-v", "home:/home/jailbox", "-p", "127.0.0.1:50222:2222", "-v", "/work tree:/project:Z,rprivate",
 		"--memory=4g", "--cpus=2", "--pids-limit=256", "--cap-drop=ALL", "--security-opt=no-new-privileges"}

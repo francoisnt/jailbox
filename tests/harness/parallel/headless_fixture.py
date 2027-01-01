@@ -8,7 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests/lib"))
 from attachment import POLICY
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import headless_workflow
 
 
@@ -19,6 +19,18 @@ class Headless(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.project = self.root / "project"
         self.project.mkdir()
+
+    def test_temporary_files_require_room_before_writing(self):
+        for used, blocks, reason in (
+            (512 * 1024**2, 262144, "MEMORY_LIMIT"),
+            (0, 131072, "/tmp free space"),
+        ):
+            with self.subTest(reason=reason):
+                case = Mock(spec=headless_workflow.Headless)
+                case.remote.return_value = f"{1024**3}\n{used}\ntmpfs {blocks} 4096"
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    headless_workflow.Headless.temporary_files(case)
+                case.remote.assert_called_once()
 
     def test_status(self):
         (self.root / "bin").mkdir()

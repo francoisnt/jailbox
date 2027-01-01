@@ -54,6 +54,19 @@ These thresholds reflect the [tested editor builds](development.md#tested-config
 
 Pin tool versions and use project lockfiles so a clean build is reproducible. Keep credentials, personal preferences and caches out of the image and build context. Review inherited settings and build triggers such as `ONBUILD`. Build steps run before the sandbox network and file restrictions apply. Use Podman's build secrets for private build inputs.
 
+### Temporary files
+
+Linux keeps `/tmp` and `/var/tmp` in memory and empties both when the sandbox stops. Each can hold at most half the memory of the machine running Podman. Files in both count toward `MEMORY_LIMIT` alongside running programs, so the sandbox can run out of memory even when both directories have space left. Programs can run from `/tmp`.
+
+Raise `MEMORY_LIMIT` if the sandbox needs more memory. For very large temporary files, create a directory in your sandbox home and point `TMPDIR` there before running the tool.
+
+```sh
+mkdir -p "$HOME/tmp"
+export TMPDIR="$HOME/tmp"
+```
+
+Some programs ignore `TMPDIR`. If you use a persistent home, stopping the sandbox leaves these files in place. Remove them when you finish.
+
 ### Toolchain workflows
 
 Linux runtime checks verified these workflows over SSH with empty dependency caches, unrestricted networking and the official Debian trixie images. When changing images, check that you can download a dependency, build the project and run it.
