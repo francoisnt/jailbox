@@ -364,6 +364,19 @@ not get an answer (retry after checking why), or 3 when the run ended without
 success but no job failed, usually a cancellation. For 3, check whether a job
 hit its time limit, which is a failure to fix; otherwise ask for a rerun.
 
+Pushes to `dev` also start a macOS run. Once the run above is green, check it once
+by adding `--once --workflow macos-checks.yml` to the same command. Record the commit
+and result in `notes.md` and the handoff, and finish without waiting:
+
+- 0: passed.
+- 1: the macOS tests failed. Fix it like any other failure. If the evidence shows an
+  outage instead, record it as untested; do not ask for a rerun.
+- 2: open, because the run has not finished or could not be read.
+- 3: untested. Include the reason the watcher printed, such as no runner or a failed
+  setup step.
+
+Other branches have no macOS run.
+
 On a failure, start at once; do not wait for the other jobs:
 
 1. Get the evidence as `AGENTS.md` describes, into a new directory under

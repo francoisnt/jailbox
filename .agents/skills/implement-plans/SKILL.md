@@ -102,7 +102,14 @@ Check these yourself instead of relying on the lead's report:
       BRANCH "$(git rev-parse HEAD)" --once
   ```
 
-  Exit 2 means unknown or still running: run it again without `--once`.
+  Exit 2 means unknown or still running: run it again without `--once`;
+- on `dev`, no macOS test has failed. Add `--workflow macos-checks.yml` to the command
+  above, keeping `--once`. Check this commit and every earlier one that any
+  `testlog/implement-*/notes.md` still records as open on macOS, however old. Update
+  those notes with the result, using the meanings in section 6 of the `implement` skill.
+  Exit 1 is a gap to fix, unless a later commit already passed on macOS. Otherwise
+  report the result and continue without waiting. Commits with exit 2 stay open for the
+  next check.
 
 Send any gap back to the same lead. Once everything holds, tell the user in a few
 lines what the plan delivered, its commits and CI link, and which plan is next.
@@ -127,7 +134,8 @@ is gone. If the answer affects later plans, include it in their messages too.
 
 ## Finish
 
-After `LAST`, stop even if more plans remain, and name the next one. List each plan with its result, final commit and CI
+After `LAST`, recheck the commits still open on macOS once and list any that remain
+open or untested. Then stop even if more plans remain, and name the next one. List each plan with its result, final commit and CI
 link. Point to each plan's provisional decision log in `notes.md`. Check every plan in the queue for unmet acceptance criteria. If any remain, say the queue is finished except for them, not complete. List together every change waiting for host review, with its patch, and every published change to `.github/workflows`, the installer and the build scripts with their inputs. Add the
 limitations and follow-ups the leads reported, any plans not
 completed and why, and any umbrella plan whose members are now all archived so

@@ -95,8 +95,9 @@ batch is ready. Use a merge commit so Git records which `dev` commits landed.
 
 Every push to `dev` and every PR runs lint, portable, runtime, matrix, both
 editor variants, and relay through the shared gate workflow, including the full
-lifecycle matrix. Portable runs only on Linux here because hosted macOS runners
-are often unavailable; releases also run it on macOS. The `PR gates` check succeeds only when all six gates succeed. If
+lifecycle matrix. Pushes to `dev` also start the
+separate `macOS Checks` workflow. Hosted macOS runners are often unavailable, so
+it does not affect `PR gates`; only releases require it to pass. The `PR gates` check succeeds only when all six gates succeed. If
 `master` advances, update the PR branch and let the gates pass again before
 merging. The merge into `master` adds no post-merge run.
 
@@ -218,10 +219,12 @@ Homebrew editors and extensions. Linux CI uses `python3 tests/ci/setup.py linux`
 and installs the pinned versions when the editor gate requests them.
 
 Releases run the portable gate and native installation checks on macOS. Pushes
-to `dev` and pull requests skip macOS. To check a branch there, start the Test
-Gates workflow manually with `run_macos` enabled, its default, or push the commit
-to a `macos/` branch. That push runs only the macOS portable gate and reports every
-failing suite instead of stopping at the first. Delete the branch afterwards. Engine and transport doubles in those
+to `dev` and to `macos/` branches run only the macOS portable gate in `macOS Checks`
+and report every failing suite instead of stopping at the first. A job cancelled
+without a runner means the commit was not tested on macOS. Pull requests skip
+macOS. Use a `macos/` branch to test a fix before it reaches `dev`, and delete the
+branch afterwards. To check another branch, start the Test Gates workflow manually
+with `run_macos` enabled, its default. Engine and transport doubles in those
 tests verify contracts, not real Podman Machine integration. Runtime, matrix,
 editor, and relay CI jobs run on Linux. Unlike Linux hosts, Macs need a Linux VM to
 run Podman containers. GitHub's hosted ARM Mac runners are already VMs and
@@ -334,7 +337,7 @@ Names without extensions must be unique across all three directories so developm
 remain unambiguous. Distribution remains sequential because it writes fixed
 release-artifact paths. A failed suite stops new
 scheduling, joins active suites, and prevents subsequent gate phases.
-`JAILBOX_TEST_KEEP_GOING=true`, set for `macos/` branches, runs the remaining
+`JAILBOX_TEST_KEEP_GOING=true`, set by `macOS Checks`, runs the remaining
 suites before failing. Nested
 auto-sized tools inherit `JAILBOX_TEST_JOB_LIMIT=1`; that test-only variable can
 also cap portable, runtime, or editor concurrency for diagnosis without changing gate modes.

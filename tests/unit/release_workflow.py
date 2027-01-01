@@ -119,7 +119,13 @@ def publication(release, pr, gates):
 
 
 def macos_checks(workflow, gates):
-    lines(workflow, '    branches: ["macos/**"]', "  contents: read", "      macos_only: true")
+    lines(
+        workflow,
+        '    branches: ["dev", "macos/**"]',
+        "  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}",
+        "  contents: read",
+        "      macos_only: true",
+    )
     lines(workflow, "    uses: ./.github/workflows/test-gates.yml")
     assert "secrets" not in workflow and "write" not in workflow
     for name in ("lint", "runtime", "relay", "matrix"):

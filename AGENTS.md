@@ -475,11 +475,14 @@ new test scripts cannot silently escape ShellCheck.
   outdated or its latest version cannot be verified.
 - Every push to `dev` and every pull request runs lint, portable, runtime,
   matrix, editor (both VS Code and VSCodium), and relay, always with the full
-  matrix. The macOS portable job is paused for these runs because hosted
-  runners are often unavailable. Keep its code and run it for releases.
-  Pushing a `macos/` branch runs only the macOS portable job and reports every
-  failing suite. Watch it with `.agents/skills/implement/watch_ci.py` and
-  `--workflow macos-checks.yml`.
+  matrix. Pushes to `dev` and `macos/` branches also start a separate workflow
+  with only the macOS portable job, which reports every failing suite. Watch it
+  with `.agents/skills/implement/watch_ci.py` and `--workflow macos-checks.yml`.
+  Hosted Macs are often unavailable, so never wait for this run or treat a
+  missing runner or failed setup as a test failure: record the commit as untested
+  on macOS. Recheck unfinished runs before each new plan. Fix real
+  macOS test failures before starting the next plan. Only releases require the
+  macOS job to pass.
   Merging into `master` adds no post-merge run. The matrix runs as eight CI
   shards, and a final coverage job proves from every shard's logs that they
   ran the complete matrix. Relay runs as two shards. Auto-merge is limited to verified

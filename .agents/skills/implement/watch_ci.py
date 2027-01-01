@@ -5,8 +5,10 @@ Usage: watch_ci.py OWNER/REPO BRANCH COMMIT_SHA [--once] [--workflow FILE]
 
 Exits 0 when the run succeeds, 1 when a job fails, 2 when the outcome is
 unknown, and 3 when the run ends without success but no job failed, such as a
-cancelled run. --once reports the current state without waiting (2 if still
-running). --workflow names another workflow file, such as macos-checks.yml.
+cancelled run or a job that never got a runner. --once reports the current
+state without waiting (2 if still running). --workflow names another workflow
+file. For macos-checks.yml, 1 means the tests themselves failed. A failure in
+another step, such as setup or log upload, exits 3.
 """
 
 import argparse
@@ -24,6 +26,8 @@ START_POLLS = 8
 NOT_FAILED = ("success", "skipped", "neutral", "cancelled")
 # This job only summarizes the others, so it also fails when they are cancelled.
 SUMMARY_JOB = "PR gates"
+MACOS_WORKFLOW = "macos-checks.yml"
+MACOS_TEST_STEP = "Run portable gate"
 EXIT_CODES = {"passed": 0, "failed": 1, "unsuccessful": 3}
 
 
@@ -36,6 +40,10 @@ def get(repo, path):
         return json.load(response)
 
 
+def step_names(job):
+    return [s["name"] for s in job.get("steps", []) if s["conclusion"] == "failure"]
+
+
 def poll(repo, branch, sha, workflow):
     """Return (state, report), where state is absent, running or an EXIT_CODES key."""
     query = urllib.parse.urlencode({"branch": branch, "head_sha": sha, "per_page": 1})
@@ -45,14 +53,35 @@ def poll(repo, branch, sha, workflow):
     run = runs[0]
     jobs = get(repo, f"runs/{run['id']}/jobs?per_page=100")["jobs"]
     completed = [j for j in jobs if j["status"] == "completed"]
-    failed = [
-        j for j in completed if j["conclusion"] not in NOT_FAILED and j["name"] != SUMMARY_JOB
+    # GitHub gives up on a job when no runner becomes available. Nothing was tested.
+    unstarted = [
+        j
+        for j in completed
+        if j["conclusion"] in ("cancelled", "failure")
+        and not j.get("runner_name")
+        and not j.get("steps")
     ]
-    cancelled = [j for j in completed if j["conclusion"] == "cancelled"]
+    failed = [
+        j
+        for j in completed
+        if j["conclusion"] not in NOT_FAILED and j["name"] != SUMMARY_JOB and j not in unstarted
+    ]
+    # The macOS run must not block work unless its tests failed.
+    untested = []
+    if workflow == MACOS_WORKFLOW:
+        untested = [
+            j
+            for j in failed
+            if j["conclusion"] == "failure" and MACOS_TEST_STEP not in step_names(j)
+        ]
+        failed = [j for j in failed if j not in untested]
+    cancelled = [j for j in completed if j["conclusion"] == "cancelled" and j not in unstarted]
     lines = [f"{run['html_url']}: {len(completed)}/{len(jobs)} known jobs done"]
     for job in failed + cancelled:
-        steps = [s["name"] for s in job.get("steps", []) if s["conclusion"] == "failure"]
-        lines.append(f"{job['conclusion']}: {job['name']} [{'; '.join(steps)}]")
+        lines.append(f"{job['conclusion']}: {job['name']} [{'; '.join(step_names(job))}]")
+    for job in untested:
+        lines.append(f"failed outside the tests: {job['name']} [{'; '.join(step_names(job))}]")
+    lines.extend(f"never started: {job['name']}" for job in unstarted)
     report = "\n".join(lines)
     if failed:
         return "failed", report

@@ -1,18 +1,20 @@
 name: macOS Checks
 
-# Push a macos/ branch to run only the macOS portable gate. Pushes to dev and
-# pull requests skip it. Passing here does not replace the PR gates.
+# Run only the macOS portable gate. This stays separate from PR Checks because
+# hosted Macs are often unavailable, which must not block dev or pull requests.
+# Releases run the same gate themselves and require it to pass.
 on:
   push:
-    branches: ["macos/**"]
+    branches: ["dev", "macos/**"]
 
 permissions:
   contents: read
 
-# A newer push replaces the run for the same branch.
+# On dev, let the current run finish so frequent pushes cannot keep canceling it.
+# Only the newest waiting commit runs next. Elsewhere a newer push replaces the run.
 concurrency:
   group: macos-checks-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
 
 jobs:
   test-gates:
