@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/francoisnt/jailbox/internal/buildversion"
 	"github.com/francoisnt/jailbox/internal/configapi"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
+	"github.com/francoisnt/jailbox/internal/interruption"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
@@ -103,10 +103,6 @@ func usage(out io.Writer) {
 	}
 }
 
-type interruption struct{ signal syscall.Signal }
-
-func (i interruption) Error() string { return i.signal.String() }
-
 func main() {
 	if err := checkMappings(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -118,16 +114,14 @@ func main() {
 		usage(os.Stderr)
 		os.Exit(2)
 	}
-	ctx, cancel := context.WithCancelCause(context.Background())
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	go func() { cancel(interruption{(<-signals).(syscall.Signal)}) }()
+	ctx, stop := interruption.Notify()
+	defer stop()
 	err = in.execute(ctx)
-	if cause, ok := context.Cause(ctx).(interruption); ok {
+	if status, ok := interruption.ExitStatus(ctx); ok {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 		}
-		os.Exit(128 + int(cause.signal))
+		os.Exit(status)
 	}
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() < 0 {

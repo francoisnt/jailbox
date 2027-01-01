@@ -7,14 +7,14 @@ import sys
 import time
 
 
-def interrupt(*_):
+def interrupt(signum, _frame):
     for sig in signals:
         signal.signal(sig, signal.SIG_IGN)
     print("home setup was interrupted", file=sys.stderr)
     print("cleaning", flush=True)
-    time.sleep(0.5)
-    print("finished")
-    sys.exit(1)
+    time.sleep(float(env["FAKE_CLEANUP_SECONDS"]))
+    print("finished", flush=True)
+    sys.exit(128 + signum)
 
 
 env = os.environ
@@ -36,7 +36,7 @@ if name == "up" and env.get("FAKE_INTERRUPT") == "true":
     signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
     for sig in signals:
         signal.signal(sig, interrupt)
-    print("ready", flush=True)
+    print(f"core-pid={os.getpid()}\nready", flush=True)
     while True:
         signal.pause()
 Path(f"{trace}.{name}.env").write_bytes(

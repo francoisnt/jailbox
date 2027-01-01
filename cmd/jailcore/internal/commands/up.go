@@ -90,16 +90,13 @@ func up(m *machine, _ []string) error {
 		}
 	}
 	if err != nil {
+		status := gitrelay.ExitStatus(exitStatus(l.ctx, err))
 		// The original failure owns the exit status, including during a second
 		// terminal interrupt. Children started during cleanup inherit the ignores.
 		signal.Ignore(syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		l.rollback()
-		var f failure
-		if errors.As(err, &f) {
-			return gitrelay.ExitStatus(f.code)
-		}
-		return gitrelay.ExitStatus(1)
+		return status
 	}
 	l.changes.registration.FinishRegistration(l.ctx, l.paths.relay, l.git, os.Stderr)
 	// Port publication is advisory once the sandbox is ready.

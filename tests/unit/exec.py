@@ -121,6 +121,17 @@ class Exec(Machine):
                 if child.poll() is None:
                     child.kill()
 
+    def test_interrupted_inspection_status(self):
+        tools = self.root / "interrupting-tools"
+        tools.mkdir()
+        podman = tools / "podman"
+        podman.write_text('#!/bin/sh\nkill -s "$TEST_SIGNAL" "$PPID"\nexec sleep 30\n')
+        podman.chmod(0o755)
+        path = f"{tools}:{self.env['PATH']}"
+        for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            name = sig.name.removeprefix("SIG")
+            self.launch("status", status=128 + sig, env={"PATH": path, "TEST_SIGNAL": name})
+
     def test_concurrent_streams(self):
         self.launch("up")
         before = self.snapshot()

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/francoisnt/jailbox/internal/interruption"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
 
@@ -168,8 +169,8 @@ func childCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Cancel = func() error {
 		sig := syscall.SIGTERM
-		if cause, ok := context.Cause(ctx).(interruption); ok {
-			sig = cause.signal
+		if received, ok := interruption.Signal(ctx); ok {
+			sig = received
 		}
 		return cmd.Process.Signal(sig)
 	}

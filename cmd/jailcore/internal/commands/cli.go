@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	"github.com/francoisnt/jailbox/internal/configapi"
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
+	"github.com/francoisnt/jailbox/internal/interruption"
 	"golang.org/x/sys/unix"
 )
 
@@ -204,6 +204,20 @@ func preserve(err error) error {
 	return err
 }
 
+// exitStatus reports an interruption that preceded the failure as 128 plus
+// the signal. Call it before cleanup, so a later signal cannot replace the
+// status of the original failure.
+func exitStatus(ctx context.Context, err error) int {
+	if status, ok := interruption.ExitStatus(ctx); ok {
+		return status
+	}
+	var f failure
+	if errors.As(err, &f) {
+		return f.code
+	}
+	return 1
+}
+
 func Run(args []string) int {
 	h := handlers()
 	if err := checkHandlers(h); err != nil {
@@ -220,8 +234,8 @@ func Run(args []string) int {
 		usage(os.Stderr)
 		return 2
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
+	ctx, stop := interruption.Notify()
+	defer stop()
 	var m *machine
 	var err error
 	switch args[0] {
@@ -239,6 +253,7 @@ func Run(args []string) int {
 	if errors.As(err, &status) {
 		return int(status)
 	}
+	code := exitStatus(ctx, err)
 	fmt.Fprintln(os.Stderr, "Error:", err)
 	// A refusal can precede configuration loading or inventory. Once SSH
 	// starts it replaces this process, so remote exit codes never get advice.
@@ -247,11 +262,7 @@ func Run(args []string) int {
 			fmt.Fprintln(os.Stderr, hostinputs.RecoveryAdvice)
 		}
 	}
-	var f failure
-	if errors.As(err, &f) {
-		return f.code
-	}
-	return 1
+	return code
 }
 
 func reviewPrepare(m *machine, args []string) error {

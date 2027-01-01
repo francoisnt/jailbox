@@ -343,16 +343,16 @@ printf '%s\\n' {name} >> "$SETUP_TEST_ROOT/calls"
         self.assertEqual(self.calls.read_bytes(), before)
         self.launch("reset")
 
-    def interrupt(self, name):
+    def interrupt(self, name, sig):
         marker = self.root / f"{name}-started"
         with self.launching() as child:
             deadline = time.monotonic() + 5
             while not marker.exists() or not marker.stat().st_size:
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.05)
-            child.terminate()
+            child.send_signal(sig)
             _, error = child.communicate(timeout=15)
-            self.assertNotEqual(child.returncode, 0)
+            self.assertEqual(child.returncode, 128 + sig, error)
             self.assertIn(b"home setup was interrupted", error)
             return error
 
@@ -371,7 +371,7 @@ echo 'provider diagnostic before interruption' >&2
 echo "$$" > "$SETUP_TEST_ROOT/provider-started"
 wait"""
         )
-        err = self.interrupt("provider")
+        err = self.interrupt("provider", signal.SIGINT)
         self.assertIn(b"provider diagnostic before interruption", err.splitlines())
         self.assertIn(b"Fix the setup error, then relaunch", err)
         self.assertNotIn(b"Killed", err)
@@ -387,7 +387,7 @@ wait"""
         self.scripts(
             setup='echo "$$" > "$SETUP_TEST_ROOT/setup-started"\nexec "$CONVERGENCE_REAL_SLEEP" 30'
         )
-        self.interrupt("setup")
+        self.interrupt("setup", signal.SIGTERM)
         with self.assertRaises(ProcessLookupError):
             os.kill(int((self.root / "setup-started").read_text()), 0)
         self.assertTrue(self.volume.is_file())

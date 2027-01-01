@@ -46,7 +46,10 @@ restrictions before launch as needed.
 
 Keep the same effective environment policy for `up`, `exec`, `shell`, and
 `connection-info`. In scripts, check every exit status and stop dependent work
-on failure. Serialize lifecycle operations for each project, including launch
+on failure. A command that fails because of SIGHUP, SIGINT or SIGTERM exits with
+128 plus the signal number, so Ctrl-C gives 130. If the command had already
+failed, it keeps the original status. For `exec` and `shell`, SSH sets the
+status once it starts. Serialize lifecycle operations for each project, including launch
 and subsequent connection inspection. For an interactive login shell, run
 `jailcore shell` before stopping, from a terminal.
 

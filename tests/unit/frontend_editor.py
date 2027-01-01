@@ -6,6 +6,7 @@ import resource
 import runpy
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import signal
@@ -19,18 +20,37 @@ from editor.proof import check_settings
 from cli_fixture import committed_project, install_editor_client
 
 
-def terminal_interrupt(cli, project, env, trace):
+def wait_exited(pid):
+    """Wait for a process that its stopped parent cannot reap."""
+    deadline = time.monotonic() + 10
+    while True:
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=True
+        ).stdout
+        if state.strip().startswith("Z"):
+            return
+        assert time.monotonic() < deadline, f"core did not exit: {state!r}"
+        time.sleep(0.01)
+
+
+def terminal_interrupt(cli, project, env, trace, core_exits_first):
     terminal = runpy.run_path(str(ROOT / "tests/lib/shell_terminal.py"))["Terminal"]
     trace.write_text("")
     output = trace.with_name("interrupt")
-    env = env | {"FAKE_INTERRUPT": "true"}
+    env = env | {
+        "FAKE_INTERRUPT": "true",
+        "FAKE_CLEANUP_SECONDS": "0" if core_exits_first else "0.5",
+    }
     with terminal([cli, "--no-editor"], project, output, env=env) as tty:
         tty.until(b"ready")
-        # Delay the frontend's copy of Ctrl-C until core is cleaning up.
+        core = int(re.search(rb"core-pid=(\d+)", tty.data)[1])
+        # Delay the frontend's copy of Ctrl-C until core is cleaning up or has exited.
         tty.process.send_signal(signal.SIGSTOP)
         os.waitpid(tty.process.pid, os.WUNTRACED)
         tty.send(b"\x03")
         tty.until(b"cleaning")
+        if core_exits_first:
+            wait_exited(core)
         tty.process.send_signal(signal.SIGCONT)
         tty.finish(expected=130)
         assert b"finished" in tty.data
@@ -290,7 +310,8 @@ def exercise(root):
         (mode / "keep").unlink()
         mode.rmdir()
         call("--no-editor")
-    terminal_interrupt(cli, project, env, trace)
+    for core_exits_first in (False, True):
+        terminal_interrupt(cli, project, env, trace, core_exits_first)
     for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         trace.write_text("")
         with subprocess.Popen(
