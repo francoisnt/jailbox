@@ -303,6 +303,43 @@ func TestSymbolicRefWriteAdvice(t *testing.T) {
 	}
 }
 
+func TestUnexplainedWriteFailure(t *testing.T) {
+	failed := exec.Command("false").Run()
+	// Git 2.47 prints only this when symbolic-ref fills the disk.
+	silent := "error: couldn't close 'HEAD.lock'\n"
+	for _, tc := range []struct {
+		name, output string
+		free         uint64
+		statErr      error
+		want         error
+	}{
+		{"full", silent, 0, nil, errLowSpace},
+		{"named", "fatal: private-path: No space left on device\n", lowSpace, nil, syscall.ENOSPC},
+		{"room", silent, lowSpace, nil, nil},
+		{"unknown", silent, 0, syscall.EACCES, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := explainWrite(failed, []byte(tc.output), func() (uint64, error) { return tc.free, tc.statErr })
+			if !errors.Is(err, failed) {
+				t.Fatalf("lost the exit status: %v", err)
+			}
+			for _, cause := range []error{errLowSpace, syscall.ENOSPC} {
+				if errors.Is(err, cause) != (cause == tc.want) {
+					t.Errorf("unexpected cause: %v", err)
+				}
+			}
+			for _, message := range []string{writeFailure("could not write", err).Error(), storageError(err).Error()} {
+				if strings.Contains(message, spaceAdvice) != (tc.want != nil) || strings.Contains(message, "private-path") {
+					t.Errorf("unexpected advice: %s", message)
+				}
+			}
+			if tc.want == errLowSpace && !strings.Contains(writeFailure("could not write", err).Error(), "may be the cause") {
+				t.Error("low space reported as a certain cause")
+			}
+		})
+	}
+}
+
 func TestStorageError(t *testing.T) {
 	for _, cause := range []error{syscall.ENOSPC, syscall.EACCES} {
 		err := storageError(&os.PathError{Op: "write", Path: "relay", Err: cause})

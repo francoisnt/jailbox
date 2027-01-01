@@ -132,9 +132,7 @@ func Transfer(ctx context.Context, relayDir, remote, service string, input io.Re
 	// process diagnostics are not a relay diagnostic channel.
 	cmd.Stdin, cmd.Stdout = input, output
 	if err := cmd.runWrite(); err != nil {
-		if errors.Is(err, unix.ENOSPC) {
-			fmt.Fprintln(diagnostics, spaceAdvice)
-		}
+		reportStorage(diagnostics, err)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 {
 			return ExitStatus(exit.ExitCode())

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/diagnostic"
 	"github.com/francoisnt/jailbox/internal/gitendpoint"
 	"github.com/francoisnt/jailbox/internal/reviewprotocol"
 )
@@ -57,7 +58,7 @@ func (state StateLayout) pruneReviews(ctx context.Context, m LaunchManifest, now
 	}
 	cmd := gitCommand(ctx, git, repository, "", "--no-replace-objects", "--git-dir="+repository,
 		"for-each-ref", "--format=%(objectname) %(refname)", retainedRefPrefix)
-	var warnings gitDiagnostic
+	var warnings diagnostic.Tail
 	cmd.Stderr = &warnings
 	output, err := cmd.Output()
 	if err != nil {

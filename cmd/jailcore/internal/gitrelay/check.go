@@ -159,12 +159,11 @@ func (state StateLayout) checkTransfer(ctx context.Context, m LaunchManifest, se
 		"-c", fmt.Sprintf("receive.maxInputSize=%d", checkPackLimit), "receive-pack", receiver)
 	cmd.Env = append(cmd.Env, relayDirVariable+"="+state.root, relayRemoteVariable+"="+forwardproto.CheckRemote,
 		"GIT_OBJECT_DIRECTORY="+filepath.Join(incoming, "objects"))
+	cmd.destination = incoming
 	cmd.Stdin = io.LimitReader(input, checkPackLimit+(1<<20))
 	cmd.Stdout = &checkAdvertisement{output: output, tips: remoteTips, idLength: len(m.Commit)}
 	if err := cmd.runWrite(); err != nil {
-		if errors.Is(err, unix.ENOSPC) {
-			fmt.Fprintln(diagnostics, spaceAdvice)
-		}
+		reportStorage(diagnostics, err)
 		if context.Cause(ctx) == errCheckTimeout {
 			fmt.Fprintln(diagnostics, "jailbox:", errCheckTimeout)
 		}

@@ -24,15 +24,17 @@ func superviseTransfers(ctx context.Context, lock *os.File) context.Context {
 type relayCommand struct {
 	*exec.Cmd
 	ctx context.Context
+	// Where Git writes, when that is not its working directory.
+	destination string
 }
 
 func newRelayCommand(ctx context.Context, path string, args ...string) *relayCommand {
 	if _, ok := ctx.Value(transferContextKey{}).(*os.File); ok {
 		cmd := exec.Command(path, args...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		return &relayCommand{cmd, ctx}
+		return &relayCommand{Cmd: cmd, ctx: ctx}
 	}
-	return &relayCommand{exec.CommandContext(ctx, path, args...), ctx}
+	return &relayCommand{Cmd: exec.CommandContext(ctx, path, args...), ctx: ctx}
 }
 
 func (cmd *relayCommand) Run() error {

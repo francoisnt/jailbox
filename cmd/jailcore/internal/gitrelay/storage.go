@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/diagnostic"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/privatefile"
 	"github.com/francoisnt/jailbox/internal/hostinputs"
 	"golang.org/x/sys/unix"
@@ -32,48 +33,69 @@ func writeHistoryRecord(directory, name string, record any) error {
 	return privatefile.Write(directory, name, data, 0600)
 }
 
-const spaceAdvice = "Free space on the affected filesystem, keeping the sandbox clone and relay data intact to preserve your work."
+const spaceAdvice = "Free space on the affected filesystem, keeping the sandbox clone and relay data intact to preserve your work. Then try again."
 
-// Keep only the tail of private Git stderr. Inspect it only on failure and
-// never include paths, credentials or other child output in the diagnostic.
-type gitDiagnostic []byte
+// Git can report a failed write on a full disk without naming the cause, for
+// example "couldn't close 'HEAD.lock'". Little remaining space suggests the
+// cause but does not prove it.
+var errLowSpace = errors.New("the filesystem is almost full, which may be the cause")
 
-func (d *gitDiagnostic) Write(p []byte) (int, error) {
-	const limit = 4096
-	n := len(p)
-	if n >= limit {
-		*d = append((*d)[:0], p[n-limit:]...)
-	} else {
-		*d = append(*d, p...)
-		if len(*d) > limit {
-			*d = (*d)[len(*d)-limit:]
-		}
+const lowSpace = 1 << 20
+
+// Tests replace this to simulate a full filesystem.
+var availableSpace = func(path string) (uint64, error) {
+	var info unix.Statfs_t
+	if err := unix.Statfs(path, &info); err != nil {
+		return 0, err
 	}
-	return n, nil
+	return info.Bavail * uint64(info.Bsize), nil
 }
 
-func (cmd *relayCommand) runWrite() error {
-	var diagnostic gitDiagnostic
-	if cmd.Stderr != nil {
-		cmd.Stderr = io.MultiWriter(cmd.Stderr, &diagnostic)
-	} else {
-		cmd.Stderr = &diagnostic
-	}
-	err := cmd.Run()
-	if err != nil {
-		for line := range strings.Lines(string(diagnostic)) {
-			line = strings.TrimSpace(line)
-			if !strings.HasPrefix(line, "remote:") && strings.HasSuffix(line, "No space left on device") {
-				return errors.Join(err, unix.ENOSPC)
-			}
+// Never include paths, credentials or other private Git output in the result.
+func explainWrite(err error, output []byte, available func() (uint64, error)) error {
+	for line := range strings.Lines(string(output)) {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "remote:") && strings.HasSuffix(line, "No space left on device") {
+			return errors.Join(err, unix.ENOSPC)
 		}
+	}
+	if free, statErr := available(); statErr == nil && free < lowSpace {
+		return errors.Join(err, errLowSpace)
 	}
 	return err
 }
 
+func (cmd *relayCommand) runWrite() error {
+	var output diagnostic.Tail
+	if cmd.Stderr != nil {
+		cmd.Stderr = io.MultiWriter(cmd.Stderr, &output)
+	} else {
+		cmd.Stderr = &output
+	}
+	err := cmd.Run()
+	if err == nil {
+		return nil
+	}
+	destination := cmd.destination
+	if destination == "" {
+		destination = cmd.Dir
+	}
+	return explainWrite(err, output, func() (uint64, error) { return availableSpace(destination) })
+}
+
+// reportStorage adds recovery advice to a transfer that returns only Git's exit status.
+func reportStorage(diagnostics io.Writer, err error) {
+	switch {
+	case errors.Is(err, unix.ENOSPC):
+		fmt.Fprintln(diagnostics, "jailbox: no space left on device.", spaceAdvice)
+	case errors.Is(err, errLowSpace):
+		fmt.Fprintf(diagnostics, "jailbox: %v. %s\n", errLowSpace, spaceAdvice)
+	}
+}
+
 // Preserve wrapped filesystem errors from Go writes as well as Git failures.
 func storageError(err error) error {
-	if errors.Is(err, unix.ENOSPC) {
+	if errors.Is(err, unix.ENOSPC) || errors.Is(err, errLowSpace) {
 		return fmt.Errorf("%w. %s", err, spaceAdvice)
 	}
 	return err
@@ -83,8 +105,11 @@ func writeFailure(message string, cause error) error {
 	if errors.As(cause, new(incompleteHistory)) {
 		return cause
 	}
-	if errors.Is(cause, unix.ENOSPC) {
+	switch {
+	case errors.Is(cause, unix.ENOSPC):
 		return errors.New(message + ": no space left on device. " + spaceAdvice)
+	case errors.Is(cause, errLowSpace):
+		return errors.New(message + ": " + errLowSpace.Error() + ". " + spaceAdvice)
 	}
 	return errors.New(message)
 }

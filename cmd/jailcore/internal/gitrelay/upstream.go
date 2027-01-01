@@ -167,6 +167,7 @@ func (u *upstream) replayLimitError() error {
 func (u *upstream) command(ctx context.Context, args ...string) *relayCommand {
 	cmd := newRelayCommand(ctx, u.git, args...)
 	cmd.Dir, cmd.Env = u.dir, u.env
+	cmd.destination = u.mirror
 	return cmd
 }
 

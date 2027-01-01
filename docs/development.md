@@ -498,8 +498,8 @@ mirror until a refresh succeeds so review can still use the previous
 copy. A later review preparation expires pending reviews older than seven
 days. Reachable history remains and approvals do not expire. There is no
 total size limit. If storage fills up, free space on the affected filesystem
-while keeping the clone and relay files intact. They may contain your only
-copy of unpublished work.
+while keeping the clone and relay files intact, then repeat the command. They
+may contain your only copy of unpublished work.
 
 The relay allows 64 MiB each for the record of a remote's branches and
 tags and for the trusted history of a check. If either record would be

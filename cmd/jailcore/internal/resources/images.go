@@ -1,11 +1,13 @@
 package resources
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,14 +15,49 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/francoisnt/jailbox/cmd/jailcore/internal/diagnostic"
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podman"
 	"github.com/francoisnt/jailbox/internal/readiness"
 	"github.com/francoisnt/jailbox/internal/sandbox"
+	"golang.org/x/sys/unix"
 )
 
 type imageInfo struct {
 	ID, Architecture string
 	Config           struct{ Env []string }
+}
+
+const spaceAdvice = "Free space on the affected filesystem, then launch again."
+
+// outOfSpace reports whether a write here or Podman's own output named a full disk.
+func outOfSpace(err error) bool {
+	var exit *exec.ExitError
+	return errors.Is(err, unix.ENOSPC) ||
+		errors.As(err, &exit) && bytes.Contains(bytes.ToLower(exit.Stderr), []byte("no space left on device"))
+}
+
+func imageFailure(message string, err error) error {
+	failure := fmt.Errorf("%s: %w", message, err)
+	switch {
+	case errors.Is(err, unix.ENOSPC):
+		return fmt.Errorf("%w. %s", failure, spaceAdvice)
+	case outOfSpace(err):
+		return fmt.Errorf("%w: no space left on device. %s", failure, spaceAdvice)
+	}
+	return failure
+}
+
+// Podman draws progress on the terminal during pulls and builds. Capturing that
+// output would hide it, so point to the message Podman already printed.
+func progressFailure(message string, err error) error {
+	if err == nil {
+		return nil
+	}
+	failure := imageFailure(message, err)
+	if !outOfSpace(err) && errors.As(err, new(*exec.ExitError)) {
+		return fmt.Errorf("%w. If Podman reported no space left on device, free space on that filesystem, then launch again.", failure)
+	}
+	return failure
 }
 
 func (o operations) inspectImage(ctx context.Context, name string) (imageInfo, error) {
@@ -78,7 +115,7 @@ func (o operations) ValidateImage(ctx context.Context, image, stage string) (str
 		// The probe itself returns 1 when none of the managers exists.
 		if err != nil && !probeExit(err, 1) {
 			podman.WriteDiagnostics(o.diagnostic, err)
-			return "", fmt.Errorf("could not check development image %q: %w", image, err)
+			return "", imageFailure(fmt.Sprintf("could not check development image %q", image), err)
 		}
 		if err == nil {
 			switch name := strings.TrimSpace(string(data)); name {
@@ -108,7 +145,7 @@ func (o operations) ManagedID(ctx context.Context, image string) (string, error)
 	data, err := o.probe(ctx, "--read-only", "--entrypoint", "/bin/sh", image, "-c", "set -e; id -u jailbox; id -g jailbox")
 	if err != nil {
 		podman.WriteDiagnostics(o.diagnostic, err)
-		return "", fmt.Errorf("could not resolve managed image identity: %w", err)
+		return "", imageFailure("could not resolve managed image identity", err)
 	}
 	uid, _, _ := strings.Cut(string(data), "\n")
 	if !managedID(uid) || string(data) != uid+"\n"+uid+"\n" {
@@ -138,9 +175,16 @@ func (o operations) wrapper(ctx context.Context, image imageInfo, release, tag, 
 		if err := os.WriteFile(stage+"/image-env.json", data, 0600); err != nil {
 			return err
 		}
-		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile.wrapper", "--pull=never", "--arch", arch,
+		// The base image is already local, so this build draws no pull progress.
+		var output diagnostic.Tail
+		err = o.engine.Stream(ctx, o.out, io.MultiWriter(o.diagnostic, &output), "build", "-t", tag, "-f", stage+"/Containerfile.wrapper", "--pull=never", "--arch", arch,
 			"--build-arg", "DEV_IMAGE="+image.ID, "--build-arg", "USER_ID="+uid,
 			"--build-arg", "JAILBOX_VERSION="+release, stage)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			exit.Stderr = output
+		}
+		return err
 	})
 }
 
@@ -162,12 +206,12 @@ func (o operations) ProxyImage(ctx context.Context, p ProxyBuild) error {
 	if arch != "amd64" && arch != "arm64" {
 		return fmt.Errorf("unsupported proxy image architecture: %s (expected amd64 or arm64).", arch)
 	}
-	return buildHelperImage(arch, "tinyproxy", "Containerfile", func(stage string) error {
+	return progressFailure("could not build the proxy image", buildHelperImage(arch, "tinyproxy", "Containerfile", func(stage string) error {
 		if err := os.WriteFile(stage+"/tinyproxy.conf", []byte(proxyConfig), 0644); err != nil {
 			return err
 		}
 		return o.engine.Stream(ctx, o.out, o.diagnostic, "build", "-t", tag, "-f", stage+"/Containerfile", "--build-arg", "JAILBOX_VERSION="+release, stage)
-	})
+	}))
 }
 
 func buildHelperImage(arch, role, file string, build func(string) error) (result error) {
@@ -211,7 +255,7 @@ func (o operations) Prepare(ctx context.Context, release string, w Wrapper) erro
 			return fmt.Errorf("just-built development image '%s' is missing", name)
 		}
 		if err := o.engine.Stream(ctx, o.out, o.diagnostic, "pull", name); err != nil {
-			return err
+			return progressFailure(fmt.Sprintf("could not pull development image %q", name), err)
 		}
 	}
 	// A moving tag must not cause a cached FROM to select an earlier image.
@@ -221,6 +265,9 @@ func (o operations) Prepare(ctx context.Context, release string, w Wrapper) erro
 	}
 	fmt.Fprintln(o.out, "📦 Building jailbox image...")
 	if err := o.wrapper(ctx, base, release, tag, uid); err != nil {
+		if outOfSpace(err) {
+			return imageFailure("jailbox image build failed", err)
+		}
 		if stage != "" {
 			stage = "\n  Stage:           " + stage
 		}
@@ -260,5 +307,5 @@ func (o operations) BuildImage(ctx context.Context, b Build) error {
 	if b.Stage != "" {
 		args = append(args, "--target", b.Stage)
 	}
-	return o.engine.Stream(ctx, o.out, o.diagnostic, append(args, b.Context)...)
+	return progressFailure("could not build the development image", o.engine.Stream(ctx, o.out, o.diagnostic, append(args, b.Context)...))
 }

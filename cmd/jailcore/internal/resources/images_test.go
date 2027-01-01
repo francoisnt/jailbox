@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/podman"
@@ -227,6 +228,56 @@ func TestImageEngineFailure(t *testing.T) {
 		if !errors.Is(err, failure) || calls != tc.failAt || diagnostics.String() != "registry unreachable\n" || strings.Contains(err.Error(), "distroless") {
 			t.Fatalf("%s failed after %d calls: %v, %q", tc.operation, calls, err, diagnostics.String())
 		}
+	}
+}
+
+func TestImageSpaceAdvice(t *testing.T) {
+	fail := func(script string) error {
+		_, err := exec.Command("sh", "-c", script).Output()
+		return err
+	}
+	full := fail("echo 'Error: write /storage/layers.json: no space left on device' >&2; exit 125")
+	other := fail("echo registry unreachable >&2; exit 125")
+	info := []byte(`[{"Id":"` + strings.Repeat("f", 64) + `","Architecture":"amd64"}]`)
+	for _, op := range []struct {
+		name, failAt string
+		run          func(operations) error
+	}{
+		{"validate", "run", func(o operations) error { _, err := o.ValidateImage(t.Context(), "base", ""); return err }},
+		{"user", "run", func(o operations) error { _, err := o.ManagedID(t.Context(), "base"); return err }},
+		{"wrapper", "build", func(o operations) error {
+			return o.Prepare(t.Context(), "dev", Wrapper{Image: "base", Tag: "tag", UID: "1000", Manager: "apk"})
+		}},
+	} {
+		for _, cause := range []error{full, other} {
+			var output strings.Builder
+			o := operations{out: io.Discard, diagnostic: &output, engine: podmantest.Engine{Run: func(args ...string) ([]byte, error) {
+				if args[0] == op.failAt {
+					return nil, cause
+				}
+				return info, nil
+			}}}
+			err := op.run(o)
+			if !errors.Is(err, cause) || strings.Contains(err.Error(), spaceAdvice) != (cause == full) {
+				t.Errorf("%s: unexpected advice: %v", op.name, err)
+			}
+			if cause == full && (strings.Contains(err.Error(), "DEV_TARGET_STAGE") || !strings.Contains(output.String(), "layers.json")) {
+				t.Errorf("%s: misleading or hidden failure: %v, %q", op.name, err, output.String())
+			}
+		}
+	}
+
+	// Terminal progress is not captured, so this advice must stay conditional.
+	o := operations{out: io.Discard, diagnostic: io.Discard, engine: noisyProbe{err: exec.Command("false").Run()}}
+	err := o.BuildImage(t.Context(), Build{Project: "/p", Path: "/p/Containerfile", Tag: "dev", Context: "/p"})
+	if err == nil || !strings.Contains(err.Error(), "If Podman reported no space left on device") {
+		t.Errorf("unexpected build failure: %v", err)
+	}
+	if err := progressFailure("build", context.Canceled); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "space") {
+		t.Errorf("cancellation blamed on storage: %v", err)
+	}
+	if err := imageFailure("build", &os.PathError{Op: "write", Path: "helper", Err: syscall.ENOSPC}); !strings.Contains(err.Error(), spaceAdvice) {
+		t.Errorf("lost advice for a staging failure: %v", err)
 	}
 }
 

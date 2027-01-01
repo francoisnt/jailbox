@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
 
 // Hold a disposable native Git operation at a known point until the other
@@ -930,5 +932,58 @@ func TestEmptyRemoteAddressIsLocalFailure(t *testing.T) {
 		if out, err := r.try(r.state.ClonePath(), "fetch", "fork"); err != nil && strings.Contains(out, "cache unavailable") {
 			t.Fatal(out)
 		}
+	}
+}
+
+func TestFullDiskAdviceDuringTransfer(t *testing.T) {
+	for _, tc := range []struct {
+		name, remote, command string
+		projectConfig         bool
+		full                  func(relayFixture) string
+		advice                bool
+	}{
+		{"push", "origin", "receive-pack", false, func(r relayFixture) string { return testCachePath(t, r.state, MirrorCache, "origin") }, true},
+		{"check", forwardproto.CheckRemote, "receive-pack", false, func(r relayFixture) string { return testCachePath(t, r.state, IncomingCache, "") }, true},
+		// Project settings run Git in the host checkout, but it writes to the mirror.
+		{"project settings, full relay", "origin", "fetch", true, func(r relayFixture) string { return testCachePath(t, r.state, MirrorCache, "origin") }, true},
+		{"project settings, full checkout", "origin", "fetch", true, func(r relayFixture) string { return r.project }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRelayFixture(t, ModeDirect, tc.projectConfig)
+			t.Setenv("RELAY_TEST_NATIVE_GIT", r.git)
+			wrapper := filepath.Join(r.root, "fixture-git")
+			script := `#!/bin/sh
+for arg do
+    if [ "$arg" = "$RELAY_TEST_FAIL" ]; then
+        echo "error: couldn't close 'HEAD.lock'" >&2
+        exit 1
+    fi
+done
+exec "$RELAY_TEST_NATIVE_GIT" "$@"
+`
+			if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			r.git = wrapper
+			r.relaunch(ModeDirect, tc.projectConfig, PushAllow{})
+			t.Setenv("RELAY_TEST_FAIL", tc.command)
+			full, available := tc.full(r), availableSpace
+			t.Cleanup(func() { availableSpace = available })
+			availableSpace = func(path string) (uint64, error) {
+				if path == full {
+					return 0, nil
+				}
+				return lowSpace, nil
+			}
+			var output, diagnostics strings.Builder
+			err := Transfer(t.Context(), r.state.root, tc.remote, "git-receive-pack", strings.NewReader(""), &output, &diagnostics)
+			message := output.String() + diagnostics.String()
+			if err == nil || strings.Contains(message, spaceAdvice) != tc.advice || strings.Contains(message, "may be the cause") != tc.advice {
+				t.Errorf("unexpected result: %v, %q", err, message)
+			}
+			if strings.Contains(message, "HEAD.lock") {
+				t.Errorf("private Git output reached the client: %q", message)
+			}
+		})
 	}
 }
