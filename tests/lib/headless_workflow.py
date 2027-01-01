@@ -91,7 +91,7 @@ class Headless(Workspace):
             (self.root / "rebuild-payload").write_text("initial\n")
             settings = "DEV_CONTAINERFILE=Containerfile\n"
         elif self.name == "egress":
-            settings += "EGRESS_ALLOW=*.ipify.org,example.com,*.wild.test\n"
+            settings += f"EGRESS_ALLOW={','.join(attachment.EGRESS_HOSTS)}\n"
         self.policy.write_text(settings + POLICY)
         self.run(CLI, "init")
         self.run(

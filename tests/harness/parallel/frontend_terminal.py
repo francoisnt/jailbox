@@ -33,7 +33,7 @@ class Terminal(unittest.TestCase):
                     self.assertEqual(os.readlink(profile), "missing")
 
     def test_scope_and_restoration(self):
-        for stage in ("debian", "frontend"):
+        for stage in ("debian", "egress", "frontend"):
             for failure in (False, True):
                 with (
                     self.subTest(stage=stage, failure=failure),
@@ -60,7 +60,9 @@ class Terminal(unittest.TestCase):
                         )
 
                     with (
-                        patch.object(attachment, "read_proxy", return_value="http://10.0.0.2:8888"),
+                        patch.object(
+                            attachment, "read_proxy", return_value="http://10.0.0.2:8888"
+                        ) as read_proxy,
                         patch.object(subprocess, "run", side_effect=run),
                     ):
                         try:
@@ -73,6 +75,20 @@ class Terminal(unittest.TestCase):
                             self.assertEqual(calls[-1][-1], "restore")
                         else:
                             self.assertFalse(failure)
+                    if stage == "egress":
+                        env = read_proxy.call_args.args[-1]
+                        self.assertEqual(
+                            {
+                                k: v
+                                for k, v in env.items()
+                                if k.startswith("JAILBOX_CONFIG_EGRESS_ALLOW_")
+                            },
+                            {
+                                "JAILBOX_CONFIG_EGRESS_ALLOW_0": "*.ipify.org",
+                                "JAILBOX_CONFIG_EGRESS_ALLOW_1": "example.com",
+                                "JAILBOX_CONFIG_EGRESS_ALLOW_2": "*.wild.test",
+                            },
+                        )
                     self.assertEqual(config.read_text(), "example.com")
                     terminals = [
                         args for args in calls if "shell" in args and "--expect" not in args

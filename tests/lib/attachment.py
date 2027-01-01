@@ -11,6 +11,7 @@ from runner_log import ROOT
 from shell_connection import read_proxy
 
 LIB = ROOT / "tests/lib"
+EGRESS_HOSTS = ("*.ipify.org", "example.com", "*.wild.test")
 POLICY = dict(
     JAILBOX_CONFIG_GIT_RELAY="hold",
     JAILBOX_CONFIG_PROTECTION_ANCHORS_0="jailbox.conf",
@@ -58,7 +59,7 @@ def exercise(project, container, output, stage, image):
     hosts = (
         ("example.com", "github.com", "release-assets.githubusercontent.com")
         if frontend
-        else ("*.ipify.org", "example.com")
+        else EGRESS_HOSTS
         if stage == "egress"
         else ()
     )
