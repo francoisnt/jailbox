@@ -101,7 +101,7 @@ recovery advice and pass attachment after stop and relaunch with its home
 marker intact. The upstream case must allow attachment.
 
 The portable `attachment_health_fixtures` suite checks the changes and phase
-records. The matrix writes `running.up/health-times` for all 13 cases.
+records. The matrix writes `running.up/health-times` for all 10 cases.
 See the [measurements](../plans/research/podman-comparison.md) for the phase
 boundaries and why inspection alone cannot replace these live checks.
 
@@ -141,8 +141,8 @@ networks, and credentials, preserved home contents and labels, and retained
 unrelated runtime content. The representative must be selected and have the
 same complete row contract; missing or non-equivalent representatives fail.
 The 50-case sample contains no grouped SSH rows. Its running and stopped rows
-exercise directory and file-only writable policies, and running.up includes
-writable-permission and undeclared-overlay health variants.
+exercise directory and file-only writable policies. `running.up` checks for
+the wrong clone source, a read-only clone and an undeclared overlay.
 The 150-case sample includes 14 standalone SSH cleanup cases absent from full runs.
 Compare only shared work and measure fault groups separately.
 
@@ -159,13 +159,10 @@ permission-sensitive checks under both `0022` and `0002`, the runtime, matrix
 and relay gates, and both real editor clients. Run results, environment limitations, timing evidence,
 and local log locations belong in the handoff.
 
-Writable-path coverage runs in these matrix rows: running exercises a
-directory lane with alternating read-only/writable descendants and repeated
-entries, stopped resumes a file-only lane, and
-mismatched-digest changes writable policy before explicit recovery. The retained
-home launch fault fixture uses a writable exception inside a read-only child
-of a directory lane; its SSH launch probe is a
-required fault boundary. Snapshot selection stays bounded at 46 comparisons. Selected
+The `running` row and the retained-home launch fault fixture declare a writable
+directory with a read-only child and a writable grandchild. The `stopped` row
+resumes with a single writable path. `mismatched-digest` changes writable policy
+before explicit recovery. Snapshot selection stays bounded at 40 comparisons. Selected
 snapshots include the small project fixture to catch attachment mutations.
 Headless launch checks that the sandbox sees the committed file, omits
 untracked host files and can commit without changing the host checkout.

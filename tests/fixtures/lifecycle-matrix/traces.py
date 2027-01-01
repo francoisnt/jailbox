@@ -55,6 +55,7 @@ def trace(command, policy):
                 home,
                 "remove image " + dev + "-image",
                 "remove image " + dev + "-proxy",
+                "git-clean",
                 "state-removal",
             )
         ]

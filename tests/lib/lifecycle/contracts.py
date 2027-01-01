@@ -143,6 +143,7 @@ CLEANUP = [
     "remove network .*-net-external",
 ]
 HOME = "remove volume .*-home"
+CLEAN_STATE = ("git-clean", "state-removal")
 REQUIRED = {
     "launch.false": LAUNCH,
     "launch.none": [*LAUNCH, "home-creation-and-ownership"],
@@ -169,9 +170,9 @@ REQUIRED = {
         HOME,
         "remove image .*-image",
         "remove image .*-proxy",
-        "state-removal",
+        *CLEAN_STATE,
     ],
-    "clean.git-relay": [REMOVE_DEV, "git-clean", "state-removal"],
+    "clean.git-relay": [REMOVE_DEV, *CLEAN_STATE],
 }
 
 
@@ -234,7 +235,7 @@ def applies(command, policy, event):
     if scenario == "clean.false":
         return (
             event.startswith(("resource remove volume ", "resource remove image "))
-            or event == "resource state-removal"
+            or event.removeprefix("resource ") in CLEAN_STATE
         )
     if scenario.startswith("launch.git-relay-"):
         if policy in ("git-relay-remote-only", "git-relay-receipt-only"):

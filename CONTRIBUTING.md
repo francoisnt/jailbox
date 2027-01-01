@@ -437,12 +437,13 @@ The [core coverage inventory](tests/core-verification.md) maps the assertions
 and their negative controls. Fault expectations come from independent surviving-resource and
 live-service observations, never the attachment command's verdict.
 
-The `running.up` case also checks 13 health variants including writable root, retained capabilities, missing
-no-new-privileges, writable protected mount, unexpected socket-path mount,
-unresponsive SSH, unresponsive proxy, and an advisory upstream outage.
+The `running.up` case also checks 10 health variants including a writable root,
+retained capabilities, missing no-new-privileges, the wrong clone source,
+a read-only clone, an unexpected socket-path mount, an undeclared overlay,
+unresponsive SSH, an unresponsive proxy, and an advisory upstream outage.
 It executes stop/up recovery for required health failures and checks persistent
 home retention. Full resource/filesystem/image comparisons are bounded to
-46 observation points, independent of interruption count; every connection,
+40 observation points, independent of interruption count. Every connection,
 exec, and shell observer also rejects mutation attempts. The bounded snapshots
 include exec and shell, and `running.up` additionally verifies argv, working
 directory, exit statuses, and independent concurrent attachments.

@@ -250,7 +250,7 @@ class Matrix(unittest.TestCase):
                     ("--clean", "true", [2]),
                 )
             ),
-            ("--clean", "false", [x[9:] for x in trace("--clean", "false")], [7, 8, 9, 10]),
+            ("--clean", "false", [x[9:] for x in trace("--clean", "false")], [7, 8, 9, 10, 11]),
             ("stop", "false", [x[9:] for x in trace("stop", "false")], range(1, 8)),
         ]:
             events = ["resource " + e for e in events]
@@ -282,6 +282,8 @@ class Matrix(unittest.TestCase):
 
     def test_focused(self):
         events = trace("stop", "false")
+        clean = trace("--clean", "false")
+        coverage.focused({"stop.false": events, "--clean.false": clean, "--clean.true": clean})
         for changed in (events + ["new"], events[::-1], events * 2):
             with self.assertRaises(ValueError):
                 coverage.focused({"stop.true": changed, "stop.false": events})
