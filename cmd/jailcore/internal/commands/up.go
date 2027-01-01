@@ -34,13 +34,13 @@ type homeSetup struct {
 
 // rollbackInventory records attempted changes even when creation reports an error.
 type rollbackInventory struct {
-	attempted             []inventory.Target
-	paths                 []string
-	tags                  map[string]string
-	registration          gitrelay.Registration
-	filled                gitrelay.FilledCopies
-	forwarding, collision bool
-	identity, stateDir    bool
+	attempted                  []inventory.Target
+	paths                      []string
+	tags                       map[string]string
+	registration               gitrelay.Registration
+	filled                     gitrelay.FilledCopies
+	forwarding, collision      bool
+	identity, stateDir, portal bool
 }
 
 type launch struct {
@@ -395,7 +395,17 @@ func (l *launch) start() error {
 	case "running":
 		return nil
 	case "absent":
+		created, err := resources.CreatePortal(l.paths.portal)
+		if err != nil {
+			return err
+		}
+		l.changes.portal = created
+		token, err := resources.PortalToken(l.paths.portal)
+		if err != nil {
+			return err
+		}
 		c := resources.Config{
+			Portal: l.paths.portal, PortalToken: token,
 			Name: l.names.Dev, Generation: l.paths.generation, Label: l.label(), UID: l.uid,
 			Network: l.route.network, Proxy: l.route.proxyURL, Volume: l.names.Home, User: "jailbox", Port: l.port,
 			Source: l.source(), Remote: remote,

@@ -292,9 +292,9 @@ func developmentIdentity(c *podman.Container) error {
 }
 
 type Development struct {
-	Name, Network, Generation, Proxy string
-	Source, Remote                   string
-	Home, Volume                     string
+	Name, Network, Generation, Proxy    string
+	Source, Remote, Portal, PortalToken string
+	Home, Volume                        string
 }
 
 func (state snapshot) CheckDevelopment(w Development) error {
@@ -314,6 +314,12 @@ func (state snapshot) CheckDevelopment(w Development) error {
 	if err := checkMount(c, mountExpectation{destination: w.Remote, kind: "bind", source: w.Source, writable: true, propagation: "rprivate"}); err != nil {
 		return err
 	}
+	if err := checkMount(c, mountExpectation{destination: sandbox.Portal, kind: "bind", source: w.Portal, writable: true, propagation: "rprivate"}); err != nil {
+		return err
+	}
+	if c.Config.Labels.Value[sandbox.PortalLabel] != w.PortalToken {
+		return refused("the host portal folder was replaced")
+	}
 	if err := checkMount(c, mountExpectation{destination: w.Home, kind: "volume", source: w.Volume, writable: true}); err != nil {
 		return err
 	}
@@ -323,7 +329,7 @@ func (state snapshot) CheckDevelopment(w Development) error {
 	if err := checkMount(c, mountExpectation{destination: pathpolicy.RuntimeDirectory, kind: "bind", source: w.Generation + "/path-policy"}); err != nil {
 		return err
 	}
-	allowed := map[string]bool{pathpolicy.RuntimeDirectory: true, w.Remote: true, w.Home: true, "/run/jailbox-sshd": true}
+	allowed := map[string]bool{sandbox.Portal: true, pathpolicy.RuntimeDirectory: true, w.Remote: true, w.Home: true, "/run/jailbox-sshd": true}
 	for _, m := range c.Mounts {
 		if !allowed[m.Destination] {
 			return containerProperty(c.Name, "mount inventory", false)

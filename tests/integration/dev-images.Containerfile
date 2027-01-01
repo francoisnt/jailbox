@@ -47,3 +47,9 @@ ENTRYPOINT ["/bin/sh", "-c", "exit 24"]
 # or mutating that user.
 FROM ${BASE_IMAGE_DEBIAN} AS user-conflict
 RUN useradd -m -u 1234 -s /bin/sh jailbox
+
+FROM ${BASE_IMAGE_DEBIAN} AS portal-file
+RUN touch /portal
+
+FROM ${BASE_IMAGE_DEBIAN} AS portal-link
+RUN ln -s /tmp /portal

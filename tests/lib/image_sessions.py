@@ -150,13 +150,33 @@ def inspect(kind, name):
     return config
 
 
+def exchange(case):
+    portal = Path(os.fsdecode(case.core("portal").stdout.removesuffix(b"\n")))
+    incoming = portal / "input"
+    incoming.write_bytes(b"host")
+    incoming.chmod(0o600)
+    case.script("""test ! -e /portal/image-only
+test "$(cat /portal/input)" = host
+printf edited >> /portal/input
+umask 077
+printf sandbox > /portal/output
+""")
+    outgoing = portal / "output"
+    assert incoming.read_bytes() == b"hostedited"
+    assert outgoing.stat().st_uid == os.getuid() and outgoing.read_bytes() == b"sandbox"
+    outgoing.write_bytes(b"edited")
+    case.script('test "$(cat /portal/output)" = edited && rm /portal/input')
+    assert not incoming.exists()
+    outgoing.unlink()
+
+
 def inheritance(case):
     ignored = " ".join(key + "=/etc" for key in PERSONAL + GIT_REDIRECTS)
     case.build(f"""FROM localhost/jailbox-test-debian AS parent
 ENV TOOL=parent PARENT=shared
 FROM parent
 ARG BUILD_ONLY=secret
-RUN useradd -D -b /srv
+RUN useradd -D -b /srv && mkdir /portal && touch /portal/image-only
 RUN mkdir -p /home/jailbox/go && echo original > /home/jailbox/go/seed && chmod 755 /home/jailbox/go && chmod 644 /home/jailbox/go/seed
 RUN mkdir -p /opt/first /opt/last /locked && chmod 700 /locked && ln -s /bin/true /opt/first/choice && ln -s /bin/false /opt/last/choice && echo 'export PATH=/usr/bin:/bin OTHER=profile' > /etc/profile.d/00-reset.sh
 ENV PATH="/opt/first:/opt/last:${{PATH}}" TOOL=first OTHER=image EMPTY="" LITERAL='one $(touch /tmp/injected) ; # AllowUsers root'
@@ -184,11 +204,13 @@ CMD ["exit","25"]
     assert (live.get("Healthcheck") or {}).get("Test") in (None, [], ["NONE"])
     mounts = json.loads(run("podman", "inspect", case.name).stdout)[0]["Mounts"]
     assert {m["Destination"] for m in mounts} == {
+        "/portal",
         "/home/jailbox",
         "/home/jailbox/project",
         "/run/jailbox",
         "/run/jailbox-sshd",
     }
+    exchange(case)
     plain = environment(case.ssh("env -0").stdout)
     check_session(plain)
     assert all(name not in plain for name in PROXIES)
@@ -274,7 +296,9 @@ echo setup-complete""",
         path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
         path.chmod(0o755)
         case.env["JAILBOX_CONFIG_" + key] = name
+    case.env["JAILBOX_CONFIG_EPHEMERAL_HOME"] = "true"
     result = case.up()
+    exchange(case)
     assert b"SHLVL" not in result.stderr
     assert (
         b"startup-marker" not in result.stdout + result.stderr

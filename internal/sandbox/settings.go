@@ -2,6 +2,8 @@
 package sandbox
 
 const (
+	PortalLabel  = "jailbox.portal"
+	Portal       = "/portal"
 	SSHPort      = "2222"
 	MaxManagedID = 60000
 )

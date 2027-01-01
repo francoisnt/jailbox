@@ -285,7 +285,8 @@ def exercise(root):
         mode.mkdir()
         (mode / "keep").touch()
         assert "completed" in call(command, answer="yes\n", status=1)
-        assert trace.read_text() == f"core:{command}\n"
+        prefix = "core:portal\n" if command == "--clean" else ""
+        assert trace.read_text() == prefix + f"core:{command}\n"
         (mode / "keep").unlink()
         mode.rmdir()
         call("--no-editor")

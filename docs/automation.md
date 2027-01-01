@@ -4,7 +4,7 @@
 
 Use `jailcore` to manage development sandboxes from scripts or an orchestrator. It ships with the human command `jailbox` and works independently with the bundled runtime files. The installer uses Bash 3.2 or newer.
 
-**Save work before cleanup.** The human commands `jailbox reset` and `jailbox --clean` ask for confirmation and clear remembered host permissions after success. Unattended `jailcore reset` deletes the home. **`jailcore --clean` deletes the home and the sandbox clone, including unpublished work, without prompting.** Machine cleanup leaves frontend permissions and launch mode untouched.
+**Save work before cleanup.** The human commands `jailbox reset` and `jailbox --clean` ask for confirmation and clear remembered host permissions after success. Unattended `jailcore reset` deletes the home. **`jailcore --clean` deletes the home, portal and sandbox clone, including unpublished work, without prompting.** Machine cleanup leaves frontend permissions and launch mode untouched.
 
 Core reads `JAILBOX_CONFIG_*` environment variables and never loads
 `jailbox.conf`. It owns sandbox creation, validation, attachment, and cleanup.
@@ -49,6 +49,12 @@ Keep the same effective environment policy for `up`, `exec`, `shell`, and
 on failure. Serialize lifecycle operations for each project, including launch
 and subsequent connection inspection. For an interactive login shell, run
 `jailcore shell` before stopping, from a terminal.
+
+Run `jailcore portal` to get the absolute host path shared with `/portal`.
+It prints one newline-terminated path without opening a file manager.
+It works while stopped and needs no Podman or configuration. Exit status 3
+means there is no portal directory. Launch first. Check for success before
+using the path. [Files bypass Git review](security.md#important-realities).
 
 If saved state belongs to another directory or lacks its identity record,
 `up`, `shell`, `exec` and `connection-info` refuse reuse. Core never prompts.
@@ -110,7 +116,7 @@ Core adds no editor hosts. Keep the same entries for attachment. See
 `jailcore up` never reads `jailbox.conf`, even when no environment keys are set.
 `up`, `exec`, `shell`, `connection-info`, and `validate` consume environment
 configuration. Bare launch and `--no-editor` consume file configuration.
-`stop`, `reset`, `status`, `config-schema`, `ssh-config`, `init`,
+`stop`, `reset`, `portal`, `status`, `config-schema`, `ssh-config`, `init`,
 `--clean`, `--version`, `--help`, and `--uninstall` never read it.
 
 The [configuration key table](development.md#file-configuration-jailboxconf)
@@ -180,19 +186,21 @@ jailbox init          # Create jailbox.conf and a starter Containerfile if no bu
 jailbox --no-editor   # Launch from the config file without opening an editor
 jailbox validate      # Check configuration and local launch inputs
 jailbox status        # Print this project's resource inventory state
+jailbox portal        # Print and open the host folder shared with /portal
 jailbox shell         # Open an interactive login shell in a running sandbox
 jailbox exec          # Run a command: exec [--] CMD [ARG...]
 jailbox review        # Inspect, approve and integrate sandbox commits: review [BRANCH]
 jailbox stop          # Stop and remove this project's jailbox containers, networks, and ephemeral home
-jailbox reset         # Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone
-jailbox --clean       # Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
+jailbox reset         # Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone and portal
+jailbox --clean       # Save work first. Permanently delete containers, networks, home, portal, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
 jailbox --uninstall   # Remove this jailbox installation from the host
 jailbox --version     # Show the build version without reading configuration
 jailbox --help        # Show this help
 jailcore up            # Launch the sandbox using environment configuration
 jailcore stop          # Stop and remove this project's jailbox containers, networks, and ephemeral home
-jailcore reset         # Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone
-jailcore --clean       # Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
+jailcore reset         # Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone and portal
+jailcore --clean       # Save work first. Permanently delete containers, networks, home, portal, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits
+jailcore portal        # Print the host path of the shared /portal folder
 jailcore exec          # Run a command: exec [--] CMD [ARG...]
 jailcore shell         # Open an interactive login shell in a running sandbox
 jailcore project-check # Check the project directory for jailbox
@@ -264,7 +272,7 @@ lifecycle mutations separately from shell attachment, as with `exec`.
 `jailcore connection-info` consumes only `JAILBOX_CONFIG_*` environment
 configuration, including defaults when none is set. It validates the current
 digest, every surviving policy-bearing resource, SSH generation, runtime
-hardening, clone and runtime mounts, socket isolation, and live SSH and proxy
+hardening, clone, portal and runtime mounts, socket isolation, and live SSH and proxy
 health without repairing or starting anything. Missing or stopped compatible
 sandboxes need `up`. Incompatible state
 needs the recovery reported by the command, with recorded home retention or
@@ -428,7 +436,7 @@ gone. Fix the build and repeat the original launch. For later failures, follow
 the reported recovery instructions.
 
 Save your work first. `--clean` is the full teardown: containers, the home volume, all three
-project networks, the project's runtime state, and the exact derived dev,
+project networks, the portal, the project's runtime state, and the exact derived dev,
 wrapper, and proxy image names. It also deletes the sandbox clone with any
 unpublished commits and uncommitted work, and removes the owned host review remote and its tracking refs when safe. Cleanup confirms container removal or absence before invoking host Git. If that fails, the registration survives for retry. Uninstall leaves sandboxes running. Even with confirmation it skips unsafe removals. Both commands warn and leave the remote in place if a running container can write to the checkout or shared Git directory, Podman inspection fails, or Git settings prevent safe removal. An external `DEV_IMAGE` is untouched unless
 deliberately named as one of those three derived images.
@@ -477,6 +485,10 @@ Repeat the launch as above. Status and recovery remain available with broken
 or missing setup inputs.
 
 **State**: host state lives under `${XDG_STATE_HOME:-$HOME/.local/state}/jailbox/`.
+Each private shared folder lives separately under `portals/<container-name>/`.
+The portal survives `stop` and `reset` with either home policy. `--clean`
+deletes it even if replaced. Links are removed without following them.
+A nonempty portal counts as saved state for the project directory check.
 Core runtime state, including SSH keys/config, is under `projects/<project-id>/`;
 `--clean` removes that directory, and both `stop` and `reset` remove SSH credentials while
 retaining the saved SSH port and unrelated runtime files. Frontend profiles live separately under

@@ -131,6 +131,16 @@ func boundary(project, home, state string) error {
 	} else if inside {
 		return fmt.Errorf("project %s contains jailbox runtime state %s; move the state outside the project", project, state)
 	}
+	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		if inside, err := hostinputs.ContainsPath(state, project, false); err != nil {
+			return fmt.Errorf("cannot resolve project for isolation checks: %w", err)
+		} else if inside {
+			return fmt.Errorf("project %s is inside jailbox runtime state %s. Move the project outside it before launching", project, state)
+		}
+	}
 	return nil
 }
 

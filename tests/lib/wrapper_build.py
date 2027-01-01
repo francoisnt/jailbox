@@ -12,7 +12,13 @@ from image_stages import IMAGES
 from stages import Pool, run_meta, image_meta, capture, display
 from runtime_security import contract, wrapper
 
-ALL = (*IMAGES, "uid-owned-by-other-user", "user-conflict")
+PORTAL_CONFLICT = "remove the file or symbolic link at /portal"
+REJECTIONS = {
+    "user-conflict": "already exists in the dev image|already belongs to existing image user",
+    "portal-file": PORTAL_CONFLICT,
+    "portal-link": PORTAL_CONFLICT,
+}
+ALL = (*IMAGES, "uid-owned-by-other-user", *REJECTIONS)
 
 
 def build(stage, mode):
@@ -28,18 +34,16 @@ def build(stage, mode):
             for op in ("stop", "rm"):
                 subprocess.run(["podman", op, ctr], capture_output=True)
 
-    def compile_image(destination, command, conflict=False):
+    def compile_image(destination, command, rejection=None):
         status = capture(destination, *command)
         if status:
             output = destination.read_text(errors="replace")
-            if conflict and re.search(
-                "already exists in the dev image|already belongs to existing image user", output
-            ):
-                stage.check(True, "unsafe user conflict rejected")
+            if rejection and re.search(rejection, output):
+                stage.check(True, f"{name} rejected")
                 return
             raise RuntimeError("\n".join(output.splitlines()[-20:]))
-        if conflict:
-            raise AssertionError("managed user conflict accepted")
+        if rejection:
+            raise AssertionError(f"{name} accepted")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -66,8 +70,8 @@ def build(stage, mode):
                 identity = stage.run("podman", "image", "inspect", dev, "--format", "{{.Id}}")
             command = wrapper("StageBuild", identity, image)
             with stage.phase("wrapper-image-build"):
-                compile_image(log, command, name == "user-conflict")
-                if name == "user-conflict":
+                compile_image(log, command, REJECTIONS.get(name))
+                if name in REJECTIONS:
                     return
                 stage.check(True, "images build")
             if prepare:

@@ -13,8 +13,8 @@ import (
 	"github.com/francoisnt/jailbox/cmd/jailcore/internal/resources"
 )
 
-const resetWarning = "Reset permanently deletes all home contents but preserves the sandbox Git clone."
-const cleanWarning = "Save your work first. 'jailbox --clean' permanently deletes this project's home and runtime state and the sandbox Git clone, including uncommitted work and unpublished commits. It also removes the three derived image names."
+const resetWarning = "Reset permanently deletes all home contents but preserves the sandbox Git clone and portal."
+const cleanWarning = "Save your work first. 'jailbox --clean' permanently deletes this project's home, portal and runtime state and the sandbox Git clone, including uncommitted work and unpublished commits. It also removes the three derived image names."
 
 func missing(path string) bool { _, err := os.Lstat(path); return errors.Is(err, os.ErrNotExist) }
 
@@ -72,6 +72,14 @@ func (m *machine) teardown(action string) error {
 			if err = fault.Do("git-clean", func() error { return gitrelay.RemoveReview(m.ctx, m.paths.relay, gitrelay.HostGit(), true, os.Stderr) }); err != nil {
 				return err
 			}
+		}
+		if err = fault.Do("portal-removal", func() error {
+			if err := m.ctx.Err(); err != nil {
+				return err
+			}
+			return resources.RemovePortal(m.paths.portal)
+		}); err != nil {
+			return err
 		}
 		if err = fault.Do("state-removal", func() error {
 			if err := m.ctx.Err(); err != nil {

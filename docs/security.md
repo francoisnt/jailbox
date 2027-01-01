@@ -33,6 +33,14 @@ unrestricted by default; choose additional restrictions to match your work.
   allowlist for HTTP/HTTPS
 
 ## Important realities
+- Every sandbox can read, write and delete files in its own shared
+  `/portal`. Changes bypass Git review and appear immediately. Treat files
+  like downloads. A symbolic link can lead a host program to read or
+  overwrite a private host file. Check links before opening or copying
+  files. Jailbox sets no size limit, so the sandbox can fill the host disk.
+- Move a project out of the portal before launch. Jailbox refuses projects
+  anywhere inside its state directory, including through links. Otherwise
+  a sandbox could supply another project's host setup scripts or build inputs.
 - The container maps your **host UID/GID** to its own non-root `jailbox`
   account, so it can edit project files and new files remain owned by you
 - Launch and attachment refuse projects that equal or contain the host home
@@ -47,7 +55,7 @@ unrestricted by default; choose additional restrictions to match your work.
   This check cannot establish trust in a project.
 - If the directory changes or its record is missing from existing state,
   launch, `shell` and `exec` require [terminal confirmation](development.md#replacing-a-checkout).
-  Declining leaves state unchanged. Agreeing keeps the old clone, home and
+  Declining leaves state unchanged. Agreeing keeps the old clone, portal, home and
   any credentials they contain, records the directory and clears remembered
   host permissions. Review those permissions again at launch. Until launch
   succeeds, the relay refuses new Git requests, including host review and

@@ -239,6 +239,7 @@ class Matrix(unittest.TestCase):
                         "remove container jailbox-project-abcdef012345",
                         "remove volume x-home",
                         "ssh-removal",
+                        "portal-removal",
                         "state-removal",
                         "setup-record-removal",
                     ],
@@ -246,11 +247,11 @@ class Matrix(unittest.TestCase):
                 )
                 for cmd, p, points in (
                     ("stop", "true", [2, 3]),
-                    ("reset", "false", [2, 3, 5]),
+                    ("reset", "false", [2, 3, 6]),
                     ("--clean", "true", [2]),
                 )
             ),
-            ("--clean", "false", [x[9:] for x in trace("--clean", "false")], [7, 8, 9, 10, 11]),
+            ("--clean", "false", [x[9:] for x in trace("--clean", "false")], [7, 8, 9, 10, 11, 12]),
             ("stop", "false", [x[9:] for x in trace("stop", "false")], range(1, 8)),
         ]:
             events = ["resource " + e for e in events]

@@ -39,6 +39,7 @@ class Fixture(Commands):
         self.images = (self.dev + "-dev", self.dev + "-image", self.proxy)
         self.hash = self.dev[-12:]
         self.state = fixture / "state/jailbox/projects" / self.hash
+        self.portal = fixture / "state/jailbox/portals" / self.dev
         self.generation = self.state / "ssh-generation"
         self.relay = self.state / "git-relay"
         self.clone = self.relay / "clone"
@@ -105,7 +106,7 @@ class Fixture(Commands):
                         self.podman("rm", "-f", name)
                     else:
                         self.podman(kind, "rm", name)
-        self.podman("unshare", "rm", "-rf", "--", self.state)
+        self.podman("unshare", "rm", "-rf", "--", self.state, self.portal)
         if "jailbox" in self.git("remote").splitlines():
             self.git("remote", "remove", "jailbox")
         (self.fixture / "saved-key").unlink(missing_ok=True)

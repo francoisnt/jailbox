@@ -35,7 +35,12 @@ func (s *sandbox) structure() error {
 			continue
 		}
 		if name == s.names.Dev {
-			err := s.snapshot.CheckDevelopment(compatibility.Development{
+			token, err := resources.PortalToken(s.paths.portal)
+			if err != nil {
+				return s.refuse(err.Error())
+			}
+			err = s.snapshot.CheckDevelopment(compatibility.Development{
+				Portal: s.paths.portal, PortalToken: token,
 				Name: name, Network: s.route.network, Source: s.source(), Remote: remote, Home: "/home/jailbox", Volume: s.names.Home,
 				Generation: s.paths.generation, Proxy: s.route.proxyURL,
 			})

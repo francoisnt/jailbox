@@ -35,8 +35,8 @@ var version = buildversion.Version
 
 // runtimePaths locates one project's state on the host.
 type runtimePaths struct {
-	dir, generation, ssh string
-	relay, forward       string
+	root, dir, generation, ssh, portal string
+	relay, forward                     string
 }
 
 type machine struct {
@@ -69,7 +69,8 @@ func newMachine(ctx context.Context, engine podman.Mutable, checkVersion bool) (
 	}
 	id := hostinputs.ProjectID(project)
 	dev := configuration.ResourcePrefix(project, id)
-	dir := state + "/jailbox/projects/" + id
+	root := state + "/jailbox"
+	dir := root + "/projects/" + id
 	gen := dir + "/ssh-generation"
 	return &machine{
 		ctx: ctx, engine: engine, checkVersion: checkVersion, ops: resources.New(engine, (*exec.Cmd).Run, os.Stdout),
@@ -78,6 +79,7 @@ func newMachine(ctx context.Context, engine podman.Mutable, checkVersion bool) (
 			Dev: dev, Proxy: dev + "-proxy", Network: dev + "-net", Home: dev + "-home",
 		},
 		paths: runtimePaths{
+			root: root, portal: root + "/portals/" + dev,
 			dir: dir, generation: gen, ssh: gen + "/ssh_config",
 			relay: dir + "/git-relay", forward: dir + "/forwarding",
 		},
@@ -132,6 +134,7 @@ func handlers() map[string]handler {
 		"up":              {up, requireMinimum},
 		"validate":        {validate, exempt},
 		"status":          {status, exempt},
+		"portal":          {portal, exempt},
 		"stop":            {func(m *machine, _ []string) error { return m.teardown("stop") }, exempt},
 		"reset":           {func(m *machine, _ []string) error { return m.teardown("reset") }, exempt},
 		"--clean":         {func(m *machine, _ []string) error { return m.teardown("--clean") }, exempt},
@@ -377,4 +380,16 @@ func (s *sandbox) connectionRecords(fields []configapi.Field) (string, error) {
 		return "", errors.New("undeclared connection-info mapping")
 	}
 	return records.String(), nil
+}
+
+func portal(m *machine, _ []string) error {
+	exists, err := resources.PortalExists(m.paths.portal)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return failure{configapi.NoPortal, errors.New("no portal folder. Launch jailbox first")}
+	}
+	_, err = fmt.Println(m.paths.portal)
+	return err
 }

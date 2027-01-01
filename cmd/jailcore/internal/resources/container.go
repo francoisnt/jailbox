@@ -17,11 +17,11 @@ type Limits struct {
 
 // Operation flags and the image are deliberately outside its argument list.
 type Config struct {
-	Name, Generation, Label string
-	UID, User, Volume       string
-	Network, Proxy, Port    string
-	Source, Remote          string
-	Limits                  Limits
+	Name, Generation, Label             string
+	UID, User, Volume                   string
+	Network, Proxy, Port                string
+	Source, Remote, Portal, PortalToken string
+	Limits                              Limits
 }
 
 // Ignore application defaults on both development probes and SSH containers.
@@ -30,7 +30,7 @@ func developmentOptions() []string {
 }
 
 func (c Config) Arguments() ([]string, error) {
-	if c.Name == "" || c.Volume == "" || c.Network == "" || c.Source == "" || c.Remote == "" || c.Generation == "" || c.User == "" || !containerID.MatchString(strings.TrimPrefix(c.Label, "jailbox.config-digest=")) || !strings.HasPrefix(c.Label, "jailbox.config-digest=") {
+	if c.Name == "" || c.Volume == "" || c.Network == "" || c.Portal == "" || c.PortalToken == "" || c.Source == "" || c.Remote == "" || c.Generation == "" || c.User == "" || !containerID.MatchString(strings.TrimPrefix(c.Label, "jailbox.config-digest=")) || !strings.HasPrefix(c.Label, "jailbox.config-digest=") {
 		return nil, errors.New("incomplete container launch state")
 	}
 	if _, err := sshport.Parse(c.Port); err != nil {
@@ -44,7 +44,7 @@ func (c Config) Arguments() ([]string, error) {
 	}
 	args := []string{
 		"--name", c.Name, "--cidfile", c.Generation + "/container-id", "--http-proxy=false",
-		"--env", "JAILBOX_SSH_PROXY_URL=" + c.Proxy, "--label", c.Label,
+		"--env", "JAILBOX_SSH_PROXY_URL=" + c.Proxy, "--label", c.Label, "--label", sandbox.PortalLabel + "=" + c.PortalToken,
 		"--userns=keep-id:uid=" + c.UID + ",gid=" + c.UID, "--user", c.UID + ":" + c.UID,
 		"--network", c.Network, "--read-only",
 	}
@@ -55,6 +55,7 @@ func (c Config) Arguments() ([]string, error) {
 		"-v", c.Generation+"/server:/run/jailbox-sshd:ro,Z", "-v", c.Generation+"/path-policy:/run/jailbox:ro,Z",
 		"-v", c.Volume+":/home/"+c.User, "-p", "127.0.0.1:"+c.Port+":"+sandbox.SSHPort,
 		"-v", c.Source+":"+c.Remote+":Z,rprivate",
+		"-v", c.Portal+":"+sandbox.Portal+":Z,rprivate",
 	)
 	return append(args, "--memory="+c.Limits.Memory, "--cpus="+c.Limits.CPU, "--pids-limit="+c.Limits.PIDs, "--cap-drop=ALL", "--security-opt=no-new-privileges"), nil
 }

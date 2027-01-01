@@ -159,6 +159,7 @@ class Attachment(Machine):
             "extra-mount",
             ".Config.Env",
             '.Destination "/run/jailbox"',
+            '.Destination "/portal"',
         ):
             with self.subTest(property=prop):
                 self.observe(STOP, public=prop == "ReadonlyRootfs", CONVERGENCE_BAD_PROPERTY=prop)
@@ -173,6 +174,7 @@ class Attachment(Machine):
             "proxy-env",
             "direct-route",
             "root-mount",
+            "portal-mount",
         ):
             with self.subTest(failure=failure):
                 self.observe(

@@ -251,9 +251,28 @@ func featureCheck(diagnostics io.Writer) error {
 	return nil
 }
 
+func checkPortal(path string) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("remove the file or symbolic link at /portal in the development image. Jailbox needs this path for a shared folder")
+	}
+	return nil
+}
+
 func Setup(preferred string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("wrapper setup requires root")
+	}
+	// Reject conflicts before installing packages. Check again at the
+	// end because image setup can create new paths.
+	if err := checkPortal(sandbox.Portal); err != nil {
+		return err
 	}
 	if err := packages(); err != nil {
 		return fmt.Errorf("could not install wrapper packages. Check the development image repositories and package manager: %w", err)
@@ -306,7 +325,10 @@ fi
 	if err != nil || !filepath.IsAbs(git) {
 		return errors.New("cannot locate the image Git executable")
 	}
-	return installFile("/usr/local/lib/jailbox/image-git-path", []byte(git+"\n"), 0644)
+	if err := installFile("/usr/local/lib/jailbox/image-git-path", []byte(git+"\n"), 0644); err != nil {
+		return err
+	}
+	return checkPortal(sandbox.Portal)
 }
 
 const config = "/etc/ssh/jailbox_sshd_config"

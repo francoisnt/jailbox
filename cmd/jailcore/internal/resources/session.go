@@ -71,6 +71,8 @@ func sessionResult(result readiness.Failure) error {
 		return compatibility.Refusal("authorized_keys is unavailable")
 	case "project-write":
 		return LocalProblem("managed user cannot write the sandbox clone; check clone ownership and permissions")
+	case "portal-mount":
+		return compatibility.Refusal("writable mount '/portal' could not be established")
 	case "root-mount":
 		return compatibility.Refusal("read-only mount '/' could not be established")
 	case "sockets":

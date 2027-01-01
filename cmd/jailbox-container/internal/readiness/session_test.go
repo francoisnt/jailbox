@@ -72,6 +72,7 @@ func TestSessionCheck(t *testing.T) {
 	t.Setenv("no_proxy", "localhost,127.0.0.1")
 	const rootMount = "1 0 0:1 / / ro - ext4 root rw\n"
 	laneMount := "2 1 0:2 / " + strings.ReplaceAll(lane, " ", `\040`) + " rw - tmpfs tmpfs rw\n"
+	const portalMount = "3 1 0:3 / /portal rw - ext4 portal rw\n"
 	const header = "Iface Destination Gateway\n"
 	const keys = "run/jailbox-sshd/authorized_keys"
 	const table = "proc/self/mountinfo"
@@ -88,6 +89,7 @@ func TestSessionCheck(t *testing.T) {
 		{"missing mount table", "root-mount"},
 		{"writable root", "root-mount"},
 		{"duplicate root", "root-mount"},
+		{"missing portal", "portal-mount"},
 		{"missing status", "hardening"},
 		{"privileged", "hardening"},
 		{"wrong proxy", "proxy-env"},
@@ -98,7 +100,7 @@ func TestSessionCheck(t *testing.T) {
 		t.Run(tc.scenario, func(t *testing.T) {
 			root := fstest.MapFS{
 				keys:   {},
-				table:  {Data: []byte(rootMount + laneMount)},
+				table:  {Data: []byte(rootMount + laneMount + portalMount)},
 				status: {Data: []byte("CapEff: 0000000000000000\nCapBnd: 0000000000000000\nNoNewPrivs: 1\n")},
 				ipv4:   {Data: []byte(header)},
 				ipv6:   {},
@@ -114,6 +116,8 @@ func TestSessionCheck(t *testing.T) {
 				s.project += "/missing"
 			case "var/run/docker.sock", "run/podman/podman.sock":
 				root[tc.scenario] = &fstest.MapFile{Mode: os.ModeSocket}
+			case "missing portal":
+				root[table].Data = []byte(rootMount + laneMount)
 			case "missing mount table":
 				delete(root, table)
 			case "writable root":

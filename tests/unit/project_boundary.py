@@ -26,12 +26,11 @@ class Boundary(Project):
                 "validate", env={"XDG_STATE_HOME": str(self.project / suffix)}, status=None
             )
             self.assertIn(b"contains jailbox runtime state", result.stderr)
-        # The state root can be outside the checkout while the per-project
-        # directory would be inside it.
+        # Even a sibling of the portal is inside jailbox state.
         projects = self.state / "jailbox/projects"
         projects.mkdir(parents=True)
         self.assertIn(
-            b"contains jailbox runtime state",
+            b"inside jailbox runtime state",
             self.launch("project-check", cwd=projects, status=1).stderr,
         )
         self.assertFalse(list(projects.iterdir()))

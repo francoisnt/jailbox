@@ -44,7 +44,7 @@ func checkMappings() error {
 	}{
 		{"option", options, []string{"--config"}},
 		{"argument command", argumentCommands, []string{"exec", "review"}},
-		{"command", commands, []string{"init", "--no-editor", "validate", "status", "shell", "exec", "review", "stop", "reset", "--clean", "--uninstall", "--version", "--help"}},
+		{"command", commands, []string{"init", "--no-editor", "validate", "status", "portal", "shell", "exec", "review", "stop", "reset", "--clean", "--uninstall", "--version", "--help"}},
 		{"frontend validator", frontendKeys, []string{"EDITOR"}},
 		{"array composition", arrayKeys, []string{"EGRESS_ALLOW", "PROTECTION_ANCHORS", "READONLY_PATHS", "REVIEW_REQUIRED_PATHS", "WRITABLE_PATHS", "GIT_RELAY_ALLOW"}},
 	} {
@@ -216,13 +216,20 @@ func (in invocation) execute(ctx context.Context) error {
 			return errors.New("Review interrupted.")
 		}
 		return err
+	case "portal":
+		return openPortal(ctx, core("portal"))
 	case "status":
 		return core("status").Run()
 	case "stop", "reset", "--clean":
 		if in.command != "stop" {
-			warning := "Keep the sandbox Git clone."
+			warning := "Keep the sandbox Git clone and portal."
 			if in.command == "--clean" {
 				warning = "Delete the sandbox Git clone, including uncommitted work and unpublished commits."
+				portal, err := portalWarning(core("portal"))
+				if err != nil {
+					return err
+				}
+				warning += " " + portal
 			}
 			if _, err := fmt.Fprint(os.Stderr, "Permanently delete all home contents and clear remembered host permissions. ", warning, " Continue? [y/N] "); err != nil {
 				return err

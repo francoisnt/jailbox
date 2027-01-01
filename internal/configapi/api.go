@@ -81,13 +81,16 @@ var keys = []Key{
 	{"EDITOR", "scalar", "frontend", ""},
 }
 
+// NoPortal indicates that there is no portal directory to open.
+const NoPortal = 3
+
 var validateCommand = Command{Name: "validate", Help: "Check configuration and local launch inputs"}
 var statusCommand = Command{Name: "status", Help: "Print this project's resource inventory state"}
 var shellCommand = Command{Name: "shell", Help: "Open an interactive login shell in a running sandbox"}
 var execCommand = Command{Name: "exec", Help: "Run a command: exec [--] CMD [ARG...]", Arguments: true}
 var stopCommand = Command{Name: "stop", Help: "Stop and remove this project's jailbox containers, networks, and ephemeral home"}
-var resetCommand = Command{Name: "reset", Help: "Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone"}
-var cleanCommand = Command{Name: "--clean", Help: "Save work first. Permanently delete containers, networks, home, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits"}
+var resetCommand = Command{Name: "reset", Help: "Save needed home files first. Stop and permanently delete all home contents, keeping the sandbox Git clone and portal"}
+var cleanCommand = Command{Name: "--clean", Help: "Save work first. Permanently delete containers, networks, home, portal, runtime state, derived images and the sandbox Git clone, including uncommitted work and unpublished commits"}
 var versionCommand = Command{Name: "--version", Help: "Show the build version without reading configuration"}
 var helpCommand = Command{Name: "--help", Help: "Show this help"}
 
@@ -105,6 +108,7 @@ var Public = Surface{
 		{Name: "--no-editor", Help: "Launch from the config file without opening an editor"},
 		validateCommand,
 		statusCommand,
+		{Name: "portal", Help: "Print and open the host folder shared with /portal"},
 		shellCommand,
 		execCommand,
 		{Name: "review", Help: "Inspect, approve and integrate sandbox commits: review [BRANCH]", Arguments: true},
@@ -120,6 +124,7 @@ var Public = Surface{
 		lifecycle(stopCommand),
 		lifecycle(resetCommand),
 		lifecycle(cleanCommand),
+		{Name: "portal", Help: "Print the host path of the shared /portal folder"},
 		execCommand,
 		shellCommand,
 		{Name: "project-check", Help: "Check the project directory for jailbox", Arguments: true},
@@ -135,6 +140,7 @@ var Public = Surface{
 	},
 	Results: []string{Applied, ReviewAgain},
 	Outputs: map[string]Output{
+		"portal":        {Ignore: Fixed, Fields: []Field{{"path", "^/.+$"}}},
 		"project-check": {Ignore: Fixed, Fields: []Field{{"state", "ok|pending|confirm"}, {"directory", "opaque"}}},
 		"status":        {Ignore: Fixed, Fields: []Field{{"state", "running|stopped|absent"}}},
 		"config-schema": {Ignore: NewKeys, Fields: []Field{{"key", "name"}, {"type", "scalar|array"}}},
@@ -252,7 +258,7 @@ func (s Surface) Validate() error {
 		}
 		results[r] = true
 	}
-	for _, name := range []string{"status", "config-schema", "connection-info", "review-prepare", "project-check"} {
+	for _, name := range []string{"portal", "status", "config-schema", "connection-info", "review-prepare", "project-check"} {
 		if len(s.Outputs[name].Fields) == 0 {
 			return fmt.Errorf("missing fields for %s", name)
 		}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/francoisnt/jailbox/cmd/jailbox-container/internal/mounts"
+	"github.com/francoisnt/jailbox/internal/sandbox"
 	"golang.org/x/sys/unix"
 )
 
@@ -94,6 +95,9 @@ func (s session) check(root fs.FS, current func() credentials) string {
 	table, err := mounts.Read(root)
 	if err != nil || !table.Mode("/", "ro") {
 		return "root-mount"
+	}
+	if !table.Mode(sandbox.Portal, "rw") {
+		return "portal-mount"
 	}
 	status, err := fs.ReadFile(root, "proc/1/status")
 	if err != nil || !hardened(string(status)) {

@@ -26,7 +26,7 @@ def trace(command, policy):
     if policy == "git-relay-resume":
         ops = ["retire", "git-quiesce", "publish", "development-start", "start"]
     elif policy == "git-relay":
-        ops = ["remove container " + dev, "git-clean", "state-removal"]
+        ops = ["remove container " + dev, "git-clean", "portal-removal", "state-removal"]
     elif policy.startswith("git-relay-"):
         ops = relay
     elif command == "up":
@@ -62,6 +62,7 @@ def trace(command, policy):
                 "remove image " + dev + "-image",
                 "remove image " + dev + "-proxy",
                 "git-clean",
+                "portal-removal",
                 "state-removal",
             )
         ]

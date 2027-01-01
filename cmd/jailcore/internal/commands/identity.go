@@ -15,7 +15,7 @@ import (
 const mismatch = "cannot verify that this is the project directory the sandbox was created for. Restore the original checkout, run 'jailbox' in a terminal or start fresh with 'jailcore --clean' (deletes unpublished work)"
 
 func (m *machine) boundary() error {
-	return configuration.Boundary(m.project, os.Getenv("HOME"), m.paths.dir)
+	return configuration.Boundary(m.project, os.Getenv("HOME"), m.paths.root)
 }
 
 // A project can have only a retained volume, or only files left by an
@@ -34,6 +34,10 @@ func (m *machine) identity(hasResources func() (bool, error)) (projectidentity.C
 	}
 	if len(files) > 0 {
 		return c, true, nil
+	}
+	filled, err := resources.PortalHasFiles(m.paths.portal)
+	if err != nil || filled {
+		return c, filled, err
 	}
 	exists, err := hasResources()
 	return c, exists, err

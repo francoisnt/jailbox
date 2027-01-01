@@ -147,10 +147,21 @@ func (l *launch) rollback() {
 			fmt.Fprintf(os.Stderr, "Error: cleanup retained host material '%s'. %v\n", path, err)
 		}
 	}
+	// A setup script can already have saved work through this mount.
+	if !dev && l.changes.portal {
+		if err := resources.RemoveEmptyPortal(l.paths.portal); err != nil {
+			failed = true
+			fmt.Fprintln(os.Stderr, "Retained portal:", err)
+		}
+	}
 	// Only a first launch owns the record. Keep it if any resource
 	// survived, cleanup was uncertain, or host files remain.
 	if l.changes.identity && !failed && !dev && !proxy && !l.home.retain {
-		files, err := os.ReadDir(l.paths.dir)
+		filled, err := resources.PortalHasFiles(l.paths.portal)
+		var files []os.DirEntry
+		if err == nil && !filled {
+			files, err = os.ReadDir(l.paths.dir)
+		}
 		if err == nil && len(files) == 1 && files[0].Name() == projectidentity.File {
 			err = os.Remove(filepath.Join(l.paths.dir, projectidentity.File))
 			if err == nil && l.changes.stateDir {

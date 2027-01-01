@@ -280,6 +280,7 @@ def cleanup(f, contract, policy):
         f.marker("keep")
     if contract == "clean":
         require(not os.path.lexists(f.state), "state survived clean")
+        require(not os.path.lexists(f.portal), "portal survived clean")
         f.absent("image", *f.images)
     elif f.unrelated:
         require(

@@ -37,6 +37,15 @@ func expect(t *testing.T, c changes, level string, items ...string) {
 }
 
 func TestMembership(t *testing.T) {
+	renameStop := func(commands []configapi.Command) {
+		for i, c := range commands {
+			if c.Name == "stop" {
+				commands[i].Name = "halt"
+				return
+			}
+		}
+		t.Error("missing stop command")
+	}
 	old := configapi.Public
 	for _, tc := range []struct {
 		label, level string
@@ -49,8 +58,8 @@ func TestMembership(t *testing.T) {
 			s.Keys = append(s.Keys, configapi.Key{Name: "NEW_KEY", Type: "scalar", Namespace: "machine"})
 		}},
 		{"jailbox --config", "breaking", func(s *configapi.Surface) { s.Jailbox = s.Jailbox[1:] }},
-		{"jailbox stop", "breaking", func(s *configapi.Surface) { s.Jailbox[8].Name = "halt" }},
-		{"jailcore stop", "breaking", func(s *configapi.Surface) { s.Jailcore[1].Name = "halt" }},
+		{"jailbox stop", "breaking", func(s *configapi.Surface) { renameStop(s.Jailbox) }},
+		{"jailcore stop", "breaking", func(s *configapi.Surface) { renameStop(s.Jailcore) }},
 		{"jailcore --config", "breaking", func(s *configapi.Surface) { s.Jailcore = append(s.Jailcore, s.Jailbox[0]); s.Jailbox = s.Jailbox[1:] }},
 		{"jailbox up", "added", func(s *configapi.Surface) { s.Jailbox = append(s.Jailbox, s.Jailcore[0]) }},
 		{"jailcore --config", "added", func(s *configapi.Surface) { s.Jailcore = append(s.Jailcore, s.Jailbox[0]) }},

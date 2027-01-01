@@ -25,6 +25,8 @@ if name == "--version":
 trace = env["FAKE_TRACE"]
 with open(trace, "a") as stream:
     print("core:" + name, file=stream)
+if name == "portal":
+    sys.exit(3)
 if name == "project-check":
     print(env.get("FAKE_DIRECTORY_CHECK", "ok fixture"))
     sys.exit(0)

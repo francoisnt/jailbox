@@ -128,6 +128,7 @@ class Recovery(unittest.TestCase):
     def test_reset(self):
         f = Worker(self.root, self.root, self.root / "ledger")
         f.state.mkdir(parents=True)
+        f.portal.mkdir(parents=True)
         (f.fixture / "saved-key").touch()
         resources = {
             ("container", f.dev),
@@ -147,7 +148,8 @@ class Recovery(unittest.TestCase):
 
         def engine(*args):
             if args[0] == "unshare":
-                shutil.rmtree(args[-1])
+                for target in args[4:]:
+                    shutil.rmtree(target)
             else:
                 resources.remove(("container" if args[0] == "rm" else args[0], args[2]))
 
@@ -155,7 +157,9 @@ class Recovery(unittest.TestCase):
         f.git = Mock(side_effect=["origin\njailbox", ""])
         f.reset()
         f.git.assert_called_with("remote", "remove", "jailbox")
-        self.assertFalse(f.state.exists() or (f.fixture / "saved-key").exists())
+        self.assertFalse(
+            f.state.exists() or f.portal.exists() or (f.fixture / "saved-key").exists()
+        )
         self.assertEqual(resources, retained)
 
 

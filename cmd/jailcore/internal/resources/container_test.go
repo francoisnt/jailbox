@@ -16,16 +16,16 @@ import (
 func TestContainerArguments(t *testing.T) {
 	label := "jailbox.config-digest=" + strings.Repeat("b", 64)
 	c := Config{
-		Name: "dev", Generation: "/state", Label: label, UID: "1001",
+		Portal: "/exchange", PortalToken: "123:0:0", Name: "dev", Generation: "/state", Label: label, UID: "1001",
 		Network: "private", Volume: "home", User: "jailbox", Port: "50222",
 		Source: "/work tree", Remote: "/project",
 		Limits: Limits{Memory: "4g", CPU: "2", PIDs: "256"},
 	}
-	want := []string{"--name", "dev", "--cidfile", "/state/container-id", "--http-proxy=false", "--env", "JAILBOX_SSH_PROXY_URL=", "--label", label,
+	want := []string{"--name", "dev", "--cidfile", "/state/container-id", "--http-proxy=false", "--env", "JAILBOX_SSH_PROXY_URL=", "--label", label, "--label", "jailbox.portal=123:0:0",
 		"--userns=keep-id:uid=1001,gid=1001", "--user", "1001:1001", "--network", "private", "--read-only", "--workdir=/", "--image-volume=ignore", "--no-healthcheck", "--stop-signal=SIGTERM",
 		"--tmpfs", "/tmp:rw", "--mount", "type=tmpfs,destination=/run,tmpfs-size=64m,tmpfs-mode=0700,U=true",
 		"-v", "/state/server:/run/jailbox-sshd:ro,Z", "-v", "/state/path-policy:/run/jailbox:ro,Z",
-		"-v", "home:/home/jailbox", "-p", "127.0.0.1:50222:2222", "-v", "/work tree:/project:Z,rprivate",
+		"-v", "home:/home/jailbox", "-p", "127.0.0.1:50222:2222", "-v", "/work tree:/project:Z,rprivate", "-v", "/exchange:/portal:Z,rprivate",
 		"--memory=4g", "--cpus=2", "--pids-limit=256", "--cap-drop=ALL", "--security-opt=no-new-privileges"}
 	if got, err := c.Arguments(); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("arguments %q, %v", got, err)
@@ -50,7 +50,7 @@ func TestContainerArguments(t *testing.T) {
 
 func TestLaunchFailure(t *testing.T) {
 	dir := t.TempDir()
-	config := Config{Name: "dev", Generation: dir, Label: "jailbox.config-digest=" + strings.Repeat("a", 64), UID: "1001", Network: "network", Volume: "home", User: "jailbox", Port: "50222", Source: "/work", Remote: "/project"}
+	config := Config{Portal: "/exchange", PortalToken: "123:0:0", Name: "dev", Generation: dir, Label: "jailbox.config-digest=" + strings.Repeat("a", 64), UID: "1001", Network: "network", Volume: "home", User: "jailbox", Port: "50222", Source: "/work", Remote: "/project"}
 	image := "wrapper"
 	called := false
 	failure := errors.New("creation failed")

@@ -134,3 +134,27 @@ func TestInstallTree(t *testing.T) {
 		}
 	}
 }
+
+func TestPortalMountPoint(t *testing.T) {
+	path := t.TempDir() + "/portal"
+	if err := checkPortal(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPortal(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+"/file", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []string{"file", "link"} {
+		if err := checkPortal(path + "/" + entry); err == nil || !strings.Contains(err.Error(), "/portal") {
+			t.Errorf("accepted %s: %v", entry, err)
+		}
+	}
+}

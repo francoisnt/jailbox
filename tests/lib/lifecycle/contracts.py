@@ -143,7 +143,7 @@ CLEANUP = [
     "remove network .*-net-external",
 ]
 HOME = "remove volume .*-home"
-CLEAN_STATE = ("git-clean", "state-removal")
+CLEAN_STATE = ("git-clean", "portal-removal", "state-removal")
 REQUIRED = {
     "launch.false": LAUNCH,
     "launch.none": [*LAUNCH, "state-directories", "home-creation-and-ownership"],

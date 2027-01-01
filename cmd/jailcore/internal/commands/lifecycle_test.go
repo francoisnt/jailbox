@@ -155,7 +155,7 @@ func fixtureLaunch(t *testing.T, e *engine) *launch {
 	}
 	m := &machine{
 		ctx: t.Context(), project: root, engine: e,
-		paths: runtimePaths{dir: root + "/state"},
+		paths: runtimePaths{dir: root + "/state", portal: root + "/portals/dev"},
 		names: compatibility.Names{Dev: "dev", Proxy: "proxy", Home: "home", Network: "net"},
 	}
 	m.ops = resources.New(e, func(cmd *exec.Cmd) error { t.Fatalf("unexpected process %v", cmd.Args); return nil }, io.Discard)

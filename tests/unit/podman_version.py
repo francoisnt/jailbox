@@ -25,6 +25,7 @@ class PodmanVersion(Machine):
             "status",
             "ssh-config",
             "connection-info",
+            "portal",
             "project-check",
             "review-prepare",
             "review-apply",
@@ -35,7 +36,7 @@ class PodmanVersion(Machine):
         self.assertEqual(checked | exempt, {c["Name"] for c in surface()["Jailcore"]})
         trace = self.root / "calls"
         self.env.update(CONVERGENCE_PODMAN_CALLS=str(trace), CONVERGENCE_VERSION="4.3.1")
-        refused = checked | {"connection-info", "review-prepare", "review-apply"}
+        refused = checked | {"portal", "connection-info", "review-prepare", "review-apply"}
         for name in sorted(checked | exempt):
             with self.subTest(name=name):
                 trace.write_text("")

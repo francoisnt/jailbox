@@ -52,6 +52,16 @@ printf '%s\\n' {name} >> "$SETUP_TEST_ROOT/calls"
 """)
             path.chmod(0o755)
 
+    def test_first_launch_portal(self):
+        portal = self.state / "jailbox/portals" / self.name
+        self.scripts(setup="exit 43")
+        self.failed("HOME_SETUP_SCRIPT failed", status=43, **EPHEMERAL)
+        self.assertFalse(portal.exists())
+        self.scripts(setup='echo saved > "$TEST_PORTAL/result"\nexit 43')
+        self.failed("HOME_SETUP_SCRIPT failed", status=43, TEST_PORTAL=str(portal), **EPHEMERAL)
+        self.assertEqual((portal / "result").read_text(), "saved\n")
+        self.assertTrue((self.generation.parent / "project-identity").is_file())
+
     def private_cleanup(self):
         for pattern in (".setup-*", ".home-setup-complete-*"):
             self.assertFalse(list(self.record.parent.glob(pattern)))

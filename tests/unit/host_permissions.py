@@ -197,7 +197,8 @@ def exercise(root):
                     env=dict(env, FAKE_RESULT="42" if fail else "0"),
                 )
                 called = answer.startswith("yes")
-                assert trace.read_text() == (f"core:{command}\n" if called else "")
+                lookup = "core:portal\n" if command == "--clean" else ""
+                assert trace.read_text() == lookup + (f"core:{command}\n" if called else "")
                 assert result.returncode == (42 if fail else 0 if called else 1)
                 if command != "stop":
                     assert (

@@ -30,3 +30,5 @@ func openRegular(path string) (*os.File, error) {
 func setupPair(project, provider, recipient string) (string, error) {
 	return hostinputs.SetupPair(project, hostinputs.SetupScripts{Provider: provider, Recipient: recipient}, hostinputs.SetupScripts{})
 }
+
+func portalHasFiles(path string) (bool, error) { return hostinputs.HasEntries(path) }

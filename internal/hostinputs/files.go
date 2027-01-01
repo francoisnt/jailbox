@@ -74,3 +74,18 @@ func SetupPair(project string, selected, staged SetupScripts) (string, error) {
 	}
 	return Digest(selected.Provider, a, selected.Recipient, b), nil
 }
+
+// HasEntries checks for saved work without opening any entry or listing
+// the whole folder. Callers verify the portal and its unmounted parent.
+func HasEntries(path string) (bool, error) {
+	dir, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	_, err = dir.Readdirnames(1)
+	if err == io.EOF {
+		return false, nil
+	}
+	return err == nil, err
+}

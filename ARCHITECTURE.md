@@ -156,6 +156,7 @@ therefore be unsuitable even when its application runs successfully elsewhere.
 | Proxy container | Filters HTTP(S) requests in egress mode | Needed only for filtered networking |
 | Plain network, or internal and external networks | Connect the selected topology | Project-scoped; cleanup considers all three names |
 | Home volume | Holds `/home/jailbox` data such as installed editor servers and user files | Persistent by default. Only a recorded `true` for `jailbox.ephemeral-home` triggers removal on `stop` |
+| Portal | Private host directory under `jailbox/portals/<container-name>` mounted writable at `/portal` outside the clone and home | Survives stop and reset. Full cleanup deletes it before the project identity record. |
 | Project bind mount | Exposes the sandbox clone at `/home/jailbox/project` | Writes affect the mounted working tree |
 | Sandbox Git clone | Independent working tree and Git metadata, initialized from the host's committed state | Retained by `stop`; deleted by `--clean` |
 | Relay mirrors and host review state | Transfer and validate branches without running host Git in the sandbox clone | After the first successful refresh, stopped fetches recheck the available branches even if a later refresh failed. Approval records persist until `--clean`. |
@@ -170,6 +171,13 @@ clone and publishes the clone last. An initial fill marker distinguishes
 disposable incoming data from an interrupted review. Launch clears it
 before the sandbox can send work. A mirror needs a successful remote
 refresh and an isolated copy of its branches and tags before use.
+Core checks the portal source, write access and private propagation, and
+compares its directory identity with the label saved at container creation.
+The SSH session checks the live mount flags. The frontend asks `jailcore portal`
+for the host path to open or check before cleanup. A nonempty portal counts
+as saved state even if no other project files remain. Rollback removes a
+new portal only if empty and no development container survives.
+
 The sandbox works in one writable clone mount with advisory file permissions.
 The clone contains only committed host work at creation; subsequent host commits reach it through Git
 remotes. Host review import is explicit, not a live working-tree sync.
@@ -451,7 +459,7 @@ values is acceptable; an actual policy difference is not.
 `jailbox stop` removes project containers and networks. SSH material is removed
 after its development container. Images and unrelated runtime state remain.
 The home is removed only when its recorded policy is ephemeral.
-The sandbox clone, the host's copy of its branches and review approvals remain.
+The portal, sandbox clone, the host's copy of its branches and review approvals remain.
 A new or replacement copy has no marker until its first successful refresh.
 Under the review lock, each later refresh marks the copy unfinished before
 Git can prune branches and marks it complete on success. Every host review fetch
@@ -461,11 +469,11 @@ service is retired before resources are removed.
 
 `jailbox reset` shares stop's teardown and first warns that all home contents
 will be lost. It deletes even a persistent, legacy or corrupt-label home and
-clears the setup record once the volume is gone. It preserves the sandbox clone,
+clears the setup record once the volume is gone. It preserves the portal, sandbox clone,
 relay state, review remote, approvals, port record and images. The next launch
 creates a home and runs configured setup.
 
-`jailbox --clean` additionally removes project runtime state, the sandbox clone,
+`jailbox --clean` also removes the portal, project runtime state, the sandbox clone,
 the safely removable review remote and its tracking refs, and exact derived image
 names. All three commands ignore launch configuration, preserve editor profiles and probe targets before deletion. The frontend asks before reset or full cleanup. Only after core succeeds does it forget the launch mode for all three commands and clear permissions for reset and cleanup. Direct core calls leave frontend state untouched. Stop and reset also require
 successful home retention inspection. A partial removal can be retried.
@@ -513,11 +521,11 @@ Disconnecting SSH also does not guarantee every remote process has terminated.
 
 The development container has a read-only root filesystem, dropped Linux
 capabilities, and `no-new-privileges`. Its writable areas include the project,
-home volume, and designated temporary filesystems. Protected project files are
+home volume, portal, and designated temporary filesystems. Protected project files are
 checked for publication by the relay. Core protects its known build inputs;
 the frontend contributes anchors for the policy files it consumes.
 Launch and attachment reject a project that contains the host home or jailbox
-state directory, before sandbox access or creation. Explicit configured paths
+state directory, or lies inside jailbox state. Explicit configured paths
 cannot contain symlink components. Symlinks inside configured directories do
 not extend protection or introduce host mounts; see the
 [path rules](docs/security.md#important-realities).

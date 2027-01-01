@@ -127,7 +127,7 @@ func evaluate(b Batch, transcript []byte, overflow bool, status int) Failure {
 
 func validSessionToken(token string) bool {
 	switch token {
-	case "identity", "authorized-keys", "project-write", "root-mount", "sockets", "hardening", "proxy-env", "direct-route":
+	case "identity", "authorized-keys", "project-write", "root-mount", "portal-mount", "sockets", "hardening", "proxy-env", "direct-route":
 		return true
 	}
 	return false

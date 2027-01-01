@@ -15,7 +15,7 @@ import (
 // The compiler already rejects imports of core's internal packages. Look for
 // the names needed to run the engine or find core state and sources instead.
 var privateCore = regexp.MustCompile(
-	`(^|/)podman(\s|$)|(^|/)(projects|ssh-generation|git-relay)(/|$)|(^|/)cmd/jailcore(/|$)`)
+	`(^|/)podman(\s|$)|(^|/)(projects|portals|ssh-generation|git-relay)(/|$)|(^|/)cmd/jailcore(/|$)`)
 
 // Reading string literals from the syntax tree ignores comments and also finds
 // names stored in variables or passed as separate path components.
@@ -71,6 +71,7 @@ func TestPrivateCoreReferencesAreDetected(t *testing.T) {
 		{`engine := "/usr/bin/podman"; exec.Command(engine)`, true},
 		{`exec.Command("sh", "-c", "podman ps")`, true},
 		{`os.Stat("jailbox/projects/id")`, true},
+		{`filepath.Join(state, "jailbox", "portals", name)`, true},
 		{`filepath.Join(state, "jailbox", "projects", id)`, true},
 		{`os.ReadFile(state + "/ssh-generation/ssh_config")`, true},
 		{`filepath.Join(state, "git-relay")`, true},

@@ -313,6 +313,9 @@ func (s *sandbox) inspect(mode string) error {
 		return err
 	}
 	if s.state.dev == "absent" {
+		if _, err := resources.PortalToken(s.paths.portal); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		err = resources.RequireNoSSH(s.ctx, s.paths.dir)
 	} else {
 		port, e := s.snapshot.Port(s.names.Dev)

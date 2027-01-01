@@ -148,7 +148,14 @@ class Convergence(FaultMachine):
 
     def test_unsafe_container_properties(self):
         self.up()
-        for prop in ("ReadonlyRootfs", "SecurityOpt", "PortBindings", "Mounts", "NetworkSettings"):
+        for prop in (
+            "ReadonlyRootfs",
+            "SecurityOpt",
+            "PortBindings",
+            "Mounts",
+            '.Destination "/portal"',
+            "NetworkSettings",
+        ):
             with self.subTest(property=prop):
                 self.refusal(
                     "incompatible"
@@ -163,6 +170,7 @@ class Convergence(FaultMachine):
             "authorized-keys",
             "sockets",
             "root-mount",
+            "portal-mount",
             "hardening",
             "proxy-env",
             "direct-route",

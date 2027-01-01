@@ -208,6 +208,7 @@ jailbox                 # Launch or reuse the sandbox and open the editor
 jailbox --no-editor     # Launch from jailbox.conf without opening an editor
 jailbox shell           # Open a terminal in the running sandbox
 jailbox exec -- pwd     # Run one command inside the sandbox
+jailbox portal          # Print and open the host folder shared with /portal
 jailbox status          # Show resource inventory: running, stopped, or absent
 jailbox stop            # Remove containers and networks; retain a persistent home
 ```
@@ -230,6 +231,15 @@ Only `EPHEMERAL_HOME=true` makes a new home disposable. Stop follows the
 setting recorded when the home was created. [Save any files you need](docs/development.md#reproducible-home-setup)
 before stopping a sandbox with a disposable home.
 
+To bring out a report, run `cp report.html /portal/` in the sandbox, then
+run `jailbox portal` on the host. To send a file in, drop it in that folder
+and open it under `/portal` in the sandbox. Changes are immediate both ways.
+You can add `/portal` to your remote editor workspace yourself.
+
+The portal survives `stop` and `reset` even with an ephemeral home.
+**The host folder belongs to jailbox. `--clean` deletes everything there,
+even if you replaced the folder.** Save files you want to keep elsewhere.
+
 Both `jailbox reset` and `jailbox --clean` ask for confirmation and clear this project's remembered host permissions after success.
 
 For a fresh home, **save needed home files first**, then run `jailbox reset`.
@@ -239,7 +249,7 @@ create the new home and run any configured setup.
 
 Save your work first. **`jailbox --clean`
 permanently deletes the sandbox clone (including any unpublished commits and
-uncommitted work), home, runtime state, and derived images** as well as its
+uncommitted work), portal, home, runtime state, and derived images** as well as its
 containers and networks. The host's original checkout remains in place.
 See [reproducible home setup and recovery](docs/development.md#reproducible-home-setup).
 
@@ -250,6 +260,12 @@ privilege escalation, and mounts no Docker or Podman socket. SSH uses fresh
 client and server keys per container generation and strict host-key checking.
 The Git relay reconnects to the same running container with those
 credentials and the original policy. Interrupted requests are never replayed.
+
+**Treat portal files like downloads.** They bypass Git review. A symbolic
+link can trick a host program into reading or overwriting a private host
+file. The sandbox can change or delete anything in the portal and fill the
+host disk. There is no size limit. Move projects out of the portal and
+the rest of jailbox’s state folder before launching them.
 
 Code can still change writable project files and send data to reachable
 services. Network filtering is optional; allowed domains can receive data, and
@@ -317,7 +333,7 @@ and keeps persistent ones. See [cleanup and retention](docs/automation.md#lifecy
 
 Run `jailbox --uninstall` to remove the installation. Existing sandboxes remain.
 For full removal, save your work before running `jailbox --clean` in each project
-prior to uninstalling. It deletes the home, runtime state and sandbox clone,
+prior to uninstalling. It deletes the home, portal, runtime state and sandbox clone,
 including uncommitted work and unpublished commits.
 See [uninstall details](docs/development.md#uninstalling) for review remotes that may need manual removal.
 

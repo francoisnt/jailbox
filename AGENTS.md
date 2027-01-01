@@ -303,6 +303,11 @@ documented security-model change:
   has approved them through host review. Automatic review protection cannot
   be removed by writable declarations and never
   grants write access. Trusted launch inputs come from the host checkout.
+- Each sandbox shares a private host folder at `/portal` outside the clone,
+  home and project state. Portal files bypass Git review. Never trust their
+  contents or follow links during cleanup. Refuse projects inside jailbox
+  state before asking for permissions. Keep the portal through stop and reset.
+  Only full cleanup deletes saved portal files, before the identity record.
 - Egress mode has no direct external route; outbound HTTP(S) passes through the
   allowlisting proxy sidecar.
 - Configuration remains a strict data format and cannot execute shell syntax.

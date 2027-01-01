@@ -56,7 +56,7 @@ func TestSessionTransport(t *testing.T) {
 	if calls != 1 || !slices.Equal(paths, []string{remote, ""}) {
 		t.Fatal(calls, paths)
 	}
-	for _, token := range strings.Fields("identity authorized-keys project-write sockets hardening proxy-env direct-route root-mount garbage") {
+	for _, token := range strings.Fields("identity authorized-keys project-write sockets hardening proxy-env direct-route root-mount portal-mount garbage") {
 		response = token + "\n"
 		want := "refuse"
 		if token == "project-write" {

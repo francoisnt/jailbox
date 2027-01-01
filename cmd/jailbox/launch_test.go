@@ -44,7 +44,7 @@ func TestLaunchSequence(t *testing.T) {
 					if err == nil || (fail != "malformed" && err != failure) || saved != "" || out.Len() != 0 {
 						t.Fatal(fail, err, saved, out.String())
 					}
-				} else if err != nil || saved != mode || !strings.Contains(out.String(), "Home is ephemeral") || !strings.Contains(out.String(), "independent Git clone") {
+				} else if err != nil || saved != mode || !strings.Contains(out.String(), "Home is ephemeral") || !strings.Contains(out.String(), "independent Git clone") || !strings.Contains(out.String(), "/portal") || !strings.Contains(out.String(), "jailbox portal") {
 					t.Fatal(err, saved, out.String())
 				}
 			}

@@ -39,6 +39,7 @@ func TestDeclarations(t *testing.T) {
 // machine_inventory.py and replaced_project.py exercise these fixed formats against the actual CLI.
 func TestFixedLayouts(t *testing.T) {
 	for name, want := range map[string][]configapi.Field{
+		"portal":        {{Name: "path", Type: "^/.+$"}},
 		"project-check": {{Name: "state", Type: "ok|pending|confirm"}, {Name: "directory", Type: "opaque"}},
 		"status":        {{Name: "state", Type: "running|stopped|absent"}},
 		"config-schema": {{Name: "key", Type: "name"}, {Name: "type", Type: "scalar|array"}},

@@ -32,6 +32,18 @@ type Check struct {
 
 func (c Check) Token() string { return c.current.String() }
 
+// DirectoryToken also identifies the host folder mounted by a container.
+func DirectoryToken(path string) (string, error) {
+	s, err := directory(path)
+	if err != nil {
+		return "", err
+	}
+	if s.inode == 0 {
+		return "", errors.New("directory has no usable file number")
+	}
+	return s.String(), nil
+}
+
 func Inspect(dir, project string) (Check, error) {
 	current, err := directory(project)
 	if err != nil {

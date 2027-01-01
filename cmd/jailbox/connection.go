@@ -58,6 +58,7 @@ func summary(p policy, c connection, hosts []string) string {
 	var b strings.Builder
 	programs := p.get("GIT_RELAY_PROJECT_CONFIG")
 	fmt.Fprintln(&b, "Workspace is an independent Git clone. Edits stay separate from host files.")
+	fmt.Fprintln(&b, "Files in /portal are shared with the host without Git review. Open the folder with jailbox portal.")
 	if c["git_relay"] == "hold" {
 		fmt.Fprintln(&b, "Git relay holds pushes for host publication.")
 	} else {

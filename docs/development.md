@@ -99,10 +99,37 @@ edits and unpublished commits. Stop needs no confirmation. Reset asks first and 
 [home setup](#reproducible-home-setup) for relaunch instructions.
 
 Save your work before full cleanup. Confirming also clears remembered host permissions after success. `jailbox --clean` permanently deletes the
-project's home, sandbox clone (including unpublished commits and uncommitted
+project's home, portal, sandbox clone (including unpublished commits and uncommitted
 work), runtime state, containers, networks, and derived images.
 See the [lifecycle reference](automation.md#lifecycle) for exact retention,
 inspection, and recovery rules.
+
+### Exchange files
+
+Run `jailbox portal` on the host from the project directory, even while
+stopped. It prints the full path and tries to open your file manager.
+Use the printed path if you have no desktop or the folder fails to open.
+
+- To send a file in, put `sample.csv` there. Inside the sandbox, run
+  `cp /portal/sample.csv .`.
+- To get a file out, run `cp report.pdf /portal/` inside the sandbox.
+  It appears in the host folder immediately. Treat it like a download.
+  [Portal files bypass Git review](security.md#important-realities).
+
+Both sides can change and delete files. You can add `/portal` to your
+remote editor workspace yourself. The portal survives `stop` and `reset`
+even with an ephemeral home. **Jailbox owns the host folder. `--clean`
+deletes everything in it even if you replaced the folder.** Cleanup
+removes symbolic links themselves and leaves their targets alone.
+
+A copy that preserves permissions can make the portal inaccessible.
+If you cannot list it, restore owner access on the host with
+`chmod u+rwx` on the portal directory after checking that it is a real
+directory. Full cleanup can delete even unreadable portal contents.
+
+If you deleted or replaced the folder, save any needed files from an
+ephemeral home before stopping. Run `jailbox stop`, move any replacement
+aside and repeat your launch. A new portal starts empty.
 
 ### Replacing a checkout
 
@@ -677,7 +704,7 @@ This removes the installed files, the `jailbox` command and the
 `git-remote-jailbox` link. It lists the `jailbox` Git remotes it registered in
 host repositories and removes them only if you agree. Project
 containers and images remain. For full removal, save your work before running
-`jailbox --clean` per project before uninstalling. It deletes the home, runtime
+`jailbox --clean` per project before uninstalling. It deletes the home, portal, runtime
 state and sandbox clone, including uncommitted work and unpublished commits.
 
 Cleanup waits for the development container to be removed. If removal fails and the container might still exist, fix the Podman error and retry. Uninstall leaves running containers alone. Both commands warn and name the repository if another container can write to it or Git settings such as configured hooks or repository-level includes prevent safe removal. Uninstall still finishes even if Podman is unavailable and the remote must be removed manually. Stop any sandbox with write access, inspect Git settings and hooks in a trusted editor, and remove the remaining remote manually once you trust the checkout.
