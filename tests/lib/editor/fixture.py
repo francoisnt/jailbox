@@ -14,11 +14,12 @@ class Fixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.logs = Path(tmp.name)
+        # Jailbox refuses state behind a symlink, and macOS reaches /var through one.
+        self.logs = Path(tmp.name).resolve()
         env = patch.dict(
             os.environ,
-            XDG_CACHE_HOME=tmp.name,
-            XDG_STATE_HOME=tmp.name,
+            XDG_CACHE_HOME=str(self.logs),
+            XDG_STATE_HOME=str(self.logs),
             JAILBOX_KEEP_FAILED="0",
             JAILBOX_CONFIG_EGRESS_ALLOW_0="stale",
             JAILBOX_CONFIG_EPHEMERAL_HOME="true",

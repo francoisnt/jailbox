@@ -21,15 +21,17 @@ from cli_fixture import committed_project, install_editor_client
 
 
 def wait_exited(pid):
-    """Wait for a process that its stopped parent cannot reap."""
+    """Wait for a child of a stopped process: a zombie on Linux, already gone on macOS."""
     deadline = time.monotonic() + 10
     while True:
-        state = subprocess.run(
-            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=True
-        ).stdout
-        if state.strip().startswith("Z"):
+        result = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+        )
+        assert not result.stderr, result
+        state = result.stdout.strip()
+        if state.startswith("Z") or (result.returncode == 1 and not state):
             return
-        assert time.monotonic() < deadline, f"core did not exit: {state!r}"
+        assert result.returncode == 0 and time.monotonic() < deadline, result
         time.sleep(0.01)
 
 
