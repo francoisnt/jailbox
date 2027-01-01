@@ -35,6 +35,9 @@ def committed_project(project, *paths):
         subprocess.run(["git", *args], cwd=project, env=env, check=True)
 
     git("init", "-q", "--template=", "-b", "main")
+    # Background maintenance can outlive a commit and leave its lock file in
+    # snapshots or copies of the project.
+    git("config", "maintenance.auto", "false")
     if paths:
         git("add", "--", *paths)
     git(

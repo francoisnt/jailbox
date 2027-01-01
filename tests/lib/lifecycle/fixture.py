@@ -66,6 +66,8 @@ class Fixture(Commands):
         runtime.mkdir(parents=True)
         shutil.copy2(core, runtime / "jailcore")
         self.git("init", "-q")
+        # Background maintenance can leave its lock file in project snapshots.
+        self.git("config", "maintenance.auto", "false")
         result = self.run(ROOT / "bin/jailbox", "init", check=False, merge=True)
         (self.log / "init").write_bytes(
             b"".join(timestamp(line) + b"\n" for line in result.stdout.splitlines())
