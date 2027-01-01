@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/francoisnt/jailbox/internal/forwardproto"
 )
@@ -377,15 +378,18 @@ fi
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
-	synchronize := func(names []string, diagnostics *bytes.Buffer) error {
-		if err := syncConfig(shim, project, names); err != nil {
-			return err
-		}
+	checkSession := func(names []string, diagnostics *bytes.Buffer) error {
 		conflicts, err := observe(t.Context(), project, names, diagnostics)
 		if err != nil {
 			return err
 		}
 		return syncHooks(shim, project, conflicts, diagnostics)
+	}
+	synchronize := func(names []string, diagnostics *bytes.Buffer) error {
+		if err := syncConfig(shim, project, names); err != nil {
+			return err
+		}
+		return checkSession(names, diagnostics)
 	}
 	update := func(args ...string) {
 		t.Helper()
@@ -412,6 +416,19 @@ fi
 		var diagnostics bytes.Buffer
 		if err := synchronize([]string{"origin"}, &diagnostics); err != nil {
 			t.Fatal(err)
+		}
+		// Reusing a running sandbox only checks hooks. Set an old timestamp
+		// so even short-lived staging files are visible on coarse filesystems.
+		dir := filepath.Dir(config)
+		stamp := time.Unix(1700000000, 0)
+		if err := os.Chtimes(dir, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkSession([]string{"origin"}, &diagnostics); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Stat(dir); err != nil || !info.ModTime().Equal(stamp) {
+			t.Fatalf("repeat hook sync changed .git for Git %s: %v, %v", version, info, err)
 		}
 		var wantCommand, wantEvents string
 		if version == "2.54.0" {

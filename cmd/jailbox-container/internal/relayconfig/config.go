@@ -76,33 +76,48 @@ func updateConfig(git, project string, update func(configFile) error) (err error
 	if err != nil {
 		return fmt.Errorf("could not read sandbox .git/config: %w", err)
 	}
-	file, err := os.CreateTemp(dir, ".jailbox-config-")
-	if err != nil {
-		return fmt.Errorf("could not prepare writable sandbox .git/config: %w", err)
-	}
-	staged := file.Name()
+	// A repeat launch can find all hooks already in sync. Read the
+	// snapshot through stdin so a check alone never writes to .git.
+	var staged string
 	defer func() {
+		if staged == "" {
+			return
+		}
 		for _, path := range []string{staged, staged + ".lock"} {
 			if cleanupErr := os.Remove(path); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
 				err = errors.Join(err, fmt.Errorf("could not clean up staged sandbox Git configuration: %w", cleanupErr))
 			}
 		}
 	}()
-	if _, err := file.Write(original); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
 	run := func(args ...string) ([]byte, error) {
-		cmd := imagegit.Command(git, append([]string{"config", "--file", staged, "--no-includes"}, args...)...)
+		path := staged
+		if path == "" {
+			path = "-"
+		}
+		cmd := imagegit.Command(git, append([]string{"config", "--file", path, "--no-includes"}, args...)...)
+		if staged == "" {
+			cmd.Stdin = bytes.NewReader(original)
+		}
 		// Git can read the home configuration during startup even with
 		// --file. Only the SSH observation needs the developer's settings.
 		cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL="+os.DevNull)
 		return cmd.Output()
 	}
 	edit := func(args ...string) error {
+		if staged == "" {
+			file, err := os.CreateTemp(dir, ".jailbox-config-")
+			if err != nil {
+				return fmt.Errorf("could not prepare writable sandbox .git/config: %w", err)
+			}
+			staged = file.Name()
+			if _, err := file.Write(original); err != nil {
+				file.Close()
+				return err
+			}
+			if err := file.Close(); err != nil {
+				return err
+			}
+		}
 		if _, err := run(args...); err != nil {
 			return fmt.Errorf("could not update sandbox Git relay configuration: %w", err)
 		}
@@ -113,7 +128,7 @@ func updateConfig(git, project string, update func(configFile) error) (err error
 		return errors.New("could not parse sandbox .git/config")
 	}
 	entries := strings.Split(strings.TrimSuffix(string(settings), "\x00"), "\x00")
-	if err := update(configFile{entries, run, edit}); err != nil {
+	if err := update(configFile{entries, run, edit}); err != nil || staged == "" {
 		return err
 	}
 	data, err := os.ReadFile(staged)
