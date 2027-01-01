@@ -91,7 +91,7 @@ class Headless(Workspace):
             (self.root / "rebuild-payload").write_text("initial\n")
             settings = "DEV_CONTAINERFILE=Containerfile\n"
         elif self.name == "egress":
-            settings += "EGRESS_ALLOW=*.ipify.org,example.com\n"
+            settings += "EGRESS_ALLOW=*.ipify.org,example.com,*.wild.test\n"
         self.policy.write_text(settings + POLICY)
         self.run(CLI, "init")
         self.run(
@@ -260,11 +260,11 @@ printf changed > protected-policy/target/file && test "$(cat linked-policy/file)
         self.remote('test -n "$HTTPS_PROXY"')
         self.sandbox("proxy-environment", proxy)
         rules = self.filter.read_text().splitlines()
-        assert len(rules) == 4 and r"^example\.com:443$" in rules
+        assert len(rules) == 6 and r"^example\.com:443$" in rules
         assert any(rule.endswith(r"ipify\.org:443$") for rule in rules)
         egress.verify_listener(self.ctr + "-proxy", proxy)
         try:
-            self.sandbox("proxy-targets")
+            egress.verify_filter(self.stage, self.ctr + "-proxy", self.image, self.state)
             egress.verify(self.config, self.ctr)
         finally:
             print(rules)

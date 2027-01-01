@@ -77,7 +77,7 @@ final relaunch proof for equivalent contracts.
 | SSH metadata, key pairs, authorization, pin, receipt binding, staged/orphaned state and unsafe paths | `TestCredentialDamage`, `project_state.py`, Go credential tests and the live host-key mismatch check, all SSH defect matrix refusals/cleanup, explicit metadata/key-content relaunch representatives, interruption credential snapshots |
 | Developer-owned Git settings | `lifecycle_git.py` isolates the host fixture. Runtime checks clone-local settings, relay commits with manual and scripted settings, matrix checks retained and replaced homes, and attachment rejects a bind mount at `/home/jailbox/.gitconfig`. |
 | Runtime files, safe publication, cleanup ownership and failure propagation | `TestContainerArguments`, `test_cleanup.py`, existing fault-role requirements and interrupted cleanup assertions |
-| Exact names, wildcards, malformed targets, HTTP and CONNECT ports, direct route denial and internal-only listener on launch and resume | `TestEgressEntries`, `TestProxyTargets`, `TestWildcardUpstream`, [runtime probes](lib/egress.py), [raw proxy requests](lib/sandbox/check-proxy-targets.sh) and `egress_tests.py` |
+| Exact names, wildcards, malformed targets, HTTP and CONNECT ports, direct route denial and internal-only listener on launch and resume | `TestEgressEntries`, `TestProxyTargets`, `TestWildcardUpstream`, [runtime probes](lib/egress.py), [proxy cases](lib/proxy_cases.py) and `egress_tests.py` |
 | Effective filter equivalence, configuration file safety and live SSH proxy delivery | Go network tests, `TestResumeReceipt`, `TestSessionEnvironment`, runtime egress, editor task inheritance |
 | Images, mutable references versus immutable IDs, digest compatibility, protected build inputs | Go digest tests, `TestBuildSelectionChanged`, `convergence.py`, runtime mounts and lifecycle cleanup |
 | Required connection validation, refusal framing and absence of mutation | All constructed and interrupted/recovered matrix connection observations; `connection_observer.py`, `attachment.py` |
@@ -90,6 +90,23 @@ final relaunch proof for equivalent contracts.
 | Public declarations, source/installed dispatch, nested layout, packaging and recursive installation | Go tests in `internal/configapi/` and `internal/cmd/apidiff/`, `release_notes_tests.py`, `lifecycle_pool.py`, portable dispatch/boundary/distribution suites, `bundle_install.py`, `version.py` (including validation before replacing release assets), `tests/portable/smoke.py` and runtime’s `build_checkout.py` |
 | End-to-end Git relay through an installed jailbox | Relay gate, `tests/e2e/relay.py`; see [Git relay coverage](#git-relay-coverage) |
 | The Git relay reconnects after an idle or active drop, keeps its container ID and policy, and never repeats a request | Matrix jobs `reconnect.hold`, `reconnect.direct`, `reconnect.lifecycle` |
+
+## Network filtering
+
+The runtime gate checks DNS, direct routes, proxy settings and downloads in
+the launched sandbox. The [local fixture](lib/proxy_fixture.py) runs raw
+requests on a separate loopback network with no external route. It uses the
+launch image and filter with the listener and client range set to loopback.
+A second listener allows all fixture destinations. Each case must reach its
+server through that listener first. For a malformed name, an ordinary alias
+points to the same socket.
+
+The fixture records each connection as soon as the server accepts it and
+reads the proxy connection to the end, including for two requests sent
+together. A refusal requires a working allowed request afterwards. The
+[case table](lib/proxy_cases.py) declares the [wildcard port limit](../docs/security.md#network-enforcement)
+in `KNOWN_LIMITS`. That case must reach exactly the declared destination.
+When the limit goes away, remove the declaration and keep the case.
 
 ## Running machine health
 

@@ -2,10 +2,12 @@ from pathlib import Path
 import sys
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 import egress
+import proxy_cases
+from proxy_fixture import resolve, run_cases
 
 
 class Network(unittest.TestCase):
@@ -24,7 +26,7 @@ class Network(unittest.TestCase):
             with self.subTest(listeners=listeners), self.assertRaises(RuntimeError):
                 check(*listeners)
 
-    def test_denials(self):
+    def test_ssh_probes(self):
         replies = [
             (0, "", ""),
             (2, "", ""),
@@ -33,8 +35,6 @@ class Network(unittest.TestCase):
             (6, "", ""),
             (1, "", "Network is unreachable"),
             (0, "192.0.2.1", ""),
-            *[(0, "HTTP/1.1 403 Filtered\n", "")] * 3,
-            *[(56, "403", "")] * 3,
         ]
 
         def check(results):
@@ -55,16 +55,80 @@ class Network(unittest.TestCase):
             (4, (28, "", "")),
             (5, (1, "", "Connection refused")),
             (6, (22, "", "")),
-            (7, (0, "HTTP/1.1 502 Bad Gateway\n", "")),
-            (8, (0, "HTTP/1.1 403 Forbidden\n", "")),
-            (9, (0, "HTTP/1.1 200 OK\n", "")),
-            (10, (56, "000", "")),
-            (10, (255, "403", "")),
-            (11, (56, "502", "")),
-            (12, (0, "200", "")),
         ]:
             with self.subTest(index=index, reply=reply), self.assertRaises(RuntimeError):
                 check([*replies[:index], reply, *replies[index + 1 :]])
+
+    def test_refusal_requires_reachability_and_health(self):
+        row = next(row for row in proxy_cases.cases() if row.label == "HTTP deny.test")
+        control = ([("deny.test", 80)], True)
+        healthy = ([("example.com", 80)], True)
+        refused = ([], False)
+
+        def verify(*results):
+            probe = Mock(side_effect=results)
+            run_cases([row], probe, 8888, 8889, {})
+            self.assertEqual([call.args[0] for call in probe.call_args_list], [8889, 8888, 8888])
+
+        verify(control, refused, healthy)
+        for results in (
+            (refused, refused, healthy),
+            (healthy, refused, healthy),
+            (control, refused, refused),
+            (control, control, healthy),
+            (control, ([("deny.test", 80)], False), healthy),
+        ):
+            with self.subTest(results=results), self.assertRaises(AssertionError):
+                verify(*results)
+        for failure in (TimeoutError(), ConnectionRefusedError()):
+            with self.assertRaises(type(failure)):
+                verify(control, failure, healthy)
+
+    def test_dns_miss_fails_the_fixture(self):
+        dns = Mock()
+        question = b"\x04deny\x04test\x00\x00\x01\x00\x01"
+        dns.recvfrom.return_value = (bytes(12) + question, ("127.0.0.1", 5353))
+        with self.assertRaisesRegex(AssertionError, "deny.test"):
+            resolve(dns, {})
+        dns.sendto.assert_not_called()
+        resolve(dns, {"deny.test": "127.0.0.11"})
+        self.assertEqual(dns.sendto.call_args.args[0][-4:], bytes([127, 0, 0, 11]))
+
+    def test_explicit_http_port(self):
+        rows = {row.label: row for row in proxy_cases.cases()}
+        for name in ("example.com", "wild.test"):
+            default = rows[name + " HTTP 80"]
+            proxy_cases.check(default, [])
+            proxy_cases.check(default, [(name, 80)])
+            with self.assertRaises(AssertionError):
+                proxy_cases.check(default, [("deny.test", 80)])
+            for port in (443, 8111):
+                with self.assertRaises(AssertionError):
+                    proxy_cases.check(default, [(name, port)])
+                with self.assertRaises(AssertionError):
+                    proxy_cases.check(rows[f"{name} HTTP {port}"], [(name, port)])
+
+    def test_connections_decide_hostile_cases(self):
+        rows = {row.label: row for row in proxy_cases.cases()}
+        for name in ("example.com", "wild.test"):
+            pipeline = rows[name + " second request"]
+            proxy_cases.check(pipeline, [(name, 80)])
+            with self.assertRaises(AssertionError):
+                proxy_cases.check(pipeline, [(name, 80), ("deny.test", 80)])
+            with self.assertRaises(AssertionError):
+                proxy_cases.check(rows[name + " slash"], [(name + "/deny.test", 8080)])
+
+        limit = rows["wild.test inside domain"]
+        contact = [("wild.test/x.wild.test", 8111)]
+        with patch.dict(proxy_cases.KNOWN_LIMITS, {limit.label: contact[0]}):
+            proxy_cases.check(limit, contact)
+            for wrong in ([], [("deny.test", 8111)], contact + [("deny.test", 80)]):
+                with self.assertRaises(AssertionError):
+                    proxy_cases.check(limit, wrong)
+        with patch.dict(proxy_cases.KNOWN_LIMITS, clear=True):
+            with self.assertRaises(AssertionError):
+                proxy_cases.check(limit, contact)
+            proxy_cases.check(limit, [])
 
 
 if __name__ == "__main__":

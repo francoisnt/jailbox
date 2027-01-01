@@ -15,7 +15,8 @@ ARG BASE_IMAGE_FEDORA
 
 FROM ${BASE_IMAGE_DEBIAN} AS debian
 # The runtime network checks exercise both GNU Wget and the wrapper's curl.
-RUN apt-get update && apt-get install -y --no-install-recommends wget && rm -rf /var/lib/apt/lists/*
+# Python serves isolated destinations for the proxy checks.
+RUN apt-get update && apt-get install -y --no-install-recommends wget python3 && rm -rf /var/lib/apt/lists/*
 ENV TZ=UTC+7
 RUN mkdir -p /opt/tools/bin && printf '#!/bin/sh\nexec /bin/sh "$@"\n' > /opt/tools/bin/image-shell && chmod 755 /opt/tools/bin/image-shell
 ENV PATH="/opt/tools/bin:${PATH}" TOOLCHAIN_ROOT=/opt/tools
